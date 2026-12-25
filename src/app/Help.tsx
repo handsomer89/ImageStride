@@ -1,0 +1,88 @@
+import { useEffect, useRef, type ReactNode } from 'react'
+import { X } from 'lucide-react'
+import { desktop } from '../platform/desktop'
+import thirdParty from '../../THIRD_PARTY_NOTICES.md?raw'
+import license from '../../LICENSE?raw'
+import faceLicense from '../../third_party/pico/LICENSE?raw'
+import rawNotice from '../../desktop/raw/NOTICE.md?raw'
+
+export function Popup({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    dialog.current!.showModal()
+  }, [])
+  return (
+    <dialog
+      className="popup"
+      ref={dialog}
+      onCancel={close}
+      aria-label={title}
+      onClick={(e) => {
+        if (e.target === dialog.current) close()
+      }}
+    >
+      <div>
+        <div className="modal-head">
+          <b>{title}</b>
+          <button onClick={close} aria-label="关闭">
+            <X size={17} />
+          </button>
+        </div>
+        <div className="modal-content">{children}</div>
+      </div>
+    </dialog>
+  )
+}
+
+export function Help() {
+  return (
+    <>
+      <div className="keys">
+        {[
+          ['导入照片', 'Ctrl + O'],
+          ['导出所选', 'Ctrl + E'],
+          ['连续选择 / 多选', 'Shift / Ctrl + 单击'],
+          ['同步到选中图片', 'Ctrl + C'],
+          ['选择所有照片', 'Ctrl + A'],
+          ['上一张 / 下一张', '← / →'],
+          ['按住看原图', '~ 或空格'],
+          ['显示或隐藏面板', 'Tab'],
+          ['抓手 / 裁剪 / 污点修复', 'H / C / J'],
+          ['星级 / 切换旗标', '0 – 5 / P'],
+          ['红、黄、绿、蓝色标', '6 – 9'],
+          ['搜索工具与照片', 'Ctrl + F'],
+          ['创建虚拟副本', "Ctrl + '"],
+          ['撤销 / 重做', 'Ctrl + Z / Y'],
+          ['重置单项', '双击滑杆名称'],
+        ].map(([name, hotkey]) => (
+          <div key={name}>
+            <span>{name}</span>
+            <kbd>{hotkey}</kbd>
+          </div>
+        ))}
+      </div>
+      <p>ImageStride {desktop ? desktop.version + ' · Windows 桌面版' : '0.2 · 浏览器版'}</p>
+      <p>
+        {desktop
+          ? 'Ctrl + Shift + O 导入文件夹，Ctrl + F 查找照片、工具。项目保存在本机 SQLite 数据库，引用原始文件。移动照片后可重新定位同名原片。'
+          : '照片副本和调整保存在当前浏览器的本地存储中，请保留原片并及时导出。'}
+        历史记录仅在本次打开项目期间可用。
+      </p>
+      <p>
+        示例照片由 AI
+        生成。人像工具使用本地正脸检测和肤色估算，可能漏检或误选。创意页可编辑图层或批量应用配方。
+      </p>
+      {[
+        ['ImageStride · MITNC-1.1', license],
+        ['本地人脸检测 · pico', faceLicense],
+        ['第三方组件许可', thirdParty],
+        ...(desktop ? [['LibRaw 解码器与许可', rawNotice]] : []),
+      ].map(([name, text]) => (
+        <details key={name}>
+          <summary>{name}</summary>
+          <pre>{text}</pre>
+        </details>
+      ))}
+    </>
+  )
+}

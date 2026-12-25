@@ -1,6 +1,6 @@
 # ImageStride 第三方组件声明
 
-以下组件随桌面原型的单文件 HTML 一同分发。各组件保留原有版权声明和许可条款。
+以下组件各自保留原有版权声明和许可条款。Windows 桌面版还使用 [Electron](https://github.com/electron/electron)，安装目录随附 Electron 和 Chromium 许可文件。桌面专用的 LibRaw 解码器与绑定见[分发声明及对应源码](desktop/raw/NOTICE.md)，人脸检测器见 [pico 声明](third_party/pico/NOTICE)。
 
 ## React、React DOM 与 Scheduler
 

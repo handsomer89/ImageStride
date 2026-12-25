@@ -1,0 +1,230 @@
+const { app, protocol, session, dialog, ipcMain, BrowserWindow, Menu, shell } = require('electron')
+const path = require('node:path')
+const fs = require('node:fs')
+const { openLibrary } = require('./library.cjs')
+const { createExporter } = require('./exports.cjs')
+const raw = require('./raw.cjs')
+
+const site = 'stride://editor/'
+const documentURL = site + 'index.html'
+app.setName('ImageStride')
+app.setAppUserModelId('com.imagestride.studio')
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'stride',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+    },
+  },
+])
+app.commandLine.appendSwitch('force_high_performance_gpu')
+app.commandLine.appendSwitch('disable-background-networking')
+const primary = app.requestSingleInstanceLock()
+if (!primary) app.quit()
+let win, catalog
+let ready = false,
+  quitting = false,
+  waiting = false
+let queued = []
+function requestedFiles(argv) {
+  return argv
+    .slice(app.isPackaged ? 1 : 2)
+    .filter((v) => path.isAbsolute(v) && !v.startsWith('--') && path.extname(v))
+}
+async function openFiles(files) {
+  if (!files.length) return
+  if (!ready) {
+    queued.push(...files)
+    return
+  }
+  const sources = await catalog.scan(files)
+  if (sources.length) win.webContents.send('studio:open', sources)
+}
+function local(e) {
+  return (
+    !!win &&
+    !win.isDestroyed() &&
+    e.sender === win.webContents &&
+    e.senderFrame === win.webContents.mainFrame &&
+    e.senderFrame.url === documentURL
+  )
+}
+function bridge() {
+  const exporter = createExporter({ dialog, shell, window: win })
+  const filters = [
+    { name: '照片与相机 RAW', extensions: catalog.extensions },
+    { name: '相机 RAW', extensions: raw.rawExtensions },
+  ]
+  const handlers = {
+    load: () => catalog.load(),
+    save: (lib) => catalog.save(lib),
+    pick: async (folder) => {
+      const result = await dialog.showOpenDialog(
+        win,
+        folder
+          ? { title: '导入文件夹中的照片', properties: ['openDirectory'] }
+          : { title: '导入照片', properties: ['openFile', 'multiSelections'], filters },
+      )
+      return result.canceled ? [] : catalog.scan(result.filePaths)
+    },
+    drop: (files) => catalog.scan(files),
+    show: (id) => shell.showItemInFolder(catalog.original(id)),
+    copy: (id) => catalog.copy(id),
+    locate: async (id) => {
+      const name = path.basename(catalog.original(id))
+      const result = await dialog.showOpenDialog(win, {
+        title: '重新定位 ' + name,
+        properties: ['openFile'],
+        filters,
+      })
+      return !result.canceled && catalog.locate(id, result.filePaths[0])
+    },
+    output: () => exporter.pickExportFolder(),
+    write: (folder, name, bytes) => exporter.writeExport(folder, name, bytes),
+    reveal: (folder) => exporter.revealExport(folder),
+  }
+  for (const [name, handler] of Object.entries(handlers)) {
+    ipcMain.handle('studio:' + name, (event, ...args) => {
+      if (!local(event)) throw new Error('无法识别请求的窗口')
+      return handler(...args)
+    })
+  }
+  ipcMain.on('studio:ready', (e) => {
+    if (!local(e)) return
+    ready = true
+    openFiles(queued.splice(0)).catch(() => dialog.showErrorBox('导入失败', '无法读取指定的照片。'))
+  })
+  ipcMain.on('studio:closed', (e, ok) => {
+    if (!local(e) || !waiting) return
+    waiting = false
+    if (ok) {
+      quitting = true
+      win.close()
+    }
+  })
+}
+async function boot() {
+  const dir = app.getPath('userData')
+  fs.mkdirSync(dir, { recursive: true })
+  catalog = openLibrary(path.join(dir, 'library.sqlite3'), raw)
+  const preferences = path.join(dir, 'window.json')
+  let prefs = {}
+  try {
+    prefs = JSON.parse(fs.readFileSync(preferences, 'utf8'))
+  } catch {}
+  const ses = session.defaultSession
+  ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
+  ses.setPermissionCheckHandler(() => false)
+  ses.webRequest.onBeforeRequest(
+    { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
+    (_details, cb) => cb({ cancel: true }),
+  )
+  const html = fs.readFileSync(path.join(__dirname, '../dist/index.html'))
+  protocol.handle('stride', async (request) => {
+    if (request.method !== 'GET') return new Response(null, { status: 405 })
+    if (request.url === documentURL)
+      return new Response(html, {
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Security-Policy':
+            "default-src 'none'; script-src 'unsafe-inline'; worker-src blob: data:; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';",
+        },
+      })
+    if (request.url.startsWith(site + 'photo/')) {
+      const id = request.url.slice((site + 'photo/').length)
+      if (/^[0-9a-f-]{36}$/i.test(id))
+        try {
+          return new Response(await catalog.read(id), {
+            headers: { 'Cache-Control': 'no-store', 'Content-Type': 'application/octet-stream' },
+          })
+        } catch {
+          return new Response(null, { status: 422 })
+        }
+    }
+    return new Response(null, { status: 404 })
+  })
+  Menu.setApplicationMenu(null)
+  win = new BrowserWindow({
+    title: 'ImageStride',
+    width: prefs.width || 1500,
+    height: prefs.height || 960,
+    minWidth: 1024,
+    minHeight: 668,
+    show: false,
+    backgroundColor: '#151618',
+    icon: path.join(__dirname, 'icon.ico'),
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#1b1c1f', symbolColor: '#d8d9dc', height: 44 },
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      webSecurity: true,
+      webviewTag: false,
+      additionalArguments: ['--studio-version=' + app.getVersion()],
+    },
+  })
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.on('will-navigate', (e) => e.preventDefault())
+  win.webContents.on('render-process-gone', () => {
+    ready = false
+    waiting = false
+  })
+  win.webContents.on('did-start-loading', () => {
+    ready = false
+  })
+  win.on('close', (e) => {
+    if (ready && !quitting && !win.webContents.isCrashed()) {
+      e.preventDefault()
+      if (waiting) return
+      waiting = true
+      win.webContents.send('studio:closing')
+      setTimeout(() => {
+        if (!waiting || win.isDestroyed()) return
+        waiting = false
+        const choice = dialog.showMessageBoxSync(win, {
+          message: '项目尚未确认保存，仍要退出吗？',
+          buttons: ['继续等待', '退出'],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        if (choice === 1) {
+          quitting = true
+          win.close()
+        }
+      }, 12000).unref()
+      return
+    }
+    const { width, height } = win.getNormalBounds()
+    try {
+      fs.writeFileSync(preferences, JSON.stringify({ width, height, maximized: win.isMaximized() }))
+    } catch {}
+  })
+  win.once('ready-to-show', () => {
+    if (prefs.maximized !== false) win.maximize()
+    win.show()
+  })
+  bridge()
+  queued.push(...requestedFiles(process.argv))
+  await win.loadURL(documentURL)
+}
+if (primary) {
+  app.on('second-instance', (_, argv) => {
+    if (win?.isMinimized()) win.restore()
+    win?.focus()
+    openFiles(requestedFiles(argv)).catch(() => dialog.showErrorBox('导入失败', '无法读取指定的照片。'))
+  })
+  app
+    .whenReady()
+    .then(boot)
+    .catch((e) => {
+      dialog.showErrorBox('ImageStride 启动失败', e.message)
+      app.exit(1)
+    })
+  app.on('window-all-closed', () => app.quit())
+  app.on('will-quit', () => catalog?.close())
+}

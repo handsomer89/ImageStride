@@ -1,0 +1,46 @@
+# 工程目录与 Windows 构建
+
+[首页](../README.md) · [架构](architecture.md) · [渲染与性能](rendering.md)
+
+## 目录边界
+
+| 目录 | 维护内容 |
+| --- | --- |
+| `desktop/` | Electron 主进程、预加载、文件授权、原生导出和项目数据库。RAW 解码线程与上游许可单独放在 `desktop/raw/` |
+| `src/app/` | 应用启动、工作区编排、选择和撤销状态、预览切换、全局样式 |
+| `src/core/` | 编辑数据、项目结构、选择性同步和几何变换 |
+| `src/engine/` | 像素算法、预览与后台处理。GPU 着色器放在 `shaders/`。纯算法不依赖 React |
+| `src/features/` | 按使用场景拆分为 `library`、`editor`、`creative`、`export`，组件样式随功能放置 |
+| `src/platform/` | 类型化桌面接口、SQLite 与浏览器存储的适配 |
+| `src/assets/`、`third_party/` | 公开示例、可分发模型及其来源和许可 |
+| `tests/` | `unit` 单元测试、`ui` 浏览器与 GPU 回归、`desktop` 桌面验证、`fixtures` 合成数据生成器 |
+| `scripts/`、`docs/` | 图标构建等工程脚本、设计文档、性能说明和公开截图 |
+
+新增调整时，先定义默认值及批量覆盖规则，再接入预览和导出共用的像素处理路径。若增加 GPU 分支，同时补 CPU 误差测试和不可用时的回退测试。原生文件操作集中在主进程，界面通过预加载接口请求。不要向渲染进程暴露通用文件系统和通用 IPC 对象。
+
+## 本地目录
+
+- `dist/` 保存单文件前端，`release/` 保存 Windows 安装包、程序目录和构建清单。
+- `.local/` 放本地验收样片、独立应用数据、临时缓存、截图和性能报告。测试结束后可在关闭测试程序的前提下自行清理。
+- 上述目录及 `node_modules/`、测试报告目录均由 Git 忽略。用户正式项目存放在应用用户目录，与仓库分离。
+
+## 构建和验证
+
+使用 Node.js 24 与 npm。执行命令前在 Windows PowerShell 中进入仓库根目录。
+
+| 命令 | 用途 |
+| --- | --- |
+| `npm ci` | 按锁文件安装依赖 |
+| `npm start` | 构建界面并使用 Electron 运行源码版 |
+| `npm run dev` | 仅调试浏览器界面。浏览器不具备桌面文件接口、SQLite 和 RAW 读取能力 |
+| `npm test` | 运行单元测试。目录连接防护用例要求测试环境能创建临时目录连接 |
+| `npm run build` 后执行 `npm run test:ui` | 类型检查、浏览器离线测试及硬件与 CPU 对照。Windows 默认使用 Edge |
+| `npm run test:desktop` | 测试当前构建的开发版，需先运行 `npm run build` |
+| `npm run pack:win` | 只打包独立运行目录 |
+| `npm run build:win -- --publish never` | 同时生成 Windows x64 NSIS 安装包和程序目录，不发布到外部 |
+| `npm run test:win` | 使用打包后的 EXE 和独立临时用户目录，验证导入、图层、导出与重启。文件选择器由测试提供路径，解码和磁盘读写均真实执行 |
+| `npm run benchmark:win` | 选做。需自行准备有使用权限的 CR2 和 NEF，分别放在 `.local/raw-lab/sample0.CR2` 与 `.local/raw-lab/sample2.NEF`，结果写至 `.local/benchmark-*/report.json` |
+
+打包依赖 Electron Windows 运行时和 NSIS 工具缓存。若依赖站点暂时不可用，可将 `ELECTRON_BUILDER_CACHE` 指向已验证的本机缓存。不要跳过下载校验。安装包能否获得可信发布者标识取决于 Windows 签名证书，本阶段未配置证书。
+
+桌面冒烟测试包含[合成 Bayer DNG 生成器](../tests/fixtures/dng.mjs)，不依赖私人照片。性能测试的真实相机原片与输出不加入仓库。

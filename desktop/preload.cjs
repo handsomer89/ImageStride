@@ -1,0 +1,26 @@
+const { contextBridge, ipcRenderer, webUtils } = require('electron')
+
+function listen(channel, fn) {
+  const listener = (_event, ...args) => fn(...args)
+  ipcRenderer.on(channel, listener)
+  return () => ipcRenderer.removeListener(channel, listener)
+}
+const call = (channel, ...args) => ipcRenderer.invoke('studio:' + channel, ...args)
+// Only expose narrowly typed file operations. No generic IPC or filesystem API.
+contextBridge.exposeInMainWorld('imageStride', {
+  version: process.argv.find((v) => v.startsWith('--studio-version='))?.split('=')[1],
+  load: () => call('load'),
+  save: (library) => call('save', library),
+  pickSources: (folder) => call('pick', folder),
+  dropped: (files) => call('drop', files.map((f) => webUtils.getPathForFile(f)).filter(Boolean)),
+  locate: (id) => call('locate', id),
+  copy: (id) => call('copy', id),
+  revealPhoto: (id) => call('show', id),
+  pickExportFolder: () => call('output'),
+  writeExport: (folder, name, bytes) => call('write', folder, name, bytes),
+  revealExport: (folder) => call('reveal', folder),
+  onOpen: (fn) => listen('studio:open', fn),
+  onClose: (fn) => listen('studio:closing', fn),
+  ready: () => ipcRenderer.send('studio:ready'),
+  finishClose: (ok) => ipcRenderer.send('studio:closed', ok),
+})

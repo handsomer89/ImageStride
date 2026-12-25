@@ -1,0 +1,145 @@
+.cr-layers {
+  color: #dcdde1;
+  font-size: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.cr-layers .panel-title span {
+  color: var(--sub);
+  font-size: 11px;
+  font-weight: 400;
+}
+.cr-layers p {
+  padding: 0 16px;
+  color: var(--gold);
+}
+.cr-add {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 0 16px 13px;
+}
+.cr-add button {
+  height: 32px;
+  color: #ededee;
+  background: #323439;
+  border: 1px solid #44454b;
+}
+.cr-add button:hover {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+.cr-stack {
+  max-height: 149px;
+  overflow-y: auto;
+  border-block: 1px solid var(--line);
+  background: #1b1c1f;
+}
+.cr-item {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  height: 36px;
+  align-items: center;
+  padding: 0 9px;
+}
+.cr-item[data-active='true'] {
+  background: #ffcf5416;
+  box-shadow: inset 2px 0 0 var(--gold);
+}
+.cr-item button {
+  height: 30px;
+}
+.cr-item button:last-child {
+  padding: 0 8px;
+  justify-content: start;
+  gap: 10px;
+}
+.cr-item img {
+  object-fit: contain;
+  width: 23px;
+  height: 23px;
+}
+.cr-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cr-item small {
+  color: var(--sub);
+  font-size: 11px;
+  margin-left: auto;
+}
+.cr-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.cr-row button {
+  width: 29px;
+  height: 27px;
+  flex-shrink: 0;
+}
+.cr-row button[aria-pressed='true'] {
+  color: var(--gold);
+  background: #ffcf5416;
+}
+.cr-order {
+  gap: 2px;
+  justify-content: flex-end;
+  padding: 4px 9px;
+  border-bottom: 1px solid var(--line);
+}
+.cr-order button:last-child:hover {
+  color: #ff9384;
+}
+.cr-properties {
+  padding: 12px 16px;
+}
+.cr-properties textarea,
+.cr-properties select,
+.cr-properties input[type='color'] {
+  padding: 4px 8px;
+  background: #191a1d;
+  color: inherit;
+  font: inherit;
+  border: 1px solid #3d3e42;
+  border-radius: 4px;
+  min-width: 0;
+}
+.cr-properties textarea {
+  width: 100%;
+  min-height: 46px;
+  line-height: 1.55;
+  resize: vertical;
+  user-select: text;
+}
+.cr-properties .cr-row {
+  margin: 6px 0 9px;
+}
+.cr-properties select {
+  flex: 1;
+  height: 28px;
+  cursor: pointer;
+}
+.cr-properties input[type='color'] {
+  cursor: pointer;
+  width: 34px;
+  height: 27px;
+  padding: 0 2px;
+}
+.cr-properties label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.cr-properties input[type='checkbox'] {
+  accent-color: var(--gold);
+}
+.cr-properties .cr-position {
+  border-top: 1px solid var(--line);
+  justify-content: space-between;
+  padding-top: 6px;
+  margin: 9px 0 4px;
+}
+.cr-properties .cr-position b {
+  font-weight: 500;
+}

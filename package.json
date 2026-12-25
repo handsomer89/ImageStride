@@ -1,16 +1,27 @@
 {
   "name": "imagestride",
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "productName": "ImageStride",
+  "author": "handsomer89",
+  "description": "ImageStride 摄影后期与本地人像精修",
+  "main": "desktop/main.cjs",
   "private": true,
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "dev": "vite",
     "build": "tsc -p tsconfig.json && vite build",
-    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "start": "npm run build && electron .",
+    "build:win": "npm run build && node scripts/icon.cjs && electron-builder --config electron-builder.cjs --win nsis --x64",
+    "pack:win": "npm run build && node scripts/icon.cjs && electron-builder --config electron-builder.cjs --win --dir --x64",
+    "test:desktop": "node tests/desktop/smoke.mjs",
+    "test:win": "node tests/desktop/smoke.mjs release/win-unpacked/ImageStride.exe && node tests/desktop/features.mjs",
+    "benchmark:win": "node tests/desktop/benchmark.mjs release/win-unpacked/ImageStride.exe",
+    "test": "node --experimental-strip-types --test tests/unit/*.test.ts",
     "test:ui": "playwright test"
   },
   "dependencies": {
+    "@colorhythm/libraw-wasm": "1.1.1",
     "fflate": "^0.8.2",
     "lucide-react": "^0.577.0",
     "react": "^19.2.0",
@@ -20,6 +31,8 @@
     "@playwright/test": "^1.57.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
     "typescript": "~5.9.3",
     "vite": "^7.3.0",
     "vite-plugin-singlefile": "^2.3.0"

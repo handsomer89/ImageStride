@@ -1,0 +1,121 @@
+.cv-panel .panel-title button,
+.cv-values button {
+  width: 25px;
+  height: 25px;
+  color: #b9bbc2;
+}
+.cv-body {
+  padding: 14px 15px 18px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.cv-channels,
+.cv-styles {
+  display: grid;
+  grid-template-columns: 1.2fr repeat(3, 1fr);
+  gap: 3px;
+  padding: 3px;
+  background: #191a1d;
+  border-radius: 6px;
+}
+.cv-channels button,
+.cv-styles button {
+  position: relative;
+  height: 26px;
+  color: #bfc2ca;
+}
+.cv-channels button[aria-pressed='true'] {
+  background: #404146;
+  color: white;
+}
+.cv-channels i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.cv-channels b {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 4px;
+  height: 4px;
+  background: #ffcf54;
+  border-radius: 50%;
+}
+.cv-plot {
+  margin: 13px 0;
+  padding-left: 8px;
+  padding-bottom: 8px;
+  position: relative;
+}
+.cv-plot::after,
+.cv-plot::before {
+  content: '';
+  position: absolute;
+  border-radius: 1px;
+}
+.cv-plot::before {
+  inset: 2.6% auto calc(2.6% + 8px) 0;
+  width: 4px;
+  background: linear-gradient(#fff, #030303);
+}
+.cv-plot::after {
+  inset: auto 2.6% 0 calc(2.6% + 8px);
+  height: 4px;
+  background: linear-gradient(90deg, #030303, #fff);
+}
+.cv-plot svg {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  cursor: crosshair;
+  background: #18191c;
+  touch-action: none;
+  user-select: none;
+}
+.cv-plot svg:focus-visible {
+  outline: 1px solid #ffcf54;
+}
+.cv-plot circle {
+  cursor: grab;
+}
+.cv-plot svg:active,
+.cv-plot svg:active circle {
+  cursor: grabbing;
+}
+.cv-values,
+.cv-values label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: #bdc0c5;
+}
+.cv-values input {
+  width: 56px;
+  padding: 4px 6px;
+  text-align: right;
+  border: 1px solid #404145;
+  border-radius: 4px;
+  background: #191a1d;
+  color: #eceef1;
+  font-variant-numeric: tabular-nums;
+}
+.cv-values input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.cv-values input:focus {
+  outline: 1px solid #ffcf54;
+}
+.cv-styles {
+  grid-template-columns: repeat(4, 1fr);
+  margin-top: 15px;
+}
+.cv-styles button:hover {
+  color: #ffcf54;
+}
+.cv-body p {
+  margin: 13px 0 0;
+  line-height: 1.65;
+  color: #a6a9b2;
+}
