@@ -1,5 +1,6 @@
 // Exercise the packaged desktop UI with disposable sample edits and its own library.
 // Run with node tests/desktop/features.mjs after packaging win-unpacked.
+import pkg from '../../package.json' with { type: 'json' }
 import assert from 'node:assert/strict'
 import { access, mkdir, mkdtemp, realpath } from 'node:fs/promises'
 import { join, relative } from 'node:path'
@@ -8,7 +9,7 @@ import { _electron, expect as baseExpect } from '@playwright/test'
 
 const expect = baseExpect.configure({ timeout: 15_000 })
 const root = fileURLToPath(new URL('../../', import.meta.url))
-const executablePath = join(root, 'release/win-unpacked/ImageStride.exe')
+const executablePath = join(root, 'release', pkg.version, 'win-unpacked/ImageStride.exe')
 await access(executablePath)
 const local = join(root, '.local')
 await mkdir(local, { recursive: true })

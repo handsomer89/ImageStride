@@ -4,6 +4,8 @@ const fs = require('node:fs')
 const { openLibrary } = require('./library.cjs')
 const { createExporter } = require('./exports.cjs')
 const raw = require('./raw.cjs')
+const { visionAsset } = require('./vision.cjs')
+const lowMemory = process.argv.includes('--compact-memory') || require('node:os').totalmem() < 20 * 1024 ** 3
 
 const site = 'stride://editor/'
 const documentURL = site + 'index.html'
@@ -109,7 +111,7 @@ function bridge() {
 async function boot() {
   const dir = app.getPath('userData')
   fs.mkdirSync(dir, { recursive: true })
-  catalog = openLibrary(path.join(dir, 'library.sqlite3'), raw)
+  catalog = openLibrary(path.join(dir, 'library.sqlite3'), raw, lowMemory)
   const preferences = path.join(dir, 'window.json')
   let prefs = {}
   try {
@@ -130,9 +132,11 @@ async function boot() {
         headers: {
           'Content-Type': 'text/html; charset=utf-8',
           'Content-Security-Policy':
-            "default-src 'none'; script-src 'unsafe-inline'; worker-src blob: data:; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';",
+            "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' stride://editor/vision/vision_wasm_internal.js; worker-src blob: data:; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';",
         },
       })
+    if (request.url.startsWith(site + 'vision/'))
+      return visionAsset(request.url.slice((site + 'vision/').length))
     if (request.url.startsWith(site + 'photo/')) {
       const id = request.url.slice((site + 'photo/').length)
       if (/^[0-9a-f-]{36}$/i.test(id))
@@ -165,7 +169,10 @@ async function boot() {
       sandbox: true,
       webSecurity: true,
       webviewTag: false,
-      additionalArguments: ['--studio-version=' + app.getVersion()],
+      additionalArguments: [
+        '--studio-version=' + app.getVersion(),
+        '--studio-memory=' + (lowMemory ? 'compact' : 'normal'),
+      ],
     },
   })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -199,6 +206,9 @@ async function boot() {
       }, 12000).unref()
       return
     }
+    // Closing before studio:ready cancels the in-flight document navigation.
+    // A cancelled save prompt returns above and must never mark us as quitting.
+    quitting = true
     const { width, height } = win.getNormalBounds()
     try {
       fs.writeFileSync(preferences, JSON.stringify({ width, height, maximized: win.isMaximized() }))
@@ -210,7 +220,11 @@ async function boot() {
   })
   bridge()
   queued.push(...requestedFiles(process.argv))
-  await win.loadURL(documentURL)
+  try {
+    await win.loadURL(documentURL)
+  } catch (error) {
+    if (!quitting) throw error
+  }
 }
 if (primary) {
   app.on('second-instance', (_, argv) => {

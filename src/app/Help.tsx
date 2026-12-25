@@ -4,6 +4,7 @@ import { desktop } from '../platform/desktop'
 import thirdParty from '../../THIRD_PARTY_NOTICES.md?raw'
 import license from '../../LICENSE?raw'
 import faceLicense from '../../third_party/pico/LICENSE?raw'
+import modelNotice from '../../third_party/mediapipe/NOTICE.md?raw'
 import rawNotice from '../../desktop/raw/NOTICE.md?raw'
 
 export function Popup({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
@@ -68,15 +69,22 @@ export function Help() {
           : '照片副本和调整保存在当前浏览器的本地存储中，请保留原片并及时导出。'}
         历史记录仅在本次打开项目期间可用。
       </p>
-      <p>
-        示例照片由 AI
-        生成。人像工具使用本地正脸检测和肤色估算，可能漏检或误选。创意页可编辑图层或批量应用配方。
-      </p>
+      <p>示例照片由 AI 生成。人像工具在本机运行，可能漏检或误选。创意页可编辑图层或批量应用配方。</p>
+      {desktop && (
+        <p>
+          人像面板按需识别面部与姿态。点击头像可单独精修，点击小锁可分开调整左右侧。自动祛斑可能影响痣或雀斑，请按住空格对照原片。
+        </p>
+      )}
       {[
         ['ImageStride · MITNC-1.1', license],
         ['本地人脸检测 · pico', faceLicense],
         ['第三方组件许可', thirdParty],
-        ...(desktop ? [['LibRaw 解码器与许可', rawNotice]] : []),
+        ...(desktop
+          ? [
+              ['人像与姿态模型 · MediaPipe', modelNotice],
+              ['LibRaw 解码器与许可', rawNotice],
+            ]
+          : []),
       ].map(([name, text]) => (
         <details key={name}>
           <summary>{name}</summary>

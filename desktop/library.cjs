@@ -3,7 +3,7 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 
-function openLibrary(filename, { rawExtensions, decodeRaw }) {
+function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
   const db = new DatabaseSync(filename)
   db.exec(`
     PRAGMA journal_mode=WAL;
@@ -122,7 +122,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw }) {
         entry.bytes = bytes.length
         cachedBytes += entry.bytes
         for (const [key, item] of raws) {
-          if (cachedBytes <= 256 * 1024 * 1024 && raws.size <= 5) break
+          if (cachedBytes <= (compact ? 96 : 256) * 1024 * 1024 && raws.size <= (compact ? 2 : 5)) break
           if (item.bytes) retire(key)
         }
       }

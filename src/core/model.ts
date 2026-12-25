@@ -6,6 +6,8 @@ import type { Mixer } from '../engine/mixer'
 import type { Layer } from '../engine/layers'
 import type { Curves } from '../engine/curves'
 import { scaledCurves } from '../engine/curves.ts'
+import type { PortraitEdit, PortraitPatch, PortraitKey } from '../engine/portrait/types.ts'
+import { transformPortrait, selectPortrait, hasPortrait } from '../engine/portrait/settings.ts'
 import type { LocalAdjust } from '../engine/localAdjust'
 
 export const labels = {
@@ -53,6 +55,7 @@ export type Edit = {
   curves?: Curves
   manualCurves?: boolean
   local?: LocalAdjust
+  portrait?: PortraitEdit
 }
 export function blank(): Edit {
   return {
@@ -83,7 +86,13 @@ export type Photo = {
   raw?: boolean
   copyOf?: string
 }
-export type Preset = { name: string; values: Partial<Adjustments>; mixer?: Mixer; curves?: Curves }
+export type Preset = {
+  name: string
+  values: Partial<Adjustments>
+  mixer?: Mixer
+  curves?: Curves
+  portrait?: PortraitPatch
+}
 export type Project = { id: string; name: string; photos: Photo[]; current: string; trashed?: boolean }
 export type Library = { projects: Project[]; active: string; presets: Preset[] }
 export const looks: Preset[] = [
@@ -140,6 +149,7 @@ export const modified = (edit: Edit) =>
     edit.spots.length ||
     edit.warps.length ||
     edit.individuals.length ||
+    (edit.portrait && hasPortrait(edit.portrait)) ||
     edit.mixer ||
     edit.curves ||
     edit.local ||
@@ -197,6 +207,7 @@ export function syncEdit(
 export function scaledPreset(p: Preset, percent: number): Preset {
   return {
     ...p,
+    portrait: p.portrait && selectPortrait(p.portrait, Object.keys(p.portrait) as PortraitKey[], percent),
     curves: scaledCurves(p.curves, percent),
     values: scaled(p, percent),
     mixer: p.mixer?.map((m) => ({
@@ -246,6 +257,7 @@ export function transform(photo: Photo, rotate: boolean): Edit {
   return {
     ...e,
     ...(local ? { local } : {}),
+    ...(e.portrait ? { portrait: transformPortrait(e.portrait, point) } : {}),
     rotation: rotate ? (e.rotation + (e.mirror ? 3 : 1)) % 4 : e.rotation,
     mirror: rotate ? e.mirror : !e.mirror,
     spots: e.spots.map((p) => ({ ...point(p), r: p.r * scale })),

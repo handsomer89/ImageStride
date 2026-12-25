@@ -1,5 +1,8 @@
 import type { Edit, Spot } from '../core/model'
 import { processImage } from './imaging'
+import { valuesFor } from './portrait/settings'
+import { enhanceSkin } from './portrait/skin'
+import { sculpt } from './portrait/shape'
 import { liquify } from './liquify'
 import { mixColors } from './mixer'
 import { gpuProcess } from './gpu'
@@ -42,14 +45,21 @@ export function setHardware(enabled: boolean) {
   hardware = enabled
 }
 export function renderPixels(raw: ImageData, edit: Edit, overlay = false) {
+  const p = edit.portrait
+  const faces = p?.landmarks.faces.map((points, face) => ({ points, params: valuesFor(p, { face }) }))
+  const source = faces ? enhanceSkin(raw, faces) : raw
   // Keep tiny thumbnails on CPU to avoid readback overhead.
-  let result = hardware && raw.width * raw.height >= 100000 ? gpuProcess(raw, edit) : null
+  let result = hardware && raw.width * raw.height >= 100000 ? gpuProcess(source, edit) : null
   if (!result) {
-    result = processImage(raw, edit.values, edit.individuals)
+    result = processImage(source, edit.values, edit.individuals)
     if (edit.mixer) result = mixColors(result, edit.mixer)
   }
   if (edit.curves) result = applyCurves(result, edit.curves)
   if (edit.local || overlay) result = applyLocal(result, edit.local ?? localDefaults, overlay)
+  if (p && faces) {
+    const bodies = p.landmarks.bodies.map((points, body) => ({ points, params: valuesFor(p, { body }) }))
+    result = sculpt(result, faces, bodies)
+  }
   const warped = liquify(result, edit.warps)
   if (!edit.spots.length) return warped
   const target =

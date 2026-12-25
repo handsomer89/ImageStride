@@ -2,20 +2,20 @@
 
 **Windows 本地人像修图工作台**　导入一组照片，选好样片，调整光影与肤色，按需同步到其他照片，再逐张精修、批量另存。原片保持只读，编辑和推理在本机运行。
 
-**0.2.0 · Windows x64 首个桌面开发版**　已生成并验证独立 EXE，支持本地项目库、RAW 解码和显卡加速。浏览器版保留为交互测试入口。
+**0.3.0 · Windows x64 人像精修**　人脸和姿态模型已随程序打包。进入「精修 → 人像」即可离线定位，支持祛痘、祛斑、五官重塑、瘦脸和瘦身。浏览器版保留为交互测试入口，使用原有的正脸检测与肤色调整。
 
-[工作区操作](docs/product.md) · [工程目录与构建](docs/development.md) · [桌面架构](docs/architecture.md) · [GPU 实现与实测](docs/rendering.md)
+[人像精修与操作对照](docs/portrait.md) · [模型调研](docs/portrait-research.md) · [工作区操作](docs/product.md) · [工程目录与构建](docs/development.md) · [桌面架构](docs/architecture.md) · [GPU 实现与实测](docs/rendering.md)
 
-![ImageStride Windows 版，中央预览、顶部工具、右侧调色面板与底部胶片条](docs/assets/windows/editor.png)
+![ImageStride 0.3，在人像美化面板调整脸型与五官](docs/assets/windows/portrait.png)
 
-*桌面程序实机截图。内置「夏日原野」示例为 AI 生成，包含一张主图和十二张小尺寸练习图。另见[智能挑图](docs/assets/windows/culling.png)和[创意图层](docs/assets/windows/layers.png)。*
+*桌面程序实机截图。内置「夏日原野」示例为 AI 生成，包含一张主图和十二张小尺寸练习图。另见[基础调色](docs/assets/windows/editor.png)、[智能挑图](docs/assets/windows/culling.png)和[创意图层](docs/assets/windows/layers.png)。*
 
 ## 在 Windows 上打开
 
 本地构建后，选择一种方式运行。
 
-- **直接试用**　双击 `release/win-unpacked/ImageStride.exe`。请保留整个 `win-unpacked` 文件夹。
-- **安装到本机**　运行 `release/ImageStride-0.2.0-win-x64-setup.exe`。开发包未使用代码签名证书，Windows 可能显示未知发布者。
+- **直接试用**　双击 `release/0.3.0/win-unpacked/ImageStride.exe`。请保留整个 `win-unpacked` 文件夹。
+- **安装到本机**　运行 `release/0.3.0/ImageStride-0.3.0-win-x64-setup.exe`。开发包未使用代码签名证书，Windows 可能显示未知发布者。
 
 Git 仓库存放源码，构建产物留在本地。开发环境使用 Windows x64、Node.js 24 与 npm。首次安装依赖和获取打包工具需要网络。
 
@@ -36,21 +36,24 @@ npm start
 
 ## 已实现功能
 
-| 模块 | 0.2.0 |
+| 模块 | 0.3.0 |
 | --- | --- |
 | 项目管理 | 本地项目、搜索、重命名、回收站、SQLite 自动保存、原片重新定位、虚拟副本 |
 | 图库 | 文件夹导入、评级、色标、旗标、筛选、排序、智能挑图、相似照片分组 |
 | 精修 | 单图、并排对比、参考图、参考线、缩放平移、裁剪、旋转、翻转、手动液化和点修 |
 | 专业调色 | RGB 直方图、白平衡、自动影调、八色 HSL、总曲线与单通道曲线、径向和线性渐变、亮度范围、羽化及反选 |
-| 人像 | 本地正脸检测、分人调整、质感磨皮、匀肤和提亮 |
+| 人像 | 所有人或单人、自然美肤、祛痘、祛斑、质感保留、淡化黑眼圈、磨皮、匀肤、提亮、红润、亮眼和牙齿美白 |
+| 面部重塑 | 脸型、眼睛、鼻子、嘴巴共 11 项，瘦脸、收下颌、眼睛大小和眼尾上扬可分开调左右 |
+| 全身美型 | 一键瘦身、瘦腰、肩宽、手臂、瘦腿和长腿，可用项目取决于姿态与关节可见性 |
 | 创意与交付 | 文字、图片图层、阴影、混合模式、图层顺序与透明度、预设和批量配方、选择性同步、后台导出、取消和失败项重试 |
 
 ## 性能与边界
 
-- **显卡**　点击顶栏 GPU 或 CPU 查看实际设备、成功渲染次数和回退状态。已验证 NVIDIA GeForce RTX 5070 Ti 通过 WebGL 2 和 Direct3D 11 加速预览及后台导出。无需安装 CUDA 工具包。RAW、正脸检测、局部蒙版和文件编码仍有 CPU 工作。
+- **显卡**　点击顶栏 GPU 或 CPU 查看实际设备、成功渲染次数和回退状态。已验证 NVIDIA GeForce RTX 5070 Ti 通过 WebGL 2 和 Direct3D 11 加速预览及后台导出。无需安装 CUDA 工具包。人脸和姿态模型优先请求 GPU，失败后自动重试 CPU。瑕疵修饰、几何形变、RAW 解码和文件编码使用 CPU。
+- **硬件目标**　优先适配 8 GB 显存、16 或 32 GB 内存。系统内存低于 20 GiB 时自动缩小预览与缓存，导出保留原分辨率。已在 16 GB 显存电脑上跑过两种模式的[大图实测](docs/rendering.md)，8 GB 和 12 GB 显卡仍待实机验证。
 - **RAW**　通过 [LibRaw](desktop/raw/NOTICE.md) 在独立线程中解码。实测样片包含 CR2、NEF、KDC 和测试 DNG。取决于相机和压缩方式，扩展名不保证兼容。目前是 8 位 sRGB 编辑链路，尚不支持 16 位全流程、ICC 软打样和 EXIF 保留。
 - **项目数据**　照片保留在原目录，桌面版在本机保存引用、缩略图与调整。请保留原片。浏览器原型的 IndexedDB 数据不会自动迁移。关闭或切换项目后，已保存的编辑状态可恢复，撤销历史不会保留。
-- **人像与挑图**　[pico](third_party/pico/NOTICE) 用于正脸定位，柔肤使用肤色和纹理估计。侧脸、遮挡或相似背景色可能造成误差。挑图建议需要人工复核。尚无跨片人物匹配、自动身形重塑、生成式修补或云端交付。
+- **人像与挑图**　桌面版用 [MediaPipe](docs/model-sources.md) 定位五官和姿态，使用局部像素算法修饰。可能漏检侧脸，可能将痣判为暗斑，变形也可能影响背景线条。挑图建议需要人工复核。尚无跨片身份匹配、生成式修补或液化背景自动重建。
 
 ## 项目与许可
 

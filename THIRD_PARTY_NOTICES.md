@@ -2,6 +2,12 @@
 
 以下组件各自保留原有版权声明和许可条款。Windows 桌面版还使用 [Electron](https://github.com/electron/electron)，安装目录随附 Electron 和 Chromium 许可文件。桌面专用的 LibRaw 解码器与绑定见[分发声明及对应源码](desktop/raw/NOTICE.md)，人脸检测器见 [pico 声明](third_party/pico/NOTICE)。
 
+## MediaPipe Tasks Vision 与关键点模型
+
+Windows 人像面板使用 [@mediapipe/tasks-vision 1.5.0](https://www.npmjs.com/package/@mediapipe/tasks-vision/v/1.5.0)（Apache-2.0）。安装目录 `resources/licenses/mediapipe/` 内提供上游 LICENSE 和完整 NOTICE，含相关依赖声明与隐私说明。应用的内容安全策略与会话拦截器禁止向外部网络发送请求。
+
+Face Landmarker 和 Pose Landmarker Lite 随包分发，详见[模型归属](third_party/mediapipe/NOTICE.md)和[权重来源与许可](docs/model-sources.md)。安装目录 `resources/licenses/mediapipe-models/` 内另附许可与归属声明。
+
 ## React、React DOM 与 Scheduler
 
 [react 19.3.1](https://www.npmjs.com/package/react/v/19.3.1) · [react-dom 19.3.1](https://www.npmjs.com/package/react-dom/v/19.3.1) · [scheduler 0.28.0](https://www.npmjs.com/package/scheduler/v/0.28.0) · [源代码](https://github.com/react/react)

@@ -3,6 +3,7 @@ import type { Library } from '../core/model'
 export type Source = { id: string; name: string; raw: boolean }
 export type DesktopBridge = {
   version: string
+  compact: boolean
   load: () => Promise<Library | undefined>
   save: (library: Library) => Promise<void>
   pickSources: (folder: boolean) => Promise<Source[]>

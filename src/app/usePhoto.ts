@@ -28,7 +28,7 @@ export function usePhoto(
       cache.current.set(key, previous)
       setSource({ c: previous, key })
     } else if (current)
-      sourceFor(current, desktop ? 3072 : 2048)
+      sourceFor(current, desktop ? (desktop.compact ? 2048 : 3072) : 2048)
         .then((c) => {
           if (!alive) return
           if (desktop) {
@@ -37,7 +37,8 @@ export function usePhoto(
               retained = 0
             for (const [name, item] of [...cache.current].reverse()) {
               bytes += item.width * item.height * 4
-              if (bytes > 112 * 1024 * 1024 || ++retained > 32) cache.current.delete(name)
+              if (bytes > (desktop.compact ? 48 : 112) * 1024 * 1024 || ++retained > 32)
+                cache.current.delete(name)
             }
           }
           setSource({ c, key })
@@ -52,7 +53,7 @@ export function usePhoto(
   const original = source?.key === key ? source.c : null
   const pixels = useMemo(() => (original ? read(original) : null), [original])
   const fast = useMemo(
-    () => (original ? read(resize(original, hardware ? 1536 : 860)) : null),
+    () => (original ? read(resize(original, hardware ? (desktop?.compact ? 1024 : 1536) : 860)) : null),
     [original, hardware],
   )
   const processed = useMemo(() => {

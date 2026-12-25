@@ -163,7 +163,7 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp }: Ho
 }
 const tools: Record<Panel, string> = {
   调色: '色温 白平衡 曝光 饱和度 对比度 黑白 高光 阴影 自动',
-  人像: '肤色 磨皮 匀肤 提亮 柔肤 人脸 美化',
+  人像: '肤色 磨皮 匀肤 提亮 柔肤 人脸 美化 祛痘 祛斑 去痘 去斑 瑕疵 淡斑 黑眼圈 脸型 五官 瘦脸 瘦身 瘦腰 瘦腿 眼睛 牙齿 鼻子 嘴巴 美型 重塑',
   曲线: 'RGB 亮度 曲线',
   混色: 'HSL 色相 明度 分色',
   局部: '渐变 局部调色 蒙版 亮度范围',

@@ -9,6 +9,7 @@ const call = (channel, ...args) => ipcRenderer.invoke('studio:' + channel, ...ar
 // Only expose narrowly typed file operations. No generic IPC or filesystem API.
 contextBridge.exposeInMainWorld('imageStride', {
   version: process.argv.find((v) => v.startsWith('--studio-version='))?.split('=')[1],
+  compact: process.argv.includes('--studio-memory=compact'),
   load: () => call('load'),
   save: (library) => call('save', library),
   pickSources: (folder) => call('pick', folder),

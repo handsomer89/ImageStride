@@ -3,17 +3,21 @@ require('electron') // Ensure the matching binary is installed for both CLI and 
 module.exports = {
   appId: 'com.imagestride.studio',
   productName: 'ImageStride',
-  directories: { output: 'release' },
+  directories: { output: 'release/' + require('./package.json').version },
   electronDist: path.resolve(__dirname, 'node_modules/electron/dist'),
   files: [
     'desktop/**/*',
     'dist/index.html',
+    'third_party/mediapipe/*.task',
+    '!node_modules/@mediapipe/tasks-vision/wasm/{mask_tracker_*,vision_wasm_module_*}',
     'LICENSE',
     'THIRD_PARTY_NOTICES.md',
     'third_party/pico/{LICENSE,NOTICE}',
     'package.json',
   ],
   extraResources: [
+    { from: 'third_party/mediapipe', to: 'licenses/mediapipe-models', filter: ['LICENSE', 'NOTICE.md'] },
+    { from: 'node_modules/@mediapipe/tasks-vision', to: 'licenses/mediapipe', filter: ['LICENSE', 'NOTICE'] },
     { from: 'desktop/raw', to: 'licenses/libraw', filter: ['NOTICE.md', 'LICENSE.*', 'COPYRIGHT'] },
     { from: 'third_party/pico', to: 'licenses/pico', filter: ['LICENSE', 'NOTICE'] },
     { from: '.', to: 'licenses', filter: ['LICENSE', 'THIRD_PARTY_NOTICES.md'] },

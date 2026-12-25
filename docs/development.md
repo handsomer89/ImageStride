@@ -10,7 +10,8 @@
 | `src/app/` | 应用启动、工作区编排、选择和撤销状态、预览切换、全局样式 |
 | `src/core/` | 编辑数据、项目结构、选择性同步和几何变换 |
 | `src/engine/` | 像素算法、预览与后台处理。GPU 着色器放在 `shaders/`。纯算法不依赖 React |
-| `src/features/` | 按使用场景拆分为 `library`、`editor`、`creative`、`export`，组件样式随功能放置 |
+| `src/engine/portrait/` | 模型线程、识别调度、人像参数、皮肤像素处理与五官和身形形变。模型及声明在 `third_party/mediapipe/` |
+| `src/features/` | 按使用场景拆分为 `library`、`editor`、`portrait`、`creative`、`export`，组件样式随功能放置 |
 | `src/platform/` | 类型化桌面接口、SQLite 与浏览器存储的适配 |
 | `src/assets/`、`third_party/` | 公开示例、可分发模型及其来源和许可 |
 | `tests/` | `unit` 单元测试、`ui` 浏览器与 GPU 回归、`desktop` 桌面验证、`fixtures` 合成数据生成器 |
@@ -20,7 +21,7 @@
 
 ## 本地目录
 
-- `dist/` 保存单文件前端，`release/` 保存 Windows 安装包、程序目录和构建清单。
+- `dist/` 保存单文件前端，`release/<版本号>/` 保存 Windows 安装包、程序目录和构建清单。
 - `.local/` 放本地验收样片、独立应用数据、临时缓存、截图和性能报告。测试结束后可在关闭测试程序的前提下自行清理。
 - 上述目录及 `node_modules/`、测试报告目录均由 Git 忽略。用户正式项目存放在应用用户目录，与仓库分离。
 
@@ -38,7 +39,8 @@
 | `npm run test:desktop` | 测试当前构建的开发版，需先运行 `npm run build` |
 | `npm run pack:win` | 只打包独立运行目录 |
 | `npm run build:win -- --publish never` | 同时生成 Windows x64 NSIS 安装包和程序目录，不发布到外部 |
-| `npm run test:win` | 使用打包后的 EXE 和独立临时用户目录，验证导入、图层、导出与重启。文件选择器由测试提供路径，解码和磁盘读写均真实执行 |
+| `npm run test:win` | 使用打包后的 EXE 和独立临时用户目录，验证启动时快速关闭、正常打开、导入、图层、人像定位与塑形、导出和重启。文件选择器由测试提供路径，解码和磁盘读写均真实执行 |
+| `npm run benchmark:portrait` | 将内置示例放大到 6000 × 4000，使用两种预览配置实际修图和导出，采样进程工作集和 Windows 专用显存计数器。报告位于 `.local/perf-portrait-*/report.json` |
 | `npm run benchmark:win` | 选做。需自行准备有使用权限的 CR2 和 NEF，分别放在 `.local/raw-lab/sample0.CR2` 与 `.local/raw-lab/sample2.NEF`，结果写至 `.local/benchmark-*/report.json` |
 
 打包依赖 Electron Windows 运行时和 NSIS 工具缓存。若依赖站点暂时不可用，可将 `ELECTRON_BUILDER_CACHE` 指向已验证的本机缓存。不要跳过下载校验。安装包能否获得可信发布者标识取决于 Windows 签名证书，本阶段未配置证书。

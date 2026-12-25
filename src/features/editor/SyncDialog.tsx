@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, X } from 'lucide-react'
 import { groups, keys, labels, type Key, type Photo, type Preset } from '../../core/model'
+import { portraitKeys, pairs, keyNames, type PortraitPatch } from '../../engine/portrait/types'
+import { selectPortrait } from '../../engine/portrait/settings'
 import './sync.css'
 
 type Props = {
@@ -18,6 +20,7 @@ type Props = {
     withCurves: boolean,
     withLocal: boolean,
     withLayers: boolean,
+    portrait?: PortraitPatch,
   ) => void
   onClose: () => void
 }
@@ -36,6 +39,17 @@ export default function SyncDialog({
   const input = useRef<HTMLInputElement>(null)
   const values = current.edit.values
   const adjusted = keys.filter((key) => values[key] !== 0)
+  const portrait = current.edit.portrait
+  const available = portraitKeys.filter(
+    (k) => portrait?.values[k] !== undefined || portrait?.manual.includes(k),
+  )
+  const active = available.filter(
+    (k) =>
+      portrait?.values[k] ||
+      (pairs[k] && portrait?.values[pairs[k]!]) ||
+      portraitKeys.some((left) => pairs[left] === k && portrait?.values[left]),
+  )
+  const [beauty, setBeauty] = useState(layersOnly ? [] : active)
   const [fields, setFields] = useState(layersOnly ? [] : adjusted)
   const [withMixer, setMixer] = useState(!layersOnly && !!current.edit.mixer)
   const [withCurves, setCurves] = useState(!layersOnly && !!current.edit.curves)
@@ -49,6 +63,7 @@ export default function SyncDialog({
   const chosen = candidates.filter((photo) => targets.has(photo.id))
   const conflicts = chosen.filter(
     (photo) =>
+      photo.edit.portrait?.manual.some((k) => beauty.includes(k)) ||
       photo.edit.manual.some((key) => fields.includes(key)) ||
       (withMixer && photo.edit.manualMixer) ||
       (withCurves && photo.edit.manualCurves) ||
@@ -56,7 +71,12 @@ export default function SyncDialog({
       (withLayers && photo.edit.layers?.length),
   )
   const count =
-    fields.length + Number(withMixer) + Number(withCurves) + Number(withLocal) + Number(withLayers)
+    fields.length +
+    beauty.length +
+    Number(withMixer) +
+    Number(withCurves) +
+    Number(withLocal) +
+    Number(withLayers)
   const valid = count > 0 && (save ? !!name.trim() : chosen.length > 0)
 
   useEffect(() => {
@@ -81,8 +101,10 @@ export default function SyncDialog({
 
   function submit() {
     if (!valid) return
+    const params = beauty.length ? selectPortrait(portrait!.values, beauty) : undefined
     if (save) {
       const preset: Preset = { name: name.trim(), values: {} }
+      if (params) preset.portrait = params
       if (withMixer) preset.mixer = current.edit.mixer
       if (withCurves) preset.curves = current.edit.curves
       for (const key of fields) preset.values[key] = values[key]
@@ -96,6 +118,7 @@ export default function SyncDialog({
         withCurves,
         withLocal,
         withLayers,
+        params,
       )
     }
   }
@@ -185,6 +208,7 @@ export default function SyncDialog({
           </span>
           <button
             onClick={() => {
+              setBeauty(available)
               setFields(keys)
               setLocal(!save && !!current.edit.local)
               setLayers(!save && !!current.edit.layers?.length)
@@ -196,6 +220,7 @@ export default function SyncDialog({
           </button>
           <button
             onClick={() => {
+              setBeauty(active)
               setFields(adjusted)
               setLocal(!save && !!current.edit.local)
               setLayers(!save && !!current.edit.layers?.length)
@@ -207,6 +232,7 @@ export default function SyncDialog({
           </button>
           <button
             onClick={() => {
+              setBeauty([])
               setFields([])
               setLocal(false)
               setLayers(false)
@@ -253,6 +279,38 @@ export default function SyncDialog({
               </div>
             )
           })}
+          {available.length > 0 && (
+            <div className="sy-group">
+              <label className="sy-title">
+                <input
+                  type="checkbox"
+                  checked={beauty.length === available.length}
+                  ref={(node) => {
+                    if (node) node.indeterminate = beauty.length > 0 && beauty.length < available.length
+                  }}
+                  onChange={(e) => setBeauty(e.target.checked ? available : [])}
+                />
+                人像精修
+              </label>
+              <div className="sy-options">
+                {available.map((k) => (
+                  <label key={k}>
+                    <input
+                      type="checkbox"
+                      aria-label={keyNames[k]}
+                      checked={beauty.includes(k)}
+                      onChange={(e) =>
+                        setBeauty(e.target.checked ? [...beauty, k] : beauty.filter((v) => v !== k))
+                      }
+                    />
+                    {keyNames[k]}
+                    {pairs[k] ? ' · 左' : ''}
+                    <small>{portrait?.values[k] ?? 0}</small>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
           {!save && current.edit.local && (
             <div className="sy-group">
               <label className="sy-title">
@@ -293,9 +351,9 @@ export default function SyncDialog({
         <small className="sy-hint">
           {!count
             ? '请勾选至少一项参数。单人调整和手动修补仅保留在当前照片。'
-            : fields.some((k) => values[k] === 0)
+            : fields.some((k) => values[k] === 0) || beauty.some((k) => !portrait?.values[k])
               ? '勾选值为 0 的参数会将该项设为 0。'
-              : '单人调整、裁剪、旋转、液化和点修仅保留在本张，人像参数取自全部肤色。'}
+              : '人像仅同步所有人的参数，按目标照片重新定位。单人调整、裁剪、液化和点修留在本张。'}
         </small>
       </div>
       <footer className="sy-footer">

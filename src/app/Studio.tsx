@@ -61,11 +61,22 @@ import {
   type Photo,
   type Preset,
 } from '../core/model'
-import { outputFor, setHardware } from '../engine/render'
+import { analyze } from '../engine/portrait/detect'
+import { changePortrait } from '../engine/portrait/settings'
+import { supportedBody } from '../engine/portrait/shape'
+import {
+  bodyKeys,
+  portraitKeys,
+  type Body,
+  type Landmarks,
+  type PortraitPatch,
+} from '../engine/portrait/types'
+import { outputFor, sourceFor, setHardware } from '../engine/render'
 import { flush, loadFile, keepFile } from '../platform/storage'
 import { desktop, type Source } from '../platform/desktop'
 import { gpuInfo } from '../engine/gpu'
 import { exportStats } from '../engine/workerClient'
+import PortraitPanel from '../features/portrait/PortraitPanel'
 import CurvePanel from '../features/editor/CurvePanel.tsx'
 import LocalPanel from '../features/editor/LocalPanel'
 import Creative from '../features/creative/Creative'
@@ -88,6 +99,7 @@ type Dialog =
   | 'export'
   | 'help'
   | 'remove'
+  | 'analyzing'
   | 'device'
   | 'cull'
   | 'search'
@@ -119,6 +131,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const [modal, show] = useState<Dialog>(null)
   const [removing, setRemoving] = useState<string[]>([])
   const [draft, setDraft] = useState<Edit | null>(null)
+  const [progress, setProgress] = useState('')
+  const cancelBatch = useRef(false)
   const [look, setLook] = useState<Preset | null>(null)
   const [peek, setPeek] = useState(false)
   const [zen, setZen] = useState(false)
@@ -141,7 +155,16 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const gallery = page === '图库',
     creative = page === '创意'
   const edit = draft ?? current?.edit ?? blank()
-  function withPreset(e: Edit, p: Preset) {
+  const [lookPoints, setLookPoints] = useState<{ id: string; points: Landmarks }>()
+  const orientation = current?.id + ':' + edit.rotation + ':' + edit.mirror + ':' + reload
+  function withPortrait(e: Edit, patch?: PortraitPatch, points?: Landmarks, protect = false) {
+    if (!patch || !points) return e
+    return {
+      ...e,
+      portrait: changePortrait(e.portrait, points, patch, undefined, protect ? 'protect' : 'sync'),
+    }
+  }
+  function withPreset(e: Edit, p: Preset, points?: Landmarks) {
     const next = patchValues(e, p.values, false)
     if (p.mixer) {
       next.mixer = p.mixer
@@ -151,7 +174,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       next.curves = p.curves
       next.manualCurves = false
     }
-    return creative
+    const result = creative
       ? syncEdit(
           next,
           e,
@@ -161,8 +184,19 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           !!p.curves,
         )
       : next
+    return withPortrait(result, p.portrait, points, creative)
   }
-  const preview = useMemo(() => (look ? withPreset(edit, look) : edit), [look, edit, creative])
+  const preview = useMemo(
+    () =>
+      look
+        ? withPreset(
+            edit,
+            look,
+            edit.portrait?.landmarks ?? (lookPoints?.id === orientation ? lookPoints.points : undefined),
+          )
+        : edit,
+    [look, edit, creative, lookPoints, orientation],
+  )
   const { original, processed, error } = usePhoto(
     current,
     preview,
@@ -171,6 +205,83 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     overlay && panel === '局部' && page === '精修',
     reload,
   )
+  useEffect(() => {
+    if (!desktop || !original || edit.portrait || !look?.portrait) return
+    let live = true
+    analyze(original, accelerated)
+      .then(({ points }) => {
+        if (live) setLookPoints({ id: orientation, points })
+      })
+      .catch(() => {
+        if (live) say('预览时人像定位失败')
+      })
+    return () => {
+      live = false
+    }
+  }, [original, look, accelerated, orientation, edit.portrait, say])
+  async function applyBatch(
+    items: Photo[],
+    patch: PortraitPatch | undefined,
+    protect: boolean,
+    title: string,
+    editFor: (p: Photo, points?: Landmarks, fields?: PortraitPatch) => Edit,
+    after?: () => void,
+  ) {
+    const prepared = new Map<string, Edit>()
+    let skipped = 0,
+      failed = 0
+    cancelBatch.current = false
+    if (patch) show('analyzing')
+    else close()
+    try {
+      for (const [i, p] of items.entries()) {
+        let points = p.edit.portrait?.landmarks
+        let applicable: PortraitPatch | undefined
+        if (patch) {
+          setProgress('定位人像 ' + (i + 1) + ' / ' + items.length + ' · ' + p.name)
+          const fields = portraitKeys.filter(
+            (k) => patch[k] !== undefined && (!protect || !p.edit.portrait?.manual.includes(k)),
+          )
+          if (fields.length) {
+            try {
+              if (!points) {
+                const canvas = p.id === current.id && original ? original : await sourceFor(p, 1280)
+                points = (await analyze(canvas, accelerated)).points
+              }
+              const { width, height } = sizeOf(p, false)
+              const available: PortraitPatch = {}
+              let missing = false
+              for (const k of fields) {
+                const usable = bodyKeys.includes(k as keyof Body)
+                  ? points.bodies.some((b) => supportedBody(b, width, height, k as keyof Body))
+                  : points.faces.length > 0
+                if (usable || (!patch[k] && p.edit.portrait?.values[k])) available[k] = patch[k]
+                else if (patch[k]) missing = true
+              }
+              if (missing) skipped++
+              if (Object.keys(available).length) applicable = available
+            } catch {
+              failed++
+            }
+          }
+          if (cancelBatch.current) {
+            say('已取消，本次参数未应用')
+            return
+          }
+        }
+        prepared.set(p.id, editFor(p, points, applicable))
+      }
+      const n = s.commit(title, (p) => (prepared.has(p.id) ? { ...p, edit: prepared.get(p.id)! } : p))
+      after?.()
+      say(
+        (n ? '已应用到 ' + n + ' 张照片，可一次撤销' : '没有需要更新的参数') +
+          (skipped ? ' · ' + skipped + ' 张缺少人脸或姿态，跳过对应项' : '') +
+          (failed ? ' · ' + failed + ' 张识别失败' : ''),
+      )
+    } finally {
+      close()
+    }
+  }
   const referencePhoto = photos.find((p) => p.id === referenceId)
   useEffect(() => {
     let live = true
@@ -213,7 +324,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     if (!desktop) return
     return desktop.onClose(async () => {
       if (
-        (s.importing || modal === 'export' || draft) &&
+        (s.importing || modal === 'export' || modal === 'analyzing' || draft) &&
         !confirm('仍有未完成的操作，关闭后将停止。确认退出？')
       ) {
         desktop!.finishClose(false)
@@ -418,12 +529,14 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               preview={setLook}
               count={selected.length}
               apply={(p) => {
-                const n = s.commit('应用「' + p.name + '」', (q) =>
-                  (creative ? selected.includes(q.id) : q.id === current.id)
-                    ? { ...q, edit: withPreset(q.edit, p) }
-                    : q,
+                setLook(null)
+                void applyBatch(
+                  creative ? batch : [current],
+                  p.portrait,
+                  creative,
+                  '应用「' + p.name + '」',
+                  (q, points, portrait) => withPreset(q.edit, { ...p, portrait }, points),
                 )
-                say(n ? '已应用到 ' + n + ' 张照片' : '参数未变化')
               }}
             />
           )
@@ -447,6 +560,16 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             </div>
             <p className="muted-note">点击任意步骤，回到当时的项目编辑状态。最多保留最近 60 步。</p>
           </>
+        ) : desktop && panel === '人像' && canEdit ? (
+          <PortraitPanel
+            key={current.id + ':' + edit.rotation + ':' + edit.mirror + ':' + reload}
+            gpu={accelerated}
+            original={original}
+            edit={edit}
+            base={current.edit}
+            onChange={(e, title) => (title ? setEdit(e, title) : setDraft(e))}
+            onRepair={() => setTool('heal')}
+          />
         ) : panel === '曲线' ? (
           <CurvePanel
             curves={edit.curves}
@@ -876,6 +999,20 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           onHelp={() => show('help')}
         />
       )}
+      {modal === 'analyzing' && (
+        <div className="blocker">
+          <LoaderCircle />
+          {progress}
+          <button
+            className="primary"
+            onClick={() => {
+              cancelBatch.current = true
+            }}
+          >
+            取消
+          </button>
+        </div>
+      )}
       {s.importing && (
         <div className="blocker">
           <LoaderCircle />
@@ -1015,8 +1152,14 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               优先使用高性能显卡
             </label>
             <p>
-              GPU 用于曝光、影调、色彩、HSL、锐化和柔肤。显卡不可用时自动改用 CPU。RAW
-              解码、人脸检测、液化、局部调色以及文件编码在本机 CPU 上完成。
+              GPU 用于人脸和姿态识别、曝光、影调、色彩、HSL、锐化和柔肤。不可用时自动改用 CPU。
+              瑕疵修复、五官与身形变形、RAW 解码、局部调色和编码由 CPU 完成。
+            </p>
+            <p>
+              {desktop?.compact
+                ? '节省内存 · 2048 像素预览 · 48 MiB 预览缓存'
+                : '标准模式 · 3072 像素预览 · 112 MiB 预览缓存'}
+              。 识别按需启动，结果仅保存在本地，导出逐张处理。
             </p>
           </div>
         </Popup>
@@ -1054,28 +1197,31 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             say('已保存至「预设 · 我的」')
           }}
           onClose={close}
-          onSync={(ids, fields, protect, withMixer, withCurves, withLocal, withLayers) => {
+          onSync={(ids, fields, protect, withMixer, withCurves, withLocal, withLayers, patch) => {
             const targets = new Set(ids)
-            const n = s.commit('批量同步 ' + ids.length + ' 张', (p) =>
-              targets.has(p.id) && p.id !== current.id
-                ? {
-                    ...p,
-                    edit: syncEdit(
-                      current.edit,
-                      p.edit,
-                      fields,
-                      protect,
-                      withMixer,
-                      withCurves,
-                      withLocal,
-                      withLayers,
-                    ),
-                  }
-                : p,
+            void applyBatch(
+              photos.filter((p) => targets.has(p.id) && p.id !== current.id),
+              patch,
+              protect,
+              '批量同步 ' + ids.length + ' 张',
+              (p, points, portrait) =>
+                withPortrait(
+                  syncEdit(
+                    current.edit,
+                    p.edit,
+                    fields,
+                    protect,
+                    withMixer,
+                    withCurves,
+                    withLocal,
+                    withLayers,
+                  ),
+                  portrait,
+                  points,
+                  protect,
+                ),
+              () => s.focus(current.id, ids),
             )
-            s.focus(current.id, ids)
-            close()
-            say(n ? '已同步 ' + n + ' 张照片，可一次撤销' : '没有需要更新的参数')
           }}
         />
       )}
