@@ -1,0 +1,218 @@
+import { defaults, type Adjustments } from './imaging.ts'
+import type { Crop } from './Viewer'
+import type { Face } from './faces'
+import type { Warp } from './liquify'
+import type { Mixer } from './mixer'
+
+export const labels = {
+  temp: '色温',
+  tint: '色调',
+  exposure: '曝光',
+  contrast: '对比度',
+  highlights: '高光',
+  shadows: '阴影',
+  whites: '白色色阶',
+  blacks: '黑色色阶',
+  vibrance: '自然饱和度',
+  saturation: '饱和度',
+  sharpness: '锐化',
+  vignette: '暗角',
+  grain: '颗粒',
+  smooth: '质感磨皮',
+  even: '均匀肤色',
+  brighten: '肤色提亮',
+}
+export type Key = keyof Adjustments
+export const keys = Object.keys(labels) as Key[]
+export const groups: { title: string; keys: Key[] }[] = [
+  { title: '白平衡', keys: ['temp', 'tint'] },
+  { title: '光影', keys: ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks'] },
+  { title: '色彩', keys: ['vibrance', 'saturation'] },
+  { title: '质感', keys: ['sharpness', 'vignette', 'grain'] },
+  { title: '人像美化', keys: ['smooth', 'even', 'brighten'] },
+]
+export type Spot = { x: number; y: number; r: number }
+type Skin = Pick<Adjustments, 'smooth' | 'even' | 'brighten'>
+export type Edit = {
+  values: Adjustments
+  manual: Key[]
+  rotation: number
+  mirror: boolean
+  spots: Spot[]
+  crop: Crop | null
+  face: Face | null
+  individuals: (Face & Skin)[]
+  warps: Warp[]
+  mixer?: Mixer
+  manualMixer?: boolean
+}
+export function blank(): Edit {
+  return {
+    values: { ...defaults },
+    manual: [],
+    rotation: 0,
+    mirror: false,
+    spots: [],
+    crop: null,
+    face: null,
+    individuals: [],
+    warps: [],
+  }
+}
+export type Photo = {
+  id: string
+  name: string
+  width: number
+  height: number
+  stars: number
+  flag: boolean
+  edit: Edit
+  exported: boolean
+  // Preview thumbnails are persisted separately from full resolution local originals.
+  thumb: string
+  sample?: number
+}
+export type Preset = { name: string; values: Partial<Adjustments>; mixer?: Mixer }
+export type Project = { id: string; name: string; photos: Photo[]; current: string }
+export type Library = { projects: Project[]; active: string; presets: Preset[] }
+export const looks: Preset[] = [
+  {
+    name: '原野清风',
+    values: { exposure: 0.18, temp: -12, tint: -6, shadows: 20, contrast: -8, vibrance: 24, highlights: -19 },
+  },
+  {
+    name: '落日余温',
+    values: { temp: 36, tint: 7, contrast: 12, exposure: 0.1, shadows: 14, highlights: -16, grain: 14 },
+  },
+  {
+    name: '奶油柔光',
+    values: {
+      exposure: 0.32,
+      blacks: 20,
+      contrast: -26,
+      highlights: -25,
+      temp: 12,
+      saturation: -15,
+      smooth: 34,
+      brighten: 18,
+    },
+  },
+  {
+    name: '青橙电影',
+    values: {
+      shadows: 10,
+      contrast: 26,
+      tint: -21,
+      temp: -20,
+      blacks: -9,
+      highlights: -8,
+      vibrance: 32,
+      vignette: 28,
+    },
+  },
+  {
+    name: '初秋胶片',
+    values: { contrast: 18, temp: 24, tint: -13, blacks: 24, saturation: -13, grain: 28, vignette: 18 },
+  },
+  {
+    name: '经典黑白',
+    values: { saturation: -100, contrast: 22, exposure: 0.12, highlights: -12, grain: 15, sharpness: 22 },
+  },
+  { name: '冷调日记', values: { temp: -35, tint: 5, exposure: 0.16, saturation: -25, contrast: -10 } },
+  { name: '人像精修', values: { smooth: 65, even: 50, brighten: 32, sharpness: 15 } },
+]
+export const modified = (edit: Edit) =>
+  !!(
+    edit.crop ||
+    edit.rotation ||
+    edit.mirror ||
+    edit.spots.length ||
+    edit.warps.length ||
+    edit.individuals.length ||
+    edit.mixer ||
+    keys.some((k) => edit.values[k] !== 0)
+  )
+export function sameFace(f: Face, g: Face) {
+  return Math.hypot(f.x - g.x, f.y - g.y) < Math.min(f.size, g.size) * 0.27
+}
+export function activeValues(e: Edit) {
+  const entry = e.face && e.individuals.find((f) => sameFace(f, e.face!))
+  return entry ? { ...e.values, smooth: entry.smooth, even: entry.even, brighten: entry.brighten } : e.values
+}
+export function adjust(e: Edit, v: Partial<Adjustments>) {
+  const face = e.face
+  if (!face || !Object.keys(v).some((k) => groups[4].keys.includes(k as Key))) return patchValues(e, v)
+  const { smooth, even, brighten } = { ...activeValues(e), ...v }
+  const rest = e.individuals.filter((f) => !sameFace(face, f))
+  return { ...e, individuals: [...rest, { ...face, smooth, even, brighten }] }
+}
+export function patchValues(edit: Edit, values: Partial<Adjustments>, manual = true): Edit {
+  const changed = keys.filter((k) => values[k] !== undefined)
+  const next = { ...edit.values, ...values }
+  const overrides = edit.manual.filter((k) => !changed.includes(k))
+  // Returning a synced value to zero by hand is also a local override.
+  if (manual) overrides.push(...changed.filter((k) => next[k] !== edit.values[k] || edit.manual.includes(k)))
+  return { ...edit, values: next, manual: overrides }
+}
+export function syncEdit(source: Edit, target: Edit, fields: Key[], protect: boolean, withMixer = false) {
+  const patch: Partial<Adjustments> = {}
+  for (const k of fields) {
+    if (!protect || !target.manual.includes(k)) patch[k] = source.values[k]
+  }
+  // Face location, crop, and repair marks are specific to the target frame.
+  const next = patchValues(target, patch, false)
+  if (withMixer && (!protect || !target.manualMixer))
+    return { ...next, mixer: source.mixer, manualMixer: false }
+  return next
+}
+export function scaledPreset(p: Preset, percent: number): Preset {
+  return {
+    ...p,
+    values: scaled(p, percent),
+    mixer: p.mixer?.map((m) => ({
+      hue: Math.round((m.hue * percent) / 100),
+      sat: Math.round((m.sat * percent) / 100),
+      lum: Math.round((m.lum * percent) / 100),
+    })),
+  }
+}
+export function scaled(preset: Preset, percent: number) {
+  const patch: Partial<Adjustments> = {}
+  for (const k of keys) {
+    const v = preset.values[k]
+    if (v !== undefined)
+      patch[k] = k === 'exposure' ? Math.round(v * percent) / 100 : Math.round((v * percent) / 100)
+  }
+  return patch
+}
+export function sizeOf(photo: Photo, cropped = true) {
+  const { rotation, crop } = photo.edit
+  const w = rotation % 2 ? photo.height : photo.width
+  const h = rotation % 2 ? photo.width : photo.height
+  return {
+    width: Math.max(1, Math.round(w * (cropped && crop ? crop.w : 1))),
+    height: Math.max(1, Math.round(h * (cropped && crop ? crop.h : 1))),
+  }
+}
+export function transform(photo: Photo, rotate: boolean): Edit {
+  const e = photo.edit
+  const c = e.crop
+  const { width, height } = sizeOf(photo, false)
+  const scale = rotate ? width / height : 1
+  const point = ({ x, y }: { x: number; y: number }) => (rotate ? { x: 1 - y, y: x } : { x: 1 - x, y })
+  return {
+    ...e,
+    rotation: rotate ? (e.rotation + (e.mirror ? 3 : 1)) % 4 : e.rotation,
+    mirror: rotate ? e.mirror : !e.mirror,
+    spots: e.spots.map((p) => ({ ...point(p), r: p.r * scale })),
+    warps: e.warps.map((p) => ({
+      ...point(p),
+      dx: rotate ? -p.dy : -p.dx,
+      dy: rotate ? p.dx : p.dy,
+      r: p.r * scale,
+    })),
+    individuals: e.individuals.map((f) => ({ ...f, ...point(f), size: f.size * scale })),
+    face: e.face ? { ...point(e.face), size: e.face.size * scale } : null,
+    crop: !c ? null : rotate ? { x: 1 - c.h - c.y, y: c.x, w: c.h, h: c.w } : { ...c, x: 1 - c.w - c.x },
+  }
+}

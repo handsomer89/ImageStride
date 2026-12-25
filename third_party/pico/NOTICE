@@ -1,0 +1,17 @@
+ImageStride embeds the unmodified pico face detector cascade in its offline
+prototype. The upstream embedding instructions identify this cascade as a
+runtime resource. The upstream MIT license is reproduced in LICENSE.
+
+Project: https://github.com/nenadmarkus/pico
+Revision: 7d550c78b2c31a4e1dfc5bcdfe9da013297b5cc8
+Source: https://github.com/nenadmarkus/pico/blob/7d550c78b2c31a4e1dfc5bcdfe9da013297b5cc8/rnt/cascades/facefinder
+Instructions: https://github.com/nenadmarkus/pico/blob/7d550c78b2c31a4e1dfc5bcdfe9da013297b5cc8/readme.md
+License: https://github.com/nenadmarkus/pico/blob/7d550c78b2c31a4e1dfc5bcdfe9da013297b5cc8/LICENSE
+Local name: facefinder.bin
+Size: 239632 bytes
+Git blob: 340d0f5aea2dffab4457d44266821b753d9adfa7
+SHA-256: d8014993e7298c7b1865d1f8b855d6dbf4ec5c808bf879e2091ab6837abf90cd
+
+N. Markuš, M. Frljak, I. S. Pandžić, J. Ahlberg and R. Forchheimer,
+“Object Detection with Pixel Intensity Comparisons Organized in Decision Trees”,
+https://arxiv.org/abs/1305.4537

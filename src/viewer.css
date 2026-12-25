@@ -1,0 +1,345 @@
+.isv-viewer {
+  --isv-accent: #ffcf54;
+  position: relative;
+  isolation: isolate;
+  container-type: inline-size;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #151618;
+  color: #dddfe3;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.isv-viewport {
+  position: absolute;
+  inset: 0 0 24px;
+  display: flex;
+  gap: 1px;
+  background: #383a3e;
+  touch-action: none;
+}
+
+.isv-pane {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  background: #151618;
+}
+
+.isv-pane[data-action='pan'] {
+  cursor: grab;
+}
+.isv-pane[data-action='pan']:active {
+  cursor: grabbing;
+}
+.isv-pane[data-action='heal'] .isv-photo {
+  cursor: none;
+}
+
+.isv-photo {
+  position: absolute;
+  top: 0;
+  left: 0;
+  background: #202124;
+  box-shadow: 0 1px 7px #0005;
+}
+.isv-photo canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  pointer-events: none;
+}
+
+.isv-viewer button,
+.isv-viewer select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 25px;
+  height: 25px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: none;
+}
+.isv-viewer select {
+  background: #393b3e;
+  color-scheme: dark;
+}
+.isv-viewer button:hover {
+  color: #fff;
+  background: #ffffff15;
+}
+.isv-viewer button:active,
+.isv-viewer button[aria-pressed='true'] {
+  color: var(--isv-accent);
+}
+.isv-viewer button:focus-visible,
+.isv-viewer select:focus-visible {
+  outline: 1px solid var(--isv-accent);
+}
+
+.isv-viewer .isv-tag,
+.isv-viewer .isv-placeholder {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  left: 12px;
+  top: 12px;
+  padding: 0 10px;
+  height: 25px;
+  font-size: 12px;
+  border-radius: 4px;
+  background: #16171ac9;
+  border: 1px solid #ffffff1a;
+  color: #eee;
+}
+.isv-viewer span.isv-tag {
+  pointer-events: none;
+}
+.isv-viewer .isv-placeholder {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  height: 34px;
+}
+.isv-viewer button.isv-tag:hover,
+.isv-viewer button.isv-placeholder:hover {
+  background: #37383c;
+}
+
+.isv-footer {
+  position: absolute;
+  bottom: 8px;
+  right: 14px;
+  left: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.isv-meta {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 12px;
+  font-size: 11px;
+  color: #92959d;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px #000;
+}
+.isv-meta span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #bcbfc6;
+}
+
+.isv-options {
+  pointer-events: auto;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid #ffffff11;
+  border-radius: 6px;
+  background: #25272aeb;
+  box-shadow: 0 1px 5px #0002;
+}
+.isv-options > i {
+  width: 1px;
+  height: 13px;
+  margin: 0 3px;
+  background: #ffffff26;
+}
+.isv-options output {
+  min-width: 34px;
+  text-align: center;
+  font-size: 11px;
+}
+.isv-options .isv-apply {
+  color: #19191b;
+  background: var(--isv-accent);
+}
+.isv-options .isv-apply:hover {
+  color: #19191b;
+  background: #ffdb79;
+}
+
+.isv-brush {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  gap: 10px;
+  padding-left: 12px;
+  white-space: nowrap;
+}
+.isv-brush label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.isv-brush input[type='range'] {
+  width: 100px;
+  height: 14px;
+  accent-color: var(--isv-accent);
+}
+.isv-brush span {
+  min-width: 38px;
+  font-size: 11px;
+}
+.isv-brush button {
+  color: var(--isv-accent);
+}
+.isv-cursor {
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 1px solid #fff;
+  box-shadow:
+    0 0 0 1px #000a,
+    inset 0 0 0 1px #0006;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.isv-selection {
+  position: absolute;
+  box-shadow:
+    inset 0 0 0 1px #ffffffeb,
+    0 0 0 100vmax #090a0bb0;
+  cursor: move;
+}
+.isv-selection::before,
+.isv-selection::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+}
+.isv-selection::before {
+  inset: 0 33.333%;
+  border-inline: 1px solid #ffffff80;
+}
+.isv-selection::after {
+  inset: 33.333% 0;
+  border-block: 1px solid #ffffff80;
+}
+
+.isv-selection i {
+  position: absolute;
+  display: block;
+  width: 18px;
+  height: 18px;
+  transform: translate(-50%, -50%);
+  z-index: 2;
+}
+.isv-selection i::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 8px;
+  height: 8px;
+  border-radius: 1px;
+  background: #fff;
+  box-shadow: 0 0 2px #0009;
+}
+.isv-selection i:hover::before,
+.isv-selection i:active::before {
+  background: var(--isv-accent);
+}
+.isv-selection [data-edge='nw'] {
+  left: 0;
+  top: 0;
+  cursor: nwse-resize;
+}
+.isv-selection [data-edge='ne'] {
+  left: 100%;
+  top: 0;
+  cursor: nesw-resize;
+}
+.isv-selection [data-edge='sw'] {
+  left: 0;
+  top: 100%;
+  cursor: nesw-resize;
+}
+.isv-selection [data-edge='se'] {
+  left: 100%;
+  top: 100%;
+  cursor: nwse-resize;
+}
+.isv-selection [data-edge='n'],
+.isv-selection [data-edge='s'] {
+  left: 50%;
+  width: 100%;
+  z-index: 1;
+  cursor: ns-resize;
+}
+.isv-selection [data-edge='w'],
+.isv-selection [data-edge='e'] {
+  top: 50%;
+  height: 100%;
+  z-index: 1;
+  cursor: ew-resize;
+}
+.isv-selection [data-edge='n'] {
+  top: 0;
+}
+.isv-selection [data-edge='s'] {
+  top: 100%;
+}
+.isv-selection [data-edge='w'] {
+  left: 0;
+}
+.isv-selection [data-edge='e'] {
+  left: 100%;
+}
+.isv-selection [data-edge='n']::before,
+.isv-selection [data-edge='s']::before {
+  width: 24px;
+  height: 4px;
+}
+.isv-selection [data-edge='w']::before,
+.isv-selection [data-edge='e']::before {
+  width: 4px;
+  height: 24px;
+}
+
+@container (max-width: 500px) {
+  .isv-meta span:first-child {
+    display: none;
+  }
+  .isv-footer {
+    left: 8px;
+    right: 8px;
+  }
+}
+@container (max-width: 410px) {
+  .isv-meta {
+    display: none;
+  }
+  .isv-footer {
+    justify-content: center;
+  }
+  .isv-options button {
+    padding: 0 4px;
+  }
+}
