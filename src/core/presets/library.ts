@@ -1,6 +1,7 @@
 import { groups, keys, scaledPreset, type Preset } from '../model.ts'
 import { uniquePresetName } from '../presetFiles.ts'
 import { lookGroups } from './catalog.ts'
+import { presetIncludes, presetKeywords } from './capture.ts'
 
 export type Part = 'color' | 'portrait'
 export type Kind = Part | 'full'
@@ -52,12 +53,22 @@ export function validLabel(name: unknown): name is string {
 // future optional colour controls) belong to the colour slot. Portrait-only
 // effects never replace a colour setting, even at partial strength.
 export function partOf(preset: Preset, part: Part): Preset | undefined {
-  const { name, values: source, portrait, repair, complexion, guard, ...global } = preset
+  const {
+    name,
+    values: source,
+    portrait,
+    independentSides,
+    repair,
+    complexion,
+    garment,
+    guard,
+    ...global
+  } = preset
   const values: Preset['values'] = {}
   const skin = part === 'portrait'
   for (const k of keys)
     if (groups[4].keys.includes(k) === skin && source[k] !== undefined) values[k] = source[k]
-  const settings = skin ? { portrait, repair, complexion, guard } : global
+  const settings = skin ? { portrait, independentSides, repair, complexion, garment, guard } : global
   const fields = Object.entries(settings).filter(([, v]) => v !== undefined)
   if (!Object.keys(values).length && !fields.length) return
   return { name, values, ...Object.fromEntries(fields) }
@@ -70,21 +81,30 @@ export function kindOf(preset: Preset): Kind {
 }
 
 export type Slot = { preset: Preset; strength: number }
-export function stack(color?: Slot, portrait?: Slot): Preset | undefined {
+export function stack(color?: Slot, portrait?: Slot, cropRatio?: number): Preset | undefined {
   function take(slot: Slot | undefined, part: Part) {
     if (!slot || slot.strength <= 0) return
     return partOf(scaledPreset(slot.preset, Math.min(slot.strength, 100)), part)
   }
+  // A new combination is opt-in even if one template already crops. Keep
+  // applying an individual template independent of this combination policy.
+  function frame(preset?: Preset): Preset | undefined {
+    if (!preset) return
+    if (cropRatio !== undefined) return { ...preset, cropRatio }
+    if (preset.cropRatio === undefined) return preset
+    const { cropRatio: _ratio, ...rest } = preset
+    return presetIncludes(rest).length ? rest : undefined
+  }
   const left = take(color, 'color'),
     right = take(portrait, 'portrait')
-  if (!left || !right) return left ?? right
+  if (!left || !right) return frame(left ?? right)
   const trim = (s: string, n: number) =>
     s
       .slice(0, n)
       .replace(/[\ud800-\udbff]$/, '')
       .trim()
   const name = left.name === right.name ? left.name : trim(left.name, 10) + '＋' + trim(right.name, 9)
-  return { ...left, ...right, values: { ...left.values, ...right.values }, name }
+  return frame({ ...left, ...right, values: { ...left.values, ...right.values }, name })
 }
 
 export const recommended: Item[] = lookGroups.flatMap((group) =>
@@ -151,7 +171,10 @@ export function visibleItems(
   const result = items.filter((item) => {
     if (page === 'mine' && folder && item.folder !== folder) return false
     if (kind !== 'all' && kind !== item.kind) return false
-    const text = (item.folder + ' ' + item.preset.name + ' ' + kindLabels[item.kind]).toLowerCase()
+    if (!terms[0]) return true
+    const text = [item.folder, item.preset.name, kindLabels[item.kind], presetKeywords(item.preset)]
+      .join(' ')
+      .toLowerCase()
     return terms.every((term) => text.includes(term))
   })
   return page === 'mine' ? orderMine(result, shelf) : result

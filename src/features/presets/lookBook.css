@@ -490,6 +490,24 @@
 .lb-actions button:hover {
   color: var(--gold);
 }
+.lb-actions .lb-preview-toggle[aria-pressed='true'] {
+  background: var(--accent-surface);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+}
+.lb-actions .lb-preview-toggle:disabled {
+  opacity: 0.45;
+}
+@container looks (max-width: 300px) {
+  .lb-actions > span,
+  .lb-actions button:not(.lb-preview-toggle) svg {
+    display: none;
+  }
+  .lb-actions button {
+    font-size: 11px;
+    gap: 3px;
+  }
+}
 .lb-apply .slide-row {
   grid-template-columns: 53px minmax(0, 1fr) 39px;
   height: 34px;
@@ -503,10 +521,25 @@
 }
 .lb-apply .lb-dependency {
   color: #e8c382;
-  height: 22px;
+  min-height: 22px;
+  padding-block: 2px;
   margin: 0 0 6px;
   font-size: 11px;
   white-space: normal;
+}
+.lb-book .lb-dependency,
+.lb-dialog .lb-dependency {
+  height: auto;
+  line-height: 1.45;
+  white-space: normal;
+  text-align: left;
+}
+.lb-dependency svg {
+  flex-shrink: 0;
+}
+.lb-dependency span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .lb-go {
   margin-top: 2px;
@@ -531,6 +564,28 @@
 }
 .lb-pair {
   margin-top: 7px;
+}
+.lb-pair-crop {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: #d7d9dd;
+  font-size: 12px;
+  margin-top: 6px;
+  white-space: nowrap;
+}
+.lb-pair-crop input {
+  appearance: auto;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.lb-pair-crop small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--sub);
 }
 .lb-pair > div {
   flex: 1;

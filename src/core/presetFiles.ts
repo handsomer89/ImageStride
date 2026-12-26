@@ -1,4 +1,6 @@
 import { keys, type Key, type Preset } from './model.ts'
+import { hasSingleLeft, presetRegionLimit } from './presets/sections.ts'
+import { validCropRatio } from './presets/cropRatio.ts'
 import { channels, type CurvePoint } from '../engine/curves.ts'
 import { portraitKeys, skinKeys, type PortraitKey } from '../engine/portrait/types.ts'
 import { validLut, type LutEdit } from '../engine/lut.ts'
@@ -7,6 +9,8 @@ import { validDevelop, developDefaults, adjustRange, type DevelopKey } from '../
 import { validLens } from '../engine/depth/lens.ts'
 import { validLighting } from '../engine/lighting/settings.ts'
 import { validFinish } from '../engine/finishing/settings.ts'
+import { garmentKeys, validGarment } from '../engine/garment/settings.ts'
+import { localRetouchKeys } from '../engine/masks/semantic.ts'
 import { readFinishXmp } from '../engine/finishing/xmp.ts'
 
 export const presetFileLimit = 1024 * 1024
@@ -65,12 +69,15 @@ function validate(value: unknown): Preset {
   const p = object(value, [
     'name',
     'values',
+    'cropRatio',
     'softExposure',
     'mixer',
     'curves',
     'portrait',
+    'independentSides',
     'repair',
     'complexion',
+    'garment',
     'semantic',
     'background',
     'lut',
@@ -83,6 +90,7 @@ function validate(value: unknown): Preset {
   ])
   requireValue(safeName(p.name, 20), '请使用 1–20 字且不含路径或链接的预设名')
   const values = object(p.values, keys)
+  if (p.cropRatio !== undefined) requireValue(validCropRatio(p.cropRatio), '裁剪比例无效')
   if (p.softExposure !== undefined)
     requireValue(
       typeof p.softExposure === 'boolean' && values.exposure !== undefined,
@@ -110,6 +118,11 @@ function validate(value: unknown): Preset {
     for (const [key, v] of Object.entries(portrait))
       number(v, skinKeys.includes(key as PortraitKey) && key !== 'highFrequency' ? 0 : -100)
   }
+  if (p.independentSides !== undefined)
+    requireValue(
+      p.independentSides === true && hasSingleLeft(p.portrait as Preset['portrait']),
+      '单侧标记需要独立的左侧参数',
+    )
   if (p.repair !== undefined) {
     const { mode, protect } = object(p.repair, ['mode', 'protect'])
     requireValue(
@@ -125,8 +138,15 @@ function validate(value: unknown): Preset {
     number(strength, 0)
     number(texture, 0)
   }
+  if (p.garment !== undefined) {
+    const garment = object(p.garment, [...garmentKeys, 'range'])
+    requireValue(
+      validGarment(garment) && garmentKeys.some((k) => k !== 'dyeHue' && garment[k] !== undefined),
+      '衣物参数无效',
+    )
+  }
   if (p.semantic !== undefined) {
-    requireValue(Array.isArray(p.semantic) && p.semantic.length > 0 && p.semantic.length <= 8)
+    requireValue(Array.isArray(p.semantic) && p.semantic.length > 0 && p.semantic.length <= presetRegionLimit)
     for (const value of p.semantic) {
       const layer = object(value, [
         'bits',
@@ -139,12 +159,14 @@ function validate(value: unknown): Preset {
         'saturation',
         'opacity',
         'feather',
+        ...localRetouchKeys,
       ])
       number(layer.bits, 1, 63)
       requireValue(typeof layer.invert === 'boolean' && typeof layer.enabled === 'boolean')
       number(layer.exposure, -5, 5, 100)
       for (const k of ['temp', 'tint', 'contrast', 'saturation']) number(layer[k], -100)
       for (const k of ['opacity', 'feather']) number(layer[k], 0)
+      for (const k of localRetouchKeys) if (layer[k] !== undefined) number(layer[k], 0)
     }
   }
   if (p.background !== undefined) {
@@ -211,10 +233,12 @@ function validate(value: unknown): Preset {
   }
   requireValue(
     Object.keys(values).length ||
+      p.cropRatio ||
       p.mixer ||
       p.curves ||
       p.portrait ||
       p.complexion ||
+      p.garment ||
       p.semantic ||
       p.background ||
       p.detail ||

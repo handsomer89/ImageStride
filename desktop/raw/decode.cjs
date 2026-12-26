@@ -4,6 +4,7 @@ const { parentPort, workerData } = require('node:worker_threads')
 const { readFile, stat } = require('node:fs/promises')
 const { pathToFileURL } = require('node:url')
 const { cameraSummary, checkFbdd } = require('./camera.cjs')
+const { reserveHeadroom, rollHighlights } = require('./highlights.cjs')
 const { crc32, deflateSync } = require('node:zlib')
 
 function chunk(type, data) {
@@ -48,7 +49,7 @@ function png({ width, height, colors, bits, data }) {
   return result.buffer
 }
 
-async function decode({ file: path, fbdd = 0 }) {
+async function decode({ file: path, fbdd = 0, recover = false }) {
   checkFbdd(fbdd)
   const info = await stat(path)
   if (!info.isFile() || !info.size) throw new Error('RAW 文件为空或不可用')
@@ -67,7 +68,7 @@ async function decode({ file: path, fbdd = 0 }) {
         : input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength),
     )
     const samples = decoder.getRawWidth() * decoder.getRawHeight()
-    if (samples * 8 + input.length >= heap) throw new Error('RAW 像素尺寸超出解码器可用内存')
+    if (samples * (recover ? 14 : 8) + input.length >= heap) throw new Error('RAW 像素尺寸超出解码器可用内存')
     const camera = cameraSummary(decoder)
     if (fbdd) {
       if (camera?.bayer === false) throw Error('此 RAW 格式不支持 Bayer 去噪')
@@ -76,14 +77,18 @@ async function decode({ file: path, fbdd = 0 }) {
     decoder.setHalfSize(0)
     decoder.setUseCameraWb(1)
     decoder.setOutputColor(1)
-    decoder.setOutputBps(8)
-    decoder.setGamma(0, 1 / 2.4)
-    decoder.setGamma(1, 12.92)
+    if (recover) reserveHeadroom(decoder)
+    else {
+      decoder.setOutputBps(8)
+      decoder.setGamma(0, 1 / 2.4)
+      decoder.setGamma(1, 12.92)
+    }
     decoder.unpack()
     decoder.dcrawProcess()
     // The memory writer already applies the orientation from the camera.
     // Reading its final dimensions avoids rotating portrait photographs twice.
-    return { png: png(decoder.dcrawMakeMemImage()), camera }
+    const bitmap = decoder.dcrawMakeMemImage()
+    return { png: png(recover ? rollHighlights(bitmap) : bitmap), camera }
   } finally {
     decoder.dispose()
   }

@@ -113,6 +113,37 @@ test('新导入只保存独立抽样记录，识别同名同大小的错片，�
   assert.equal(samples().length, 0)
 })
 
+test('重命名副本后仍按真实原片名找回，移除源记录和重启不会改变磁盘文件', async (t) => {
+  const { lib, add, before, after, reopen } = await fixture(t)
+  const photo = await add('练习.NEF')
+  lib.save(project([photo]))
+  const copy = {
+    ...photo,
+    id: lib.copy(photo.id),
+    copyOf: photo.id,
+    sourceName: photo.name,
+    name: '试片.NEF',
+  }
+  lib.save(project([photo, copy]))
+  const renamed = { ...copy, name: '暖灯婚宴精修.NEF' }
+  lib.save(project([renamed]))
+  const db = reopen()
+  const original = join(before, photo.name)
+  assert.equal(db.original(copy.id), original)
+  assert.equal(db.load().projects[0].photos[0].name, renamed.name)
+  assert.deepEqual(await fs.readdir(before), [photo.name])
+  const relocated = join(after, photo.name)
+  await fs.rename(original, relocated)
+  const alias = join(after, renamed.name)
+  await fs.copyFile(relocated, alias)
+  assert.equal((await db.relocate(copy.id, choose(alias))).status, 'failed')
+  assert.equal(db.original(copy.id), original)
+  assert.equal((await db.relocate(copy.id, choose(relocated))).status, 'ok')
+  assert.equal(db.original(copy.id), relocated)
+  assert.equal(db.load().projects[0].photos[0].name, renamed.name)
+  assert.deepEqual(await fs.readFile(relocated), contents)
+})
+
 test('移动文件夹时先征得同意，只读同项目同目录缺失项，保留错片、异目录、其他项目和仍在原处的记录', async (t) => {
   const { lib, add, before, after, samples, root, reopen } = await fixture(t)
   const a = await add('a.jpg')

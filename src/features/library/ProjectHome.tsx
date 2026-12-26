@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { modified, type Library, type Photo } from '../../core/model'
 import type { Panel } from '../editor/Adjust'
+import { creativeSearch } from '../creative/shortcuts'
 import { Thumbnail } from './Filmstrip'
 import {
   findProjects,
@@ -389,16 +390,17 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
 }
 const tools: Record<Panel, string> = {
   后调色: '色阶 黑场 白场 伽马 颜色分级 色轮 可选颜色 三原色校准 光线和颜色',
-  调色: '细节 降噪 去噪 噪点 杂色 颜色降噪 亮度降噪 RAW Camera Raw 明亮度 纹理 清晰度 去除薄雾 锐化 白平衡吸管 色温 白平衡 曝光 饱和度 对比度 黑白 高光 阴影 自动 LUT 滤镜 CUBE',
+  调色: '细节 降噪 去噪 噪点 杂色 颜色降噪 亮度降噪 彩斑 低频彩噪 亮部细节 白衣层次 高光保护 RAW 影调 自然人像 高感人像 Camera Raw 明亮度 纹理 清晰度 去除薄雾 锐化 白平衡吸管 色温 白平衡 曝光 饱和度 对比度 黑白 高光 阴影 自动 LUT 滤镜 CUBE',
   光影: '打光 光影重塑 光影重建 人像补光 窗影 光斑 景深 镜头虚化 光源 轮廓光 闪光灯',
-  人像: '跨照片人物匹配 同一人 同步同一人 液化背景修复 冻结 解冻 背景保护 肤色 磨皮 匀肤 提亮 柔肤 人脸 美化 祛痘 祛斑 去痘 去斑 瑕疵 淡斑 黑眼圈 祛油光 去油 眼袋 法令纹 抬头纹 川字纹 眼周纹 唇纹 眉色 唇色 妆容 淡纹 脸型 五官 瘦脸 瘦身 瘦腰 瘦腿 眼睛 牙齿 鼻子 嘴巴 美型 重塑',
+  人像: '跨照片人物匹配 同一人 同步同一人 液化背景修复 冻结 解冻 背景保护 肤色校正 肤色均匀 减淡泛红 减淡黄气 提亮暗部 自然匀色 红光修正 暖灯修正 肤色 磨皮 匀肤 提亮 柔肤 人脸 美化 祛痘 祛斑 去痘 去斑 瑕疵 淡斑 黑眼圈 祛油光 去油 眼袋 法令纹 抬头纹 川字纹 眼周纹 唇纹 眉色 唇色 妆容 淡纹 颈纹 双下巴 下颌轮廓 瘦手臂 肩颈 体型 体态 姿态 脸型 五官 瘦脸 瘦身 瘦腰 瘦腿 眼睛 闪光反色 红眼 青绿反光 眉眼清晰 睫毛 牙齿 鼻子 嘴巴 美型 重塑',
   曲线: 'RGB 亮度 曲线',
   混色: 'HSL 色相 明度 分色',
-  局部: '渐变 局部调色 蒙版 亮度范围 智能选区 头发 皮肤 服装 衣服 人物 背景 AI 画笔',
+  局部: '渐变 局部调色 蒙版 亮度范围 智能选区 头发 皮肤 服装 衣服 人物 背景 AI 画笔 发丝质感 头发光泽 身体磨皮 身体匀肤 身体提亮 手臂 手部',
+  衣物: '衣物美化 衣服精修 服装 西服 上衣 下装 去皱 祛褶皱 衣领 灰尘 细毛 汗渍 西装 婚纱 提白 织物纹理 本地换色 手动涂抹 保护手持物',
   背景: '换背景 证件照 抠图 虚化 纯色 透明 PNG 去背 渐变 发丝 换底色 MODNet',
   质感: '超清 放大 超分辨率 双三次 细节增强 暗角 颗粒',
   历史: '撤销 重做',
-  预设: '模板 口令 导出预设 导入预设 配方 滤镜 预设包 收藏 婚礼 婚纱 写真 XMP ISLOOK ISPACK',
+  预设: '一键出片 全效果 脸型五官 体型体态 身形 生态 衣物 姿态 婚宴 红幕 模板 口令 导出预设 导入预设 配方 滤镜 预设包 收藏 婚礼 婚纱 写真 XMP ISLOOK ISPACK',
 }
 const quick = {
   settings: ['设置', '主题色 外观 性能 设置 关于 用户协议 作者 许可证 GitHub'],
@@ -411,6 +413,8 @@ const quick = {
   edit: ['指令修图', '生成工作流 服装换色 衣物去褶皱 天空换色 晚霞 参考图 isflow'],
   insert: ['添加物件', '叠加 透明图层 PNG 插入物体'],
   fill: ['生成填充', '局部重绘 涂抹 移除杂物'],
+  ...creativeSearch,
+  objectPicker: ['点击选物模型', 'SAM 2.1 点选物件 加选 减选 手持物保护'],
   extend: ['创意扩图', '生成 延展画面 扩展画布'],
   background: ['更换背景', '生成 影棚布景 户外婚礼'],
   draw: ['文字生图', '文生图 生成背景素材'],
@@ -510,7 +514,7 @@ export function SearchTools({
             </button>
           )}
         {(Object.keys(tools) as Panel[])
-          .filter((p) => (p + tools[p]).toLowerCase().includes(term))
+          .filter((p) => (shortcuts || p !== '衣物') && (p + tools[p]).toLowerCase().includes(term))
           .map((p) => (
             <button key={p} onClick={() => onPanel(p, term)}>
               <b>{p}</b>

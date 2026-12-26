@@ -58,6 +58,8 @@
   Var ISSface
   Var ISDenoiseControl
   Var ISDenoise
+  Var ISSamControl
+  Var ISSam
   Var ISPoseControl
   Var ISFace
   Var ISYunet
@@ -84,7 +86,7 @@
       ${EndIf}
     !endif
 
-    !insertmacro MUI_HEADER_TEXT "选择本地 AI 模型（可选）" "首次启动确认协议后下载所选模型。也可稍后在「模型与算法」选择。"
+    !insertmacro MUI_HEADER_TEXT "选择本地 AI 模型（可选）" "首次启动确认协议后优先国内直连下载，照片留在本机。也可稍后在「模型与算法」选择。"
     nsDialogs::Create 1018
     Pop $0
     ${If} $0 == error
@@ -117,8 +119,7 @@
     !insertmacro ISModelCheck Sface 4u 92u 145u "跨照片人物匹配   36.9 MiB"
     !insertmacro ISModelCheck Depth 156u 92u 140u "光影与景深   94.5 MiB"
     !insertmacro ISModelCheck Denoise 4u 108u 145u "AI 降噪   124.5 MiB"
-    ${NSD_CreateLabel} 156u 109u 142u 12u "优先国内直连，照片留在本机。"
-    Pop $0
+    !insertmacro ISModelCheck Sam 156u 108u 140u "点击选物（两项） 147.4 MiB"
     ${NSD_CreateLabel} 3u 125u 295u 13u ""
     Pop $ISModelTotal
     Push 0
@@ -138,6 +139,7 @@
     ${NSD_GetState} $ISSfaceControl $ISSface
     ${NSD_GetState} $ISDepthControl $ISDepth
     ${NSD_GetState} $ISDenoiseControl $ISDenoise
+    ${NSD_GetState} $ISSamControl $ISSam
     ${NSD_CB_GetSelectionIndex} $ISPoseControl $ISPose
 
     ${If} $0 == $ISFaceControl
@@ -196,6 +198,10 @@
     ${If} $ISDenoise == 1
       !insertmacro ISModelAdd drunet 130589232
     ${EndIf}
+    ${If} $ISSam == 1
+      !insertmacro ISModelAdd sam-encoder 138018779
+      !insertmacro ISModelAdd sam-decoder 16508159
+    ${EndIf}
     ${If} $2 == 0
       ${NSD_SetText} $ISModelTotal "仅安装软件，不下载模型。"
     ${Else}
@@ -205,7 +211,7 @@
       IntOp $4 $1 % 1048576
       IntOp $4 $4 * 10
       IntOp $4 $4 / 1048576
-      ${NSD_SetText} $ISModelTotal "已选 $2 个模型，首次启动预计下载 $3.$4 MiB。"
+      ${NSD_SetText} $ISModelTotal "已选 $2 份模型文件，首次启动预计下载 $3.$4 MiB。"
     ${EndIf}
   FunctionEnd
 !macroend

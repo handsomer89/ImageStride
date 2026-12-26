@@ -8,6 +8,7 @@ export type ExportTask = {
   total: number
   finished: number
   failed: number
+  incomplete?: number
   percent: number
 }
 
@@ -18,6 +19,7 @@ export type Receipt = {
   height: number
   bytes?: number
   quality?: number
+  warnings?: string[]
 }
 
 // Edits are immutable. Don't deep-copy large masks or close over the whole library.

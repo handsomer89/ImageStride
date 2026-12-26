@@ -10,7 +10,13 @@ export type RenderPhoto = (
   maxEdge: number,
   detail?: DetailOptions,
   noise?: NetworkOptions,
+  decoded?: HTMLCanvasElement,
 ) => Promise<HTMLCanvasElement>
+export type PreparedPhoto = { photo: Photo; decoded?: HTMLCanvasElement; warnings?: string[] }
+export type OutputLook = {
+  key: string
+  prepare: (photo: Photo, signal: AbortSignal, report: (stage: string) => void) => Promise<PreparedPhoto>
+}
 export type OutputRequest = {
   photo: Photo
   maxEdge: number
@@ -18,15 +24,23 @@ export type OutputRequest = {
   format: OutputFormat
   quality: number
   jpegLimit?: JpegLimit
+  look?: OutputLook
 }
-export type EncodedPhoto = { blob: Blob; width: number; height: number; quality?: number }
+export type EncodedPhoto = {
+  blob: Blob
+  width: number
+  height: number
+  quality?: number
+  warnings?: string[]
+}
+type Frame = { canvas: HTMLCanvasElement; warnings?: string[] }
 type Progress = (stage: string, ratio: number) => void
 type Cached<T> = { photo: Photo; key: string; value: T }
 
 // A dialog holds a fixed snapshot of each source. Path and naming affect only
 // delivery. A crop, enhancement, format, quality or byte change invalidates proof.
 function rasterKey(request: OutputRequest) {
-  return JSON.stringify([request.maxEdge, request.detail])
+  return JSON.stringify([request.maxEdge, request.detail, request.look?.key])
 }
 export function outputKey(request: OutputRequest) {
   const { format, quality, jpegLimit } = request
@@ -47,13 +61,19 @@ function encode(canvas: HTMLCanvasElement, format: OutputFormat, quality: number
 }
 
 async function rasterize(
-  { photo, maxEdge, detail }: OutputRequest,
+  { photo: original, maxEdge, detail, look }: OutputRequest,
   render: RenderPhoto,
   signal: AbortSignal,
   report: Progress,
-) {
+): Promise<Frame> {
+  // Resolve the preset lazily, after checking both caches. One trial may
+  // reuse its frame for several quality limits without rerunning detection.
+  const { photo, decoded, warnings }: PreparedPhoto = look
+    ? await look.prepare(original, signal, (stage) => report(stage, 0))
+    : { photo: original }
+  signal.throwIfAborted()
   const neural = !!photo.edit.develop?.neural
-  return render(
+  const canvas = await render(
     photo,
     maxEdge,
     detail && {
@@ -73,13 +93,15 @@ async function rasterize(
           ((detail ? 0.45 : 0.9) * done) / total,
         ),
     },
+    decoded,
   )
+  return { canvas, warnings }
 }
 
 // Only an explicit trial can retain one full-resolution canvas. Normal batches
 // process one frame at a time and take the exact proof bytes when available.
 export class OutputEncoder {
-  private frame?: Cached<HTMLCanvasElement>
+  private frame?: Cached<Frame>
   private proof?: Cached<EncodedPhoto | JpegSizeError>
 
   clear() {
@@ -113,11 +135,12 @@ export class OutputEncoder {
     }
     const retained = this.frame?.photo === photo && this.frame.key === frameKey ? this.frame.value : undefined
     if (trial || this.frame?.photo === photo || this.proof?.photo === photo) this.clear()
-    const canvas = retained ?? (await rasterize(request, render, signal, report))
+    const frame = retained ?? (await rasterize(request, render, signal, report))
     signal.throwIfAborted()
-    if (trial) this.frame = { photo, key: frameKey, value: canvas }
+    if (trial) this.frame = { photo, key: frameKey, value: frame }
+    const { canvas, warnings } = frame
     let value: EncodedPhoto
-    const size = { width: canvas.width, height: canvas.height }
+    const size = { width: canvas.width, height: canvas.height, ...(warnings?.length ? { warnings } : {}) }
     if (format === 'image/jpeg' && jpegLimit) {
       try {
         const result = await fitJpeg(quality, jpegLimit, signal, (q, attempt) => {

@@ -2,7 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { desktop } from '../../platform/desktop'
 import type { RunEvent } from '../../platform/generation'
 import type { Mask } from '../../engine/generation/selection'
-import { prepareRequest, resultImage, type Candidate } from '../../engine/generation/compose'
+import {
+  prepareRequest,
+  resultImage,
+  type Candidate,
+  type RegionSource,
+} from '../../engine/generation/compose'
 import { newSeed, type Workflow } from '../../engine/generation/workflow'
 import { messageOf } from './GenerationModels'
 
@@ -34,12 +39,13 @@ export function useJob(warn: (s: string) => void) {
     mask: Mask | undefined,
     ref: HTMLCanvasElement | undefined,
     compact: boolean,
+    local?: RegionSource,
   ) {
     if (owner.current) return
     warn('')
     const workflow = { ...w, seed: w.random ? newSeed() : w.seed }
     try {
-      const { request, box } = prepareRequest(workflow, source, mask, ref, compact)
+      const { request, box } = prepareRequest(workflow, source, mask, ref, compact, local)
       owner.current = request.id
       tick(0)
       stop(false)

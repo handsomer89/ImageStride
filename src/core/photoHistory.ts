@@ -1,4 +1,5 @@
 import { sameEdit } from './equality.ts'
+import { splitPhotoName } from './copyNames.ts'
 import type { Library, Photo, Project } from './model'
 
 export type PhotoChange = {
@@ -38,10 +39,11 @@ export function prepareChange(source: Project, library: Library, title: string, 
   const photos = live.photos.map((p) => {
     if (base && !sameVersion(base.get(p.id), p)) return p
     const q = patch(p)
-    if (q === p) return p
+    if (q === p || (q.name !== p.name && !p.copyOf)) return p
     const edited = !sameEdit(p.edit, q.edit)
     if (
       !edited &&
+      p.name === q.name &&
       p.flag === q.flag &&
       !!p.rejected === !!q.rejected &&
       p.stars === q.stars &&
@@ -114,9 +116,7 @@ export function replay(photos: Photo[], actions: PhotoChange[], from: number, to
   return { photos: rows, selection }
 }
 export function cloneName(name: string, existing: Set<string>) {
-  const dot = name.lastIndexOf('.')
-  const stem = dot > 0 ? name.slice(0, dot) : name
-  const ext = dot > 0 ? name.slice(dot) : ''
+  const { stem, extension: ext } = splitPhotoName(name)
   const first = stem.replace(/_副本(?:_\d+)?$/, '') + '_副本'
   let n = 1,
     result = first + ext

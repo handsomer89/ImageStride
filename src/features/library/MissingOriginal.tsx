@@ -10,6 +10,7 @@ export function MissingOriginal({ photo, refresh, notify }: Props) {
   const [pending, setPending] = useState(false)
   const [problem, setProblem] = useState('')
   const canLocate = desktop && photo.sample === undefined
+  const source = (photo.copyOf && photo.sourceName?.split(/[\\/]/).pop()) || photo.name
   async function locate() {
     if (!desktop || pending) return
     setProblem('')
@@ -42,7 +43,7 @@ export function MissingOriginal({ photo, refresh, notify }: Props) {
     <section className="missing-original" aria-labelledby="missing-heading" aria-busy={pending}>
       {photo.thumb?.startsWith('data:image/') && <img src={photo.thumb} alt="图库缩略图" />}
       <h2 id="missing-heading">无法读取原片</h2>
-      <b title={photo.name}>{photo.name}</b>
+      <b title={source}>{source}</b>
       <p>{canLocate ? '请接回存储设备，或选择文件的新位置。已有调整会保留。' : '请检查文件是否仍然可用。'}</p>
       {problem && <p role="alert">{problem}</p>}
       <div>

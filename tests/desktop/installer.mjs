@@ -25,6 +25,14 @@ assert.equal(page.match(/nsDialogs::Show/g)?.length, 1)
 const checks = String.raw`
     FileOpen $6 "$EXEDIR\choices.txt" w
     FileWrite $6 "empty=$ISModelIds$\r$\n"
+    #{NSD_Check} $ISSamControl
+    Push $ISSamControl
+    Call ISModelChanged
+    FileWrite $6 "sam=$ISModelIds,$2,$3.$4$\r$\n"
+    #{NSD_Uncheck} $ISSamControl
+    Push $ISSamControl
+    Call ISModelChanged
+    FileWrite $6 "sam-clear=$ISModelIds$\r$\n"
     #{NSD_Check} $ISYunetControl
     Push $ISYunetControl
     Call ISModelChanged
@@ -64,6 +72,7 @@ const checks = String.raw`
     #{NSD_Check} $ISYunetControl
     #{NSD_Check} $ISSfaceControl
     #{NSD_Check} $ISDenoiseControl
+    #{NSD_Check} $ISSamControl
     #{NSD_Check} $ISDepthControl
     #{NSD_Check} $ISDetailControl
     #{NSD_CB_SetSelectionIndex} $ISPoseControl 2
@@ -127,9 +136,12 @@ for (const mode of ['/S', 'update', 'existing', 'existing-system']) {
   assert.ok(!existsSync(marker), mode)
 }
 run([])
-const expected = 'face,pose-heavy,yunet,segment,matte,abpn,smooth,detail,sface,depth-full,drunet'
+const expected =
+  'face,pose-heavy,yunet,segment,matte,abpn,smooth,detail,sface,depth-full,drunet,sam-encoder,sam-decoder'
 assert.deepEqual((await readFile(choices, 'utf8')).trim().split('\r\n'), [
   'empty=',
+  'sam=sam-encoder,sam-decoder,2,147.4',
+  'sam-clear=',
   'group=face,yunet',
   'sface=face,sface',
   'clear=',
@@ -139,10 +151,7 @@ assert.deepEqual((await readFile(choices, 'utf8')).trim().split('\r\n'), [
   'all=' + expected,
 ])
 const saved = await readFile(marker, 'utf8')
-assert.match(
-  saved,
-  /^\[models\]\r\nbatch=\d{18}\r\nids=face,pose-heavy,yunet,segment,matte,abpn,smooth,detail,sface,depth-full,drunet\r\n$/,
-)
+assert.match(saved, new RegExp('^\\[models\\]\\r\\nbatch=\\d{18}\\r\\nids=' + expected + '\\r\\n$'))
 run(['/S'])
 assert.ok(!existsSync(marker), '静默升级后不能保留旧选择')
 console.log('模型向导默认值、依赖、姿态切换、首次安装、静默及升级测试全部通过', work)

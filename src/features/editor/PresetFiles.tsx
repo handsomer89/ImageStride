@@ -35,6 +35,7 @@ type Props = {
   pack: () => void
   xmp: (preset: Preset) => void
   canPack: boolean
+  capture: () => void
 }
 
 export function downloadPreset(text: string, name: string) {
@@ -67,6 +68,7 @@ export default function PresetFiles({
   personal,
   clearPreview,
   onDismiss,
+  capture,
 }: Props) {
   const [notice, message] = useState<Notice>()
   const [busy, loading] = useState(false)
@@ -149,13 +151,26 @@ export default function PresetFiles({
           {heading}
           <small>{count}</small>
         </strong>
+        <button
+          className="lb-capture"
+          disabled={busy}
+          aria-label="保存整套效果"
+          title="把当前照片的调色、人像、衣物等效果保存为一款预设"
+          onClick={() => {
+            clearPreview()
+            capture()
+          }}
+        >
+          <CopyPlus size={14} />
+          <span>保存整套</span>
+        </button>
         <Popover
           label="分享预设"
           title="分享、导出与管理预设"
           trigger={
             <>
               <Share2 size={14} />
-              分享
+              <span>分享</span>
             </>
           }
           disabled={busy || (!active && !canPack)}
@@ -168,7 +183,7 @@ export default function PresetFiles({
           </button>
           <button disabled={!active} aria-label="导出预设" onClick={save}>
             <FileDown size={15} />
-            导出预设<span>.islook</span>
+            导出完整预设<span>.islook</span>
           </button>
           <button onClick={() => active && xmp(active)} disabled={!active} aria-label="导出 XMP">
             <FileDown size={15} />

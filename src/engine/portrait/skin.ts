@@ -1,11 +1,24 @@
-import { finishKeys, type Point, type Skin } from './types.ts'
+import { finishKeys, skinColourKeys, type Point, type Skin } from './types.ts'
 import { separateSkin } from './frequency.ts'
-import { BROW, EYE, LIP, NOSE, SKIN, TEETH, faceContext, type Area as Region } from './skinFinish/area.ts'
+import {
+  BROW,
+  EYE,
+  LID,
+  LIP,
+  NOSE,
+  SKIN,
+  TEETH,
+  faceContext,
+  type Area as Region,
+} from './skinFinish/area.ts'
 import { softenRelief } from './skinFinish/relief.ts'
 import { refineFeatures } from './skinFinish/features.ts'
+import { correctColour } from './skinFinish/colour.ts'
+import { retouchNeck } from './skinFinish/neck.ts'
 
 // MediaPipe Face Landmarker 的轮廓、眼睑、眉毛及唇缘索引。左右均按画面顺序。
 const oval = [10, 338, 297, 284, 389, 454, 361, 397, 379, 400, 152, 176, 150, 172, 132, 234, 162, 54, 67, 109]
+const ovalOrder = oval.map((_, i) => i)
 const eyes = [
   [33, 160, 159, 158, 133, 153, 145, 144],
   [263, 387, 386, 385, 362, 380, 374, 373],
@@ -57,7 +70,7 @@ function polygon(region: Region, ids: number[], scale: number, label: number) {
 function faceRegion(input: ImageData, landmarks: Point[], outline = 0.96): Region | null {
   if (!landmarks || landmarks.length < 468) return null
   const { width, height } = input
-  const points = landmarks.map((p) => p && { x: p.x * width, y: p.y * height })
+  const points = landmarks.map((p) => p && { x: p.x * width, y: p.y * height, visibility: p.visibility })
   const required = [...oval, ...lips, ...eyes.flat(), ...brows.flat(), ...nostrils]
   if (required.some((i) => !Number.isFinite(points[i]?.x) || !Number.isFinite(points[i]?.y))) return null
   const size = Math.hypot(points[454].x - points[234].x, points[454].y - points[234].y)
@@ -344,7 +357,15 @@ function tint(input: ImageData, out: Uint8ClampedArray, region: Region, darkCirc
 }
 
 function fineMasks(region: Region, params: Partial<Skin>) {
-  if (params.browColor) for (const brow of brows) polygon(region, brow, 0.99, BROW)
+  if (params.browColor || params.browEyeDetail || params.flashReflection)
+    for (const brow of brows) polygon(region, brow, 0.99, BROW)
+  // Restore only the thin ring inside the existing eye exclusion. The
+  // neighbouring-face mask is applied again after these labels are drawn.
+  if (params.browEyeDetail || params.flashReflection)
+    for (const eye of eyes) {
+      polygon(region, eye, 1.22, LID)
+      polygon(region, eye, 0.91, EYE)
+    }
   if (params.lipColor || params.lipGloss || params.lipLines || params.toothDetail || params.toothTone) {
     const p = region.points
     // Prefer the full contour for the tint. A partial older mesh can still
@@ -374,11 +395,41 @@ function noseMask(region: Region) {
   }
 }
 
+type SkinFace = { points: Point[]; params: Partial<Skin> }
+
+// Keep the same exclusion polygons for texture and colour, including people
+// who have no adjustments of their own.
+function faceProtection(input: ImageData, faces: SkinFace[], face: SkinFace, region: Region) {
+  const others: Point[][] = []
+  for (const other of faces) {
+    if (!other?.points || other.points === face.points || other.points.length < 468) continue
+    // Only the other silhouette is needed, not all 478 points per pair.
+    others.push(
+      oval.map((key) => {
+        const p = other.points[key]
+        return (
+          p && {
+            x: p.x * input.width - region.left,
+            y: p.y * input.height - region.top,
+          }
+        )
+      }),
+    )
+  }
+  return (area: Region) => {
+    for (const points of others) polygon({ ...area, points }, ovalOrder, 1.02, 0)
+  }
+}
+
 /** 每张脸只分析自己的局部像素。无参数或没有可定位的人脸时复用原图。 */
-export function enhanceSkin(
-  input: ImageData,
-  faces: { points: Point[]; params: Partial<Skin> }[],
-): ImageData {
+export function enhanceSkin(input: ImageData, faces: SkinFace[]): ImageData {
+  return finishSkinColour(input, faces, classicSkin(input, faces))
+}
+
+// The repair stage can mix a learned result into the classic pass before
+// colour balancing. A red mark that has already vanished must not be removed
+// a second time by subtracting its original chroma from the healed pixel.
+export function classicSkin(input: ImageData, faces: SkinFace[]): ImageData {
   let result: ImageData | undefined
   for (const face of faces ?? []) {
     if (!face?.params) continue
@@ -406,23 +457,7 @@ export function enhanceSkin(
     if (dark || rosy) tint(input, result.data, region, dark, rosy)
     if (teeth || eyesLight) features(input, result.data, region, teeth, eyesLight)
     if (frequency || finish) {
-      // Existing masks stay unchanged for blemish repair and feature lifts.
-      // Preserve overlapping faces even when they have no adjustments.
-      const others: Point[][] = []
-      for (const other of faces) {
-        if (!other?.points || other.points === face.points || other.points.length < 468) continue
-        const points = other.points.map(
-          (p) =>
-            p && {
-              x: p.x * input.width - region.left,
-              y: p.y * input.height - region.top,
-            },
-        )
-        others.push(points)
-      }
-      const protect = (area: Region) => {
-        for (const points of others) polygon({ ...area, points }, oval, 1.02, 0)
-      }
+      const protect = faceProtection(input, faces, face, region)
       if (frequency) {
         // The narrower makeup contours must never change a frequency
         // average. Otherwise switching a brow slider from 0 to 1 can
@@ -444,4 +479,24 @@ export function enhanceSkin(
     }
   }
   return result ?? input
+}
+
+export function finishSkinColour(input: ImageData, faces: SkinFace[], result: ImageData): ImageData {
+  for (const face of faces ?? []) {
+    if (!face?.params) continue
+    const colour = skinColourKeys.some((key) => (face.params[key] || 0) > 0)
+    if (!colour && !face.params.neckLines && !face.params.jawContour && !face.params.doubleChin) continue
+    const area = faceRegion(input, face.points)
+    if (!area || area.size < 28) continue
+    polygon(area, [6, 98, 97, 2, 326, 327], 1.08, 0)
+    faceProtection(input, faces, face, area)(area)
+    result = retouchNeck(input, result, area, face, faces)
+    if (!colour) continue
+    if (result === input) {
+      result = new ImageData(input.width, input.height)
+      result.data.set(input.data)
+    }
+    correctColour(result, area, face.params)
+  }
+  return result
 }

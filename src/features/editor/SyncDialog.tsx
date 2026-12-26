@@ -1,23 +1,32 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, X } from 'lucide-react'
-import { groups, keys, labels, isManual, type Key, type Photo, type Preset } from '../../core/model'
+import { groups, keys, labels, isManual, sizeOf, type Key, type Photo, type Preset } from '../../core/model'
 import type { Effects } from './recipe'
-import { regionConfig } from '../../engine/masks/semantic'
 import { backdropConfig } from '../../engine/masks/background'
+import { hasRegion } from '../../engine/masks/semantic'
 import { portraitKeys, pairs, keyNames } from '../../engine/portrait/types'
-import { selectPortrait } from '../../engine/portrait/settings'
+import { selectPortrait, type Person } from '../../engine/portrait/settings'
 import { hasDevelop } from '../../engine/develop/settings'
 import { hasFinish } from '../../engine/finishing/settings'
 import { transferable } from '../../engine/layerGeometry'
 import { lensConfig } from '../../engine/depth/lens'
 import { guardConfig } from '../../engine/guard/mask'
 import { lightingConfig } from '../../engine/lighting/settings'
+import { garmentConfig, hasGarment } from '../../engine/garment/settings'
 import { checkPresetName } from '../presets/save'
+import { captureSource, defaultSource, recipeSources } from '../presets/subjectChoices'
+import { ChoiceGroup, RegionChecks } from '../presets/ChoiceGroup'
+import { portraitChoices, regionChoices, selectRegions } from '../presets/choiceGroups'
+import SubjectPicker from '../presets/SubjectPicker'
+import { presetIncludes } from '../../core/presets/capture'
+import { hasSingleLeft, portraitPresetGroups } from '../../core/presets/sections'
+import { captureRatio, ratioLabel } from '../../core/presets/cropRatio'
 import './sync.css'
 
 const extra = [
   ['finish', '后调色', '包含独立影调、色阶、颜色分级、可选颜色和校准。保留前面的基础调色。'],
   ['develop', '调色细节', '降噪、锐化、纹理、清晰度和去除薄雾，RAW 解码设置仅应用于兼容原片。'],
+  ['garment', '衣物精修', '在新照片上重新识别衣物，保留去皱、织物细节和衣物调色，跳过手绘修正。'],
   ['guard', '液化背景修复', '在目标照片分离人物，保留目标原有的冻结区。'],
   ['lighting', '光影重塑', '同步灯光配置，并按需重新计算每张照片的深度和选区。'],
   ['lens', '镜头虚化', '自动对焦将重新定位主体。手动焦点按相对景深同步，不复制笔刷。'],
@@ -26,6 +35,8 @@ type Extra = (typeof extra)[number][0]
 
 type Props = {
   save: boolean
+  selectedPerson?: Person
+  original?: HTMLCanvasElement
   paste?: boolean
   presets?: Preset[]
   layersOnly?: boolean
@@ -48,6 +59,8 @@ type Props = {
 
 export default function SyncDialog({
   save,
+  selectedPerson,
+  original,
   paste = false,
   presets,
   layersOnly = false,
@@ -60,37 +73,60 @@ export default function SyncDialog({
 }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const input = useRef<HTMLInputElement>(null)
-  const values = current.edit.values
-  const adjusted = keys.filter((key) => values[key] !== 0)
-  const portrait = current.edit.portrait
-  const available = portraitKeys.filter(
-    (k) => portrait?.values[k] !== undefined || portrait?.manual.includes(k),
+  const { width, height } = sizeOf(current, false)
+  const aspect = width / height
+  const cropRatio = captureRatio(aspect, current.edit.crop)
+  const [withCrop, setCrop] = useState(false)
+  const sources = useMemo(
+    () => (save ? recipeSources(current.edit, aspect) : []),
+    [save, current.edit, aspect],
   )
-  const active = available.filter(
-    (k) =>
-      portrait?.values[k] ||
-      (pairs[k] && portrait?.values[pairs[k]!]) ||
-      portraitKeys.some((left) => pairs[left] === k && portrait?.values[left]),
+  const [source, pickSource] = useState(() => defaultSource(sources, selectedPerson))
+  const capture = useMemo(
+    () => (save ? captureSource(current.edit, aspect, sources[source]) : undefined),
+    [save, current.edit, aspect, sources, source],
   )
+  const recipe = capture?.preset
+  const values = { ...current.edit.values, ...recipe?.values }
+  const adjusted = keys.filter((key) => (recipe ? recipe.values[key] !== undefined : values[key] !== 0))
+  const [onlyAdjusted, showAdjusted] = useState(save && !!recipe && !!presetIncludes(recipe).length)
+  const {
+    values: faceValues,
+    available,
+    active,
+  } = useMemo(() => portraitChoices(current.edit.portrait, recipe), [current.edit.portrait, recipe])
+  const complexion = save ? recipe?.complexion : current.edit.complexion
   const [beauty, setBeauty] = useState(layersOnly ? [] : active)
   const [fields, setFields] = useState(layersOnly ? [] : adjusted)
-  const [withMixer, setMixer] = useState(!layersOnly && !!current.edit.mixer)
-  const [withCurves, setCurves] = useState(!layersOnly && !!current.edit.curves)
-  const [withLut, setLut] = useState(!layersOnly && !!current.edit.lut)
-  const [withDetail, setDetail] = useState(!layersOnly && !!current.edit.detail)
-  const extras = extra.filter(([key]) => !!current.edit[key])
+  const effectSource = recipe ?? current.edit
+  const [withMixer, setMixer] = useState(!layersOnly && !!effectSource.mixer)
+  const [withCurves, setCurves] = useState(!layersOnly && !!effectSource.curves)
+  const [withLut, setLut] = useState(!layersOnly && !!effectSource.lut)
+  const [withDetail, setDetail] = useState(!layersOnly && !!effectSource.detail)
+  const extras = extra.filter(([key]) => !!effectSource[key])
   const activeExtras = extras
     .filter(([key]) =>
-      key === 'finish'
-        ? hasFinish(current.edit.finish)
-        : key === 'develop'
-          ? hasDevelop(current.edit.develop)
-          : current.edit[key]?.enabled,
+      recipe
+        ? !!recipe[key]
+        : key === 'garment'
+          ? hasGarment(current.edit.garment)
+          : key === 'finish'
+            ? hasFinish(current.edit.finish)
+            : key === 'develop'
+              ? hasDevelop(current.edit.develop)
+              : current.edit[key]?.enabled,
     )
     .map(([key]) => key)
   const [included, setIncluded] = useState<Extra[]>(layersOnly ? [] : activeExtras)
-  const [withTone, setTone] = useState(!layersOnly && !!current.edit.complexion?.strength)
-  const [withRegions, setRegions] = useState(!layersOnly && !!current.edit.semantic)
+  const toneAvailable = !!complexion && (save || !!complexion.strength)
+  const [withTone, setTone] = useState(!layersOnly && toneAvailable)
+  const regions = useMemo(
+    () => regionChoices(current.edit.semantic?.layers, save),
+    [current.edit.semantic, save],
+  )
+  const allRegions = regions.map((region) => region.index)
+  const [selectedRegions, setRegions] = useState(layersOnly ? [] : allRegions)
+  const withRegions = selectedRegions.length > 0
   const customBackground = current.edit.background?.mode === 'image'
   const shareBackground = !!current.edit.background && !customBackground
   const [withBackground, setBackground] = useState(!layersOnly && shareBackground)
@@ -113,6 +149,7 @@ export default function SyncDialog({
       (withCurves && photo.edit.manualCurves) ||
       (photo.edit.repair?.manual && (beauty.includes('acne') || beauty.includes('spots'))) ||
       included.some((key) => isManual(photo.edit, key)) ||
+      (withCrop && isManual(photo.edit, 'crop')) ||
       (withDetail && isManual(photo.edit, 'detail')) ||
       (withLut && isManual(photo.edit, 'lut')) ||
       (withTone && isManual(photo.edit, 'complexion')) ||
@@ -127,14 +164,30 @@ export default function SyncDialog({
     Number(withMixer) +
     Number(withCurves) +
     Number(withLocal) +
+    Number(withCrop) +
     Number(withDetail) +
     included.length +
     Number(withLut) +
     Number(withTone) +
-    Number(withRegions) +
+    selectedRegions.length +
     Number(withBackground) +
     Number(withLayers)
   const valid = count > 0 && (save ? !!nameInfo.name : chosen.length > 0)
+  const visibleBeauty = onlyAdjusted
+    ? available.filter((k) => active.includes(k) || beauty.includes(k))
+    : available
+
+  function selectSource(index: number) {
+    if (index === source) return
+    const next = captureSource(current.edit, aspect, sources[index]).preset
+    const skin = groups[4].keys
+    setFields((prev) =>
+      keys.filter((k) => (skin.includes(k) ? next.values[k] !== undefined : prev.includes(k))),
+    )
+    setBeauty(portraitKeys.filter((k) => next.portrait?.[k] !== undefined))
+    setTone(!!next.complexion)
+    pickSource(index)
+  }
 
   useEffect(() => {
     const node = dialog.current
@@ -147,6 +200,32 @@ export default function SyncDialog({
     setFields((previous) => keys.filter((key) => (group.includes(key) ? checked : previous.includes(key))))
   }
 
+  function chooseEffects(mode: 'all' | 'adjusted' | 'none') {
+    const on = mode !== 'none'
+    const all = mode === 'all'
+    if (all) showAdjusted(false)
+    else if (on && recipe) showAdjusted(!!presetIncludes(recipe).length)
+    setIncluded(!on ? [] : all ? extras.map(([key]) => key) : activeExtras)
+    setBeauty(!on ? [] : all ? available : active)
+    setFields(!on ? [] : all ? keys : adjusted)
+    setRegions(
+      !on
+        ? []
+        : all
+          ? allRegions
+          : regions.filter(({ settings }) => hasRegion(settings)).map(({ index }) => index),
+    )
+    setLut(on && !!effectSource.lut)
+    setTone(on && toneAvailable)
+    setBackground(on && shareBackground)
+    setCrop(all && !!cropRatio)
+    setDetail(on && !!effectSource.detail)
+    setLocal(on && !save && !!current.edit.local)
+    setLayers(on && !save && hasArtwork)
+    setCurves(on && !!effectSource.curves)
+    setMixer(on && !!effectSource.mixer)
+  }
+
   function toggleTarget(id: string) {
     setTargets((previous) => {
       const next = new Set(previous)
@@ -156,42 +235,53 @@ export default function SyncDialog({
     })
   }
 
-  function submit() {
-    if (!valid) return
-    const params = beauty.length ? selectPortrait(portrait!.values, beauty) : undefined
+  function selectedEffects(): Effects {
+    const params = beauty.length ? selectPortrait(faceValues, beauty) : undefined
     const effects: Effects = {}
     if (params) effects.portrait = params
     if (params && (params.acne !== undefined || params.spots !== undefined)) {
-      const repair = current.edit.repair
+      const repair = recipe?.repair ?? current.edit.repair
       effects.repair = repair
         ? { mode: repair.mode, protect: repair.protect }
         : { mode: 'classic', protect: true }
     }
-    if (withTone && current.edit.complexion) {
-      const { strength, texture } = current.edit.complexion
+    if (withTone && complexion) {
+      const { strength, texture } = complexion
       effects.complexion = { strength, texture }
     }
     const { lighting, lens, guard, develop, finish } = current.edit
-    if (included.includes('finish') && finish) effects.finish = finish
-    if (included.includes('lighting') && lighting) effects.lighting = lightingConfig(lighting)
-    if (included.includes('lens') && lens) effects.lens = lensConfig(lens)
-    if (included.includes('guard') && guard) effects.guard = guardConfig(guard)
-    if (included.includes('develop') && develop) effects.develop = { ...develop }
-    if (withDetail) effects.detail = current.edit.detail
-    if (withLut) effects.lut = current.edit.lut
-    if (withRegions && current.edit.semantic)
-      effects.semantic = current.edit.semantic.layers.map(regionConfig)
+    if (included.includes('finish') && finish) effects.finish = recipe?.finish ?? finish
+    if (included.includes('lighting') && lighting)
+      effects.lighting = recipe?.lighting ?? lightingConfig(lighting)
+    if (included.includes('lens') && lens) effects.lens = recipe?.lens ?? lensConfig(lens)
+    if (included.includes('guard') && guard) effects.guard = recipe?.guard ?? guardConfig(guard)
+    if (included.includes('develop') && develop) effects.develop = recipe?.develop ?? { ...develop }
+    if (included.includes('garment') && current.edit.garment)
+      effects.garment = recipe?.garment ?? garmentConfig(current.edit.garment)
+    if (withCrop && cropRatio) effects.cropRatio = cropRatio
+    if (withDetail) effects.detail = effectSource.detail
+    if (withLut) effects.lut = effectSource.lut
+    if (withRegions) effects.semantic = selectRegions(regions, selectedRegions)
     if (withBackground && current.edit.background && (!customBackground || !save)) {
       effects.background = backdropConfig(current.edit.background)
       if (customBackground && !save) effects.backdropImage = current.edit.background.image
     }
+    return effects
+  }
+  function selectedPreset() {
+    const preset: Preset = { name: nameInfo.name, values: {}, ...selectedEffects() }
+    if (withMixer) preset.mixer = effectSource.mixer
+    if (withCurves) preset.curves = effectSource.curves
+    for (const key of fields) preset.values[key] = values[key]
+    if (fields.includes('exposure') && current.edit.softExposure) preset.softExposure = true
+    if (hasSingleLeft(preset.portrait)) preset.independentSides = true
+    return preset
+  }
+  const summary = save ? presetIncludes(selectedPreset()) : []
+  function submit() {
+    if (!valid) return
     if (save) {
-      const preset: Preset = { name: nameInfo.name, values: {}, ...effects }
-      if (withMixer) preset.mixer = current.edit.mixer
-      if (withCurves) preset.curves = current.edit.curves
-      for (const key of fields) preset.values[key] = values[key]
-      if (fields.includes('exposure') && current.edit.softExposure) preset.softExposure = true
-      onSave(preset)
+      onSave(selectedPreset())
     } else {
       onSync(
         chosen.map((photo) => photo.id),
@@ -201,7 +291,7 @@ export default function SyncDialog({
         withCurves,
         withLocal,
         withLayers,
-        { ...effects, append },
+        { ...selectedEffects(), append: withRegions && append },
       )
     }
   }
@@ -249,6 +339,11 @@ export default function SyncDialog({
                 {nameInfo.error ?? nameInfo.notice}
               </p>
             )}
+            <SubjectPicker choices={sources} index={source} select={selectSource} image={original} />
+            <div className="sy-summary" role="status">
+              <strong>{summary.length ? '已包含 ' + summary.length + ' 组效果' : '尚未选择效果'}</strong>
+              <span>{summary.length ? summary.join('、') : '可先修图，或手动勾选需要保存的参数。'}</span>
+            </div>
           </>
         ) : (
           <section aria-label="选择目标照片">
@@ -298,79 +393,47 @@ export default function SyncDialog({
           <span>
             {save ? '预设参数' : paste ? '粘贴参数' : '同步参数'} <small>已选 {count} 项</small>
           </span>
+          {save && (
+            <label className="sy-filter">
+              <input
+                type="checkbox"
+                checked={onlyAdjusted}
+                onChange={(e) => showAdjusted(e.target.checked)}
+              />
+              仅看已调
+            </label>
+          )}
+          <button onClick={() => chooseEffects('all')}>全选</button>
           <button
-            onClick={() => {
-              setIncluded(extras.map(([key]) => key))
-              setBeauty(available)
-              setFields(keys)
-              setLut(!!current.edit.lut)
-              setTone(!!current.edit.complexion?.strength)
-              setRegions(!!current.edit.semantic)
-              setBackground(shareBackground)
-              setDetail(!!current.edit.detail)
-              setLocal(!save && !!current.edit.local)
-              setLayers(!save && hasArtwork)
-              setCurves(!!current.edit.curves)
-              setMixer(!!current.edit.mixer)
-            }}
+            title={save ? '恢复全部已调的可复用效果' : '选择已调整的项目'}
+            onClick={() => chooseEffects('adjusted')}
           >
-            全选
+            {save ? '整套已调' : '已调整'}
           </button>
-          <button
-            onClick={() => {
-              setIncluded(activeExtras)
-              setBeauty(active)
-              setFields(adjusted)
-              setLut(!!current.edit.lut)
-              setTone(!!current.edit.complexion?.strength)
-              setRegions(!!current.edit.semantic)
-              setBackground(shareBackground)
-              setDetail(!!current.edit.detail)
-              setLocal(!save && !!current.edit.local)
-              setLayers(!save && hasArtwork)
-              setCurves(!!current.edit.curves)
-              setMixer(!!current.edit.mixer)
-            }}
-          >
-            已调整
-          </button>
-          <button
-            onClick={() => {
-              setIncluded([])
-              setBeauty([])
-              setFields([])
-              setLut(false)
-              setTone(false)
-              setRegions(false)
-              setBackground(false)
-              setDetail(false)
-              setLocal(false)
-              setLayers(false)
-              setCurves(false)
-              setMixer(false)
-            }}
-          >
-            清空
-          </button>
+          <button onClick={() => chooseEffects('none')}>清空</button>
         </div>
         <div className="sy-table">
           {groups.map((group) => {
-            const checked = group.keys.filter((key) => fields.includes(key)).length
+            const visible = onlyAdjusted
+              ? group.keys.filter((key) => adjusted.includes(key) || fields.includes(key))
+              : group.keys
+            if (!visible.length) return null
+            const checked = visible.filter((key) => fields.includes(key)).length
             return (
               <div className="sy-group" key={group.title}>
                 <label className="sy-title">
                   <input
                     type="checkbox"
-                    checked={checked === group.keys.length}
+                    checked={checked === visible.length}
                     ref={(node) => {
-                      if (node) node.indeterminate = checked > 0 && checked < group.keys.length
+                      if (node) node.indeterminate = checked > 0 && checked < visible.length
                     }}
-                    onChange={(e) => toggleFields(group.keys, e.target.checked)}
+                    onChange={(e) => toggleFields(visible, e.target.checked)}
                   />
                   {group.title}
                 </label>
                 <div className="sy-options">
-                  {group.keys.map((key) => (
+                  {visible.map((key) => (
                     <label
                       key={key}
                       title={
@@ -398,93 +461,120 @@ export default function SyncDialog({
               </div>
             )
           })}
-          {available.length > 0 && (
-            <div className="sy-group">
-              <label className="sy-title">
-                <input
-                  type="checkbox"
-                  checked={beauty.length === available.length}
-                  ref={(node) => {
-                    if (node) node.indeterminate = beauty.length > 0 && beauty.length < available.length
-                  }}
-                  onChange={(e) => setBeauty(e.target.checked ? available : [])}
-                />
-                人像精修
-              </label>
-              <div className="sy-options">
-                {available.map((k) => (
-                  <label key={k}>
-                    <input
-                      type="checkbox"
-                      aria-label={keyNames[k]}
-                      checked={beauty.includes(k)}
-                      onChange={(e) =>
-                        setBeauty(e.target.checked ? [...beauty, k] : beauty.filter((v) => v !== k))
-                      }
-                    />
-                    {keyNames[k]}
-                    {pairs[k] ? ' · 左' : ''}
-                    <small>{portrait?.values[k] ?? 0}</small>
-                  </label>
-                ))}
+          {portraitPresetGroups.map((group) => {
+            const visible = visibleBeauty.filter((k) => group.keys.includes(k))
+            if (!visible.length) return null
+            const checked = visible.filter((k) => beauty.includes(k))
+            return (
+              <ChoiceGroup
+                key={group.title}
+                title={group.title}
+                checked={checked.length}
+                total={visible.length}
+                summary={checked.map((k) => keyNames[k] + (pairs[k] ? ' · 左' : '')).join('、') || '未选择'}
+                toggle={(on) =>
+                  setBeauty(available.filter((k) => (visible.includes(k) ? on : beauty.includes(k))))
+                }
+              >
+                <div className="sy-options">
+                  {visible.map((k) => (
+                    <label key={k}>
+                      <input
+                        type="checkbox"
+                        aria-label={keyNames[k]}
+                        checked={beauty.includes(k)}
+                        onChange={(e) =>
+                          setBeauty(e.target.checked ? [...beauty, k] : beauty.filter((v) => v !== k))
+                        }
+                      />
+                      {keyNames[k]}
+                      {pairs[k] ? ' · 左' : ''}
+                      <small>{faceValues[k] ?? 0}</small>
+                    </label>
+                  ))}
+                </div>
+              </ChoiceGroup>
+            )
+          })}
+          {extras
+            .filter(([key]) => !onlyAdjusted || activeExtras.includes(key))
+            .map(([key, label, hint]) => (
+              <div key={key} className="sy-group">
+                <label className="sy-title">
+                  <input
+                    type="checkbox"
+                    checked={included.includes(key)}
+                    onChange={(e) =>
+                      setIncluded(e.target.checked ? [...included, key] : included.filter((k) => k !== key))
+                    }
+                  />
+                  {label}
+                </label>
+                <div className="sy-desc">{hint}</div>
               </div>
-            </div>
-          )}
-          {extras.map(([key, label, hint]) => (
-            <div key={key} className="sy-group">
-              <label className="sy-title">
-                <input
-                  type="checkbox"
-                  checked={included.includes(key)}
-                  onChange={(e) =>
-                    setIncluded(e.target.checked ? [...included, key] : included.filter((k) => k !== key))
-                  }
-                />
-                {label}
-              </label>
-              <div className="sy-desc">{hint}</div>
-            </div>
-          ))}
-          {!!current.edit.complexion?.strength && (
+            ))}
+          {toneAvailable && complexion && (
             <div className="sy-group">
               <label className="sy-title">
                 <input type="checkbox" checked={withTone} onChange={(e) => setTone(e.target.checked)} />
                 AI 匀肤
               </label>
               <div className="sy-desc">
-                匀肤强度 {current.edit.complexion.strength} · 肌理保留 {current.edit.complexion.texture}
+                匀肤强度 {complexion.strength} · 肌理保留 {complexion.texture}
               </div>
             </div>
           )}
-          {current.edit.lut && (
+          {effectSource.lut && (
             <div className="sy-group">
               <label className="sy-title">
                 <input type="checkbox" checked={withLut} onChange={(e) => setLut(e.target.checked)} />
                 滤镜
               </label>
               <div className="sy-desc">
-                {current.edit.lut.name} · {current.edit.lut.strength}%
+                {effectSource.lut.name} · {effectSource.lut.strength}%
               </div>
             </div>
           )}
-          {current.edit.semantic && (
-            <div className="sy-group">
-              <label className="sy-title">
-                <input type="checkbox" checked={withRegions} onChange={(e) => setRegions(e.target.checked)} />
-                智能选区
-              </label>
-              <div className="sy-desc">
-                在目标照片重新分区，不复制笔刷
-                {!save && (
+          {!!regions.length && (
+            <ChoiceGroup
+              title="智能选区"
+              checked={selectedRegions.length}
+              total={regions.length}
+              summary={
+                regions
+                  .filter(({ index }) => selectedRegions.includes(index))
+                  .map(({ index, target }) => index + 1 + ' ' + target)
+                  .join('、') || '未选择'
+              }
+              toggle={(on) => setRegions(on ? allRegions : [])}
+              regions
+            >
+              <RegionChecks choices={regions} selected={selectedRegions} change={setRegions} />
+              {!save && (
+                <div className="sy-desc">
+                  目标照片的已有选区
                   <select
                     aria-label="智能选区合并方式"
+                    disabled={!withRegions}
                     value={append ? 'add' : 'replace'}
                     onChange={(e) => setAppend(e.target.value === 'add')}
                   >
                     <option value="replace">替换</option>
                     <option value="add">叠加</option>
                   </select>
-                )}
+                </div>
+              )}
+            </ChoiceGroup>
+          )}
+          {!!cropRatio && (
+            <div className="sy-group">
+              <label className="sy-title">
+                <input type="checkbox" checked={withCrop} onChange={(e) => setCrop(e.target.checked)} />
+                裁剪比例
+              </label>
+              <div className="sy-desc">
+                {ratioLabel(cropRatio)} · {current.edit.crop ? '当前裁剪' : '原图比例'}
+                。按目标照片取景，不复制裁剪位置。
               </div>
             </div>
           )}
@@ -551,7 +641,7 @@ export default function SyncDialog({
               </div>
             </div>
           )}
-          {current.edit.curves && (
+          {effectSource.curves && (
             <div className="sy-group">
               <label className="sy-title">
                 <input type="checkbox" checked={withCurves} onChange={(e) => setCurves(e.target.checked)} />
@@ -560,7 +650,7 @@ export default function SyncDialog({
               <div>RGB 及各通道控制点</div>
             </div>
           )}
-          {current.edit.mixer && (
+          {effectSource.mixer && (
             <div className="sy-group">
               <label className="sy-title">
                 <input type="checkbox" checked={withMixer} onChange={(e) => setMixer(e.target.checked)} />
@@ -570,12 +660,20 @@ export default function SyncDialog({
             </div>
           )}
         </div>
+        {save && !!capture?.omissions.length && (
+          <p className="sy-omissions">
+            <strong>只留在本张</strong>
+            {capture.omissions.join('、')}
+          </p>
+        )}
         <small className="sy-hint">
           {!count
-            ? '请勾选至少一项参数。单人调整和手动修补仅保留在当前照片。'
-            : fields.some((k) => values[k] === 0) || beauty.some((k) => !portrait?.values[k])
+            ? '请勾选至少一项参数。'
+            : fields.some((k) => values[k] === 0) || beauty.some((k) => !faceValues[k])
               ? '勾选值为 0 的参数会将该项设为 0。'
-              : '同步所有人参数和所选祛瑕方式。单人调整、笔刷、裁剪、液化和点修留在本张。'}
+              : save
+                ? '一款预设可同时保存以上效果。人物定位与智能选区会在新照片上重新计算。'
+                : '同步所有人参数和所选祛瑕方式。单人调整、笔刷、裁剪位置、手动液化和点修留在本张。'}
         </small>
       </div>
       <footer className="sy-footer">

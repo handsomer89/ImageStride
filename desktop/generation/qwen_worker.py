@@ -352,8 +352,13 @@ def next_request(root, engine):
             mode = engine.pressure()
         event("cache", mode=mode)
         return engine if mode != "off" else None
-    if len(header["images"]) > 2:
+    images = header["images"]
+    if len(images) > 3:
         raise ValueError("references")
+    if len(images) == 3:
+        width, height = images[2]
+        if images[0] != images[1] or width * height > 300000:
+            raise ValueError("reference dimensions")
     frames = [frame(size) for size in header["images"]]
     event("runtime")
     reused = {"process": engine is not None}

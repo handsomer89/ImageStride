@@ -20,10 +20,24 @@
 | 调色 | 照片和预设的 `lut.data` |
 | 图片图层 | `layers[].src`，仅限 `kind` 为 `image` 的图层，包括生成的透明 PNG 和图片水印 |
 | 智能分区和背景 | `semantic.map`、`semantic.layers[].custom`、`background.matte`、`background.image` 的 `payload` |
+| 衣物 | `garment.map` 的分区图和 `garment.custom` 的笔刷蒙版，均取 `payload`。确认的手持物保护合并进笔刷蒙版。 |
 | 人像 | `repair.patches[].map` 和 `complexion.patches[].map` 的 `payload` |
 | 光影、镜头和形变保护 | `lighting` 与 `lens` 的 `depth` 和 `matte`，以及 `lens.paint`、`guard.matte`、`guard.freeze` 的 `payload` |
 
 0.6.0 保留原有三张表，另建原片识别表。[裁剪](crop.md)保存归一化矩形，[手动精修](healing.md)保存路径、取样位置、笔径、羽化、不透明度和模式。[后调色](finishing.md)记录独立的 `finish` 参数，多图统一会写入目标照片各自的调整值。选中人物的头像、跨片相似度和 SFace 向量不写入项目。
+
+## 0.7 的照片、预设和缓存
+
+| 内容 | 本张照片 | 保存或分享预设 |
+| --- | --- | --- |
+| [RAW 调色](develop.md) | `develop.recover` 记录高光保护，`develop.profile` 记录影调和强度，`develop.blotches` 记录减少彩斑的强度。旧照片缺少这些字段时保持原有处理。 | 原生预设可携带三项。套到非 RAW 照片时跳过高光保护和 RAW 影调。XMP 跳过这三项。 |
+| [单人调整](portrait.md) | 定位、共用值和各人独立调整分别保存。手动归零可覆盖共用参数。 | 可取共用参数，或把指定人物的有效数值提取为共用参数。头像、人物编号、坐标、修补块和身份信息留在预设之外。 |
+| [衣物](garment.md) | 保留上下装分界、识别结果、手绘修正和各项参数。与智能选区内容相同的分区图共用一份素材。 | 传递粗细去皱、清理、织物细节、色域和换色等设置。目标图沿用自己的分界与选区，手持物保护随本张蒙版保存。 |
+| [裁剪](preset-files.md) | 继续保存本张的具体选框。 | 可选的 `cropRatio` 只记录显示宽度除以高度。默认不勾选。目标图按自身构图应用，旧预设缺少此项时不改选框。 |
+
+[虚拟副本命名](culling.md)只修改项目中的 `Photo.name`，沿用原扩展名。新副本用 `sourceName` 记录原片文件名，`copyOf` 仍指向最初的来源 ID。旧副本没有原片名时，重命名可从同项目的来源记录补齐。命名不改变编辑参数、既有导出标记、磁盘路径或抽样摘要。「在文件夹中显示」和「重新定位」始终按照片 ID 读取数据库中的真实位置。
+
+[原片缓存](../desktop/library.cjs)使用路径、修改时间、文件大小、FBDD 档位和高光保护开关区分解码结果。虚拟副本参数相同时可共享，参数不同时各自占用缓存名额。临时 16 位解码数据、[工作区预览](../src/app/photoSources.ts)和点选物件的模型特征都不写入项目库。关闭应用后重新按需计算。缓存容量见[桌面架构](architecture.md)。
 
 ## 移动原片后重新定位
 
@@ -38,9 +52,9 @@
 ## 透明素材和生成文件
 
 - [导入器](../src/engine/render.ts)通过文件头排除明确不透明的编码，对其余图像检查原始尺寸下的 Alpha。大图每次读取至多 1 MiB 像素。新导入照片的 `transparent` 标记与缩略图一起保存，透明图使用 PNG 缩略图。选中带透明标记或透明背景的照片时，[整批导出](export.md)保留 PNG。
-- [生成窗口](../src/features/generation/GenerationDialog.tsx)在窗口内暂存最近四个候选。确认「加入项目」或「保存透明层」时，[主进程](../desktop/generation/service.cjs)在 `generated/` 独占创建新 PNG，再按普通照片导入。移出项目不会删除这个文件。备份时要保留该目录。
-- 「添加为图层」将带 Alpha 的 PNG 写入当前照片的[图片图层](../src/engine/layers.ts)。这条路径保留图层像素，限制长边 2048 像素、总计 256 万像素。移动、缩放或修改不透明度只需改图层参数。普通图片水印另行缩小并转成 WebP。
-- [生成工作流](../src/features/generation/WorkflowShelf.tsx)最多在本机保存 30 份。导出的 `.isflow` 包含提示词、模型方案、采样和选区类型等设置，不携带照片、手绘蒙版、运行环境路径或权重。分享前请检查文字和引用的素材。
+- [生成窗口](../src/features/generation/GenerationDialog.tsx)在窗口内暂存最近四个候选及对应选区、参考图和参数。关闭前请保存需要的结果。确认「加入项目」或「保存透明层」时，[主进程](../desktop/generation/service.cjs)在 `generated/` 独占创建新 PNG，再按普通照片导入。移出项目不会删除这个文件。备份时要保留该目录。
+- 「添加为图层」将带 Alpha 的 PNG 写入当前照片的[图片图层](../src/engine/layers.ts)，限制长边 2048 像素、总计 256 万像素。独立物件可移动缩放。局部重绘的[透明补片](../src/engine/generation/patch.ts)只保存局部画面和对应位置，裁剪、旋转和翻转时仍贴合原照片，不随普通图层同步。普通图片水印另行缩小并转成 WebP。
+- [生成工作流](../src/features/generation/WorkflowShelf.tsx)最多在本机保存 30 份个人方案，内置模板不占名额。导出的 `.isflow` 包含提示词、模型方案、采样和选区类型等设置，不携带原片、参考图、点选记录、手绘蒙版、运行环境路径或权重。分享前请检查提示词。
 
 ## 项目以外的本机数据
 
@@ -57,7 +71,7 @@
 2. [保存队列](../src/platform/storage.ts)串行提交。已确认的缩略图和未变素材不重复发送。新增内容逐项计算摘要，随 `editAssetsV1` 传输。这个数组不写入目录 JSON。其余目录元数据仍按快照更新。
 3. 新照片、缩略图、编辑素材、目录和无引用数据回收在同一笔 SQLite 事务中提交。失败时回滚，传输缓存只记住上次成功的快照。重试会补发尚未确认的内容。
 4. 回收站、其他项目和预设中的引用同样有效。删除最后一个引用后，SQLite 可重用回收的页面，文件大小未必立即缩小。撤销时从会话历史补发已回收的数据。主进程只在会话内记住自己创建的副本及来源 ID，供[重做副本](../src/core/photoHistory.ts)恢复原片引用。
-5. [后台导出](../src/features/export/exportTask.ts)在内存保留批次、编辑快照及已完成文件的清单。写入成功只更新仍匹配的照片版本。关闭应用后不恢复导出任务、多选范围或撤销栈。
+5. [后台导出](../src/features/export/exportTask.ts)在内存保留批次、编辑快照及已完成文件的清单。「按当前编辑」写入成功后只更新仍匹配的照片版本。[临时套用修图预设](export.md)时，重试沿用该批预设和手调保护，图库编辑、历史和导出标记都不变。导出方案及「沿用上次」不记住这款修图预设。关闭应用后不恢复导出任务、多选范围或撤销栈。
 
 ## 旧版本与备份
 
@@ -68,3 +82,5 @@
 ## 验证
 
 运行 `node --experimental-strip-types --test tests/unit/library.test.ts tests/unit/assets.test.ts tests/unit/photoHistory.test.ts tests/unit/relocate.test.ts tests/unit/transparentLayers.test.ts` 检查迁移、去重、回滚、重做、原片重新定位和透明图层。真实导入与导出检查见[透明 PNG 用例](../tests/desktop/alpha.mjs)，CUDA 生成图层检查见[生成用例](../tests/desktop/generation-layers.mjs)和[开发说明](development.md)。
+
+0.7 增量检查覆盖 [RAW 解码变体](../tests/unit/rawProfiles.test.ts)、[预览复用](../tests/unit/photoSources.test.ts)、[衣物与手持物蒙版](../tests/unit/garmentObject.test.ts)、[裁剪比例](../tests/unit/presetCrop.test.ts)及[临时导出预设](../tests/unit/exportLook.test.ts)。

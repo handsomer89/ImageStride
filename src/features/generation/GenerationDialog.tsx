@@ -1,4 +1,4 @@
-import { useState, useReducer, useMemo, useLayoutEffect, useRef } from 'react'
+import { useState, useReducer, useMemo, useLayoutEffect, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Box,
@@ -19,25 +19,57 @@ import {
   X,
 } from 'lucide-react'
 import { sizeOf, type Photo } from '../../core/model'
-import { canvas as createCanvas, cropCanvas, outputFor, resize } from '../../engine/render'
+import { canvas as createCanvas, outputFor, resize } from '../../engine/render'
+import { scenePhoto } from '../../engine/generation/photoLayers'
+import { usePhotoInput } from './usePhotoInput'
 import {
   chooseMode,
+  chooseRegionTask,
+  allowsReference,
+  regionTaskOf,
   defaultPlacement,
   hasMask,
   modes,
   type Step,
   type FlowMode,
+  type FlowEntry,
+  type RegionTask,
   type Workflow,
 } from '../../engine/generation/workflow'
-import { compose, extensionFrame, makeLayer, pngData, type Candidate } from '../../engine/generation/compose'
+import {
+  compose,
+  extensionFrame,
+  makeLayer,
+  makePatch,
+  pngData,
+  type Candidate,
+} from '../../engine/generation/compose'
 import { sanitizePlacement } from '../../engine/generation/alpha'
 import { generatedLayerImage, reuseLayerImage, type Layer } from '../../engine/layers'
 import { photoFrame } from '../../engine/layerGeometry'
-import { extended, layout, focusBox, entire, canComposite } from '../../engine/generation/geometry'
+import {
+  extended,
+  layout,
+  focusBox,
+  entire,
+  canComposite,
+  type Box as Bounds,
+} from '../../engine/generation/geometry'
+import { patchArea, stampLayout } from '../../engine/generation/patch'
 import { desktop, type Source } from '../../platform/desktop'
 import type { Variant } from '../../platform/generation'
-import type { BrushMode } from '../../engine/masks/brush'
-import { Bar, InferenceControls, PaintControls, PromptControls, ReferencePicker, Section } from './Controls'
+import type { SelectionTool } from '../../engine/generation/marks'
+import { isPointTool } from '../../engine/generation/object'
+import ModelCenter from '../models/ModelCenter'
+import {
+  Bar,
+  InferenceControls,
+  PaintControls,
+  PromptControls,
+  ReferencePicker,
+  RegionChooser,
+  Section,
+} from './Controls'
 import GenerationModels, {
   licenseWarning,
   messageOf,
@@ -54,10 +86,9 @@ import { initialDraft, updateDraft } from './draft'
 import { createReferenceReader, type Reference } from './reference'
 import './workflow.css'
 
-type Props = {
+type Props = FlowEntry & {
   photo?: Photo
   image?: HTMLCanvasElement
-  mode: FlowMode
   gpu: boolean
   onClose: () => void
   onAdd: (source: Source) => Promise<void>
@@ -121,20 +152,26 @@ function viewSize(full: Photo | undefined, w: Workflow) {
   const size = sizeOf(full)
   return w.mode === 'extend' ? extended(size, w) : size
 }
-function previewSize(
-  w: Workflow,
-  src: HTMLCanvasElement | undefined,
-  mask: ReturnType<typeof useSelection>['mask'],
-) {
+function previewSize(w: Workflow, src: HTMLCanvasElement | undefined, frame?: Bounds) {
   try {
-    const area = w.mode === 'fill' && mask ? focusBox(mask.alpha, mask) : entire
-    const { inference } = layout(src ?? { width: 1, height: 1 }, w, area)
+    if (w.mode === 'fill' && !frame) return '请先选择区域'
+    const { inference } = layout(src ?? { width: 1, height: 1 }, w, frame ?? entire)
     return inference.width + ' × ' + inference.height
   } catch {
     return '选择有效区域'
   }
 }
-export default function GenerationDialog({ photo, image, mode, gpu, onClose, onAdd, onLayer }: Props) {
+export default function GenerationDialog({
+  photo,
+  image,
+  mode,
+  regionTask,
+  initialTemplate,
+  gpu,
+  onClose,
+  onAdd,
+  onLayer,
+}: Props) {
   const node = useRef<HTMLDialogElement>(null)
   const aside = useRef<HTMLElement>(null)
   const { state: s, error: bootError, update: updateEngine, warn: warnBoot } = useGeneration()
@@ -142,7 +179,7 @@ export default function GenerationDialog({ photo, image, mode, gpu, onClose, onA
   const job = useJob(warn)
   const [{ workflow: w, compact, pending }, dispatch] = useReducer(
     updateDraft,
-    { mode, compact: !!desktop?.compact },
+    { mode, regionTask, initialTemplate, compact: !!desktop?.compact },
     initialDraft,
   )
   const [refImage, setReference] = useState<Reference>()
@@ -157,44 +194,73 @@ export default function GenerationDialog({ photo, image, mode, gpu, onClose, onA
   const [acceptPreview, allowPreview] = useState(false)
   const [saving, write] = useState(false)
   const [setup, settings] = useState(false)
+  const [pointModels, showPointModels] = useState(false)
   const [showPath, showWorkflow] = useState(false)
   const [soloLayer, inspect] = useState(false)
-  const [step, focus] = useState<Step>(mode === 'fill' || mode === 'background' ? 'region' : 'prompt')
-  const [brush, tool] = useState<BrushMode | null>(mode === 'fill' ? 'add' : null)
+  const [step, focus] = useState<Step>(
+    mode === 'fill' || mode === 'background' || (w.region === 'clothing' && photo?.edit.garment)
+      ? 'region'
+      : 'prompt',
+  )
+  const [brush, tool] = useState<SelectionTool | null>(mode === 'fill' ? 'add' : null)
+  const taskDrafts = useRef<Partial<Record<RegionTask, Pick<Workflow, 'prompt' | 'name' | 'feather'>>>>({})
   const [diameter, radius] = useState(60)
   const locked = !!job.progress || saving
-  const source = useMemo(
-    () => (image && photo ? resize(cropCanvas(image, photo.edit), 2048) : undefined),
-    // Background export replaces a Photo to update its exported flag. Do
-    // not recreate the selection canvas and discard the user's strokes.
-    [image, photo?.id, photo?.edit.crop],
-  )
-  const selection = useSelection(source, w, gpu)
+  const input = usePhotoInput(image, photo)
+  const { source } = input
+  const needsPhoto = w.mode !== 'draw' && !source
+  const clearTrial = useCallback(() => {
+    inspect(false)
+    pick(undefined)
+    warn('')
+  }, [])
+  const selection = useSelection(source, w, gpu, clearTrial, photo?.edit)
+  const { object } = selection
+  useLayoutEffect(() => {
+    if (!isPointTool(brush)) return
+    if (!object.ready) tool('add')
+    else if (brush === 'point-remove' && !object.points.length) tool('point-add')
+  }, [brush, object.ready, object.points.length])
   const before = useMemo(
     () =>
       w.mode === 'draw' ? undefined : source && w.mode === 'extend' ? extensionFrame(source, w) : source,
     [source, w.mode, w.side, w.extend],
   )
   const after = useMemo(
-    () => (current ? compose(source, current, w.feather, w.blend, w.placement) : undefined),
+    () =>
+      current && (source || current.workflow.mode === 'draw')
+        ? compose(source, current, w.feather, w.blend, w.placement)
+        : undefined,
     [current, source, w.feather, w.blend, w.placement],
   )
   const position = w.placement ?? defaultPlacement
+  const output = viewSize(photo, w)
+  const reducedPatch = useMemo(
+    () =>
+      current?.layer === 'patch' && current.mask && output
+        ? stampLayout(current.mask, output).reduced
+        : false,
+    [current, output?.width, output?.height],
+  )
   const inspection = useMemo(
     () =>
-      soloLayer && source && current?.layer && !brush ? makeLayer(source, current, w.feather) : undefined,
-    [soloLayer, current, source, w.feather, brush],
+      soloLayer && source && current?.layer && !brush
+        ? makeLayer(source, current, w.feather, output)
+        : undefined,
+    [soloLayer, current, source, w.feather, brush, output?.width, output?.height],
   )
-  const size = useMemo(
-    () => previewSize(w, source, selection.mask),
-    [w.mode, w.extend, w.side, w.aspect, w.resolution, source, selection.mask],
-  )
-  const output = viewSize(photo, w)
+  const regionFrame = useMemo(() => {
+    const mask = selection.mask
+    return w.mode === 'fill' && mask && !selection.empty
+      ? focusBox(mask.alpha, mask, w.regionTask)
+      : undefined
+  }, [w.mode, w.regionTask, selection.mask, selection.empty])
+  const size = previewSize(w, source, regionFrame)
   const limited = !!output && !canComposite(output)
   const savingSize = keep && output && !limited ? output : after
   const choices = s ? requiredFiles(s, w.variant) : []
   const usable = s && readyToCheck(s, w.variant)
-  const loadError = s ? '' : bootError
+  const loadError = (needsPhoto && input.error) || (s ? '' : bootError)
   const stateInfo = !s
     ? loadError
       ? '检查失败 · 打开设置重试'
@@ -234,37 +300,55 @@ export default function GenerationDialog({ photo, image, mode, gpu, onClose, onA
         .then(updateEngine)
         .catch((e) => warnBoot(messageOf(e)))
   }
+  function changeTool(value: SelectionTool | null) {
+    if (!isPointTool(value) && object.busy) object.stop()
+    tool(value)
+  }
   function to(next: Step) {
     focus(next)
-    if (next !== 'region') tool(null)
-    else if (needsMask) tool('add')
+    if (next !== 'region') changeTool(null)
+    else if (needsMask && !brush) tool('add')
     aside.current
       ?.querySelector('[data-step="' + next + '"]')
       ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
   }
-  function clearTrial() {
-    inspect(false)
-    pick(undefined)
-    warn('')
-  }
   function load(next: Workflow, custom: boolean) {
     referenceReader.cancel()
     dispatch({ type: custom ? 'restore' : 'template', workflow: next })
-    if (
-      next.mode !== w.mode ||
-      next.region !== w.region ||
-      next.side !== w.side ||
-      next.extend !== w.extend
-    ) {
+    if (next.mode !== w.mode || next.region !== w.region) {
       clearTrial()
       selection.reset()
-    }
+    } else if (
+      next.name !== w.name ||
+      next.prompt !== w.prompt ||
+      next.negative !== w.negative ||
+      (w.mode === 'fill' && w.regionTask !== next.regionTask) ||
+      (w.mode === 'extend' && (next.side !== w.side || next.extend !== w.extend))
+    )
+      clearTrial()
     const local = next.region === 'brush'
-    tool(local ? 'add' : null)
-    focus(local ? 'region' : 'prompt')
-    if (next.mode === 'draw' || next.mode === 'fill' || (next.mode === 'insert') !== (w.mode === 'insert'))
+    changeTool(local ? 'add' : null)
+    focus(local || (next.region === 'clothing' && photo?.edit.garment) ? 'region' : 'prompt')
+    // A material swatch for a wall must not silently become the object
+    // reference in a subsequent hand-held replacement.
+    if (
+      !allowsReference(next) ||
+      next.mode !== w.mode ||
+      (next.mode === 'fill' && (regionTaskOf(next) !== regionTaskOf(w) || next.prompt !== w.prompt))
+    )
       setReference(undefined)
     aside.current?.scrollTo(0, 0)
+  }
+  function switchRegionTask(task: RegionTask) {
+    const currentTask = regionTaskOf(w)
+    taskDrafts.current[currentTask] = { prompt: w.prompt, name: w.name, feather: w.feather }
+    load({ ...chooseRegionTask(w, task), ...taskDrafts.current[task] }, false)
+  }
+  function editMarks(redo = false) {
+    if (selection.loading || (redo ? !selection.canRedo : !selection.dirty)) return
+    if (redo) selection.redo()
+    else selection.undo()
+    to('region')
   }
   function change(patch: Partial<Workflow>) {
     if (patch.region !== undefined || patch.side !== undefined || patch.extend !== undefined) {
@@ -288,19 +372,20 @@ export default function GenerationDialog({ photo, image, mode, gpu, onClose, onA
     warn('')
   }
   async function generate() {
-    if (locked || referenceReader.busy) return
+    if (locked || needsPhoto || referenceReader.busy || selection.loading || object.busy) return
     if (!usable) {
       settings(true)
       return
     }
     if (selection.empty) {
       to('region')
-      warn('请先涂抹需要生成的区域')
+      warn(w.mode === 'fill' ? '请先选中需要生成的区域' : '请先涂抹需要生成的区域')
       return
     }
     tool(null)
     inspect(false)
-    const result = await job.start(w, source, selection.mask, refImage?.image, compact)
+    const local = w.mode === 'fill' ? input.local : undefined
+    const result = await job.start(w, source, selection.mask, refImage?.image, compact, local)
     if (result) {
       const trial: Trial = {
         ...result,
@@ -338,7 +423,7 @@ export default function GenerationDialog({ photo, image, mode, gpu, onClose, onA
         w.mode !== 'draw' &&
         (output.width !== after.width || output.height !== after.height)
       ) {
-        const original = await outputFor({ ...photo, edit: { ...photo.edit, layers: undefined } }, 0, false)
+        const original = await outputFor(scenePhoto(photo), 0, false)
         canvas = compose(original, current, w.feather, w.blend, w.placement)
       }
       const png = await pngData(canvas)
@@ -353,12 +438,18 @@ export default function GenerationDialog({ photo, image, mode, gpu, onClose, onA
     if (!current?.layer || !source || locked || !photo) return
     write(true)
     try {
-      const transparent = makeLayer(source, current, w.feather)
+      const patch = current.layer === 'patch' ? makePatch(current, w.feather, output ?? source) : undefined
+      const transparent = patch?.image ?? makeLayer(source, current, w.feather)
       const layer = await generatedLayerImage(transparent, current.workflow.name)
       const placement =
         current.workflow.mode === 'insert'
           ? position
-          : { x: 0.5, y: 0.5, size: 1, photoFrame: photoFrame(photo.edit.crop) }
+          : {
+              x: 0.5,
+              y: 0.5,
+              size: 1,
+              photoFrame: photoFrame(patch ? patchArea(photo.edit.crop, patch.area) : photo.edit.crop),
+            }
       onLayer(reuseLayerImage(layer, { ...layer, ...placement, opacity: w.blend / 100 }))
     } catch (e) {
       warn(messageOf(e))
@@ -366,6 +457,25 @@ export default function GenerationDialog({ photo, image, mode, gpu, onClose, onA
     }
   }
   const modeKeys = Object.keys(modes) as FlowMode[]
+  const referenceField = allowsReference(w) && (
+    <>
+      <ReferencePicker
+        reference={refImage}
+        loading={reading}
+        load={referenceReader.load}
+        clear={() => {
+          if (referenceReader.busy) referenceReader.cancel()
+          else setReference(undefined)
+        }}
+      />
+      {w.mode === 'fill' && refImage && (
+        <p>
+          {compact ? '参考图缩至 384 档。' : '参考图缩至 512 档。'}
+          多图编码会增加内存和显存开销，小显存可先移除参考图。
+        </p>
+      )}
+    </>
+  )
   return createPortal(
     <dialog
       className={'gw-dialog' + (showPath ? ' gw-expanded' : '')}
@@ -373,24 +483,41 @@ export default function GenerationDialog({ photo, image, mode, gpu, onClose, onA
       ref={node}
       onCancel={(e) => {
         e.preventDefault()
-        if (!setup) close()
+        if (!setup && !pointModels) close()
       }}
       onKeyDown={(e) => {
         e.stopPropagation()
-        if (setup || (e.target as HTMLElement).closest('input,textarea,select')) return
-        if (e.code === 'Space' && before && after) {
+        if (setup || pointModels || (e.target as HTMLElement).closest('input,textarea,select')) return
+        if (e.code === 'Space' && before && (after || brush)) {
           e.preventDefault()
           hold(true)
         }
-        if (e.ctrlKey && e.key.toLowerCase() === 'z' && needsMask && !locked) {
+        if (!needsMask || locked || selection.loading || e.nativeEvent.isComposing) return
+        const key = e.key.toLowerCase()
+        if (e.ctrlKey && (key === 'z' || key === 'y')) {
           e.preventDefault()
-          selection.undo()
-          to('region')
-          clearTrial()
+          editMarks(key === 'y' || e.shiftKey)
         }
-        if ((e.key === 'b' || e.key === 'e') && needsMask && !locked) {
+        if (e.ctrlKey || e.altKey || e.metaKey) return
+        if (key === 'b' || key === 'e' || (key === 'l' && w.mode === 'fill')) {
           to('region')
-          tool(e.key === 'e' ? 'remove' : 'add')
+          changeTool(key === 'e' ? 'remove' : key === 'l' ? 'lasso' : 'add')
+        }
+        if (key === 'w' && w.mode === 'fill' && object.ready) {
+          to('region')
+          tool('point-add')
+        }
+        if (
+          (brush === 'add' || brush === 'remove') &&
+          (e.code === 'BracketLeft' || e.code === 'BracketRight')
+        ) {
+          e.preventDefault()
+          radius((v) =>
+            Math.max(
+              3,
+              Math.min(256, v + (e.code === 'BracketLeft' ? -1 : 1) * Math.max(1, Math.round(v / 8))),
+            ),
+          )
         }
       }}
       onKeyUp={(e) => {
@@ -451,11 +578,20 @@ export default function GenerationDialog({ photo, image, mode, gpu, onClose, onA
             }
             splitByDefault={w.mode === 'edit' || w.mode === 'background'}
             before={inspection ? undefined : before}
+            emptyPhoto={
+              needsPhoto
+                ? input.error
+                  ? '无法合成已有图层'
+                  : input.waiting
+                    ? '正在合成已有图层…'
+                    : '正在读取照片…'
+                : undefined
+            }
             after={inspection ?? after}
             title={
               inspection
                 ? '透明图层'
-                : brush
+                : brush || (step === 'region' && !after && selection.overlay)
                   ? '红色为选区'
                   : after
                     ? '生成结果'
@@ -463,15 +599,22 @@ export default function GenerationDialog({ photo, image, mode, gpu, onClose, onA
                       ? '待延展区域'
                       : '当前照片'
             }
-            brush={locked ? null : brush}
+            brush={locked || selection.loading ? null : brush}
+            object={
+              w.mode === 'fill' && object.ready
+                ? {
+                    points: object.points,
+                    completed: object.completed,
+                    add: object.add,
+                  }
+                : undefined
+            }
+            focusBox={!inspection ? regionFrame : undefined}
             diameter={diameter}
             peek={peek}
             onPeek={hold}
             overlay={brush || (step === 'region' && !after) ? selection.overlay : undefined}
-            onStroke={(stroke) => {
-              selection.add(stroke)
-              clearTrial()
-            }}
+            onStroke={selection.add}
           />
           <WorkflowPath
             value={w}
@@ -541,14 +684,21 @@ export default function GenerationDialog({ photo, image, mode, gpu, onClose, onA
                             </button>
                           </div>
                           <p className="gw-matte">
-                            {current.layer === 'selection'
-                              ? '模型未输出有效透明底，已按原选区合成。'
-                              : current.layer === 'bounded'
-                                ? '模型返回的图层超出原选区，已限制范围。'
-                                : w.mode === 'insert'
-                                  ? '原生透明物件 · 可在画面中拖动和缩放'
-                                  : '原生透明图层 · 已保护原选区外的像素'}
+                            {current.layer === 'patch'
+                              ? '局部补片 · 已按选区裁切，透明部分保留原图'
+                              : current.layer === 'selection'
+                                ? '模型未输出有效透明底，已按原选区合成。'
+                                : current.layer === 'bounded'
+                                  ? '模型返回的图层超出原选区，已限制范围。'
+                                  : w.mode === 'insert'
+                                    ? '原生透明物件 · 可在画面中拖动和缩放'
+                                    : '原生透明图层 · 已保护原选区外的像素'}
                           </p>
+                          {reducedPatch && (
+                            <p className="gw-hint">
+                              选区较大，透明补片会缩小。需要严格保留原尺寸边界时请在合成预览点「加入项目」。
+                            </p>
+                          )}
                         </>
                       )}
                       <button
@@ -627,53 +777,93 @@ export default function GenerationDialog({ photo, image, mode, gpu, onClose, onA
                   <div className="gw-photo">
                     <FileImage size={15} />
                     <span>{photo?.name}</span>
-                    <small>当前效果</small>
+                    <small>{input.registered ? '含 ' + input.registered + ' 个贴合图层' : '当前效果'}</small>
                   </div>
-                  {w.mode !== 'fill' && (
-                    <ReferencePicker
-                      reference={refImage}
-                      loading={reading}
-                      load={referenceReader.load}
-                      clear={() => {
-                        if (referenceReader.busy) referenceReader.cancel()
-                        else setReference(undefined)
-                      }}
-                    />
-                  )}
+                  {referenceField}
                 </Section>
               )}
               {w.mode !== 'draw' && (
                 <Section
-                  title={w.mode === 'extend' ? '扩图设置' : w.mode === 'insert' ? '放置物件' : '区域控制'}
+                  title={
+                    w.mode === 'fill'
+                      ? '局部重绘'
+                      : w.mode === 'extend'
+                        ? '扩图设置'
+                        : w.mode === 'insert'
+                          ? '放置物件'
+                          : '区域控制'
+                  }
                   active={step === 'region'}
                   id="region"
                 >
+                  {w.mode === 'fill' && <RegionChooser value={w} choose={switchRegionTask} />}
                   <PaintControls
                     value={w}
                     change={change}
                     eraser={(v) => {
-                      tool(v)
+                      changeTool(v)
                       focus('region')
                     }}
                     brush={brush}
+                    object={
+                      w.mode === 'fill'
+                        ? {
+                            ready: object.ready,
+                            busy: object.busy,
+                            count: object.points.length,
+                            clear: () => {
+                              object.clear()
+                              tool('point-add')
+                            },
+                            stop: object.stop,
+                            models: () => showPointModels(true),
+                          }
+                        : undefined
+                    }
                     size={radius}
                     diameter={diameter}
                     busy={selection.loading}
-                    undo={() => {
-                      selection.undo()
-                      clearTrial()
-                    }}
+                    empty={selection.empty}
+                    undo={() => editMarks()}
+                    canRedo={selection.canRedo}
+                    redo={() => editMarks(true)}
+                    protect={
+                      selection.protect
+                        ? () => {
+                            to('region')
+                            void selection.protect!()
+                          }
+                        : undefined
+                    }
                     dirty={selection.dirty}
                     reset={() => {
                       selection.reset()
                       clearTrial()
                     }}
-                    done={() => {
-                      tool(null)
-                      focus('prompt')
-                    }}
+                    done={() => to('prompt')}
                     erase={() => to('region')}
                   />
+                  {selection.garment && (
+                    <div className="gw-inline gw-clothing-mask">
+                      <span role="status">{selection.garment.hint}</span>
+                      <button
+                        disabled={selection.loading || !selection.garment.canSwitch}
+                        title={
+                          selection.garment.redetected
+                            ? '恢复这张照片上已有的衣物选区，保留当前工作流内的手绘修正。'
+                            : selection.garment.canSwitch
+                              ? '重新识别会忽略原衣物保护范围，仅影响本次工作流。'
+                              : '重新识别需在模型中心安装智能选区。当前选区和手绘不需要模型。'
+                        }
+                        onClick={() => {
+                          focus('region')
+                          void selection.garment?.toggle()
+                        }}
+                      >
+                        {selection.garment.redetected ? '沿用衣物选区' : '重新识别'}
+                      </button>
+                    </div>
+                  )}
                   {selection.problem && <p className="gw-hint">{selection.problem}</p>}
                 </Section>
               )}
@@ -683,6 +873,7 @@ export default function GenerationDialog({ photo, image, mode, gpu, onClose, onA
                 id="prompt"
               >
                 <PromptControls value={w} change={change} />
+                {w.mode === 'fill' && !showPath && referenceField}
               </Section>
               <Section title="生成设置" active={step === 'model'} id="model">
                 <InferenceControls
@@ -704,7 +895,9 @@ export default function GenerationDialog({ photo, image, mode, gpu, onClose, onA
               </Section>
               {showPath && !history.length && (
                 <Section title="输出" active={step === 'mix'} id="mix">
-                  <p>生成尺寸 {size}。可挑选结果另存为新图，保留原片，不包含图层水印和导出超清。</p>
+                  <p>
+                    生成尺寸 {size}。另存新图时保留原片，包含可见的贴合图层，忽略水印、独立素材和导出超清。
+                  </p>
                 </Section>
               )}
             </fieldset>
@@ -734,7 +927,16 @@ export default function GenerationDialog({ photo, image, mode, gpu, onClose, onA
               ) : (
                 <button
                   className={usable ? 'primary is-intensive' : 'primary'}
-                  disabled={locked || !w.prompt.trim() || selection.loading || reading || s?.busy}
+                  disabled={
+                    locked ||
+                    needsPhoto ||
+                    !w.prompt.trim() ||
+                    selection.loading ||
+                    (selection.empty && !!selection.garment) ||
+                    object.busy ||
+                    reading ||
+                    s?.busy
+                  }
                   onClick={generate}
                 >
                   {usable ? <Play size={14} /> : <Box size={14} />}
@@ -762,6 +964,11 @@ export default function GenerationDialog({ photo, image, mode, gpu, onClose, onA
           </div>
         </div>
       </div>
+      {pointModels &&
+        createPortal(
+          <ModelCenter suggested={['sam-decoder']} gpu={gpu} close={() => showPointModels(false)} />,
+          document.body,
+        )}
       {setup && (
         <ModelsPopup
           variant={pending && !pending.variant ? undefined : w.variant}

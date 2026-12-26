@@ -16,6 +16,7 @@ const common = [
   'crop',
   'library-workflow',
   'library-flags',
+  'copy-name',
   'photo-info',
   'relocate',
   'healing',
@@ -26,15 +27,30 @@ const common = [
   'portrait-finish',
   'portrait-recovery',
   'preset-library',
+  'preset-preview',
   'preset-effects',
+  'preset-contents',
+  'preset-groups',
+  'preset-crop',
+  'whole-looks',
+  'raw-profiles',
+  'raw-comparison',
+  'garment',
+  'garment-object',
+  'creative-tools',
+  'generation-source',
+  'region-object',
+  'region-edit',
   'alpha',
   'registered-layers',
   'export-presets',
+  'export-look',
+  'export-proof',
   'export-jpeg',
   'export-task',
   'generation',
 ]
-const cuda = ['generation', 'generation-variants', 'generation-layers']
+const cuda = ['generation', 'generation-variants', 'generation-layers', 'region-edit']
 if (process.env.IMAGESTRIDE_TEST_PIXCAKE) common.push('pixcake-exposure', 'frequency-compare')
 if (process.env.IMAGESTRIDE_TEST_QWEN_INT4) cuda.push('generation-precision')
 if (process.env.IMAGESTRIDE_TEST_QWEN_INT4 && process.env.IMAGESTRIDE_TEST_ECONOMY === '1')
@@ -52,6 +68,7 @@ for (const test of tests) {
       join(root, 'tests', 'desktop', test + '.mjs'),
       exe,
       ...(test === 'export-task' ? ['--with-preview'] : []),
+      ...(test === 'region-object' ? ['missing', 'ready', 'templates'] : []),
     ],
     { cwd: root, env, stdio: 'inherit', windowsHide: true },
   )

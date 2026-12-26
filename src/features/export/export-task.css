@@ -59,6 +59,9 @@
   background: #34353a;
   border-radius: 5px;
 }
+.ex-run-head {
+  flex-wrap: wrap;
+}
 .ex-run-head button[aria-pressed='true'] {
   color: var(--gold);
   background: var(--accent-selected);
@@ -122,7 +125,7 @@
   margin-top: 2px;
   overflow-wrap: anywhere;
 }
-.ex-run-items .failed :is(b, small) {
+.ex-run-items :is(.failed, .partial) :is(b, small) {
   color: #ffb497;
 }
 .ex-run-pager {

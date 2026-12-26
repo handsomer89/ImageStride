@@ -52,6 +52,10 @@ export function xmpExport(input: Preset) {
   if (p.softExposure) skipped.add('柔和曝光曲线（仅写入曝光值）')
 
   const d = p.develop
+  if (d?.profile?.amount) skipped.add('RAW 影调配置')
+  if (d?.recover) skipped.add('RAW 高光保护')
+  if (d?.blotches) skipped.add('减少彩斑')
+  if (d?.brightDetail) skipped.add('亮部细节')
   if (d && (d.luminance || d.colorNoise)) {
     field('经典降噪', 'LuminanceSmoothing', d.luminance)
     field('经典降噪', 'LuminanceNoiseReductionDetail', d.luminanceDetail)
@@ -123,6 +127,8 @@ export function xmpExport(input: Preset) {
   )
     skipped.add('人像精修')
   if (p.semantic) skipped.add('智能选区')
+  if (p.cropRatio) skipped.add('裁剪比例')
+  if (p.garment) skipped.add('衣物调整')
   if (p.background) skipped.add('背景')
   if (p.lut) skipped.add('LUT')
   if (p.lighting) skipped.add('灯光')

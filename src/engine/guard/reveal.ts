@@ -5,7 +5,7 @@ import type { ReadAlpha } from './coverage.ts'
 import { unit } from './mask.ts'
 import { lineProbe } from './lines.ts'
 
-type Fill = (x: number, y: number, out: Float64Array) => boolean
+type Fill = (x: number, y: number, out: Float64Array, local?: number) => boolean
 
 // Four bidirectional rays on the matte grid. Signed steps identify the closest
 // visible background along each ray; 0 means there is no reliable donor.
@@ -103,25 +103,23 @@ export function revealBackground(
   const vertical = lineProbe(width, height, step, data, index, true)
   const horizontal = lineProbe(height, width, step, data, index, false)
   const candidate = new Int32Array(4)
+  const sign = new Int8Array(4)
   const distance = new Float64Array(4)
   const taps = new Int32Array(5)
   const stride = [0, 1, 2, 3, 4]
-  return (x, y, out) => {
+  return (x, y, out, local = 0) => {
     const mx = Math.min(w - 1, Math.floor((x + 0.5) / sx))
     const my = Math.min(h - 1, Math.floor((y + 0.5) / sy))
     const m = my * w + mx
+    const ix = Math.round(x),
+      iy = Math.round(y)
     if (mask[m] <= 5) {
-      const i = index(
-        Math.min(width - 1, Math.floor((mx + 0.5) * sx)),
-        Math.min(height - 1, Math.floor((my + 0.5) * sy)),
-      )
+      const i = index(ix, iy)
       if (i >= 0) {
         for (let c = 0; c < 3; c++) out[c] = data[i + c]
         return true
       }
     }
-    const ix = Math.round(x),
-      iy = Math.round(y)
     const v = vertical(ix, iy)
     const row = horizontal(iy, ix)
     if ((v >= 0 || row >= 0) && (v < 0 || row < 0 || v === row)) {
@@ -131,18 +129,30 @@ export function revealBackground(
       out[2] = colour & 255
       return true
     }
+    if (local === 1) return true
     rays ??= directions(mask, w, h)
     candidate.fill(-1)
     let near = Infinity
     for (let j = 0; j < axes.length; j++) {
-      const delta = rays[j][m]
-      if (!delta) continue
       const [dx, dy] = axes[j]
-      const sign = Math.sign(delta)
+      let delta = rays[j][m]
+      if (!delta) {
+        if (mask[m] > 5) continue
+        // Refinement can put a true silhouette just inside a coarse cell
+        // labelled background. Such a cell has no precomputed ray.
+        const left = index(Math.round(x - dx * sx), Math.round(y - dy * sy))
+        const right = index(Math.round(x + dx * sx), Math.round(y + dy * sy))
+        if (left < 0 && right < 0) continue
+        delta = left >= 0 ? -1 : 1
+      }
+      sign[j] = Math.sign(delta)
       for (let n = 0; n <= 2; n++) {
-        const steps = delta + sign * n
-        const xx = dx ? Math.floor((mx + 0.5 + dx * steps) * sx) : Math.round(x)
-        const yy = dy ? Math.floor((my + 0.5 + dy * steps) * sy) : Math.round(y)
+        const steps = delta + sign[j] * n
+        // The search happens on the matte, but sample the full-resolution
+        // image at the pixel's own phase within that cell. Snapping an entire
+        // 24 × 16 cell to its centre produces stripes on a textured curtain.
+        const xx = Math.round(x + dx * steps * sx)
+        const yy = Math.round(y + dy * steps * sy)
         const donor = index(xx, yy)
         if (donor < 0) continue
         candidate[j] = donor
@@ -160,7 +170,7 @@ export function revealBackground(
       const distant = distance[j] > near * 2.4 + step * 3
       if (c < 0 || (distant && (j > 1 || distance[j] > Math.min(width, height) * 0.19))) continue
       const [dx, dy] = axes[j]
-      const s = step * Math.sign(rays[j][m])
+      const s = step * sign[j]
       const px = (c / 4) % width,
         py = (c / 4 / width) | 0
       const rx = step * dy,
@@ -220,7 +230,7 @@ export function revealBackground(
       }
     }
     if (selected < 0) return false
-    for (let k = 0; k < 3; k++) out[k] = data[selected + k]
+    for (let k = 0; k < 3; k++) out[k] = data[selected + k] * (1 - local) + out[k] * local
     return true
   }
 }

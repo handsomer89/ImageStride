@@ -5,8 +5,9 @@ import { kindLabels } from '../../core/presets/library'
 import { blank, copyValues, type Preset } from '../../core/model'
 import { renderPixels } from '../../engine/render'
 import { modelRequirements } from './RequiredModels'
+import { presetIncludes } from '../../core/presets/capture'
 
-function Thumbnail({ image, preset }: { image: ImageData; preset: Preset }) {
+function Thumbnail({ image, preset, raw }: { image: ImageData; preset: Preset; raw?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     const node = canvas.current!
@@ -22,7 +23,7 @@ function Thumbnail({ image, preset }: { image: ImageData; preset: Preset }) {
         mixer,
         curves,
         lut,
-        develop,
+        develop: !raw && develop?.profile ? { ...develop, profile: undefined } : develop,
         finish: preset.finish,
         lighting: lighting && !lighting.useDepth ? lighting : undefined,
       })
@@ -42,11 +43,12 @@ function Thumbnail({ image, preset }: { image: ImageData; preset: Preset }) {
     )
     observer.observe(node)
     return () => observer.disconnect()
-  }, [image, preset])
+  }, [image, preset, raw])
   return <canvas ref={canvas} width={image.width} height={image.height} aria-hidden="true" />
 }
 
 type Props = {
+  raw?: boolean
   group: string
   entries: Item[]
   collapsed: boolean
@@ -68,6 +70,7 @@ type Props = {
 }
 
 export default function LookTiles({
+  raw,
   group,
   entries,
   collapsed,
@@ -118,6 +121,7 @@ export default function LookTiles({
               const active = selected === id,
                 star = favorites.includes(id)
               const effect = kindLabels[kind]
+              const sections = presetIncludes(p)
               const ai = modelRequirements(p).length > 0
               const label = ai ? '含模型步骤' : effect
               return (
@@ -136,7 +140,15 @@ export default function LookTiles({
                     <button
                       aria-pressed={active}
                       aria-label={p.name}
-                      title={p.name + ' · ' + effect + (ai ? ' · 含模型步骤' : '') + '，双击套用，右键管理'}
+                      title={
+                        p.name +
+                        ' · ' +
+                        effect +
+                        (ai ? ' · 含模型步骤' : '') +
+                        '\n' +
+                        sections.join('、') +
+                        '\n双击套用，右键管理'
+                      }
                       onMouseEnter={() => hover(item)}
                       onMouseLeave={() => hover()}
                       onClick={() => select(item)}
@@ -152,7 +164,7 @@ export default function LookTiles({
                         }
                       }}
                     >
-                      <Thumbnail image={image} preset={p} />
+                      <Thumbnail image={image} preset={p} raw={raw} />
                       <span>{p.name}</span>
                     </button>
                   </div>

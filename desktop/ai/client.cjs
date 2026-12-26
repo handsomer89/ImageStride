@@ -1,5 +1,6 @@
 const { join } = require('node:path')
 const { denoisePlan, validRect, validSize } = require('./denoise/grid.mjs')
+const { validObjectRequest } = require('./sam/request.cjs')
 const ids = new Map([
   ['faces', 'yunet'],
   ['matte', 'matte'],
@@ -9,6 +10,7 @@ const ids = new Map([
   ['identity', 'sface'],
   ['depth', 'depth'],
   ['denoise', 'denoise'],
+  ['object', 'sam-decoder'],
 ])
 
 const alternatives = new Map([
@@ -57,11 +59,16 @@ function validDenoise(input, compact) {
 function validRequest(input, compact = false) {
   if (!input || typeof input !== 'object') return false
   const { task, rgba, width, height, gpu, strength, strengthMap, variant } = input
+  if (
+    input.requestId !== undefined &&
+    (typeof input.requestId !== 'string' || !/^[0-9a-f-]{36}$/i.test(input.requestId))
+  )
+    return false
+  if (task === 'object') return validObjectRequest(input)
   const limit = task === 'denoise' ? 12000 : task === 'detail' ? 5120 : task === 'faces' ? 1600 : 1280
   return (
     ids.has(task) &&
-    (input.requestId === undefined ||
-      (typeof input.requestId === 'string' && /^[0-9a-f-]{36}$/i.test(input.requestId))) &&
+    input.points === undefined &&
     (variant === undefined || variant === ids.get(task) || variant === alternatives.get(task)) &&
     typeof gpu === 'boolean' &&
     [width, height].every((n) => Number.isInteger(n) && n > 0 && n <= limit) &&
@@ -78,9 +85,11 @@ function validRequest(input, compact = false) {
   )
 }
 
-function payload(input, id, location, compact) {
+function payload(input, id, location, compact, encoderLocation) {
   // Never forward arbitrary renderer properties to the process that loads native graphs.
   const { task, width, height, rgba, gpu, strength, strengthMap: map } = input
+  if (task === 'object')
+    return { task, width, height, rgba, gpu, points: input.points, id, encoderLocation, location, compact }
   const region = input.rect
   const rect = region && { x: region.x, y: region.y, w: region.w, h: region.h }
   const source = input.denoiseWindow
@@ -127,7 +136,7 @@ function createInference({ utilityProcess, store, compact, progress }) {
     // Keep this timeout running while the next model's path is checked.
     // A failed or cancelled lookup must never leave a worker resident forever.
     if (job.posted && child && !closed) {
-      idle = setTimeout(retire, compact ? 20000 : 60000)
+      idle = setTimeout(retire, job.task === 'object' ? (compact ? 12000 : 30000) : compact ? 20000 : 60000)
       idle.unref()
     }
     if (error) job.reject(error)
@@ -177,10 +186,14 @@ function createInference({ utilityProcess, store, compact, progress }) {
     return proc
   }
   async function post(job) {
-    const id = job.input.variant ?? ids.get(job.task)
+    const id = job.task === 'object' ? ids.get(job.task) : (job.input.variant ?? ids.get(job.task))
+    // Both components are resolved by the application store. No path or
+    // model variant from an object-selection request reaches this worker.
+    const encoderLocation = job.task === 'object' ? await store.path('sam-encoder') : undefined
+    if (job !== active) return
     const location = await store.path(id)
     if (job !== active) return
-    const message = payload(job.input, id, location, compact)
+    const message = payload(job.input, id, location, compact, encoderLocation)
     job.input = undefined
     clearTimeout(idle)
     const proc = (child ??= spawn())
@@ -209,6 +222,12 @@ function createInference({ utilityProcess, store, compact, progress }) {
     const { task, requestId } = input
     if (requestId && (active?.requestId === requestId || waiting.some((job) => job.requestId === requestId)))
       throw Error('重复的推理任务')
+    if (task === 'object') {
+      // Snapshot just the whitelisted click state while it waits in the queue.
+      const { width, height, rgba, gpu } = input
+      const points = input.points.map(({ x, y, positive }) => ({ x, y, positive }))
+      input = { task, width, height, rgba, gpu, points }
+    }
     const { promise, resolve, reject } = Promise.withResolvers()
     waiting.push({ task, requestId, input, resolve, reject })
     advance()

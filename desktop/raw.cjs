@@ -41,9 +41,9 @@ const workerEntry = join(
   'decode.cjs',
 )
 
-function run(file, fbdd) {
+function run(file, fbdd, recover) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(workerEntry, { workerData: { file, fbdd } })
+    const worker = new Worker(workerEntry, { workerData: { file, fbdd, recover } })
     let result
     worker.once('message', (message) => {
       result = message
@@ -59,10 +59,11 @@ function run(file, fbdd) {
 // A full sensor, demosaic buffers and a PNG can together take hundreds of MB.
 // Retire each worker (including its WASM heap) before starting another decode.
 let ready = Promise.resolve()
-async function decodeRaw(file, fbdd = 0, onCamera) {
+async function decodeRaw(file, fbdd = 0, onCamera, recover = false) {
   checkFbdd(fbdd)
+  if (typeof recover !== 'boolean') throw new TypeError('高光设置无效')
   if (typeof file !== 'string' || !file) throw new TypeError('需要本地 RAW 文件路径')
-  const job = ready.then(() => run(file, fbdd))
+  const job = ready.then(() => run(file, fbdd, recover))
   ready = job.then(
     () => undefined,
     () => undefined,

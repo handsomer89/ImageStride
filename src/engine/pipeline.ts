@@ -7,6 +7,7 @@ import { reshape, showGuard } from './guard'
 import { applyLighting, hasLighting } from './lighting'
 import { blurLens, showFocus } from './depth/bokeh'
 import { developCpu } from './develop/noise'
+import { profilePixels } from './develop/profile'
 import { developDefaults, type DevelopSettings } from './develop/settings'
 import { mixColors } from './mixer'
 import { gpuProcess, gpuDevelop, gpuFinish } from './gpu'
@@ -15,6 +16,7 @@ import { applyHealing } from './healing'
 import { applyCurves } from './curves'
 import { applyLut } from './lut'
 import { applySemantic, type Overlay } from './masks/semantic'
+import { applyGarment } from './garment'
 import { applyBackdrop } from './masks/backdrop'
 import { applyLocal, localDefaults } from './localAdjust'
 // Repair each spot by interpolating opposing edge samples. A soft feather
@@ -54,10 +56,10 @@ export function setHardware(enabled: boolean) {
   hardware = enabled
 }
 export function detailPixels(raw: ImageData, v: DevelopSettings, edges = false) {
-  return (
+  const result =
     (hardware && raw.width * raw.height >= 16000 ? gpuDevelop(raw, v, edges) : null) ??
     developCpu(raw, v, edges)
-  )
+  return edges ? result : profilePixels(result, v.profile, result !== raw)
 }
 function clipping(input: ImageData, mode: 'clipping' | 'shadows' | 'highlights') {
   const { data, width, height } = input
@@ -96,6 +98,7 @@ export function renderPixels(raw: ImageData, edit: Edit, overlay: Overlay = fals
   if (edit.local || overlay === true)
     result = applyLocal(result, edit.local ?? localDefaults, overlay === true)
   if (edit.semantic) result = applySemantic(result, edit.semantic, typeof focus === 'number' ? focus : -1)
+  if (edit.garment) result = applyGarment(result, edit.garment, focus === 'garment', p?.landmarks)
   if (edit.background) result = applyBackdrop(result, edit.background, focus === 'background')
   if ((focus === 'guard' || focus === 'freeze') && edit.guard)
     return showGuard(result, edit.guard, focus === 'freeze')

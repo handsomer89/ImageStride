@@ -97,7 +97,14 @@ test('真实 LibRaw 的三档 FBDD 生成不同像素，方向、元数据和原
     assert.deepEqual(await library.read(entry.id, 0), normal)
     const light = await library.read(entry.id, 1)
     const full = await library.read(entry.id, 2)
-    for (const p of [normal, light, full]) {
+    const high = await library.read(entry.id, 0, true)
+    const both = await library.read(entry.id, 1, true)
+    assert.notDeepEqual(normal, high)
+    assert.notDeepEqual(high, both)
+    assert.equal(await library.read(entry.id, 0, true), high)
+    assert.equal(await library.read(entry.id, 0, false), normal)
+    await assert.rejects(library.read(entry.id, 0, 'true'), /高光设置/)
+    for (const p of [normal, light, full, high, both]) {
       assert.equal(p.readUInt32BE(16), 80)
       assert.equal(p.readUInt32BE(20), 120)
     }

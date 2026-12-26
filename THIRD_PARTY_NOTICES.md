@@ -11,12 +11,13 @@ Windows 桌面版使用 [Electron 45.8.2](https://github.com/electron/electron/t
 
 ## 按需安装的视觉模型
 
-Windows 安装包提供运行库、计算图模板和许可声明。下列 15 份模型权重由用户选装或从本地导入，许可独立于应用和运行库。照片推理在本机执行。模型下载由主进程按清单发起，来源与网络设置见[模型安装与来源指南](docs/model-sources.md)。
+Windows 安装包提供运行库、计算图模板和许可声明。下列 17 份模型权重由用户选装或从本地导入，许可独立于应用和运行库。照片推理在本机执行。模型下载由主进程按清单发起，来源与网络设置见[模型安装与来源指南](docs/model-sources.md)。
 
 | 模型 | 权重许可及随附声明 |
 | --- | --- |
 | Google MediaPipe Face Landmarker、Pose Landmarker Lite 和 Heavy、Selfie Multiclass | [Apache-2.0](third_party/mediapipe/LICENSE) · [四份模型归属](third_party/mediapipe/NOTICE.md) |
 | OpenCV SFace 2021dec | [Apache-2.0](third_party/vision-models/LICENSE.apache) · [OpenCV 模型目录](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) |
+| Meta SAM 2.1 Hiera Small 编码器与解码器 | [Apache-2.0](third_party/vision-models/LICENSE.apache) · [上游模型许可](https://github.com/facebookresearch/sam2#license) · [agriggio 的 ONNX 转换与说明](https://huggingface.co/agriggio/smart-onnx-models) |
 | Depth Anything V2 **Small** FP32 与 FP16 | [Apache-2.0](third_party/vision-models/LICENSE.apache) · [上游仓库](https://github.com/DepthAnything/Depth-Anything-V2#license) |
 | DRUNet Color | [MIT](third_party/vision-models/LICENSE.drunet) · [转换及训练数据说明](https://huggingface.co/synthscript/drunet-color-onnx) |
 | NAFNet SIDD width32 | [MIT 与基础组件声明](third_party/vision-models/LICENSE.nafnet) · [ONNX 来源](https://huggingface.co/tomfl/obscura-models) |

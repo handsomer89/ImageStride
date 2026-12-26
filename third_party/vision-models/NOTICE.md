@@ -1,6 +1,6 @@
 # Optional vision models and adapted inference code
 
-ImageStride compiled this notice for the eleven optional model files below.
+ImageStride compiled this notice for the thirteen optional model files below.
 The Windows installer includes the attribution and license texts. Users
 obtain the model files separately through the model manager or local import.
 The size and SHA-256 refer to the original file before inference. A mirror,
@@ -12,6 +12,20 @@ local filename or change of runtime does not change the applicable license.
 - SHA-256 `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`
 - Copyright (c) 2020 Shiqi Yu. The [OpenCV Zoo model directory](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) and [OpenCV model card](https://huggingface.co/opencv/face_detection_yunet/blob/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310/README.md) identify the [MIT license](LICENSE.yunet) for these model files.
 - [Original ONNX file](https://huggingface.co/opencv/face_detection_yunet/blob/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310/face_detection_yunet_2023mar.onnx). The local JavaScript decoder implements proposal scoring and suppression with additional overlapping crops. [OpenCV's FaceDetectorYN implementation](https://github.com/opencv/opencv/blob/4.x/modules/objdetect/src/face_detect.cpp) is a reference for decoding. OpenCV itself has a separate [source license](https://github.com/opencv/opencv/blob/4.x/LICENSE).
+
+## SAM 2.1 Hiera Small · point-guided object selection
+
+[Meta's SAM 2 project](https://github.com/facebookresearch/sam2#license)
+publishes the model checkpoints under the [Apache License 2.0](LICENSE.apache).
+[agriggio's ONNX model card](https://huggingface.co/agriggio/smart-onnx-models)
+describes the conversion and specifies the same license. ImageStride loads
+the following two files from revision `147fac7377264ca3a8942e681b8016a74d7d93bf`
+for local image encoding and mask prediction.
+
+| ONNX file | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [`sam2.1_hiera_small_encoder.onnx`](https://huggingface.co/agriggio/smart-onnx-models/blob/147fac7377264ca3a8942e681b8016a74d7d93bf/sam2.1_hiera_small_encoder.onnx) | 138,018,779 | `d1eee90b60dd814dd16db38f4adcb7b7bf39686235b9afe5f00404bdde9188e5` |
+| [`sam2.1_hiera_small_decoder.onnx`](https://huggingface.co/agriggio/smart-onnx-models/blob/147fac7377264ca3a8942e681b8016a74d7d93bf/sam2.1_hiera_small_decoder.onnx) | 16,508,159 | `a5e2fdb10ed20763df5e2d5937bdbcb6ee108e63ea8bdb87582489360e847c76` |
 
 ## MODNet · portrait matting
 

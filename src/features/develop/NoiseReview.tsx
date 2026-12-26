@@ -21,13 +21,17 @@ import {
 } from 'lucide-react'
 import type { Photo } from '../../core/model'
 import { sourceFor } from '../../engine/render'
-import { classicNoise } from '../../engine/develop/meter'
-import { developKeys, type DevelopSettings } from '../../engine/develop/settings'
+import { loadFile } from '../../platform/storage'
+import { profilePixels } from '../../engine/develop/profile'
+import type { NoiseMeasurement } from '../../engine/develop/meter'
+import { classicFor, noiseMeasurement } from '../../engine/develop/reference'
+import { decodeVariant, developKeys, type DevelopSettings } from '../../engine/develop/settings'
 import type { NetworkReview } from '../../engine/develop/neural'
 import './noise-review.css'
 
 type Props = {
   photo: Photo
+  iso?: number
   settings: DevelopSettings
   render: (
     input: ImageData,
@@ -35,7 +39,7 @@ type Props = {
     signal: AbortSignal,
     region?: NetworkReview,
   ) => Promise<ImageData>
-  controls: ReactNode
+  controls: (noise?: NoiseMeasurement) => ReactNode
   onClose: () => void
   onApply: () => void
 }
@@ -43,7 +47,14 @@ type Point = { x: number; y: number }
 type Rect = Point & { w: number; h: number }
 type Viewport = { width: number; height: number; dpr: number }
 type Drag = Point & { id: number; map: boolean; dx: number; dy: number; start: Point }
-type Tile = { classic?: ImageData; key: string; area: string; pixels: ImageData; offset: Point }
+type Tile = {
+  classic: boolean
+  comparison: ImageData
+  key: string
+  area: string
+  pixels: ImageData
+  offset: Point
+}
 type Stage = 'reading' | 'queued' | 'rendering' | 'ready' | 'error'
 const halo = 64
 const clamp = (n: number, max: number) => Math.max(0, Math.min(max, n))
@@ -89,21 +100,57 @@ function read(image: HTMLCanvasElement, box: Rect) {
   return ctx.getImageData(box.x, box.y, box.w, box.h)
 }
 
+// sourceFor already accounts for the camera's EXIF orientation at decode.
+// Undo only the user's rotation and mirror when cropping the decoded PNG.
+export function decodedCrop(photo: Photo, box: Rect): Rect {
+  const turn = ((photo.edit.rotation % 4) + 4) % 4
+  const { width, height } = photo
+  const { y, w, h } = box
+  const x = photo.edit.mirror ? (turn % 2 ? height : width) - box.x - w : box.x
+  if (turn === 1) return { x: y, y: height - x - w, w: h, h: w }
+  if (turn === 2) return { x: width - x - w, y: height - y - h, w, h }
+  if (turn === 3) return { x: width - y - h, y: x, w: h, h: w }
+  return { x, y, w, h }
+}
+
+// When both FBDD and recovery are enabled, the unmodified original and
+// the current decode already occupy our two full-size canvases. Only read
+// the requested comparison rectangle from the recovery-only PNG.
+async function recoveredCrop(photo: Photo, box: Rect, png: Promise<Blob>) {
+  const { x, y, w, h } = decodedCrop(photo, box)
+  const pixels = await createImageBitmap(await png, x, y, w, h)
+  try {
+    const canvas = document.createElement('canvas')
+    canvas.width = box.w
+    canvas.height = box.h
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    if (!ctx) throw Error('无法读取高光保护对照区域')
+    ctx.translate(box.w / 2, box.h / 2)
+    ctx.scale(photo.edit.mirror ? -1 : 1, 1)
+    ctx.rotate((photo.edit.rotation * Math.PI) / 2)
+    ctx.drawImage(pixels, -w / 2, -h / 2, w, h)
+    return ctx.getImageData(0, 0, box.w, box.h)
+  } finally {
+    pixels.close()
+  }
+}
+
 // A display-only diagnostic. Neither output pixels nor raw files are touched.
-function residual(image: HTMLCanvasElement, box: Rect, tile: Tile) {
-  const before = read(image, box)
+export function residual(box: Rect, tile: Tile) {
+  const diff = new ImageData(box.w, box.h)
   const src = tile.pixels
   const line = src.width
   for (let y = 0, j = 0; y < box.h; y++) {
     for (let x = 0, i = 4 * ((y + tile.offset.y) * line + tile.offset.x); x < box.w; x++, j += 4, i += 4) {
       for (let c = 0; c < 3; c++)
-        before.data[j + c] = 4 * Math.abs((tile.classic?.data[i + c] ?? before.data[j + c]) - src.data[i + c])
+        diff.data[j + c] = 4 * Math.abs(tile.comparison.data[i + c] - src.data[i + c])
+      diff.data[j + 3] = tile.comparison.data[i + 3]
     }
   }
-  return before
+  return diff
 }
 
-function Review({ photo, settings, render, onApply, onClose, controls }: Props) {
+function Review({ photo, iso, settings, render, onApply, onClose, controls }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const area = useRef<HTMLDivElement>(null)
   const thumb = useRef<HTMLCanvasElement>(null)
@@ -113,12 +160,15 @@ function Review({ photo, settings, render, onApply, onClose, controls }: Props) 
   const job = useRef<AbortController | null>(null)
   const original = useRef<Promise<HTMLCanvasElement> | null>(null)
   const variant = useRef<{ level: number; promise: Promise<HTMLCanvasElement> } | null>(null)
+  const recoveryFile = useRef<Promise<Blob> | null>(null)
+  const recovered = useRef<{ area: string; pixels: Promise<ImageData> } | null>(null)
   const source = useRef(photo)
   const process = useRef(render)
   useLayoutEffect(() => {
     process.current = render
   }, [render])
   const [image, setImage] = useState<HTMLCanvasElement>()
+  const [levels, setLevels] = useState<Partial<Record<number, NoiseMeasurement>>>({})
   const [viewport, setViewport] = useState<Viewport>({ width: 0, height: 0, dpr: 1 })
   const [focus, center] = useState<Point | null>(null)
   const [zoom, setZoom] = useState(1)
@@ -133,7 +183,17 @@ function Review({ photo, settings, render, onApply, onClose, controls }: Props) 
   const [retry, attempt] = useState(0)
   const [againstClassic, compareClassic] = useState(false)
   const useClassic = againstClassic && !!settings.neural
-  const params = [useClassic, settings.model, ...developKeys.map((key) => settings[key])].join(',')
+  const params = [
+    useClassic,
+    useClassic ? iso : null,
+    settings.model,
+    settings.blotches,
+    settings.brightDetail,
+    settings.profile?.kind,
+    settings.profile?.amount,
+    !!settings.recover,
+    ...developKeys.map((key) => settings[key]),
+  ].join(',')
   const values = useMemo(() => ({ ...settings }), [params])
   const box = useMemo(
     () =>
@@ -219,14 +279,14 @@ function Review({ photo, settings, render, onApply, onClose, controls }: Props) 
     if (!image || !box || !before.current) return
     const left = before.current.getContext('2d')!
     left.clearRect(0, 0, box.w, box.h)
-    if (!held && show && tile?.classic) left.putImageData(tile.classic, -tile.offset.x, -tile.offset.y)
+    if (!held && show && tile) left.putImageData(tile.comparison, -tile.offset.x, -tile.offset.y)
     else left.drawImage(image, box.x, box.y, box.w, box.h, 0, 0, box.w, box.h)
   }, [image, region, tile, show, held])
 
   useLayoutEffect(() => {
     if (!image || !box || !show || !tile || !after.current) return
     const right = after.current.getContext('2d')!
-    if (difference) right.putImageData(residual(image, box, tile), 0, 0)
+    if (difference) right.putImageData(residual(box, tile), 0, 0)
     else right.putImageData(tile.pixels, -tile.offset.x, -tile.offset.y)
   }, [image, region, tile, difference, show])
 
@@ -248,16 +308,17 @@ function Review({ photo, settings, render, onApply, onClose, controls }: Props) 
           setStage('rendering')
           const p = source.current
           let full = image
-          if (values.fbdd > 0 && p.raw) {
+          const level = decodeVariant(values)
+          if (level && p.raw) {
             // Keep exactly the unprocessed decode and one alternate FBDD
             // level. Finish the previous decode before starting another.
-            if (variant.current && variant.current.level !== values.fbdd) {
+            if (variant.current && variant.current.level !== level) {
               await variant.current.promise.catch(() => undefined)
               signal.throwIfAborted()
               variant.current = null
             }
             const entry = (variant.current ??= {
-              level: values.fbdd,
+              level,
               promise: sourceFor({ ...p, edit: { ...p.edit, develop: values } }),
             })
             try {
@@ -271,18 +332,57 @@ function Review({ photo, settings, render, onApply, onClose, controls }: Props) 
           if (full.width !== image.width || full.height !== image.height)
             throw Error('两次解码的画幅不同，请重新打开照片。')
           signal.throwIfAborted()
+          // Measure the actual decode being reviewed, even when its FBDD
+          // setting differs from the main panel's still-uncommitted frame.
+          const noise = noiseMeasurement(full)
+          setLevels((previous) => (previous[level] === noise ? previous : { ...previous, [level]: noise }))
           const rect = withContext(full, box)
-          const pixels = await process.current(read(full, rect), values, signal, { full, rect })
+          const input = read(full, rect)
+          const pixels = await process.current(input, values, signal, { full, rect })
           signal.throwIfAborted()
           if (pixels.width !== rect.w || pixels.height !== rect.h) throw Error('返回的降噪区域尺寸错误。')
-          let classic: ImageData | undefined
+          let comparison: ImageData
           if (useClassic) {
-            const input = read(full, rect)
-            const params = classicNoise(input, values, photo.camera?.iso)
-            classic = await process.current(input, params, signal, { full, rect })
+            const params = classicFor(full, values, iso)
+            comparison = await process.current(read(full, rect), params, signal, { full, rect })
             signal.throwIfAborted()
+          } else {
+            let baseline = input
+            if (p.raw && values.recover) {
+              if (!values.fbdd) {
+                recovered.current = { area: region, pixels: Promise.resolve(input) }
+              } else {
+                if (recovered.current?.area !== region) {
+                  // Rapid pans replace the visible rectangle. Do not let
+                  // several PNG decoders hold temporary buffers at once.
+                  await recovered.current?.pixels.catch(() => undefined)
+                  signal.throwIfAborted()
+                  const png = (recoveryFile.current ??= loadFile(p.id, 0, true))
+                  recovered.current = { area: region, pixels: recoveredCrop(p, rect, png) }
+                }
+                const entry = recovered.current
+                try {
+                  baseline = await entry.pixels
+                } catch {
+                  if (recovered.current === entry) {
+                    recovered.current = null
+                    recoveryFile.current = null
+                  }
+                  throw Error('高光保护对照读取失败，请重试。')
+                }
+                signal.throwIfAborted()
+              }
+            } else if (values.fbdd) baseline = read(image, rect)
+            comparison = profilePixels(baseline, values.profile)
           }
-          setTile({ area: region, key, pixels, classic, offset: { x: box.x - rect.x, y: box.y - rect.y } })
+          setTile({
+            area: region,
+            key,
+            pixels,
+            comparison,
+            classic: useClassic,
+            offset: { x: box.x - rect.x, y: box.y - rect.y },
+          })
           setStage('ready')
         } catch (error) {
           if (signal.aborted) return
@@ -391,7 +491,7 @@ function Review({ photo, settings, render, onApply, onClose, controls }: Props) 
             : difference
               ? tile?.classic
                 ? '显示经典与当前处理的差异 ×4。'
-                : '显示原片与结果的像素差异 ×4，仅供检查。'
+                : '显示降噪前后的像素差异 ×4，仅供检查。'
               : '拖动查看其他区域，按住空格查看原片。仅应用本次细节参数。')
   return (
     <dialog
@@ -494,7 +594,7 @@ function Review({ photo, settings, render, onApply, onClose, controls }: Props) 
                     }}
                   />
                   {(!show || side || held || split > 16) && (
-                    <span>{held || !tile?.classic || !show ? '原片' : '经典降噪'}</span>
+                    <span>{held || !show ? '原片' : tile?.classic ? '经典降噪' : '降噪前'}</span>
                   )}
                 </div>
                 <div className="nr-picture nr-result" style={display}>
@@ -516,7 +616,7 @@ function Review({ photo, settings, render, onApply, onClose, controls }: Props) 
                           : difference
                             ? '差异 ×4'
                             : tile?.classic
-                              ? settings.luminance || settings.colorNoise
+                              ? settings.luminance || settings.colorNoise || settings.blotches
                                 ? '混合降噪'
                                 : 'AI 降噪'
                               : '降噪后'}
@@ -610,7 +710,9 @@ function Review({ photo, settings, render, onApply, onClose, controls }: Props) 
               <p>
                 点击缩略图或拖动选框查看噪点、细纹与边缘。
                 <br />
-                按原片分辨率检查，不叠加调色、人像或裁剪。
+                {photo.raw
+                  ? '两侧保留相同的 RAW 影调和高光设置，按住原图查看未处理版本。'
+                  : '按原片分辨率检查，不叠加调色、人像或裁剪。'}
               </p>
             </div>
             <button
@@ -649,7 +751,7 @@ function Review({ photo, settings, render, onApply, onClose, controls }: Props) 
               与经典对比
             </label>
           )}
-          {controls}
+          {controls(levels[decodeVariant(settings)])}
         </aside>
       </div>
       <footer className="nr-foot">

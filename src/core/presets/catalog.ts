@@ -1,22 +1,13 @@
-import { looks, type Preset } from '../model.ts'
-import { colorNames, type Mixer } from '../../engine/mixer.ts'
-import { developDefaults, type DevelopSettings } from '../../engine/develop/settings.ts'
-import { lightingPreset, type LightKind } from '../../engine/lighting/settings.ts'
+import { looks } from '../model.ts'
 import { backgroundDefaults } from '../../engine/masks/backdrop.ts'
 import { defaultFinish } from '../../engine/finishing/settings.ts'
+import { detail, hsl, light, recipe, type LookGroup } from './lookRecipe.ts'
+import { oneClickLooks, personalLooks } from './portraitLooks.ts'
+
+export type { LookGroup } from './lookRecipe.ts'
 
 // Only store portable edit parameters. Thumbnails are generated from the current
 // picture, never from the catalog author's source image or model outputs.
-export type LookGroup = { name: string; presets: Preset[] }
-type Hsl = Partial<Record<(typeof colorNames)[number], [number, number, number]>>
-function hsl(changes: Hsl): Mixer {
-  return colorNames.map((name) => {
-    const [hue, sat, lum] = changes[name] ?? [0, 0, 0]
-    return { hue, sat, lum }
-  })
-}
-const detail = (values: Partial<DevelopSettings>) => ({ ...developDefaults, ...values })
-const light = (kind: LightKind, strength: number) => ({ ...lightingPreset(kind), strength })
 const paper = (color: string) => ({
   ...backgroundDefaults,
   quality: 'matte' as const,
@@ -41,11 +32,8 @@ function warmLights() {
   v.post.highlights = -9
   return v
 }
-function recipe(name: string, values: Preset['values'], extra: Omit<Preset, 'name' | 'values'> = {}): Preset {
-  return { name, values, ...extra }
-}
-
 export const lookGroups: LookGroup[] = [
+  oneClickLooks,
   {
     name: '婚礼跟拍',
     presets: [
@@ -141,6 +129,7 @@ export const lookGroups: LookGroup[] = [
       ),
     ],
   },
+  ...personalLooks,
   {
     name: '肤质肤色',
     presets: [
@@ -363,6 +352,54 @@ export const lookGroups: LookGroup[] = [
               [255, 250],
             ],
           },
+        },
+      ),
+    ],
+  },
+  {
+    name: '自然生态',
+    presets: [
+      recipe(
+        '林间绿意',
+        { exposure: 0.1, highlights: -28, shadows: 19, blacks: -5, vibrance: 10, tint: 3 },
+        {
+          softExposure: true,
+          mixer: hsl({ 黄: [6, -8, 4], 绿: [-4, 8, 6], 青: [-7, -5, 0] }),
+          develop: detail({ texture: 12, clarity: 6, dehaze: 5 }),
+        },
+      ),
+      recipe(
+        '飞羽留纹',
+        { highlights: -31, shadows: 15, whites: -6, blacks: -4, vibrance: 8 },
+        {
+          develop: detail({
+            luminance: 19,
+            luminanceDetail: 77,
+            colorNoise: 32,
+            amount: 42,
+            radius: 0.7,
+            sharpenDetail: 45,
+            masking: 68,
+            texture: 11,
+          }),
+        },
+      ),
+      recipe(
+        '花卉微距',
+        { exposure: 0.13, highlights: -23, shadows: 10, vibrance: 9, saturation: -3 },
+        {
+          softExposure: true,
+          mixer: hsl({ 红: [0, -8, 4], 绿: [0, -12, -4], 洋红: [0, -6, 4] }),
+          develop: detail({ texture: 14, amount: 28, radius: 0.7, masking: 54 }),
+        },
+      ),
+      recipe(
+        '山湖通透',
+        { exposure: 0.08, temp: -3, highlights: -28, shadows: 22, whites: 6, blacks: -5, vibrance: 11 },
+        {
+          softExposure: true,
+          mixer: hsl({ 青: [-6, 7, 3], 蓝: [-5, 4, -6] }),
+          develop: detail({ dehaze: 13, clarity: 9, texture: 7, amount: 16, masking: 62 }),
         },
       ),
     ],

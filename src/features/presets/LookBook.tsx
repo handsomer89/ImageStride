@@ -4,6 +4,7 @@ import {
   ChevronsUpDown,
   Clock3,
   CopyPlus,
+  Eye,
   FolderInput,
   Grid2X2,
   Heart,
@@ -13,7 +14,9 @@ import {
   Search,
   X,
 } from 'lucide-react'
-import { scaledPreset, type Preset } from '../../core/model'
+import { scaledPreset, sizeOf, type Photo, type Preset } from '../../core/model'
+import { captureRatio, ratioLabel } from '../../core/presets/cropRatio'
+import { presetIncludes } from '../../core/presets/capture'
 import {
   addEntries,
   emptyShelf,
@@ -47,31 +50,39 @@ import Popover from './Popover'
 import XmpDialog from './XmpDialog'
 import LookTiles from './LookTiles'
 import { RequiredModels } from './RequiredModels'
+import { useLookPreview, type PreviewLook } from './useLookPreview'
+import { PresetContents, RecipeSummary } from './PresetContents'
+import type { LookApplication } from './choiceGroups'
 import './lookBook.css'
 
 type Props = {
   original: HTMLCanvasElement
+  photo?: Photo
   presets: Preset[]
   onAdd: (preset: Preset) => void
   onReplace?: (presets: Preset[]) => void
-  apply: (preset: Preset) => void
-  onApplySelected?: (preset: Preset) => void
+  apply: (preset: LookApplication) => void
+  onApplySelected?: (preset: LookApplication) => void
   save: () => void
   onSave?: () => void
   onDismiss?: () => void
   creative: boolean
-  preview: (p: Preset | null) => void
+  preview: PreviewLook
+  previewing?: Preset | null
   count: number
   openModels?: OpenModels
 }
 type Modal =
+  | { mode: 'contents'; preset: Preset }
   | { mode: 'pack'; entries?: Item[] }
   | { mode: 'code'; source?: Preset | Entry[] }
   | { mode: 'xmp'; preset: Preset }
   | { mode: 'folder'; folder?: string }
   | { mode: 'move'; folder?: string }
   | { mode: 'item'; item: Item }
-type Pair = { active: Part; color?: Item; portrait?: Item; amounts: Record<Part, number> }
+type Pair = { active: Part; color?: Item; portrait?: Item; amounts: Record<Part, number>; withCrop?: boolean }
+const scopes = ['全部', '全效果', '五官', '身形', '衣物', '生态'] as const
+type Scope = (typeof scopes)[number]
 const parts = ['color', 'portrait'] as const
 const tabs = [
   ['recommended', '推荐'],
@@ -93,16 +104,22 @@ function load(presets: Preset[]) {
   }
 }
 function defaultFolded() {
-  return new Set(recommended.map((p) => p.folder).filter((f) => f !== recommended[0].folder))
+  return new Set(
+    recommended.map((p) => p.folder).filter((f) => f !== recommended[0].folder && f !== '婚礼跟拍'),
+  )
 }
 function setPart(pair: Pair, item: Item): Pair {
   const active = item.kind === 'full' ? pair.active : item.kind
   return { ...pair, active, [active]: item }
 }
-function compose(pair: Pair) {
+function colorRatio(pair: Pair) {
+  return pair.amounts.color > 0 ? pair.color?.preset.cropRatio : undefined
+}
+function compose(pair: Pair, sourceRatio?: number) {
   return stack(
     pair.color && { preset: pair.color.preset, strength: pair.amounts.color },
     pair.portrait && { preset: pair.portrait.preset, strength: pair.amounts.portrait },
+    pair.withCrop ? (colorRatio(pair) ?? sourceRatio) : undefined,
   )
 }
 function initialPair(item: Item | undefined, n: number): Pair {
@@ -116,14 +133,17 @@ function initialPair(item: Item | undefined, n: number): Pair {
 
 export default function LookBook({
   original,
+  photo,
   presets,
   onAdd,
   onReplace,
+  save,
   apply,
   onApplySelected,
   onDismiss,
   creative,
   preview,
+  previewing,
   count,
   openModels,
 }: Props) {
@@ -133,6 +153,8 @@ export default function LookBook({
   const [query, search] = useState('')
   const [folder, scope] = useState('')
   const [kind, filter] = useState<Kind | 'all'>('all')
+  const [effect, chooseEffect] = useState<Exclude<Scope, '全部' | '全效果'>>()
+  const quick = effect ?? (kind === 'full' ? '全效果' : kind === 'all' ? '全部' : undefined)
   const [folded, fold] = useState(defaultFolded)
   const [selected, pick] = useState<string>()
   const [amount, adjust] = useState(100)
@@ -141,23 +163,36 @@ export default function LookBook({
   const [notice, say] = useState('')
   const list = useRef<HTMLDivElement>(null)
   const reveal = useRef<string | undefined>(undefined)
-  const timer = useRef(0)
+  const previous = useRef(presets)
+  const {
+    active: previewHeld,
+    show: showPreview,
+    hover: hoverPreview,
+    clear: clearPreview,
+  } = useLookPreview(preview, previewing, photo?.id ?? original)
   const mine = useMemo(() => userItems(presets, shelf), [presets, shelf])
-  const items = useMemo(
-    () => visibleItems(page, mine, shelf, kind, query, folder),
-    [page, mine, shelf, kind, query, folder],
-  )
+  const items = useMemo(() => {
+    const filtered = visibleItems(page, mine, shelf, kind, query, folder)
+    if (effect === '生态') return filtered.filter((item) => item.folder === '自然生态')
+    return effect ? filtered.filter((item) => presetIncludes(item.preset).includes(effect)) : filtered
+  }, [page, mine, shelf, kind, query, folder, effect])
   const active = items.find((i) => i.id === selected) ?? items[0]
   const current = pair ? pair[pair.active] : active
   const strength = pair ? pair.amounts[pair.active] : amount
-  const combined = useMemo(() => (pair ? compose(pair) : undefined), [pair])
+  const sourceRatio = useMemo(() => {
+    if (!photo) return
+    const { width, height } = sizeOf(photo, false)
+    return captureRatio(width / height, photo.edit.crop)
+  }, [photo])
+  const pairRatio = pair && (colorRatio(pair) ?? sourceRatio)
+  const combined = useMemo(() => (pair ? compose(pair, sourceRatio) : undefined), [pair, sourceRatio])
   const share = pair ? combined : active?.preset
   const result = pair ? combined : active && amount ? scaledPreset(active.preset, amount) : undefined
   const image = useMemo(() => read(resize(original, 216)), [original])
   const picks = pair ? parts.flatMap((k) => pair[k]?.id ?? []) : []
   const sections = useMemo(() => {
     const result = new Map<string, Item[]>()
-    if (page === 'mine' && !query.trim() && kind === 'all') {
+    if (page === 'mine' && !query.trim() && kind === 'all' && !effect) {
       for (const f of folder ? [folder] : shelf.folders) result.set(f, [])
     }
     for (const item of items) {
@@ -166,7 +201,22 @@ export default function LookBook({
       result.get(name)!.push(item)
     }
     return [...result.entries()]
-  }, [page, folder, shelf.folders, items, kind, query])
+  }, [page, folder, shelf.folders, items, kind, query, effect])
+  // "Save complete" is committed by the parent dialog. Reveal that new
+  // recipe here just like an imported one, without applying it a second time.
+  useLayoutEffect(() => {
+    const before = previous.current
+    previous.current = presets
+    if (
+      before === presets ||
+      reveal.current ||
+      presets.length !== before.length + 1 ||
+      presets[1] !== before[0]
+    )
+      return
+    const created = mine.find((item) => item.index === 0)
+    if (created) afterEdit(created.id)
+  }, [presets, mine])
   useLayoutEffect(() => {
     if (!reveal.current || current?.id !== reveal.current || page !== 'mine') return
     reveal.current = undefined
@@ -185,11 +235,6 @@ export default function LookBook({
       warn(true)
     }
   }
-  function clearPreview() {
-    window.clearTimeout(timer.current)
-    preview(null)
-  }
-  useEffect(() => () => clearPreview(), [preview, original])
   useEffect(() => {
     if (!notice) return
     const id = window.setTimeout(() => say(''), 3000)
@@ -213,6 +258,14 @@ export default function LookBook({
     search('')
     scope('')
     filter('all')
+    chooseEffect(undefined)
+  }
+  function shortcut(scope: Scope) {
+    clearFilters()
+    if (scope === '全部' || scope === quick) {
+      if (page === 'recommended') fold(defaultFolded())
+    } else if (scope === '全效果') filter('full')
+    else chooseEffect(scope)
   }
   function setPage(next: Page, id?: string) {
     clearFilters()
@@ -236,27 +289,28 @@ export default function LookBook({
     return next.incoming
   }
   function candidate(item: Item) {
-    if (pair) return compose(setPart(pair, item))
+    if (pair) return compose(setPart(pair, item), sourceRatio)
     return amount ? scaledPreset(item.preset, amount) : undefined
   }
   function hover(item?: Item) {
-    clearPreview()
-    if (!item || modal) return
-    timer.current = window.setTimeout(() => preview(candidate(item) ?? null), 145)
+    hoverPreview(item && !modal ? () => candidate(item) : undefined, !!item && current?.id === item.id)
   }
   function select(item: Item) {
+    clearPreview()
     pick(item.id)
     if (pair) mix(setPart(pair, item))
   }
-  function useLook(item?: Item, batch = false) {
-    clearPreview()
+  function useLook(item?: Item, batch = false, subset?: LookApplication) {
     if (item) select(item)
-    const preset = item ? candidate(item) : result
+    else clearPreview()
+    const preset = subset ?? (item ? candidate(item) : result)
     if (!preset) return
     const both = pair && item ? setPart(pair, item) : pair
     const ids = both
       ? parts.flatMap((k) => (both[k] && both.amounts[k] ? both[k].id : []))
-      : [(item ?? active).id]
+      : (item ?? active)
+        ? [(item ?? active).id]
+        : []
     updateShelf(recordUsage(shelf, ids))
     if (batch && onApplySelected) onApplySelected(preset)
     else apply(preset)
@@ -266,12 +320,12 @@ export default function LookBook({
     if (pair) {
       const values = { ...pair, amounts: { ...pair.amounts, [pair.active]: n } }
       mix(values)
-      if (drag) next = compose(values)
+      next = compose(values, sourceRatio)
     } else {
       adjust(n)
-      if (active && n && drag) next = scaledPreset(active.preset, n)
+      if (active && n) next = scaledPreset(active.preset, n)
     }
-    preview(next ?? null)
+    showPreview(next, drag)
   }
   return (
     <div className="lb-book">
@@ -279,6 +333,7 @@ export default function LookBook({
         <PresetFiles
           heading={creative ? '创意配方' : '预设'}
           count={items.length}
+          capture={save}
           active={share}
           add={add}
           folder={folder}
@@ -312,12 +367,12 @@ export default function LookBook({
             <input
               type="search"
               value={query}
-              placeholder="搜索预设或分类"
+              placeholder="搜索预设、效果或分类"
               aria-label="搜索预设"
               maxLength={50}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
-                  if (query || filterName) e.stopPropagation()
+                  if (query || filterName || effect) e.stopPropagation()
                   clearFilters()
                 }
               }}
@@ -334,6 +389,7 @@ export default function LookBook({
                 onClick={() => {
                   resetList()
                   filter('all')
+                  chooseEffect(undefined)
                   scope('')
                 }}
               >
@@ -357,6 +413,7 @@ export default function LookBook({
                 onChange={(e) => {
                   resetList()
                   filter(e.target.value as Kind | 'all')
+                  chooseEffect(undefined)
                 }}
               >
                 <option value="all">全部预设</option>
@@ -428,12 +485,35 @@ export default function LookBook({
             {shelf.list ? <Grid2X2 size={16} /> : <List size={17} />}
           </button>
         </div>
+        <div className="lb-scopes" data-page={page} role="group" aria-label="快速筛选预设">
+          {scopes
+            .filter((scope) => scope !== '生态' || page === 'recommended')
+            .map((scope) => (
+              <button
+                key={scope}
+                aria-pressed={quick === scope}
+                onClick={() => shortcut(scope)}
+                title={
+                  scope === '全部'
+                    ? '清空筛选'
+                    : scope === '全效果'
+                      ? '同时包含调色和人像的预设'
+                      : scope === '生态'
+                        ? '自然生态预设'
+                        : '查看所有包含' + scope + '的预设'
+                }
+              >
+                {scope}
+              </button>
+            ))}
+        </div>
         {storageProblem && <p role="alert">无法保存分类和收藏，本次会话仍可使用。</p>}
         {notice && <p role="status">{notice}</p>}
       </div>
       <div className="lb-scroll" ref={list}>
         {sections.map(([group, entries]) => (
           <LookTiles
+            raw={!!photo?.raw}
             key={group}
             group={group}
             entries={entries}
@@ -474,8 +554,8 @@ export default function LookBook({
         {!sections.length && (
           <div className="lb-none">
             <Layers size={24} />
-            <strong>{query || kind !== 'all' || folder ? '没有匹配的预设' : '暂无预设'}</strong>
-            {query || kind !== 'all' || folder ? (
+            <strong>{query || kind !== 'all' || folder || effect ? '没有匹配的预设' : '暂无预设'}</strong>
+            {query || kind !== 'all' || folder || effect ? (
               <button onClick={clearFilters}>清空筛选</button>
             ) : (
               <p>{suggestions[page]}</p>
@@ -486,7 +566,31 @@ export default function LookBook({
       {(active || pair) && (
         <div className="lb-apply">
           <div className="lb-actions">
-            {!pair && <span>{creative ? '悬停预览 · 双击批量应用' : '悬停预览 · 双击应用'}</span>}
+            <button
+              className="lb-preview-toggle"
+              type="button"
+              aria-label={previewHeld ? '退出预设预览' : '预览当前预设'}
+              aria-pressed={previewHeld}
+              aria-keyshortcuts={previewHeld ? 'Escape' : undefined}
+              disabled={!previewHeld && !result}
+              title={
+                previewHeld
+                  ? '仅预览，尚未应用。按住空格查看原片，Esc 退出预览。'
+                  : '预览所选预设，不修改照片'
+              }
+              onClick={() => (previewHeld ? clearPreview() : showPreview(result))}
+            >
+              {previewHeld ? (
+                <>
+                  正在预览 <X size={13} />
+                </>
+              ) : (
+                <>
+                  <Eye size={14} /> 预览
+                </>
+              )}
+            </button>
+            {!pair && <span>{previewHeld ? '空格看原片' : creative ? '双击批量应用' : '双击应用'}</span>}
             <button
               onClick={() => {
                 clearPreview()
@@ -522,7 +626,10 @@ export default function LookBook({
                     <button
                       aria-label={'选择组合' + label}
                       aria-pressed={pair.active === k}
-                      onClick={() => mix({ ...pair, active: k })}
+                      onClick={() => {
+                        clearPreview()
+                        mix({ ...pair, active: k })
+                      }}
                     >
                       <small>{label}</small>
                       <span>{pair[k]?.preset.name ?? '选择预设'}</span>
@@ -530,7 +637,10 @@ export default function LookBook({
                     {pair[k] && (
                       <button
                         aria-label={'移除组合' + label}
-                        onClick={() => mix({ ...pair, active: k, [k]: undefined })}
+                        onClick={() => {
+                          clearPreview()
+                          mix({ ...pair, active: k, [k]: undefined })
+                        }}
                       >
                         <X size={12} />
                       </button>
@@ -539,6 +649,23 @@ export default function LookBook({
                 )
               })}
             </div>
+          )}
+          {pair && !!pairRatio && (
+            <label className="lb-pair-crop" title="只传递宽高比。目标照片保留自己的构图中心。">
+              <input
+                type="checkbox"
+                aria-label="组合裁剪比例"
+                checked={!!pair.withCrop}
+                onChange={(e) => {
+                  clearPreview()
+                  mix({ ...pair, withCrop: e.target.checked })
+                }}
+              />
+              裁剪比例
+              <small>
+                {ratioLabel(pairRatio)} · {colorRatio(pair) ? '色彩预设' : '当前照片'}
+              </small>
+            </label>
           )}
           {current ? (
             <Slider
@@ -552,7 +679,21 @@ export default function LookBook({
           ) : (
             <p>选一款预设填入高亮位置</p>
           )}
-          {result && <RequiredModels preset={result} open={openModels} />}
+          {result && (
+            <RecipeSummary preset={result} open={() => open({ mode: 'contents', preset: result })} />
+          )}
+          {result && (
+            <RequiredModels
+              preset={result}
+              open={
+                openModels &&
+                ((ids, feature) => {
+                  clearPreview()
+                  openModels(ids, feature)
+                })
+              }
+            />
+          )}
           <div className="lb-go">
             <button className="primary" disabled={!result} onClick={() => useLook()} title={result?.name}>
               <span>
@@ -575,9 +716,28 @@ export default function LookBook({
               </button>
             )}
           </div>
-          {pair && <p>全效果预设只替换高亮位置，单项预设自动归类。</p>}
+          {pair && <p>全效果只替换高亮一侧。人像侧含身形、衣物，智能选区跟随色彩。</p>}
           {creative && !pair && <p>批量套用时保留每张照片的手动调整。</p>}
         </div>
+      )}
+      {modal?.mode === 'contents' && (
+        <PresetContents
+          preset={modal.preset}
+          existingLayers={photo?.edit.semantic?.layers.length ?? 0}
+          count={count}
+          creative={creative}
+          models={openModels}
+          canBatch={!!onApplySelected}
+          close={exit}
+          apply={(preset, batch) => {
+            exit()
+            useLook(undefined, batch, preset)
+          }}
+          save={(preset) => {
+            const [saved] = add([{ preset }])
+            say('已另存「' + saved.name + '」')
+          }}
+        />
       )}
       {modal?.mode === 'folder' && (
         <FolderDialog

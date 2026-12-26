@@ -1,4 +1,5 @@
 import { noiseParams, sharpParams, hasMicro, hasNoise, type DevelopSettings } from './settings.ts'
+import { reduceBlotches } from './chroma.ts'
 const clamp = (v: number) => Math.max(0, Math.min(1, v))
 const luma = (r: number, g: number, b: number) => r * 0.299 + g * 0.587 + b * 0.114
 
@@ -77,6 +78,35 @@ export function reduceNoise(input: ImageData, settings: DevelopSettings) {
   return out
 }
 
+// Isolate low-contrast relief in bright materials. A sample across a seam,
+// a dark background or a hole in a layer cannot brighten the other side.
+// A softened centre keeps single-pixel grain out of the detail signal.
+function brightContrast(input: ImageData, x: number, y: number, mid: number, soft: number, gain: number) {
+  if (mid <= 128 || mid >= 255) return 0
+  const { data: d, width: w, height: h } = input
+  const core = mid + Math.max(-2, Math.min(2, soft - mid)) * 0.78 * clamp((10 - Math.abs(soft - mid)) / 6)
+  let delta = 0,
+    mass = 1
+  for (let ring = 0; ring < 3; ring++) {
+    const step = ring === 0 ? 3 : ring === 1 ? 7 : 12
+    for (let u = -1; u <= 1; u++)
+      for (let v = -1; v <= 1; v++) {
+        if (!u && !v) continue
+        const xx = x + u * step,
+          yy = y + v * step
+        if (xx < 0 || xx >= w || yy < 0 || yy >= h) continue
+        const j = (yy * w + xx) * 4
+        const diff = core - luma(d[j], d[j + 1], d[j + 2])
+        const support = Math.max(0, 1 - (diff * diff) / (44 * 44))
+        const weight = support * support * (d[j + 3] / 255) * (u && v ? 0.72 : 1)
+        mass += weight
+        delta += diff * weight
+      }
+  }
+  const gate = clamp((mid - 128) / 76) * clamp((255 - mid) / 12)
+  return Math.max(-19, Math.min(16, (gain * gate * delta) / mass))
+}
+
 // Luminance-only sharpening avoids coloured halos. Larger scales separate
 // texture from local contrast. Masked regions can be previewed independently.
 export function adjustMicro(input: ImageData, v: DevelopSettings, edges = false) {
@@ -132,7 +162,13 @@ export function adjustMicro(input: ImageData, v: DevelopSettings, edges = false)
       const broad = p.clarity ? (blur(x, y, 8, l) + blur(x, y, 12, l) + blur(x, y, 16, l)) / 3 : l
       const clarity = p.clarity * Math.max(-42, Math.min(42, medium - broad))
       const texture = p.texture * Math.max(-24, Math.min(24, low1 - medium))
-      const lift = sharpen + texture + clarity
+      let lift = sharpen + texture + clarity
+      if (p.brightDetail) {
+        const boost = brightContrast(input, x, y, l, low1, p.brightDetail)
+        const room =
+          boost > 0 ? Math.max(0, 255 - Math.max(r, g, b) - lift) : Math.max(0, Math.min(r, g, b) + lift)
+        lift += Math.min(room, Math.max(-room, boost))
+      }
       dst[i] = r + lift + p.dehaze * (r - 170)
       dst[i + 1] = g + lift + p.dehaze * (g - 170)
       dst[i + 2] = b + lift + p.dehaze * (b - 170)
@@ -140,5 +176,5 @@ export function adjustMicro(input: ImageData, v: DevelopSettings, edges = false)
   return out
 }
 export function developCpu(input: ImageData, v: DevelopSettings, edges = false) {
-  return adjustMicro(reduceNoise(input, v), v, edges)
+  return adjustMicro(reduceBlotches(reduceNoise(input, v), v.blotches ?? 0), v, edges)
 }

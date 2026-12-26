@@ -9,7 +9,8 @@ export const SKIN = 1,
   TEETH = 3,
   LIP = 4,
   BROW = 5,
-  NOSE = 6
+  NOSE = 6,
+  LID = 7
 export type Area = {
   w: number
   h: number

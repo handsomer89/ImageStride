@@ -11,6 +11,7 @@ import {
   type DevelopSettings,
 } from '../../engine/develop/settings'
 import { Slider } from '../editor/Adjust'
+import { rawStart, rawStarts, sameDetails } from '../../engine/develop/rawRecipes'
 import { installed, preferred } from '../../platform/models'
 import type { OpenModels } from '../models/ModelCenter'
 
@@ -21,6 +22,7 @@ export type Controls = {
   camera?: CameraInfo
   hasAI: boolean
   tooLarge: boolean
+  estimating?: boolean
   classic: (v: DevelopSettings) => DevelopSettings
   comparing?: boolean
   onClassic?: (active: boolean) => void
@@ -74,6 +76,7 @@ function reset({ value, onChange }: Pick<Controls, 'value' | 'onChange'>, keys: 
       onClick={() => {
         const next = { ...value }
         for (const k of keys) next[k] = developDefaults[k]
+        if (keys.includes('amount')) delete next.brightDetail
         onChange(next, '重置' + title)
       }}
     >
@@ -98,15 +101,18 @@ export function NoiseControls(props: Controls) {
     toggle,
     beforeAfter,
   } = props
-  const classic = useRef<Pick<DevelopSettings, 'luminance' | 'colorNoise'> | undefined>(undefined)
+  const classic = useRef<Pick<DevelopSettings, 'luminance' | 'colorNoise' | 'blotches'> | undefined>(
+    undefined,
+  )
   const strength = useRef(60)
   const choice = preferred('noise')
   const selected = choice.active?.id
   const model =
     selected === 'denoise' || selected === 'drunet' ? selected : installed('drunet') ? 'drunet' : 'denoise'
-  const initialAI = hasAI && !v.neural && !v.luminance && !v.colorNoise && selected !== 'manual'
+  const initialAI =
+    hasAI && !v.neural && !v.luminance && !v.colorNoise && !v.blotches && selected !== 'manual'
   const inferred: Mode = v.neural
-    ? v.luminance || v.colorNoise
+    ? v.luminance || v.colorNoise || v.blotches
       ? 'hybrid'
       : 'ai'
     : initialAI
@@ -115,12 +121,18 @@ export function NoiseControls(props: Controls) {
   // A zero strength bypasses that pass, but the user can still be holding
   // the slider. Keep the active controls until another edit takes over.
   const [manual, hold] = useState<{ mode: Mode; value: DevelopSettings; selected?: string }>()
+  function clearMode(next?: DevelopSettings) {
+    classic.current = undefined
+    strength.current = 60
+    hold(next ? { mode: 'classic', value: next, selected } : undefined)
+  }
   const keep =
     manual &&
     manual.selected === selected &&
     manual.value.neural === v.neural &&
     manual.value.luminance === v.luminance &&
     manual.value.colorNoise === v.colorNoise &&
+    manual.value.blotches === v.blotches &&
     (!v.neural || manual.value.model === v.model)
   useEffect(() => {
     if (manual && !keep) hold(undefined)
@@ -140,14 +152,20 @@ export function NoiseControls(props: Controls) {
     }
     hold(undefined)
     if (v.neural) strength.current = v.neural
-    if (v.luminance || v.colorNoise) classic.current = { luminance: v.luminance, colorNoise: v.colorNoise }
+    if (v.luminance || v.colorNoise || v.blotches)
+      classic.current = {
+        luminance: v.luminance,
+        colorNoise: v.colorNoise,
+        ...(v.blotches ? { blotches: v.blotches } : {}),
+      }
     if (mode === 'classic') {
       const next = { ...v, ...classic.current, neural: 0 }
-      onChange(next.luminance || next.colorNoise ? next : props.classic(next), '经典降噪')
+      onChange(next.luminance || next.colorNoise || next.blotches ? next : props.classic(next), '经典降噪')
       return
     }
     const next: DevelopSettings = { ...v, model, neural: strength.current }
     if (mode === 'ai') {
+      delete next.blotches
       onChange({ ...next, luminance: 0, colorNoise: 0 }, 'AI 降噪')
     } else {
       const estimate = props.classic(next)
@@ -161,12 +179,51 @@ export function NoiseControls(props: Controls) {
   const fbdd = raw && camera?.bayer !== false
   return (
     <section className="ac-noise" aria-label="细节与降噪">
+      {raw && (
+        <div role="group" aria-label="RAW 细节起点" className="ac-raw-start">
+          <span>起点</span>
+          {rawStarts.map((name) => {
+            const next = rawStart(name, v, camera)
+            const active = sameDetails(v, next)
+            const hint =
+              name === '原始'
+                ? '仅还原降噪和锐化，保留调色与效果'
+                : [
+                    name === '高感人像' &&
+                      (camera?.iso ? 'ISO ' + Math.round(camera.iso) : '缺少 ISO，按 800 估算'),
+                    next.fbdd && '轻度 RAW 降噪',
+                    '亮度 ' + next.luminance,
+                    '颜色 ' + next.colorNoise,
+                    next.blotches && '彩斑 ' + next.blotches,
+                    '锐化 ' + next.amount,
+                    '蒙版 ' + next.masking,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+            return (
+              <button
+                type="button"
+                key={name}
+                aria-pressed={active}
+                title={hint + (next.fbdd !== v.fbdd ? ' · 重新解码原片' : '')}
+                onClick={() => {
+                  clearMode(next)
+                  if (!active) onChange(next, 'RAW 细节 · ' + name)
+                }}
+              >
+                {name}
+              </button>
+            )
+          })}
+        </div>
+      )}
       <div className="ac-line">
         <strong>减少杂色</strong>
         <button
-          title="根据首选算法设置降噪初始值"
+          disabled={props.estimating}
+          title={props.estimating ? '正在读取原片' : '根据首选算法设置降噪初始值'}
           onClick={() => {
-            hold(undefined)
+            clearMode()
             auto()
           }}
         >
@@ -191,7 +248,8 @@ export function NoiseControls(props: Controls) {
           {
             value: v,
             onChange: (next, title) => {
-              hold(undefined)
+              clearMode()
+              delete next.blotches
               onChange(next, title)
             },
           },
@@ -215,7 +273,12 @@ export function NoiseControls(props: Controls) {
       )}
       {raw && !fbdd && <small>此传感器不适用拜耳降噪，可用下方工具处理。</small>}
       <div className="repair-modes ac-method" role="group" aria-label="降噪方式">
-        <button type="button" aria-pressed={now === 'classic'} onClick={() => changeMode('classic')}>
+        <button
+          type="button"
+          disabled={props.estimating}
+          aria-pressed={now === 'classic'}
+          onClick={() => changeMode('classic')}
+        >
           经典
         </button>
         <button
@@ -228,7 +291,7 @@ export function NoiseControls(props: Controls) {
         </button>
         <button
           type="button"
-          disabled={props.tooLarge}
+          disabled={props.tooLarge || props.estimating}
           aria-pressed={now === 'hybrid'}
           onClick={() => changeMode('hybrid')}
         >
@@ -281,6 +344,14 @@ export function NoiseControls(props: Controls) {
             {row(controls, 'colorNoise')}
             {row(props, 'colorDetail', '细节')}
             {row(props, 'colorSmoothness', '平滑度')}
+            <Slider
+              name="减少彩斑"
+              value={v.blotches ?? 0}
+              min={0}
+              max={100}
+              onDrag={(blotches) => controls.onChange({ ...controls.value, blotches })}
+              onCommit={(blotches) => controls.onChange({ ...controls.value, blotches }, '减少彩斑')}
+            />
           </div>
         </>
       )}
@@ -297,8 +368,20 @@ export function NoiseControls(props: Controls) {
       {row(props, 'radius', '半径')}
       {row(props, 'sharpenDetail', '细节')}
       {row(props, 'masking', '蒙版')}
+      <Slider
+        name="亮部细节"
+        value={v.brightDetail ?? 0}
+        min={0}
+        max={100}
+        onDrag={(brightDetail) => onChange({ ...v, brightDetail })}
+        onCommit={(brightDetail) => onChange({ ...v, brightDetail }, '亮部细节')}
+      />
       <small>
-        {edges ? '白色区域应用锐化，黑色区域受保护。' : '建议按 100% 检查亮度颗粒、彩色斑点和边缘。'}
+        {edges
+          ? '白色区域应用锐化，黑色区域受保护。'
+          : v.brightDetail
+            ? '按 100% 查看浅色衣料和花瓣的层次。纯白区域没有可增强的纹理。'
+            : '建议按 100% 检查亮度颗粒、彩色斑点和边缘。'}
       </small>
     </section>
   )

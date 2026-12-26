@@ -1,3 +1,5 @@
+import { validProfile, type RawProfile } from './profile.ts'
+
 export type CameraInfo = {
   make?: string
   model?: string
@@ -25,7 +27,17 @@ export const developDefaults = {
   dehaze: 0,
 }
 export type NoiseModel = 'denoise' | 'drunet'
-export type DevelopSettings = typeof developDefaults & { model?: NoiseModel }
+export type DevelopSettings = typeof developDefaults & {
+  model?: NoiseModel
+  profile?: RawProfile
+  recover?: true
+  blotches?: number
+  brightDetail?: number
+}
+// Three FBDD levels, with or without an extra stop of highlight headroom.
+// Use one key for the preview, raw loupe and noise measurements.
+export const decodeVariant = (settings?: DevelopSettings) =>
+  (settings?.fbdd ?? 0) + (settings?.recover ? 3 : 0)
 export type DevelopKey = keyof typeof developDefaults
 export const developKeys = Object.keys(developDefaults) as DevelopKey[]
 export const detailKeys: DevelopKey[] = ['amount', 'radius', 'sharpenDetail', 'masking']
@@ -50,7 +62,20 @@ export const adjustRange = (k: DevelopKey) =>
       }
 export function validDevelop(input: unknown): input is DevelopSettings {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return false
-  if (Object.keys(input).length !== developKeys.length + Number(Object.hasOwn(input, 'model'))) return false
+  if (
+    Object.keys(input).length !==
+    developKeys.length +
+      ['model', 'profile', 'recover', 'blotches', 'brightDetail'].filter((k) => Object.hasOwn(input, k))
+        .length
+  )
+    return false
+  for (const key of ['blotches', 'brightDetail'] as const) {
+    if (!(key in input)) continue
+    const value = (input as DevelopSettings)[key]
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 100) return false
+  }
+  if ('recover' in input && input.recover !== true) return false
+  if ('profile' in input && !validProfile(input.profile)) return false
   if ('model' in input && input.model !== 'denoise' && input.model !== 'drunet') return false
   return developKeys.every((k) => {
     const value = (input as DevelopSettings)[k],
@@ -65,12 +90,49 @@ export function validDevelop(input: unknown): input is DevelopSettings {
   })
 }
 export const hasNoise = (a: DevelopSettings) => !!(a.luminance || a.colorNoise)
-export const hasMicro = (a: DevelopSettings) => !!(a.amount || a.texture || a.clarity || a.dehaze)
+export const hasMicro = (a: DevelopSettings) =>
+  !!(a.amount || a.brightDetail || a.texture || a.clarity || a.dehaze)
 export function hasDevelop(a?: DevelopSettings) {
-  return !!(a && (a.fbdd || a.neural || hasNoise(a) || hasMicro(a)))
+  return !!(
+    a &&
+    (a.fbdd || a.recover || a.neural || a.blotches || a.profile?.amount || hasNoise(a) || hasMicro(a))
+  )
 }
+
+// Share the format decision between export preflight and actual recipe
+// application. An unsupported RAW-only group is ignored, while an explicit
+// all-zero recipe remains a valid request to clear the existing adjustments.
+export function developForPhoto(
+  settings: DevelopSettings,
+  photo: { raw?: boolean; camera?: CameraInfo },
+  issues?: Set<string>,
+): DevelopSettings | undefined {
+  const next = { ...settings }
+  const skipTone = !photo.raw && !!(next.profile || next.recover)
+  const skipBayer = !!next.fbdd && (!photo.raw || photo.camera?.bayer === false)
+  if (skipTone) {
+    delete next.profile
+    delete next.recover
+  }
+  if (skipBayer) next.fbdd = 0
+  if ((skipTone || skipBayer) && !hasDevelop(next)) {
+    issues?.add(
+      photo.raw
+        ? '非拜耳 RAW，已跳过解码降噪并保留现有细节'
+        : '非 RAW 照片，已跳过 RAW 专属设置并保留现有细节',
+    )
+    return
+  }
+  if (skipBayer) issues?.add((photo.raw ? '非拜耳 RAW' : '非 RAW 照片') + '，已跳过解码降噪')
+  return next
+}
+
 export function scaledDevelop(settings: DevelopSettings, percent: number) {
   const copy = { ...settings }
+  if (settings.blotches) copy.blotches = Math.round((settings.blotches * percent) / 100)
+  if (settings.brightDetail) copy.brightDetail = Math.round((settings.brightDetail * percent) / 100)
+  if (settings.profile)
+    copy.profile = { ...settings.profile, amount: Math.round((settings.profile.amount * percent) / 100) }
   for (const k of ['neural', 'luminance', 'colorNoise', 'amount', 'texture', 'clarity', 'dehaze'] as const)
     copy[k] = Math.round((settings[k] * percent) / 100)
   return copy
@@ -120,6 +182,7 @@ export function sharpParams(v: DevelopSettings) {
     texture: v.texture * 0.009,
     clarity: v.clarity * 0.006,
     dehaze: v.dehaze * 0.003,
+    brightDetail: (v.brightDetail ?? 0) * 0.022,
   }
 }
 export const developPad = 16

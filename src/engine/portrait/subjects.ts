@@ -125,6 +125,14 @@ export function suggestedRepair(edit: Edit, who: number | null, method: string, 
   return method
 }
 
+// This is a geometric limitation, distinct from model or decode failures.
+export class FacePatchUnavailable extends Error {
+  constructor() {
+    super('所选人脸太小或不够清晰，建议换用大图或手动点修')
+    this.name = 'FacePatchUnavailable'
+  }
+}
+
 // Keep the earlier, often higher-resolution, patches for the other people.
 // A missing result for the selected subject must not report another's success.
 export async function fillPatches(
@@ -141,6 +149,6 @@ export async function fillPatches(
     if (patch) patches.push({ ...patch, face: i })
   }
   if (only === undefined ? !patches.length : !patches.some((p) => p.face === only))
-    throw Error('所选人脸太小或不够清晰，建议换用大图或手动点修')
+    throw new FacePatchUnavailable()
   return patches
 }

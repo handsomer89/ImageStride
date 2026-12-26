@@ -10,7 +10,7 @@
 
 ## 准备本机运行环境
 
-千问生成仅在 Windows 桌面版提供。安装包附带本项目的[适配器](../desktop/generation/qwen_worker.py)，生成权重、ComfyUI、Python 和 CUDA 版 PyTorch 需要另行准备。视觉模型安装页中的 15 份文件和 ONNX Runtime 不能代替这套环境。
+千问生成仅在 Windows 桌面版提供。安装包附带本项目的[适配器](../desktop/generation/qwen_worker.py)，生成权重、ComfyUI、Python 和 CUDA 版 PyTorch 需要另行准备。视觉模型安装页中的[常规视觉权重](model-sources.md)和 ONNX Runtime 不能代替这套环境。
 
 1. 进入「模型与算法 → 生成模型」。若未识别到环境，点击「选择运行环境」，选择可信的 ComfyUI 安装目录或 NVIDIA 便携版根目录。适配器将使用该目录对应的 Python 和 ComfyUI 核心，无需预先启动 ComfyUI。仅选择可信安装，不加载第三方节点。
 2. 各方案均需支持 BF16 的 NVIDIA 显卡、CUDA 版 PyTorch 和千问 2.1 节点。检测到目录只表示找到了[对应的文件和解释器](../desktop/generation/runtime.cjs)。生成时还会检查 CUDA、BF16 支持，实验性 INT4 会进一步检查 ConvRot W4A4 布局。更新运行环境后点击「重新检查生成环境」。

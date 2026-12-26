@@ -6,6 +6,56 @@
 .ex-dialog > :not(.ex-body) {
   flex-shrink: 0;
 }
+.ex-look {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 7px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--ex-line);
+}
+.ex-look-scope,
+.ex-look-scope label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ex-look-scope {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.ex-look-scope label {
+  cursor: pointer;
+  font-size: 12px;
+}
+.ex-look-scope input {
+  accent-color: var(--ex-accent);
+}
+.ex-look :disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+.ex-header .ex-look-name {
+  color: var(--ex-accent);
+}
+.ex-look-thumb {
+  position: absolute;
+  bottom: 5px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 8px;
+  border-radius: 4px;
+  color: #e6e7ea;
+  background: #161619d1;
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.ex-dialog small.ex-look-warning {
+  color: #ffb497;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 .ex-presets {
   min-width: 0;
   border: 0;

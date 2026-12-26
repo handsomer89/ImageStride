@@ -17,7 +17,7 @@ import { depthFor } from '../../engine/depth/prepare'
 import { matteFor } from '../../engine/masks/prepare'
 import { upscale } from '../../engine/detail'
 import { applyNetwork, networkCapable } from '../../engine/develop/neural'
-import { classicNoise } from '../../engine/develop/meter'
+import { classicFor } from '../../engine/develop/reference'
 import { developCpu } from '../../engine/develop/noise'
 import { developDefaults } from '../../engine/develop/settings'
 import { detailPixels } from '../../engine/pipeline'
@@ -135,7 +135,7 @@ function comparisonSession(
     if (feature === 'cutout' && (id === 'matte' || id === 'semantic')) return matteFor(image, gpu, id)
     if (feature === 'noise') {
       if (id === 'manual') {
-        const settings = classicNoise(pixels, developDefaults, iso)
+        const settings = classicFor(original, developDefaults, iso)
         return trimOutput(gpu ? detailPixels(pixels, settings) : developCpu(pixels, settings), frame)
       }
       if (id === 'drunet' || id === 'denoise') {
@@ -520,6 +520,8 @@ function Review({ feature, original: preview, photo, gpu, onClose, onSelect }: P
   const fullSize = local && (!scaled || requestFull)
   const reading = requestFull && !decoded
   const original = requestFull && decoded ? decoded : preview
+  // A late camera-info refresh updates the ISO below, without canceling
+  // and starting the same full-resolution decode a second time.
   useEffect(() => {
     if (!photo || !reading) return
     let live = true
@@ -536,7 +538,7 @@ function Review({ feature, original: preview, photo, gpu, onClose, onSelect }: P
     return () => {
       live = false
     }
-  }, [reading, photo])
+  }, [reading, photo?.id, photo?.thumb, photo?.edit.rotation, photo?.edit.mirror])
   const source = useMemo(
     () => comparisonSource(original, feature, selection),
     [original, feature, selection, pass],

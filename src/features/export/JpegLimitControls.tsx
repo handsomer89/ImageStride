@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { EncodedPhoto } from './encodeOutput'
 import type { JpegLimit } from './jpegLimit'
 
@@ -71,9 +71,11 @@ export default function JpegLimitControls({
   )
 }
 
-// Decode only a thumbnail of the actual JPEG. The proof replaces the initial
+// Decode only a thumbnail of the actual file. The proof replaces the initial
 // catalog thumbnail only after the browser successfully decodes the bytes.
-export function JpegThumbnail({ file }: { file: EncodedPhoto }) {
+export function EncodedThumbnail({ file }: { file: EncodedPhoto }) {
+  const png = file.blob.type === 'image/png'
+  const [failed, setFailed] = useState(false)
   const ref = useRef<HTMLCanvasElement>(null)
   const scale = Math.min(1, 640 / Math.max(file.width, file.height))
   const width = Math.max(1, Math.round(file.width * scale))
@@ -81,6 +83,7 @@ export function JpegThumbnail({ file }: { file: EncodedPhoto }) {
   useEffect(() => {
     const canvas = ref.current!
     let live = true
+    setFailed(false)
     canvas.hidden = true
     createImageBitmap(file.blob, { resizeWidth: width, resizeHeight: height, resizeQuality: 'high' })
       .then((image) => {
@@ -93,18 +96,27 @@ export function JpegThumbnail({ file }: { file: EncodedPhoto }) {
           image.close()
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (live) setFailed(true)
+      })
     return () => {
       live = false
     }
   }, [file, width, height])
   return (
-    <canvas
-      ref={ref}
-      className="ex-jpeg-thumbnail"
-      width={width}
-      height={height}
-      aria-label="JPEG 试算预览"
-    />
+    <>
+      <canvas
+        ref={ref}
+        className={png ? 'ex-png-thumbnail' : 'ex-jpeg-thumbnail'}
+        width={width}
+        height={height}
+        aria-label={png ? 'PNG 成片预览' : file.quality ? 'JPEG 试算预览' : 'JPEG 成片预览'}
+      />
+      {failed && (
+        <small role="alert" className="ex-look-thumb">
+          预览读取失败，当前为缩略图
+        </small>
+      )}
+    </>
   )
 }

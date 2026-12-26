@@ -26,6 +26,18 @@ function media(meta, repo, rev, storage) {
   }
 }
 
+function sam(meta) {
+  const repo = 'agriggio/smart-onnx-models'
+  const revision = '147fac7377264ca3a8942e681b8016a74d7d93bf'
+  return {
+    ...meta,
+    model: 'SAM 2.1 Hiera Small',
+    license: 'Apache-2.0',
+    sourcePage: 'https://huggingface.co/' + repo,
+    sources: hf(repo, meta.file, revision),
+  }
+}
+
 const manifest = [
   media(
     {
@@ -117,6 +129,23 @@ const manifest = [
     '5d8f81cef6ce9075970bb7b0b78e05acb0a9a099',
     'image_segmenter/selfie_multiclass_256x256/float32/1',
   ),
+  sam({
+    id: 'sam-encoder',
+    name: '点击选物 · 编码器',
+    file: 'sam2.1_hiera_small_encoder.onnx',
+    detail: '提取照片特征。与解码器配套使用，两份合计 147.4 MiB。',
+    bytes: 138018779,
+    sha256: 'd1eee90b60dd814dd16db38f4adcb7b7bf39686235b9afe5f00404bdde9188e5',
+  }),
+  sam({
+    id: 'sam-decoder',
+    name: '点击选物 · 解码器',
+    file: 'sam2.1_hiera_small_decoder.onnx',
+    requires: ['sam-encoder'],
+    detail: '根据点击位置圈出物体，支持加选和减选。需要配套的编码器。',
+    bytes: 16508159,
+    sha256: 'a5e2fdb10ed20763df5e2d5937bdbcb6ee108e63ea8bdb87582489360e847c76',
+  }),
   {
     id: 'depth-full',
     name: '场景深度 · 全精度',

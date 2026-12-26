@@ -13,16 +13,17 @@ import {
 import { patchValues, setSoftExposure, groups, labels, type Key, type Photo } from '../../core/model'
 import { detailPixels } from '../../engine/pipeline'
 import { applyNetwork, networkCapable } from '../../engine/develop/neural'
-import { autoNoise } from '../../engine/develop/meter'
+import { measuredNoise, type NoiseMeasurement } from '../../engine/develop/meter'
+import { matchesDecode, noiseMeasurement } from '../../engine/develop/reference'
+import { automaticAI, manualSettings, settingsForEditing } from '../../engine/develop/rawRecipes'
+import { profileLabels, type ProfileId } from '../../engine/develop/profile'
 import {
   cameraLabel,
+  decodeVariant,
   developDefaults,
-  developKeys,
   presenceKeys,
-  type CameraInfo,
   type DevelopSettings,
 } from '../../engine/develop/settings'
-import { desktop } from '../../platform/desktop'
 import { installed, method } from '../../platform/models'
 import { Fold, Slider, Histogram, range, grad, autoTone } from '../editor/Adjust'
 import { NoiseControls, PresenceControls } from './NoiseControls'
@@ -56,12 +57,6 @@ const wb = [
   ['荧光灯', -14, 18],
   ['闪光灯', 12, 1],
 ] as const
-function manualSettings(v: DevelopSettings) {
-  if (developKeys.every((k) => v[k] === developDefaults[k])) return
-  if (v.neural) return v
-  const { model: unused, ...classic } = v
-  return classic
-}
 
 export default function DevelopPanel({
   photo,
@@ -85,17 +80,13 @@ export default function DevelopPanel({
   onMatchColor,
   onFinish,
 }: Props) {
-  const [camera, setCamera] = useState<CameraInfo | undefined>(photo.camera)
+  const camera = photo.camera
   const [review, setReview] = useState<DevelopSettings>()
   const [index, select] = useState(0)
   const refs = useRef<(HTMLDivElement | null)[]>([])
   const active = typeof overlay === 'object' ? overlay.layer : null
   const [preset, setPreset] = useState(-1)
-  const v: DevelopSettings = {
-    ...developDefaults,
-    ...edit.develop,
-    model: edit.develop?.model ?? (method('noise') === 'drunet' ? 'drunet' : 'denoise'),
-  }
+  const v = settingsForEditing(edit.develop, method('noise'))
   const meta = cameraLabel(camera)
   const tooLarge = !networkCapable(photo.width, photo.height)
   const hasAI = !tooLarge && (installed('denoise') || installed('drunet'))
@@ -105,40 +96,16 @@ export default function DevelopPanel({
       onShowDetails()
     }
   }, [showDetails])
-  useEffect(() => {
-    if (!photo.raw || photo.camera || !desktop) return
-    let current = true
-    void desktop
-      .cameraInfo(photo.id)
-      .then((data) => {
-        if (current) setCamera(data)
-      })
-      .catch(() => {})
-    return () => {
-      current = false
-    }
-  }, [photo.id, photo.camera, photo.raw, original])
   const update = (settings: DevelopSettings, title?: string) => {
     onChange({ ...base, develop: manualSettings(settings) }, title)
   }
-  const classic = (current: DevelopSettings) => {
-    const ctx = original.getContext('2d', { willReadFrequently: true })!
-    const width = Math.min(896, original.width),
-      height = Math.min(896, original.height)
-    const frame = ctx.getImageData(
-      Math.floor((original.width - width) / 2),
-      Math.floor((original.height - height) / 2),
-      width,
-      height,
-    )
-    return autoNoise(frame, { ...current, neural: 0 }, camera?.iso ?? 0)
-  }
-  const automatic = () => {
+  const classic = (current: DevelopSettings, noise?: NoiseMeasurement) =>
+    measuredNoise(noise ?? noiseMeasurement(original), { ...current, neural: 0 }, camera?.iso)
+  const automatic = (current: DevelopSettings, noise?: NoiseMeasurement) => {
     const selected = method('noise')
-    const current = review ?? v
     if (hasAI && (selected === 'drunet' || selected === 'denoise'))
-      return { ...current, luminance: 0, colorNoise: 0, neural: 60, model: selected as 'drunet' | 'denoise' }
-    return classic(current)
+      return automaticAI(current, selected, photo.raw ? camera : undefined)
+    return classic(current, noise)
   }
   const controls = {
     value: v,
@@ -146,9 +113,10 @@ export default function DevelopPanel({
     camera,
     hasAI,
     classic,
+    estimating: !!photo.raw && !matchesDecode(original, decodeVariant(v)),
     tooLarge,
     onChange: update,
-    auto: () => update(automatic(), '自动降噪'),
+    auto: () => update(automatic(v), '自动降噪'),
   }
   function reset(names: Key[], label: string) {
     return (
@@ -202,7 +170,15 @@ export default function DevelopPanel({
       : edit.values.temp === 0 && edit.values.tint === 0
         ? 0
         : -1
-  const busy = !!(v.luminance || v.colorNoise || v.amount || v.fbdd || v.neural)
+  const busy = !!(
+    v.luminance ||
+    v.colorNoise ||
+    v.blotches ||
+    v.amount ||
+    v.brightDetail ||
+    v.fbdd ||
+    v.neural
+  )
   return (
     <div className="ac-panel">
       <div
@@ -249,6 +225,7 @@ export default function DevelopPanel({
       <div className="ac-short ac-processing">
         {photo.raw && (
           <button
+            disabled={controls.estimating}
             onClick={() => {
               go(1)
               controls.auto()
@@ -273,6 +250,61 @@ export default function DevelopPanel({
         ))}
       </nav>
       <div className="ac-block">
+        {photo.raw && (
+          <div className="ac-profile">
+            <label>
+              <span>RAW 影调</span>
+              <select
+                aria-label="RAW 影调"
+                value={v.profile?.kind ?? ''}
+                onChange={(e) => {
+                  const id = e.target.value as ProfileId | ''
+                  const next = { ...v }
+                  if (id) next.profile = { kind: id, amount: v.profile?.amount || 100 }
+                  else delete next.profile
+                  update(next, 'RAW 影调 · ' + (id ? profileLabels[id] : '原始解码'))
+                }}
+              >
+                <option value="">原始解码</option>
+                {Object.entries(profileLabels).map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {v.profile && (
+              <Slider
+                name="影调强度"
+                min={0}
+                max={100}
+                reset={100}
+                value={v.profile.amount}
+                onDrag={(amount) => update({ ...v, profile: { kind: v.profile!.kind, amount } })}
+                onCommit={(amount) =>
+                  update({ ...v, profile: { kind: v.profile!.kind, amount } }, 'RAW 影调强度')
+                }
+              />
+            )}
+            <label
+              className="ac-recover"
+              title="从 RAW 重新解码，压缩强光，保留白纱和花瓣的层次。原始传感器已经过曝的部分无法完全恢复。"
+            >
+              <input
+                type="checkbox"
+                checked={!!v.recover}
+                onChange={(e) => {
+                  const next = { ...v }
+                  if (e.target.checked) next.recover = true
+                  else delete next.recover
+                  update(next, next.recover ? '开启 RAW 高光保护' : '关闭 RAW 高光保护')
+                }}
+              />
+              高光保护
+              <small>重新解码 RAW</small>
+            </label>
+          </div>
+        )}
         <Fold
           title="白平衡"
           actions={
@@ -419,6 +451,7 @@ export default function DevelopPanel({
       {review && (
         <NoiseReview
           photo={photo}
+          iso={camera?.iso}
           settings={review}
           render={async (input, settings, signal, region) => {
             const cleaned = settings.neural
@@ -435,7 +468,7 @@ export default function DevelopPanel({
             signal.throwIfAborted()
             return detailPixels(cleaned, settings)
           }}
-          controls={
+          controls={(noise) => (
             <NoiseControls
               {...controls}
               open={(ids) => {
@@ -443,10 +476,12 @@ export default function DevelopPanel({
                 open(ids)
               }}
               value={review}
-              onChange={setReview}
-              auto={() => setReview(automatic())}
+              estimating={!noise}
+              classic={(current) => classic(current, noise)}
+              onChange={(next) => setReview(next)}
+              auto={() => setReview(automatic(review, noise))}
             />
-          }
+          )}
           onClose={() => setReview(undefined)}
           onApply={() => {
             update(review, '细节与降噪')

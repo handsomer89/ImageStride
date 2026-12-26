@@ -134,6 +134,7 @@ await session(ctx, async (opts) => {
   await page.getByRole('menuitem', { name: '创建虚拟副本' }).click()
   await expect(page.locator('.isv-meta')).toContainText(copy)
   await btn('创意').click()
+  await btn('图层', page.locator('.creative-switch')).click()
   const layers = page.locator('.cr-layers')
   for (const i of [1, 2]) {
     // Distinct payloads. Decoding the bottom layer on restart must not

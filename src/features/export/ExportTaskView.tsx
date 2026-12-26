@@ -3,6 +3,7 @@ import { Check, ChevronLeft, ChevronRight, Download, ListChecks, TriangleAlert }
 import type { Photo } from '../../core/model'
 import type { ExportTask, Receipt } from './exportTask'
 import type { PlannedFile } from './exportPresets'
+import type { ExportLook } from './exportLook'
 
 type Action = { task: ExportTask | null; count: number; onClick: () => void }
 
@@ -14,7 +15,7 @@ export function ExportAction({ task, count, onClick }: Action) {
         导出{count > 1 ? ' (' + count + ')' : ''}
       </button>
     )
-  const { kind, total, finished, failed, percent } = task
+  const { kind, total, finished, failed, percent, incomplete } = task
   const status =
     kind === 'running'
       ? '正在导出'
@@ -23,12 +24,18 @@ export function ExportAction({ task, count, onClick }: Action) {
         : kind === 'failed'
           ? '导出失败'
           : '导出完成'
-  const Icon = kind === 'done' ? Check : kind === 'failed' ? TriangleAlert : ListChecks
+  const Icon =
+    kind === 'failed' || (kind === 'done' && incomplete)
+      ? TriangleAlert
+      : kind === 'done'
+        ? Check
+        : ListChecks
+  const note = incomplete ? ' · ' + incomplete + ' 张有预设提示' : ''
   return (
     <button
       className="primary export-action ex-activity"
-      title={status + ' · ' + finished + ' / ' + total + '，点击查看导出列表'}
-      aria-label={'导出列表 · ' + status + ' ' + finished + ' / ' + total}
+      title={status + ' · ' + finished + ' / ' + total + note + '，点击查看导出列表'}
+      aria-label={'导出列表 · ' + status + ' ' + finished + ' / ' + total + note}
       onClick={onClick}
     >
       <Icon size={16} />
@@ -38,7 +45,9 @@ export function ExportAction({ task, count, onClick }: Action) {
           ? '已暂停'
           : kind === 'failed'
             ? failed + ' 张失败'
-            : '已导出'}
+            : incomplete
+              ? '导出有提示'
+              : '已导出'}
       {kind === 'running' && <span style={{ width: percent + '%' }} />}
     </button>
   )
@@ -53,6 +62,7 @@ type Props = {
   current: number
   onSelect: (i: number) => void
   folder: string
+  look?: ExportLook
 }
 
 export default function ExportTaskView({
@@ -64,13 +74,21 @@ export default function ExportTaskView({
   current,
   onSelect,
   folder,
+  look,
 }: Props) {
-  const [failedOnly, filter] = useState(false)
-  const failure = failedOnly && errors.size > 0
+  const [scope, filter] = useState<'all' | 'failed' | 'partial'>('all')
+  const partial = useMemo(() => {
+    const ids = new Set<string>()
+    written.forEach((result, id) => {
+      if (result.warnings?.length) ids.add(id)
+    })
+    return ids
+  }, [written])
+  const matches = scope === 'failed' ? errors : scope === 'partial' ? partial : undefined
   const rows = useMemo(() => {
     const order = items.map((_, i) => i)
-    return failure ? order.filter((i) => errors.has(items[i].id)) : order
-  }, [items, failure, errors])
+    return matches?.size ? order.filter((i) => matches.has(items[i].id)) : order
+  }, [items, matches])
   const pageSize = 8
   const pages = Math.max(1, Math.ceil(rows.length / pageSize))
   const shown = Math.max(0, Math.floor(rows.indexOf(current) / pageSize))
@@ -79,14 +97,14 @@ export default function ExportTaskView({
   return (
     <section className="ex-run" aria-label="导出列表">
       <div className="ex-run-head">
-        <button aria-pressed={!failure} onClick={() => filter(false)}>
+        <button aria-pressed={!matches?.size} onClick={() => filter('all')}>
           全部 {items.length}
         </button>
         <button
-          aria-pressed={failure}
+          aria-pressed={scope === 'failed' && !!errors.size}
           disabled={!errors.size}
           onClick={() => {
-            filter(true)
+            filter('failed')
             onSelect(
               Math.max(
                 0,
@@ -97,6 +115,17 @@ export default function ExportTaskView({
         >
           失败 {errors.size}
         </button>
+        {!!partial.size && (
+          <button
+            aria-pressed={scope === 'partial'}
+            onClick={() => {
+              filter('partial')
+              onSelect(items.findIndex((item) => partial.has(item.id)))
+            }}
+          >
+            预设提示 {partial.size}
+          </button>
+        )}
         <span>
           已写入 {written.size} / {items.length}
         </span>
@@ -108,12 +137,13 @@ export default function ExportTaskView({
           const reason = errors.get(id)
           const writing = running === id
           const filename = saved?.name ?? files[i].name
-          const status = saved ? '完成' : writing ? '处理中' : reason ? '失败' : '待处理'
+          const skipped = saved?.warnings?.join('、')
+          const status = skipped ? '已写入' : saved ? '完成' : writing ? '处理中' : reason ? '失败' : '待处理'
           return (
             <button
               key={id}
               aria-current={i === current}
-              className={reason ? 'failed' : writing ? 'writing' : ''}
+              className={reason ? 'failed' : skipped ? 'partial' : writing ? 'writing' : ''}
               title={name + ' → ' + filename + (saved ? ' · ' + saved.folder : '')}
               onClick={() => onSelect(i)}
             >
@@ -121,6 +151,7 @@ export default function ExportTaskView({
               <span>{filename}</span>
               <b>{status}</b>
               {reason && <small>{reason}</small>}
+              {skipped && <small>{skipped}</small>}
               {saved && saved.folder !== folder && <small>已写入 {saved.folder}</small>}
             </button>
           )
@@ -146,9 +177,14 @@ export default function ExportTaskView({
         </div>
       )}
       <small>
+        {look && (
+          <>
+            仅输出套用「{look.preset.name}」{look.protect ? '，保留手调' : ''}，图库不变。
+          </>
+        )}
         {mixed
           ? '已写入的照片保留在先前选择的文件夹。'
-          : '按开始导出时的修图结果输出。之后的编辑请另行导出。'}
+          : !look && '按开始导出时的修图结果输出。之后的编辑请另行导出。'}
       </small>
     </section>
   )

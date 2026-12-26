@@ -172,6 +172,15 @@ test('主进程只接收严格尺寸与采样限制的像素，自动丢弃额�
   })
   assert.equal(plan.prompt, '调整灯光')
   assert.ok(!('path' in plan) && !('weights' in plan) && !('url' in frames[0]))
+  const guide = { ...frame, rgba: frame.rgba.slice().fill(255) }
+  assert.equal(validateRequest({ ...message, frames: [frame, guide, frame] }).frames.length, 3)
+  const ref = { width: 640, height: 512, rgba: new Uint8Array(640 * 512 * 4) }
+  const swapped = { ...guide, width: 256, height: 128 }
+  assert.throws(() => validateRequest({ ...message, frames: [frame, guide, ref] }), /尺寸/)
+  assert.throws(() => validateRequest({ ...message, frames: [frame, swapped, frame] }), /尺寸/)
+  assert.throws(() => validateRequest({ ...message, frames: [frame, guide, frame, frame] }), /过多/)
+  guide.rgba[1] = 72
+  assert.throws(() => validateRequest({ ...message, frames: [frame, guide, frame] }), /黑白选区/)
   assert.deepEqual(
     validateRequest({ ...message, variant: 'standard', steps: 25, cfg: 3, frames: [] }).frames,
     [],

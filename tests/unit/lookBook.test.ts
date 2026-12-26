@@ -43,10 +43,10 @@ const skin: Preset = {
 const jsonClone = (p: unknown) => JSON.parse(JSON.stringify(p))
 const slot = (preset: Preset, strength = 100) => ({ preset, strength })
 
-test('11 类 50 款内置方案名称互不重复，含旧版全部预设和分级、降噪、修肤、光影等可计算效果', () => {
-  assert.equal(lookGroups.length, 11)
-  assert.equal(recommended.length, 50)
-  assert.equal(new Set(recommended.map((item) => item.id)).size, 50)
+test('16 类 76 款内置方案名称互不重复，含旧版全部预设和分级、降噪、修肤、光影等可计算效果', () => {
+  assert.equal(lookGroups.length, 16)
+  assert.equal(recommended.length, 76)
+  assert.equal(new Set(recommended.map((item) => item.id)).size, recommended.length)
   for (const previous of looks) assert.ok(recommended.some((item) => item.preset === previous))
   for (const key of [
     'portrait',
@@ -58,6 +58,9 @@ test('11 类 50 款内置方案名称互不重复，含旧版全部预设和分�
     'background',
     'repair',
     'complexion',
+    'garment',
+    'guard',
+    'semantic',
   ] as const)
     assert.ok(
       recommended.some((item) => item.preset[key]),

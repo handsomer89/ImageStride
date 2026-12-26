@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useMemo, useLayoutEffect } from 'react'
+import { useEffect, useState, useRef, useMemo, useLayoutEffect, useCallback } from 'react'
 import { Help, Popup } from './Help'
 import { usePhoto, type Comparison } from './usePhoto'
 import DevelopPanel from '../features/develop/DevelopPanel'
@@ -14,7 +14,9 @@ import { uniquePresetName } from '../core/presetFiles'
 import { cloneName } from '../core/photoHistory'
 import GenerationDialog from '../features/generation/GenerationDialog'
 import Settings from '../features/appearance/Settings'
-import type { FlowMode } from '../engine/generation/workflow'
+import type { FlowMode, FlowEntry } from '../engine/generation/workflow'
+import GarmentPanel from '../features/garment/GarmentPanel'
+import { paintGarment } from '../engine/garment/settings'
 import { hasDepth, hasMatte, lightEdit } from '../features/editor/scene'
 import { hasActiveTone } from '../engine/portrait/toneMode'
 import { placeLight } from '../engine/lighting/settings'
@@ -45,6 +47,7 @@ import {
   Eraser,
   Lasso,
   Workflow,
+  Shirt,
   Contrast,
   RotateCw,
   FlipHorizontal2,
@@ -72,9 +75,6 @@ import {
   Grid3x3,
   Home,
   SunMedium,
-  ContactRound,
-  ScanSearch,
-  Focus,
 } from 'lucide-react'
 import './studio.css'
 import { useStudio } from './useStudio'
@@ -93,6 +93,7 @@ import {
   type Preset,
 } from '../core/model'
 import { withPreset, prepareEffects, needsAnalysis, type Effects } from '../features/editor/recipe'
+import { recipeSummary } from '../core/presets/feedback'
 import DetailPanel, { detailSource } from '../features/export/DetailPanel'
 import { outputFor, setHardware } from '../engine/render'
 import { flush, loadFile, keepFile } from '../platform/storage'
@@ -114,6 +115,8 @@ import { paintMatte } from '../engine/masks/background'
 import type { BrushTarget, MaskPoint } from '../engine/masks/brush'
 import LocalPanel from '../features/editor/LocalPanel'
 import Creative from '../features/creative/Creative'
+import CreativeTools from '../features/creative/CreativeTools'
+import { creativeActions } from '../features/creative/shortcuts'
 import Culling from '../features/library/CullingDialog.tsx'
 
 import { ProjectHome, SearchTools } from '../features/library/ProjectHome'
@@ -156,6 +159,7 @@ const tabs = [
 const panels = [
   ['调色', SlidersHorizontal],
   ['人像', ScanFace],
+  ['衣物', Shirt],
   ['混色', Palette],
   ['曲线', ChartSpline],
   ['局部', Blend],
@@ -201,7 +205,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const [mode, setMode] = useState<Mode>('single')
   const [modal, show] = useState<Dialog>(null)
   const [healing, setHealing] = useState<{ image: HTMLCanvasElement; mode: HealingMode }>()
-  const [flowMode, setFlowMode] = useState<FlowMode>('edit')
+  const [flowEntry, setFlowEntry] = useState<FlowEntry>({ mode: 'edit' })
   const [suggested, suggest] = useState<ModelId[]>([])
   const [modelFeature, setModelFeature] = useState<string>()
   const openModels: OpenModels = (ids = [], feature) => {
@@ -238,7 +242,12 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     setProgress('正在取消…')
     void desktop?.inferenceStop().catch(() => {})
   }
-  const [look, setLook] = useState<Preset | null>(null)
+  const [look, previewLook] = useState<Preset | null>(null)
+  const [scrubbingLook, setScrubbingLook] = useState(false)
+  const setLook = useCallback((next: Preset | null, quick = false) => {
+    previewLook(next)
+    setScrubbingLook(!!next && quick)
+  }, [])
   const [quickLooks, setQuickLooks] = useState(false)
   function closeLooks() {
     setLook(null)
@@ -264,7 +273,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const [memoryError, setMemoryError] = useState(false)
   const [hardware, switchHardware] = useState(() => localStorage.getItem('compute') !== 'cpu')
   const [activeLayer, selectLayer] = useState('')
-  const [creativeTab, selectCreativeTab] = useState<'layers' | 'ai' | 'design'>('layers')
+  const [chosenTab, selectCreativeTab] = useState<'layers' | 'ai' | 'design'>()
+  const creativeTab = chosenTab ?? (desktop && !current?.edit.layers?.length ? 'ai' : 'layers')
   const [home, setHome] = useState(false)
   const device = gpuInfo()
   const accelerated = hardware && device.available
@@ -312,8 +322,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           ? edit
           : lookResult?.source === edit && lookResult.preset === look
             ? lookResult.edit
-            : withPreset(edit, look, creative),
-    [edit, look, creative, lookResult, panel, page, finishPreview],
+            : withPreset(edit, look, creative, current),
+    [edit, look, creative, current, lookResult, panel, page, finishPreview],
   )
   const comparing: Comparison =
     mode === 'compare' &&
@@ -345,17 +355,24 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       guard: ['未保护', '背景保护'],
       light: ['经典打光', 'AI 深度重建'],
       baseline: ['降噪前', '降噪后'],
-      noise: ['经典降噪', preview.develop?.luminance || preview.develop?.colorNoise ? '混合降噪' : 'AI 降噪'],
+      noise: [
+        '经典降噪',
+        preview.develop?.luminance || preview.develop?.colorNoise || preview.develop?.blotches
+          ? '混合降噪'
+          : 'AI 降噪',
+      ],
     }[comparing]
-  const { original, before, processed, error, alternative, notice, retryNoise, healingInput } = usePhoto(
-    current,
-    preview,
-    !!draft,
-    accelerated,
-    page === '精修' ? overlay : false,
-    reload,
-    comparing,
-  )
+  const { original, before, processed, previewSource, error, alternative, notice, retryNoise, healingInput } =
+    usePhoto(
+      current,
+      preview,
+      !!draft || scrubbingLook,
+      accelerated,
+      page === '精修' ? overlay : false,
+      reload,
+      comparing,
+      s.onCameraReady,
+    )
   useEffect(() => {
     if (comparison && !comparing) {
       setComparison(null)
@@ -363,7 +380,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     }
   }, [comparison, comparing, mode])
   useEffect(() => {
-    if (!look || !desktop || !original || !needsAnalysis(look)) {
+    if (!look || scrubbingLook || !desktop || !original || !needsAnalysis(look)) {
       setLookResult(undefined)
       return
     }
@@ -371,14 +388,15 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     const timer = window.setTimeout(async () => {
       const result = await prepareEffects(
         current,
-        withPreset(edit, look, creative),
+        withPreset(edit, look, creative, current),
         look,
         creative,
         accelerated,
         () => {
           if (!live) throw Error('预览已结束')
         },
-        original,
+        null,
+        previewSource,
       )
       if (live) setLookResult({ source: edit, preset: look, edit: result.edit })
     }, 180)
@@ -386,7 +404,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       live = false
       window.clearTimeout(timer)
     }
-  }, [original, look, current, edit, creative, accelerated])
+  }, [!!original, previewSource, look, scrubbingLook, current, edit, creative, accelerated])
   const generate: Generate = async (title, task) => {
     if (busy.current) return
     busy.current = true
@@ -426,8 +444,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     busy.current = true
     setProgress(title + ' · 正在本机处理')
     const prepared = new Map<string, Edit>()
-    const misses = new Set<string>()
-    let skipped = 0
+    const notices: Set<string>[] = []
     cancelBatch.current = false
     if (needsAnalysis(effects)) show('analyzing')
     else close()
@@ -443,22 +460,19 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             if (cancelBatch.current) throw Error('已取消')
             setProgress(label + ' · ' + (i + 1) + ' / ' + items.length + ' · ' + p.name)
           },
-          p.id === current.id ? original : null,
+          null,
+          p.id === current.id ? previewSource : undefined,
         )
         if (cancelBatch.current) {
           say('已取消，本次参数未应用')
           return
         }
-        if (result.issues.size) skipped++
-        for (const issue of result.issues) misses.add(issue)
+        notices.push(result.issues)
         prepared.set(p.id, result.edit)
       }
       const n = s.commit(title, (p) => (prepared.has(p.id) ? { ...p, edit: prepared.get(p.id)! } : p))
       after?.()
-      say(
-        (n ? '已应用到 ' + n + ' 张照片，可一次撤销' : '没有需要更新的参数') +
-          (skipped ? ' · ' + skipped + ' 张跳过部分效果（' + [...misses].join('、') + '）' : ''),
-      )
+      say(recipeSummary(n, notices))
     } finally {
       busy.current = false
       close()
@@ -545,13 +559,14 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     setHealing({ image, mode })
     show('healing')
   }
-  function openFlow(mode: FlowMode) {
+  function openFlow(mode: FlowMode, options: Omit<FlowEntry, 'mode'> = {}) {
     if (!desktop) return
     if (mode !== 'draw' && current && (!processed || notice)) return say(notice || '请等照片加载完成')
     setTool('hand')
     setLook(null)
     setOverlay(false)
-    setFlowMode(current ? mode : 'draw')
+    setBrush(null)
+    setFlowEntry(current ? { mode, ...options } : { mode: 'draw' })
     show('generation')
   }
   function view(next: Mode) {
@@ -622,6 +637,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           ...source,
           id: desktop ? await desktop.copy(source.id) : crypto.randomUUID(),
           copyOf: source.copyOf ?? source.id,
+          sourceName: source.sourceName ?? indexed.get(source.copyOf ?? source.id)?.name,
           name: cloneName(source.name, names),
           exported: false,
         }
@@ -671,6 +687,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     const stroke = { points, mode: brush.mode }
     const e = { ...prev }
     if (brush.layer === 'background' && prev.background) e.background = paintMatte(prev.background, stroke)
+    else if (brush.layer === 'garment' && prev.garment) e.garment = paintGarment(prev.garment, stroke)
     else if (typeof brush.layer === 'number' && prev.semantic)
       e.semantic = paintRegion(prev.semantic, brush.layer, stroke)
     else if ((brush.layer === 'guard' || brush.layer === 'freeze') && prev.guard)
@@ -720,13 +737,19 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         e.preventDefault()
         return
       }
+      const undoChoice =
+        (e.ctrlKey || e.metaKey) &&
+        /^[zy]$/i.test(e.key) &&
+        !(e.target instanceof Element && e.target.closest('dialog'))
       if (
         modal ||
         s.importing ||
-        (e.target instanceof HTMLInputElement && e.target.type !== 'range') ||
+        (e.target instanceof HTMLInputElement &&
+          e.target.type !== 'range' &&
+          !(undoChoice && ['checkbox', 'radio'].includes(e.target.type))) ||
         e.target instanceof HTMLTextAreaElement ||
         (e.target instanceof HTMLElement && e.target.isContentEditable) ||
-        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLSelectElement && !undoChoice) ||
         e.altKey
       )
         return
@@ -932,6 +955,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     <Looks
       onDismiss={quickLooks ? closeLooks : undefined}
       original={original}
+      photo={current}
       presets={library.presets}
       openModels={openModels}
       onReplace={(presets) => s.setLibrary((prev) => ({ ...prev, presets }))}
@@ -943,6 +967,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       save={() => show('save')}
       creative={creative}
       preview={setLook}
+      previewing={look}
       count={selected.length}
       apply={(p) => {
         setLook(null)
@@ -980,51 +1005,22 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           </div>
         )}
         {creative && creativeTab === 'ai' ? (
-          <>
-            <button className="is-workflow-entry is-intensive" onClick={() => openFlow('edit')}>
-              <Workflow size={20} />
-              <div>
-                <b>生成工作流</b>
-                <small>局部重绘 · 换背景 · 扩图 · 文生图</small>
-              </div>
-            </button>
-            {canEdit && (
-              <div className="scene-links">
-                <button
-                  onClick={() => {
-                    setLightTab('lighting')
-                    revealPanel('光影')
-                  }}
-                >
-                  <SunMedium size={16} />
-                  光影重塑
-                </button>
-                <button
-                  onClick={() => {
-                    setLightTab('lens')
-                    revealPanel('光影')
-                  }}
-                >
-                  <Focus size={16} />
-                  镜头虚化
-                </button>
-                <button
-                  onClick={() => {
-                    setDetails(true)
-                    revealPanel('调色')
-                  }}
-                >
-                  <ScanSearch size={16} />
-                  细节降噪
-                </button>
-                <button onClick={() => match(null)}>
-                  <ContactRound size={16} />
-                  人物匹配
-                </button>
-              </div>
-            )}
-            {detailTools}
-          </>
+          <CreativeTools
+            ready={canEdit}
+            launch={({ mode, ...options }) => openFlow(mode, options)}
+            panel={revealPanel}
+            repair={openRepair}
+            light={(tab) => {
+              setLightTab(tab)
+              revealPanel('光影')
+            }}
+            noise={() => {
+              setDetails(true)
+              revealPanel('调色')
+            }}
+            match={() => match(null)}
+            detail={detailTools}
+          />
         ) : creative && creativeTab === 'layers' ? (
           <Creative
             key={current?.id}
@@ -1175,6 +1171,12 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               onRepair={() => setTool('heal')}
             />
           </>
+        ) : panel === '衣物' && desktop && maskProps ? (
+          <GarmentPanel
+            key={current.id}
+            {...maskProps}
+            onGenerate={() => openFlow('edit', { initialTemplate: '服装换色' })}
+          />
         ) : panel === '曲线' ? (
           <CurvePanel
             curves={edit.curves}
@@ -1279,7 +1281,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       {!creative && (
         <nav className="panel-rail">
           {panels
-            .filter(([name]) => desktop || (name !== '背景' && name !== '光影'))
+            .filter(([name]) => desktop || (name !== '背景' && name !== '光影' && name !== '衣物'))
             .map(([name, Icon]) => (
               <button
                 key={name}
@@ -1589,7 +1591,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     reference={reference}
                     {...sizeOf(current, false)}
                     filename={current.name}
-                    crop={edit.crop}
+                    crop={tool === 'crop' ? edit.crop : preview.crop}
                     revision={0}
                     mode={mode}
                     tool={tool}
@@ -1663,6 +1665,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               }}
               onImport={() => openPhotos()}
               onCopy={copyPhoto}
+              onRenameCopy={s.renameCopy}
               onCopyMany={copyPhotos}
               onCull={() => show('cull')}
               onFolder={() => openPhotos(true)}
@@ -1853,6 +1856,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     performance: () => show('performance'),
                     device: () => show('device'),
                     models: () => openModels([], 'generation'),
+                    objectPicker: () => openModels(['sam-encoder', 'sam-decoder']),
                     draw: () => openFlow('draw'),
                     ...(current
                       ? {
@@ -1866,6 +1870,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                           edit: () => openFlow('edit'),
                           insert: () => openFlow('insert'),
                           fill: () => openFlow('fill'),
+                          ...creativeActions(({ mode, ...options }) => openFlow(mode, options)),
                           extend: () => openFlow('extend'),
                           background: () => openFlow('background'),
                           patch: () => openRepair('patch'),
@@ -1885,7 +1890,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             }}
             onAlgorithms={(feature) => openModels([], feature)}
             onPanel={(p, term) => {
-              if (p === '调色' && /降噪|去噪|噪点|杂色|锐化|细节/.test(term)) setDetails(true)
+              if (p === '调色' && /降噪|去噪|噪点|杂色|彩斑|彩噪|高感人像|锐化|细节/.test(term))
+                setDetails(true)
               if (p === '光影') setLightTab(/镜头|虚化|景深|光斑/.test(term) ? 'lens' : 'lighting')
               if (p === '人像' && /匹配|同一人|跨照/.test(term) && current) {
                 match(null)
@@ -1929,7 +1935,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         <GenerationDialog
           photo={current}
           image={processed ?? undefined}
-          mode={flowMode}
+          {...flowEntry}
           onLayer={(layer) => {
             if (!current) return
             setEdit({ ...current.edit, layers: [...(current.edit.layers ?? []), layer] }, '添加透明图层')
@@ -2094,6 +2100,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       )}
       {(modal === 'sync' || modal === 'save' || modal === 'paste') && (
         <SyncDialog
+          selectedPerson={modal === 'save' ? faceBoxes.controls.memory.current?.person : undefined}
+          original={modal === 'save' ? (original ?? undefined) : undefined}
           paste={modal === 'paste'}
           presets={library.presets}
           save={modal === 'save'}
@@ -2138,12 +2146,14 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       {(modal === 'export' || exportTask) && (
         <ExportDialog
           items={batch}
+          presets={library.presets}
+          accelerated={accelerated}
           projectId={project.id}
           projectName={project.name}
           open={modal === 'export'}
           onTask={setExportTask}
           onMinimize={close}
-          render={(p, edge, detail, noise) => outputFor(p, edge, false, detail, noise)}
+          render={(p, edge, detail, noise, source) => outputFor(p, edge, false, detail, noise, source)}
           previewSource={detailSource}
           onModels={(id) => openModels([id])}
           onClose={close}

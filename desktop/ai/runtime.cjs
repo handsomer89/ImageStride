@@ -6,8 +6,9 @@ const { readFile } = require('node:fs/promises')
 const { createHash } = require('node:crypto')
 const { definition } = require('../models/manifest.cjs')
 const { availableParallelism } = require('node:os')
+const { createObjectSelection } = require('./sam/index.cjs')
 const backendNames = { cpu: 'CPU', dml: 'DirectML' }
-const isolated = new Set(['denoise', 'drunet', 'depth-full', 'depth'])
+const isolated = new Set(['denoise', 'drunet', 'depth-full', 'depth', 'sam-decoder'])
 const faces = new Set(['yunet', 'sface'])
 ort.env.logLevel = 'error'
 
@@ -32,8 +33,10 @@ function createRuntime() {
   let key
   const sessions = new Map()
   const cpuOnly = new Set()
+  const objects = createObjectSelection(ort)
   async function clear(keepFaces = false) {
     key = undefined
+    objects.clear()
     for (const [name, session] of sessions) {
       if (keepFaces && faces.has(name)) continue
       sessions.delete(name)
@@ -59,7 +62,15 @@ function createRuntime() {
     }
     async function session(name) {
       if (sessions.has(name)) return sessions.get(name)
-      const checkpoint = await weights()
+      if (task === 'object' && compact) {
+        // Hold only one SAM graph on low-memory machines. Encoder outputs
+        // are CPU tensors, independent of the session's scratch buffers.
+        for (const [other, s] of sessions) {
+          sessions.delete(other)
+          await s.release()
+        }
+      }
+      const checkpoint = await weights(task === 'object' ? name : id)
       let data = checkpoint
       if (id === 'quick') data = require('./detail/quick.cjs').buildQuick(checkpoint)
       if (id === 'smooth') data = require('./abpn/index.cjs').buildSmoothing(checkpoint)
@@ -81,6 +92,8 @@ function createRuntime() {
       return s
     }
     switch (task) {
+      case 'object':
+        return objects.select(input, session)
       case 'denoise':
         return require('./denoise/index.cjs').denoise({
           rgba,
@@ -177,16 +190,24 @@ function createRuntime() {
     }
   }
   async function infer(input) {
+    if (input.task === 'object' && input.id !== 'sam-decoder') throw Error('无效的选物模型')
     const start = performance.now()
     let backend = input.gpu && !cpuOnly.has(input.id) ? 'dml' : 'cpu'
     // Reuse verification only within this request, including a DirectML
     // retry. Never keep an extra copy of a checkpoint between images.
-    let checkpoint, fileError
-    const weights = () =>
-      (checkpoint ??= verified(input.id, input.location).catch((error) => {
+    let fileError
+    const checkpoints = new Map()
+    const weights = (id) => {
+      if (checkpoints.has(id)) return checkpoints.get(id)
+      const location =
+        input.task === 'object' && id === 'sam-encoder' ? input.encoderLocation : input.location
+      const checkpoint = verified(id, location).catch((error) => {
         fileError = true
         throw error
-      }))
+      })
+      if (input.task !== 'object' || !input.compact) checkpoints.set(id, checkpoint)
+      return checkpoint
+    }
     let result
     try {
       result = await run(input, backend, weights)

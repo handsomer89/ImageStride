@@ -17,6 +17,14 @@ import {
 import { transformGuard, type GuardEdit, type GuardSettings } from '../engine/guard/mask.ts'
 import { transformLens, type LensEdit, type LensSettings } from '../engine/depth/lens.ts'
 import { hasFinish, scaledFinish, type FinishSettings } from '../engine/finishing/settings.ts'
+import {
+  garmentKeys,
+  hasGarment,
+  scaledGarment,
+  transformGarment,
+  type GarmentEdit,
+  type GarmentSettings,
+} from '../engine/garment/settings.ts'
 import { transformHealing, type HealingStroke } from '../engine/healing/stroke.ts'
 import {
   hasDevelop,
@@ -40,7 +48,13 @@ import {
   type ComplexionSettings,
 } from '../engine/portrait/complexion.ts'
 import { transformRepair, type RepairEdit, type RepairSettings } from '../engine/portrait/repair.ts'
-import type { PortraitEdit, PortraitPatch, PortraitKey } from '../engine/portrait/types.ts'
+import {
+  legacyLinked,
+  pairs,
+  type PortraitEdit,
+  type PortraitPatch,
+  type PortraitKey,
+} from '../engine/portrait/types.ts'
 import { transformPortrait, selectPortrait, hasPortrait } from '../engine/portrait/settings.ts'
 import type { LocalAdjust } from '../engine/localAdjust'
 
@@ -74,8 +88,10 @@ export const groups: { title: string; keys: Key[] }[] = [
 export type Spot = { x: number; y: number; r: number }
 type Skin = Pick<Adjustments, 'smooth' | 'even' | 'brighten'>
 const effectGroups = [
+  'crop',
   'lut',
   'complexion',
+  'garment',
   'semantic',
   'background',
   'local',
@@ -111,6 +127,7 @@ export type Edit = {
   portrait?: PortraitEdit
   repair?: RepairEdit
   complexion?: ComplexionEdit
+  garment?: GarmentEdit
   semantic?: SemanticEdit
   background?: PhotoBackdrop
   lut?: LutEdit
@@ -152,17 +169,23 @@ export type Photo = {
   raw?: boolean
   camera?: CameraInfo
   copyOf?: string
+  /** Original basename for virtual copies, independent of the editable catalog name. */
+  sourceName?: string
   transparent?: boolean
 }
 export type Preset = {
   name: string
   values: Partial<Adjustments>
+  // Oriented display width / height, independent of position and source pixels.
+  cropRatio?: number
   softExposure?: boolean
   mixer?: Mixer
   curves?: Curves
   portrait?: PortraitPatch
+  independentSides?: true
   repair?: RepairSettings
   complexion?: ComplexionSettings
+  garment?: GarmentSettings
   semantic?: RegionSettings[]
   background?: BackdropConfig
   lut?: LutEdit
@@ -233,6 +256,7 @@ export const modified = (edit: Edit) =>
     (edit.portrait && hasPortrait(edit.portrait)) ||
     (edit.lut?.enabled && edit.lut.strength > 0) ||
     edit.semantic?.layers.some(hasRegion) ||
+    hasGarment(edit.garment) ||
     edit.complexion?.strength ||
     Object.values(edit.complexion?.people ?? {}).some((v) => v.strength) ||
     edit.background ||
@@ -292,6 +316,10 @@ export function copyValues(edit: Edit, source: Pick<Preset, 'values' | 'softExpo
 
 // Existing libraries have no provenance. Treat their existing effects as manual.
 export function isManual(edit: Edit, key: EffectGroup) {
+  // Detection, painting and the divider only define where to work. Do not
+  // lock the sliders until a value has been set, including a deliberate zero.
+  if (key === 'garment' && !garmentKeys.some((k) => k !== 'dyeHue' && edit.garment?.[k] !== undefined))
+    return false
   const has =
     key === 'layers'
       ? !!edit.layers?.some(transferable)
@@ -358,14 +386,22 @@ export function syncEdit(
   return next
 }
 export function scaledPreset(p: Preset, percent: number): Preset {
-  if (percent <= 0) return { name: p.name, values: {} }
+  if (!Number.isFinite(percent) || percent <= 0) return { name: p.name, values: {} }
+  percent = Math.min(percent, 100)
+  const portrait = p.portrait && selectPortrait(p.portrait, Object.keys(p.portrait) as PortraitKey[], percent)
+  if (portrait && p.independentSides)
+    for (const key of legacyLinked) {
+      const right = pairs[key]!
+      if (p.portrait?.[right] === undefined) delete portrait[right]
+    }
   return {
     ...p,
-    portrait: p.portrait && selectPortrait(p.portrait, Object.keys(p.portrait) as PortraitKey[], percent),
+    portrait,
     curves: scaledCurves(p.curves, percent),
     lut: scaledLut(p.lut, percent),
     develop: p.develop && scaledDevelop(p.develop, percent),
     finish: p.finish && scaledFinish(p.finish, percent),
+    garment: p.garment && scaledGarment(p.garment, percent),
     lighting: p.lighting && scaledLighting(p.lighting, percent),
     lens: p.lens && { ...p.lens, strength: Math.round((p.lens.strength * percent) / 100) },
     guard: p.guard,
@@ -425,6 +461,7 @@ export function transform(photo: Photo, rotate: boolean): Edit {
     ...e,
     ...(local ? { local } : {}),
     ...(e.complexion ? { complexion: transformComplexion(e.complexion, rotate) } : {}),
+    ...(e.garment ? { garment: transformGarment(e.garment, rotate) } : {}),
     ...(e.semantic ? { semantic: transformSemantic(e.semantic, rotate) } : {}),
     ...(e.lighting ? { lighting: transformLighting(e.lighting, rotate) } : {}),
     ...(e.lens ? { lens: transformLens(e.lens, rotate) } : {}),

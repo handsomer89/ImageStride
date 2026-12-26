@@ -57,8 +57,10 @@ await session(ctx, async ({ app, page, panel, btn, work, numeric, digest, screen
   const raw = await digest()
   await panel('预设')
   await expect(btn('推荐', book)).toHaveAttribute('aria-pressed', 'true')
-  await expect(book.locator('.lb-group')).toHaveCount(11)
-  await expect(tile).toHaveCount(6)
+  await expect(book.locator('.lb-group')).toHaveCount(16)
+  await expect(tile).toHaveCount(12)
+  for (const name of ['一键出片', '婚礼跟拍'])
+    await expect(book.getByRole('region', { name, exact: true }).locator('.look-grid button')).toHaveCount(6)
   await expect
     .poll(() =>
       book
@@ -69,6 +71,54 @@ await session(ctx, async ({ app, page, panel, btn, work, numeric, digest, screen
     .toBe(true)
   await checkFit()
   await screenshot('recommended')
+  await click('红幕双人精修')
+  await click('查看预设效果')
+  const checklist = dialog.getByRole('group', { name: '选择应用的效果' })
+  for (const effect of [
+    '基础调色',
+    '调色细节',
+    '皮肤调整',
+    '五官',
+    '身形',
+    '衣物',
+    '液化保护',
+    '光影',
+    '智能选区',
+  ])
+    await expect(checklist.getByRole('checkbox', { name: effect, exact: true })).toBeChecked()
+  await screenshot('whole-preset')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  const full = (await exported(() => share('导出预设'), 'portrait.islook')).preset
+  assert.ok(full.values.exposure && full.softExposure && full.develop.colorNoise)
+  assert.ok(full.portrait.skinBalance && full.portrait.slimFace && full.portrait.shoulderLift)
+  assert.ok(full.garment.wrinkles && full.guard.enabled && full.repair.protect)
+  assert.ok(full.semantic.some((layer) => layer.bits === 2))
+  assert.doesNotMatch(JSON.stringify(full), /landmarks|payload|patches|custom|freeze|libraryId/)
+  const scopes = book.getByRole('group', { name: '快速筛选预设' })
+  await expect(btn('全部', scopes)).toHaveAttribute('aria-pressed', 'true')
+  for (const [scope, match, exclude] of [
+    ['全效果', '暖灯婚宴精修', '飞羽留纹'],
+    ['五官', '自然脸型', '站姿修长'],
+    ['身形', '肩颈舒展', '自然脸型'],
+    ['衣物', '衣物去皱', '站姿修长'],
+  ]) {
+    await btn(scope, scopes).click()
+    await expect(btn(scope, scopes)).toHaveAttribute('aria-pressed', 'true')
+    await expect(btn('红幕双人精修', book)).toBeVisible()
+    await expect(btn(match, book)).toBeVisible()
+    await expect(btn(exclude, book)).toHaveCount(0)
+  }
+  await btn('全部', scopes).click()
+  await search.fill('自然生态')
+  await expect(tile).toHaveCount(4)
+  await expect(btn('飞羽留纹', book)).toBeVisible()
+  await search.fill('五官 体态 衣物 降噪')
+  await expect(btn('红幕双人精修', book)).toBeVisible()
+  await expect(btn('合照自然精修', book)).toHaveCount(0)
+  await search.clear()
+  await leave()
+  await expect.poll(digest).toBe(raw)
   await expect(btn('导入预设', book)).toBeVisible()
   await expect(btn('导出预设', book)).toHaveCount(0)
   await expect(btn('新建分类', book)).toHaveCount(0)
@@ -138,6 +188,9 @@ await session(ctx, async ({ app, page, panel, btn, work, numeric, digest, screen
   await expect.poll(digest).toBe(raw)
   await search.fill('不存在的预设')
   await click('清空筛选')
+  // 0.7 opens on a whole portrait recipe. Explicitly pick the prior colour
+  // component when testing the 0.6 split-look interaction.
+  await click(photoPreset)
   await click('组合预设')
   await numeric('色彩强度', 63)
   await click('选择组合人像')

@@ -12,6 +12,9 @@ import {
   type PhotoChange as Change,
 } from '../core/photoHistory'
 import type { Edit, Library, Photo, Project } from '../core/model'
+import type { CameraInfo } from '../engine/develop/settings'
+import { backfillCamera } from './rawMetadata'
+import { checkCopyName, copyNameContext } from '../core/copyNames'
 
 type Undo = { actions: Change[]; position: number }
 const empty: Undo = { actions: [], position: 0 }
@@ -61,6 +64,15 @@ export function useStudio(initial: Library, persistent: boolean) {
   const project = library.projects.find((p) => p.id === library.active)!
   const { photos } = project
   const current = photos.find((p) => p.id === project.current) ?? photos[0]
+  const onCameraReady = useCallback(
+    (photo: Photo, info: CameraInfo) => {
+      const result = backfillCamera(latest.current, project.id, photo, info)
+      if (!result) return
+      setLibrary(() => result.library)
+      setHistory((prev) => ({ ...prev, actions: result.remember(prev.actions) }))
+    },
+    [project.id, setLibrary],
+  )
   const selected = current ? [current.id, ...targets.filter((id) => id !== current.id)] : []
   function update(partial: Partial<Project>) {
     setLibrary((prev) => ({
@@ -203,6 +215,20 @@ export function useStudio(initial: Library, persistent: boolean) {
     setTargets(copies.slice(1).map((c) => c.id))
     return true
   }
+  function renameCopy(id: string, input: string) {
+    const active = activeProject(latest.current, project.id)
+    const photo = active?.photos.find((p) => p.id === id)
+    if (!active || !photo?.copyOf) return '未找到该虚拟副本'
+    const context = copyNameContext(active.photos, photo)
+    const problem = checkCopyName(context, input)
+    if (problem) return problem
+    const name = input.normalize('NFC') + context.extension
+    if (name === photo.name) return ''
+    const changed = commit('重命名副本', (p) =>
+      p.id === id ? { ...p, name, sourceName: context.source } : p,
+    )
+    return changed ? '' : '照片已变化，请重新选择副本'
+  }
   function jump(position: number) {
     if (position < 0 || position > history.actions.length || position === history.position) return
     const live = activeProject(latest.current, project.id)
@@ -265,6 +291,7 @@ export function useStudio(initial: Library, persistent: boolean) {
     project,
     photos,
     current,
+    onCameraReady,
     selected,
     focus,
     select,
@@ -273,6 +300,7 @@ export function useStudio(initial: Library, persistent: boolean) {
     create,
     add,
     addCopies,
+    renameCopy,
     exported,
     commit,
     change,

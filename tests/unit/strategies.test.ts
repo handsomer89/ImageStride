@@ -43,7 +43,13 @@ test('each feature has explicit independent default and speed choices with compl
   assert.deepEqual(new Set(resolveIds(recommended)), new Set(recommended))
   assert.ok(recommended.includes('sface'))
   assert.ok(!preferenceModels(light).includes('sface'))
-  assert.ok(manifest.every((m) => strategies.some((f) => f.choices.some((c) => c.requires.includes(m.id)))))
+  // Click selection is a single opt-in model, separate from the switchable strategies.
+  const assigned = new Set(strategies.flatMap((f) => f.choices.flatMap((c) => c.requires)))
+  const standalone = manifest.filter((m) => !assigned.has(m.id)).map((m) => m.id)
+  assert.deepEqual(standalone, ['sam-encoder', 'sam-decoder'])
+  for (const ids of [recommended, preferenceModels(light)]) {
+    assert.ok(!ids.some((id) => standalone.includes(id)))
+  }
 })
 test('prefer the stored choice, fall back only within its feature and resume it when the download completes', () => {
   assert.equal(resolveChoice('faces', quality, only('face')).active?.id, 'base')

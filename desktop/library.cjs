@@ -76,7 +76,10 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
     rawLinks.delete(id)
     if (--captures.get(key).users > 0) return
     captures.delete(key)
-    for (let level = 0; level <= 2; level++) retire(key + ':' + level)
+    for (let level = 0; level <= 2; level++) {
+      retire(key + ':' + level)
+      retire(key + ':' + level + ':recover')
+    }
   }
   function cameraInfo(id) {
     const data = captures.get(rawLinks.get(id))?.camera
@@ -234,14 +237,16 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
       return {} // Missing files and stale entries never leak paths to the UI.
     }
   }
-  async function read(id, fbdd = 0) {
+  async function read(id, fbdd = 0, recover = false) {
     checkFbdd(fbdd)
+    if (typeof recover !== 'boolean') throw new TypeError('高光设置无效')
     const file = original(id)
     const stat = await fs.stat(file)
     if (!stat.isFile() || stat.size > 512 * 1024 * 1024) throw new Error('照片过大或不可读')
     const camera = raw.has(suffix(file))
     if (!camera && fbdd) throw Error('Bayer 去噪仅适用于 RAW 原片')
-    const bytes = camera ? await readRaw(id, file, stat, fbdd) : await fs.readFile(file)
+    if (!camera && recover) throw Error('高光保护仅适用于 RAW 原片')
+    const bytes = camera ? await readRaw(id, file, stat, fbdd, recover) : await fs.readFile(file)
     // Capture only newly imported originals. Do not silently trust whatever
     // happens to be at a legacy catalog path when an old project is opened.
     if (pending.get(id) === file && !copies.has(id) && !samples.has(id)) {
@@ -260,10 +265,10 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
     }
     return bytes
   }
-  async function readRaw(id, file, stat, fbdd) {
+  async function readRaw(id, file, stat, fbdd, recover) {
     const source = rawKey(file, stat)
     attach(id, source)
-    const key = source + ':' + fbdd
+    const key = source + ':' + fbdd + (recover ? ':recover' : '')
     const current = raws.get(key)
     if (current) {
       raws.delete(key)
@@ -272,9 +277,14 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
     }
     const entry = { bytes: 0 }
     entry.result = Promise.resolve().then(() =>
-      decodeRaw(file, fbdd, (camera) => {
-        if (raws.get(key) === entry) captures.get(source).camera = camera
-      }),
+      decodeRaw(
+        file,
+        fbdd,
+        (camera) => {
+          if (raws.get(key) === entry) captures.get(source).camera = camera
+        },
+        recover,
+      ),
     )
     raws.set(key, entry)
     try {

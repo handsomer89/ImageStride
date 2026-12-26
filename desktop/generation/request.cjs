@@ -32,7 +32,7 @@ function validateRequest(input) {
     ((variant === 'turbo' || variant === 'turbo4') && (steps !== 8 || cfg !== 1))
   )
     throw Error('采样参数不符合模型要求')
-  if (!Array.isArray(frames) || frames.length > 2) throw Error('输入图片过多')
+  if (!Array.isArray(frames) || frames.length > 3) throw Error('输入图片过多')
   const images = frames.map((f, i) => {
     if (
       !f ||
@@ -44,6 +44,22 @@ function validateRequest(input) {
       throw Error('输入图尺寸或像素无效')
     return { width: f.width, height: f.height, rgba: f.rgba }
   })
+  // Local replacement can add a small appearance reference. In that case
+  // the other inputs must be an aligned source and a binary opacity guide.
+  if (images.length === 3) {
+    const [, guide, ref] = images
+    if (guide.width !== width || guide.height !== height || ref.width * ref.height > 300000)
+      throw Error('局部参考图或选区尺寸不合要求')
+    const m = guide.rgba
+    let selected = false
+    for (let i = 0; i < m.length; i += 4) {
+      const v = m[i]
+      if ((v !== 0 && v !== 255) || m[i + 1] !== v || m[i + 2] !== v || m[i + 3] !== 255)
+        throw Error('局部编辑需要黑白选区')
+      if (v) selected = true
+    }
+    if (!selected) throw Error('请先选择局部编辑区域')
+  }
   return {
     id,
     plan: { variant, width, height, seed, prompt: prompt.trim(), negative, steps, cfg, compact },

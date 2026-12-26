@@ -20,7 +20,7 @@ async function verifyPriorLayouts(root) {
     [...inventory.matchAll(/StrCmp \$ISPath "([^"]+)" known(File|Directory)/g)].map((m) => [m[1], m[2]]),
   )
   assert.ok(listed.has('Uninstall ImageStride.exe'))
-  for (const number of new Set([version, '0.5.0', '0.4.0', '0.3.0'])) {
+  for (const number of new Set([version, '0.6.0', '0.5.0', '0.4.0', '0.3.0'])) {
     const folder = join(root, 'release', number, 'win-unpacked')
     const items = await readdir(folder, { recursive: true, withFileTypes: true }).catch((error) => {
       if (error.code !== 'ENOENT') throw error

@@ -1,4 +1,4 @@
-import { templateFor, type FlowMode, type Workflow } from '../../engine/generation/workflow.ts'
+import { startWorkflow, type FlowEntry, type Workflow } from '../../engine/generation/workflow.ts'
 import type { GenerationState } from '../../platform/generation.ts'
 
 export type Draft = {
@@ -20,8 +20,8 @@ type Action =
   | { type: 'template'; workflow: Workflow }
   | { type: 'restore'; workflow: Workflow; compact?: boolean }
 
-export function initialDraft({ mode, compact }: { mode: FlowMode; compact: boolean }): Draft {
-  return { workflow: { ...templateFor(mode), resolution: compact ? 768 : 1024 }, compact, pending: {} }
+export function initialDraft({ compact, ...entry }: FlowEntry & { compact: boolean }): Draft {
+  return { workflow: { ...startWorkflow(entry), resolution: compact ? 768 : 1024 }, compact, pending: {} }
 }
 
 export function updateDraft(draft: Draft, action: Action): Draft {

@@ -259,6 +259,32 @@
 .gw-frame .gw-draft {
   opacity: 0.5;
 }
+.gw-object-pin {
+  position: absolute;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1.5px solid #fff;
+  background: #167542;
+  box-shadow:
+    0 1px 3px #000c,
+    0 0 0 1px #0005;
+  color: white;
+  font:
+    bold 13px/1 Arial,
+    sans-serif;
+}
+.gw-object-pin[data-positive='false'] {
+  background: #b32a2f;
+}
+.gw-object-pin[data-pending='true'] {
+  border-style: dashed;
+  opacity: 0.8;
+}
 .gw-cursor {
   position: absolute;
   pointer-events: none;
@@ -466,6 +492,69 @@
 .gw-section button.gw-seed:hover,
 .gw-section .gw-engine:hover {
   color: white;
+  border-color: var(--accent-border);
+}
+.gw-task-switch {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 3px;
+  background: var(--dark);
+  border-radius: 5px;
+}
+.gw-task-switch button {
+  min-width: 0;
+  padding-inline: 1px;
+  color: #c3c6cf;
+  height: 28px;
+}
+.gw-task-switch button[aria-pressed='true'] {
+  color: var(--gold);
+  background: #393b41;
+}
+.gw-section p.gw-region-help {
+  margin: 8px 0 10px;
+}
+.gw-inline.gw-object-tools,
+.gw-inline.gw-paint-tools {
+  gap: 4px;
+}
+.gw-inline.gw-object-tools button,
+.gw-inline.gw-paint-tools button {
+  padding-inline: 5px;
+  gap: 4px;
+}
+.gw-object-tools button:first-child {
+  margin-right: auto;
+}
+.gw-inline.gw-object-tools .gw-object-models {
+  border: 0;
+  color: var(--gold);
+  background: none;
+}
+.gw-object-tools button + span {
+  margin-left: 4px;
+  margin-right: 0;
+}
+.gw-object-status {
+  min-height: 24px;
+}
+.gw-inline.gw-object-status button {
+  height: 24px;
+  font-size: 11px;
+}
+.gw-clothing-mask {
+  margin-top: 9px;
+}
+.gw-clothing-mask button {
+  flex-shrink: 0;
+}
+.gw-inline.gw-paint-tools button[aria-label='撤销选区笔画'] {
+  margin-left: auto;
+}
+.gw-inline.gw-object-tools button[aria-pressed='true'],
+.gw-inline.gw-paint-tools button[aria-pressed='true'] {
+  color: var(--gold);
+  background: var(--accent-tint);
   border-color: var(--accent-border);
 }
 .gw-reference button:first-child {

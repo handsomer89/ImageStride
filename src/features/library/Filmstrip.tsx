@@ -27,6 +27,7 @@ import {
   WandSparkles,
   FolderOpen,
   CopyPlus,
+  Pencil,
   Tag,
 } from 'lucide-react'
 import { modified, type Edit, type Photo } from '../../core/model'
@@ -49,6 +50,7 @@ import {
 } from './selection'
 import { BadgeChoices, FilmMenu, FlagChoices, InfoAction, type FilmPopup } from './FilmMenu'
 import PhotoInfoPanel from './PhotoInfoPanel'
+import RenameCopyDialog from './RenameCopyDialog'
 import './filmstrip.css'
 import './library.css'
 
@@ -74,6 +76,7 @@ type Props = {
   onRemove: (ids: string[]) => void
   onCull: () => void
   onCopy: (id: string) => void
+  onRenameCopy: (id: string, stem: string) => string
   onCopyMany?: (ids: string[]) => void
   onFolder: () => void
   visibleIds?: { current: string[] }
@@ -248,6 +251,7 @@ export default function Filmstrip({
   onRemove,
   onCull,
   onCopy,
+  onRenameCopy,
   onCopyMany,
   onFolder,
 }: Props) {
@@ -263,6 +267,8 @@ export default function Filmstrip({
   const [size, setSize] = useState(225)
   const [originals, setOriginals] = useState(false)
   const [popup, setPopup] = useState<FilmPopup | null>(null)
+  const [naming, setNaming] = useState<string>()
+  const renamed = naming ? photos.find((p) => p.id === naming && p.copyOf) : undefined
   const [info, showInfo] = useState<{ host: HTMLElement; context?: string }>()
   const closeInfo = useCallback(() => showInfo(undefined), [])
   const options = useRef<HTMLButtonElement>(null)
@@ -349,6 +355,13 @@ export default function Filmstrip({
         (target.isContentEditable || target.matches('input:not([type=range]),textarea,select')))
     )
       return !!changes || copyMany
+    if (e.key === 'F2' && !e.shiftKey && anchor.copyOf && (menuPhoto || inView)) {
+      if (!e.repeat) {
+        setPopup(null)
+        setNaming(anchor.id)
+      }
+      return true
+    }
     if (e.key.toLowerCase() === 'i' && !e.shiftKey) {
       if (document.querySelector('.isv-crop-controls')) return false
       if (!e.repeat) {
@@ -774,6 +787,15 @@ export default function Filmstrip({
           {message}
         </div>
       )}
+      {renamed && (
+        <RenameCopyDialog
+          key={renamed.id}
+          photo={renamed}
+          photos={photos}
+          rename={onRenameCopy}
+          close={() => setNaming(undefined)}
+        />
+      )}
       {info && inspected && (
         <PhotoInfoPanel
           key={inspected.id + ':' + sourceRevision}
@@ -817,6 +839,18 @@ export default function Filmstrip({
             <CopyPlus size={15} />
             创建虚拟副本
           </button>
+          {menuPhoto.copyOf && (
+            <button
+              type="button"
+              role="menuitem"
+              aria-keyshortcuts="F2"
+              onClick={() => setNaming(menuPhoto.id)}
+            >
+              <Pencil size={15} />
+              重命名副本
+              <kbd aria-hidden="true">F2</kbd>
+            </button>
+          )}
           {onCopyMany && contextBatch.length > 1 && (
             <button
               type="button"

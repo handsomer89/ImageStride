@@ -8,7 +8,14 @@ import {
   LoaderCircle,
   ArrowRight,
 } from 'lucide-react'
-import { stepsFor, regions, type Step, type Workflow } from '../../engine/generation/workflow'
+import {
+  stepsFor,
+  regions,
+  regionActions,
+  regionTaskOf,
+  type Step,
+  type Workflow,
+} from '../../engine/generation/workflow'
 import type { RunEvent } from '../../platform/generation'
 
 const stages = {
@@ -98,11 +105,13 @@ export default function WorkflowPath({
   const detail: Record<Step, string> = {
     source: hasRef ? '照片 + 参考图' : '当前照片',
     region:
-      value.mode === 'extend'
-        ? '外沿 ' + value.extend + '%'
-        : value.mode === 'insert'
-          ? '物件位置'
-          : regions[value.region],
+      value.mode === 'fill'
+        ? regionActions[regionTaskOf(value)]
+        : value.mode === 'extend'
+          ? '外沿 ' + value.extend + '%'
+          : value.mode === 'insert'
+            ? '物件位置'
+            : regions[value.region],
     prompt: value.prompt.trim() ? '中文 / English' : '待填写',
     model:
       value.variant === 'standard'

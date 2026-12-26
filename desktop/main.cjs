@@ -177,10 +177,12 @@ async function boot() {
     if (request.url.startsWith(site + 'vision/'))
       return visionAsset(request.url.slice((site + 'vision/').length), models.store)
     if (request.url.startsWith(site + 'photo/')) {
-      const route = /^([0-9a-f-]{36})(?:\?fbdd=([012]))?$/i.exec(request.url.slice((site + 'photo/').length))
+      const route = /^([0-9a-f-]{36})(?:\?fbdd=([012])(&recover=1)?)?$/i.exec(
+        request.url.slice((site + 'photo/').length),
+      )
       if (route)
         try {
-          return new Response(await catalog.read(route[1], Number(route[2] ?? 0)), {
+          return new Response(await catalog.read(route[1], Number(route[2] ?? 0), !!route[3]), {
             headers: { 'Cache-Control': 'no-store', 'Content-Type': 'application/octet-stream' },
           })
         } catch {

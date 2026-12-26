@@ -20,8 +20,9 @@ const source = join(work, 'portrait-24mp.jpg')
 const expect = baseExpect.configure({ timeout: 60000 })
 const executablePath = process.argv[2] && process.argv[2] !== '-' ? resolve(process.argv[2]) : undefined
 const runs = []
+const fullLook = process.argv.includes('--look')
 const studio = process.argv.includes('--studio')
-const learned = studio || process.argv.includes('--learned')
+const learned = fullLook || studio || process.argv.includes('--learned')
 console.log('24 MP 人像实测', work)
 function launch(profile, compact = false) {
   return _electron.launch({
@@ -108,23 +109,26 @@ for (const compact of [false, true]) {
   await mkdir(output)
   await prime(
     join(work, compact ? 'low' : 'standard'),
-    learned
-      ? [
-          'face',
-          'pose-heavy',
-          'abpn',
-          'smooth',
-          'yunet',
-          'matte',
-          'segment',
-          ...(studio ? ['drunet', 'depth-full'] : []),
-        ]
-      : ['face', 'pose-lite'],
+    fullLook
+      ? ['face', 'pose-heavy', 'abpn', 'yunet', 'segment', 'drunet']
+      : learned
+        ? [
+            'face',
+            'pose-heavy',
+            'abpn',
+            'smooth',
+            'yunet',
+            'matte',
+            'segment',
+            ...(studio ? ['drunet', 'depth-full'] : []),
+          ]
+        : ['face', 'pose-lite'],
   )
   const app = await launch(compact ? 'low' : 'standard', compact)
   let timer, counter
   const report = {
     learned,
+    fullLook,
     compact,
     totalMiB: Math.round(totalmem() / 1048576),
     workingSetMiB: 0,
@@ -186,75 +190,121 @@ for (const compact of [false, true]) {
     report.edge = await preview.evaluate((c) => c.width)
     assert.equal(report.edge, compact || totalmem() < 20 * 1024 ** 3 ? 2048 : 3072)
     let t = Date.now()
-    await button('人像').click()
-    await expect(page.locator('.pt-status')).toContainText('1 张脸')
-    report.detectMs = Date.now() - t
-    report.engine = await page.locator('.pt-status').innerText()
-    const startedSkin = Date.now()
-    await button('自然美肤').click()
-    await expect(page.locator('.blocker')).toBeHidden()
-    if (learned) {
-      await expect(button('与经典对比')).toBeVisible()
-      await expect(page.getByLabel('匀肤强度数值')).toBeVisible()
-      report.skinMs = Date.now() - startedSkin
-    }
-    await button('面部重塑').click()
-    for (const [name, value] of [
-      ['瘦脸', 35],
-      ['眼睛大小', 28],
-      ['微笑', 15],
-    ]) {
-      const field = page.getByLabel(name + '数值', { exact: true })
-      await field.fill(String(value))
-      await field.press('Enter')
-    }
-    if (studio) {
-      const tGuard = Date.now()
-      await button('生成', page.locator('.guard-panel')).click()
-      await expect(page.getByLabel('启用背景保护')).toBeChecked()
-      report.guardMs = Date.now() - tGuard
-      const tLight = Date.now()
-      await button('光影', page.locator('.panel-rail')).click()
-      await button('棚拍布光').click()
-      await button('冷暖双灯').click()
-      await expect(button('打光与经典对比')).toBeVisible()
-      report.lightingMs = Date.now() - tLight
-      const tLens = Date.now()
-      await button('镜头虚化').click()
-      await button('生成镜头虚化').click()
-      await expect(button('启用镜头虚化')).toHaveAttribute('aria-pressed', 'true')
-      report.lensMs = Date.now() - tLens
-      const tNoise = Date.now()
+    if (fullLook) {
+      await button('预设', page.locator('.panel-rail')).click()
+      const book = page.locator('.lb-book')
+      const look = button('高感婚宴精修', book.getByRole('region', { name: '一键出片', exact: true }))
+      await expect(look).toBeVisible()
+      t = Date.now()
+      await look.dblclick()
+      await page.mouse.move(0, 0)
+      await expect(look).toHaveAttribute('aria-pressed', 'true')
+      await expect(page.locator('.blocker')).toBeHidden({ timeout: 120000 })
+      await expect(book.locator('.lb-dependency')).toHaveCount(0)
       await button('调色', page.locator('.panel-rail')).click()
-      await button('细节 · 降噪').click()
-      await button('自动降噪').click()
-      await expect(page.getByRole('slider', { name: 'AI 降噪强度' })).toHaveValue('60')
-      await expect(page.locator('.stage-progress')).toBeHidden()
-      report.noiseMs = Date.now() - tNoise
-      await button('100% 对比').click()
-      const noise = page.locator('.noise-review')
-      await expect(button('应用', noise)).toBeEnabled()
-      report.reviewMs = Date.now() - tNoise - report.noiseMs
-      await button('取消', noise).click()
-    } else if (learned) {
-      const ai = Date.now()
-      await button('局部').click()
-      await button('识别人物与背景').click()
-      await button('头发').click()
-      const field = page.getByLabel('选区曝光数值')
-      await field.fill('0.15')
-      await field.press('Enter')
-      await button('背景', page.locator('.panel-rail')).click()
-      await button('一键抠图').click()
-      await expect(button('纯色')).toHaveAttribute('aria-pressed', 'true')
-      report.maskMs = Date.now() - ai
+      await expect(book).toHaveCount(0)
+      await expect(page.locator('.stage-progress')).toBeHidden({ timeout: 120000 })
+      await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible()
+      report.lookMs = Date.now() - t
+      const state = await page.evaluate(async () => {
+        const l = await window.imageStride.load()
+        const project = l.projects.find((p) => p.id === l.active)
+        const { edit: e } = project.photos.find((p) => p.id === project.current)
+        return {
+          faces: e.portrait?.landmarks.faces.length,
+          body: e.portrait?.landmarks.bodies.length,
+          wrinkle: e.garment?.wrinkles,
+          repair: e.repair?.patches.length,
+          brightness: e.develop?.brightDetail,
+          noise: e.develop?.neural,
+          model: e.develop?.model,
+          guard: e.guard?.enabled,
+          masks: e.semantic?.layers.length,
+        }
+      })
+      assert.equal(state.faces, 1)
+      assert.equal(state.model, 'drunet')
+      assert.ok(
+        state.body &&
+          state.wrinkle &&
+          state.repair &&
+          state.brightness &&
+          state.noise &&
+          state.guard &&
+          state.masks,
+      )
+      report.active = state
+    } else {
+      await button('人像').click()
+      await expect(page.locator('.pt-status')).toContainText('1 张脸')
+      report.detectMs = Date.now() - t
+      report.engine = await page.locator('.pt-status').innerText()
+      const startedSkin = Date.now()
+      await button('自然美肤').click()
+      await expect(page.locator('.blocker')).toBeHidden()
+      if (learned) {
+        await expect(button('与经典对比')).toBeVisible()
+        await expect(page.getByLabel('匀肤强度数值')).toBeVisible()
+        report.skinMs = Date.now() - startedSkin
+      }
+      await button('面部重塑').click()
+      for (const [name, value] of [
+        ['瘦脸', 35],
+        ['眼睛大小', 28],
+        ['微笑', 15],
+      ]) {
+        const field = page.getByLabel(name + '数值', { exact: true })
+        await field.fill(String(value))
+        await field.press('Enter')
+      }
+      if (studio) {
+        const tGuard = Date.now()
+        await button('生成', page.locator('.guard-panel')).click()
+        await expect(page.getByLabel('启用背景保护')).toBeChecked()
+        report.guardMs = Date.now() - tGuard
+        const tLight = Date.now()
+        await button('光影', page.locator('.panel-rail')).click()
+        await button('棚拍布光').click()
+        await button('冷暖双灯').click()
+        await expect(button('打光与经典对比')).toBeVisible()
+        report.lightingMs = Date.now() - tLight
+        const tLens = Date.now()
+        await button('镜头虚化').click()
+        await button('生成镜头虚化').click()
+        await expect(button('启用镜头虚化')).toHaveAttribute('aria-pressed', 'true')
+        report.lensMs = Date.now() - tLens
+        const tNoise = Date.now()
+        await button('调色', page.locator('.panel-rail')).click()
+        await button('细节 · 降噪').click()
+        await button('自动降噪').click()
+        await expect(page.getByRole('slider', { name: 'AI 降噪强度' })).toHaveValue('60')
+        await expect(page.locator('.stage-progress')).toBeHidden()
+        report.noiseMs = Date.now() - tNoise
+        await button('100% 对比').click()
+        const noise = page.locator('.noise-review')
+        await expect(button('应用', noise)).toBeEnabled()
+        report.reviewMs = Date.now() - tNoise - report.noiseMs
+        await button('取消', noise).click()
+      } else if (learned) {
+        const ai = Date.now()
+        await button('局部').click()
+        await button('识别人物与背景').click()
+        await button('头发').click()
+        const field = page.getByLabel('选区曝光数值')
+        await field.fill('0.15')
+        await field.press('Enter')
+        await button('背景', page.locator('.panel-rail')).click()
+        await button('一键抠图').click()
+        await expect(button('纯色')).toHaveAttribute('aria-pressed', 'true')
+        report.maskMs = Date.now() - ai
+      }
     }
     await page.locator('.export-action').click()
     const dialog = page.getByRole('dialog', { name: '导出照片' })
     await button('选择文件夹', dialog).click()
     t = Date.now()
     await button('导出 1 张', dialog).click()
-    await expect(button('完成', dialog)).toBeVisible({ timeout: studio ? 240000 : 60000 })
+    await expect(button('完成', dialog)).toBeVisible({ timeout: studio || fullLook ? 240000 : 60000 })
     report.exportMs = Date.now() - t
     clearInterval(timer)
     counter?.kill()

@@ -1,12 +1,12 @@
 import { matteFor, separate } from '../masks/prepare'
 import { regionWeights } from '../masks/semantic'
 import { sampleMap, unpack } from '../masks/raster'
-import { paint, type BrushStroke } from '../masks/brush'
 import { installed, method } from '../../platform/models'
 import { canvas, read } from '../render'
 import { skyAlpha } from './sky'
 import type { Selection } from './workflow'
 import type { Size } from './geometry'
+import { projectGarment, type GarmentSource } from './garment'
 
 export type Mask = Size & { alpha: Uint8Array }
 export function maskSize(image: Size) {
@@ -15,6 +15,17 @@ export function maskSize(image: Size) {
     width: Math.max(1, Math.round(image.width * scale)),
     height: Math.max(1, Math.round(image.height * scale)),
   }
+}
+
+export function savedGarment(image: HTMLCanvasElement, edit: GarmentSource) {
+  const size = maskSize(image)
+  return projectGarment(edit, size, () => {
+    const photo = canvas(size.width, size.height)
+    const ctx = photo.getContext('2d', { willReadFrequently: true })!
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(image, 0, 0, size.width, size.height)
+    return ctx.getImageData(0, 0, size.width, size.height)
+  })
 }
 
 export async function initialMask(image: HTMLCanvasElement, region: Selection, gpu: boolean): Promise<Mask> {
@@ -67,12 +78,6 @@ export async function initialMask(image: HTMLCanvasElement, region: Selection, g
   if (!alpha.some((x) => x > 100) || !alpha.some((x) => x < 90))
     throw Error('未分离出清晰的区域，请换用手动画笔。')
   return { alpha, width, height }
-}
-export function brushMask(base: Mask, strokes: BrushStroke[]): Mask {
-  if (!strokes.length) return base
-  const alpha = base.alpha.slice()
-  for (const stroke of strokes) paint(alpha, base.width, base.height, stroke)
-  return { ...base, alpha }
 }
 export function maskImage(mask: Mask, kind: 'overlay' | 'target' | 'reference') {
   const out = canvas(mask.width, mask.height)

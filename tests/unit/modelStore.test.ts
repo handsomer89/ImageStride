@@ -22,6 +22,7 @@ import { basename, dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import test, { type TestContext } from 'node:test'
 import { createModelStore } from '../../desktop/models/store.cjs'
+import { definition, resolveIds } from '../../desktop/models/manifest.cjs'
 import { openModel } from '../../desktop/models/transport.cjs'
 
 const payload = Buffer.from('ImageStride 测试模型 · local fixture only')
@@ -76,6 +77,46 @@ async function setup(t: TestContext) {
   }
   return { root, dir, file, part, make, events }
 }
+
+test('点击选物依次校验两份文件，损坏的解码器可独立补齐，已安装的部分保持离线', async (t) => {
+  const { dir, make } = await setup(t)
+  const pair = resolveIds(['sam-decoder'])
+  const requested: string[] = []
+  const fixtures = pair.map((id: string) => {
+    const { file, sources } = definition(id)
+    return { ...model(id, payload, sources), file }
+  })
+  let broken = true
+  const store = make(async (url, { proxy }) => {
+    assert.equal(proxy, false)
+    const file = basename(new URL(url).pathname)
+    requested.push(file)
+    if (broken && file === fixtures[1].file) return ok(Buffer.alloc(payload.length))
+    return ok()
+  }, fixtures)
+  assert.equal(
+    (await store.list()).every((s: State) => s.state === 'missing'),
+    true,
+  )
+  assert.deepEqual(requested, [])
+  const states = await store.install(pair)
+  assert.deepEqual(
+    states.map((s: State) => s.state),
+    ['ready', 'error'],
+  )
+  assert.equal(requested[0], fixtures[0].file)
+  assert.ok(requested.slice(1).every((file) => file === fixtures[1].file))
+  assert.deepEqual(await readdir(dir), [fixtures[0].file])
+  requested.length = 0
+  broken = false
+  assert.ok((await store.install(pair)).every((s: State) => s.state === 'ready'))
+  assert.deepEqual(requested, [fixtures[1].file])
+  requested.length = 0
+  await store.remove(pair[0])
+  assert.equal(await store.path(pair[1]), join(dir, fixtures[1].file))
+  assert.ok((await store.install(pair)).every((s: State) => s.state === 'ready'))
+  assert.deepEqual(requested, [fixtures[0].file])
+})
 
 test('离线枚举、缓存命中、校验失败后才重新下载，覆盖时不暴露半个模型', async (t) => {
   const { file, part, dir, make, events } = await setup(t)

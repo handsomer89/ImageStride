@@ -7,28 +7,51 @@ import {
   type KeyboardEvent,
   type CSSProperties,
 } from 'react'
-import { Columns2, Eye, Image as ImageIcon, Minus, Plus, SquareDashed, ChevronsLeftRight } from 'lucide-react'
-import { limit } from '../../engine/generation/geometry'
+import {
+  Columns2,
+  Eye,
+  Image as ImageIcon,
+  Minus,
+  Plus,
+  SquareDashed,
+  ChevronsLeftRight,
+  Scan,
+} from 'lucide-react'
+import { limit, type Box } from '../../engine/generation/geometry'
 import type { Placement } from '../../engine/generation/workflow'
-import type { BrushStroke, MaskPoint, BrushMode } from '../../engine/masks/brush'
+import type { MaskPoint } from '../../engine/masks/brush'
+import type { SelectionTool, ToolStroke } from '../../engine/generation/marks'
+import { isPointTool } from '../../engine/generation/object'
+import type { ObjectPoint } from '../../engine/masks/objectSelection'
 import './placement.css'
 
 type PlacementControl = Placement & { aspect: number; change: (patch: Partial<Placement>) => void }
 type Props = {
   splitByDefault: boolean
   before?: HTMLCanvasElement
+  emptyPhoto?: string
   after?: HTMLCanvasElement
   overlay?: HTMLCanvasElement
-  brush: BrushMode | null
+  brush: SelectionTool | null
+  focusBox?: Box
   diameter: number
   peek: boolean
   onPeek: (p: boolean) => void
-  onStroke: (s: BrushStroke) => void
+  onStroke: (s: ToolStroke) => void
+  object?: { points: readonly ObjectPoint[]; completed: number; add: (point: ObjectPoint) => void }
   title: string
   placement?: PlacementControl
 }
 type Cursor = { x: number; y: number }
-type Drag = { id: number; kind: 'split' | 'pan' | 'brush'; origin: Cursor; from: Cursor; points: MaskPoint[] }
+type Drag = {
+  id: number
+  kind: 'split' | 'pan' | 'brush' | 'point'
+  origin: Cursor
+  from: Cursor
+  points: MaskPoint[]
+  tool: ToolStroke['mode'] | null
+  point?: ObjectPoint
+}
 const zero = { x: 0, y: 0 }
 function ViewPixels({ source, style }: { source: HTMLCanvasElement; style?: CSSProperties }) {
   const ref = useRef<HTMLCanvasElement>(null)
@@ -43,6 +66,7 @@ function ViewPixels({ source, style }: { source: HTMLCanvasElement; style?: CSSP
 export default function WorkspaceView({
   splitByDefault,
   before,
+  emptyPhoto,
   after,
   overlay,
   brush,
@@ -50,8 +74,10 @@ export default function WorkspaceView({
   peek,
   onPeek,
   onStroke,
+  object,
   title,
   placement,
+  focusBox,
 }: Props) {
   const [split, toggle] = useState(splitByDefault)
   const [divider, divide] = useState(0.5)
@@ -61,6 +87,7 @@ export default function WorkspaceView({
   const surface = useRef<HTMLDivElement>(null),
     frame = useRef<HTMLDivElement>(null)
   const cursor = useRef<HTMLSpanElement>(null)
+  const pointer = useRef<Cursor | undefined>(undefined)
   const draft = useRef<HTMLCanvasElement>(null)
   const drag = useRef<Drag | undefined>(undefined)
   const base = after ?? before
@@ -91,6 +118,32 @@ export default function WorkspaceView({
   const showSplit = !!before && !!after && !peek && split && !brush
   const showBefore = !!before && (peek || !after || !!brush)
   const placing = placement && !brush && !showSplit
+  const pointing = isPointTool(brush) && !!object
+  function positionCursor() {
+    const point = pointer.current,
+      circle = cursor.current
+    if (!circle || !frame.current || !point) return
+    const rect = frame.current.getBoundingClientRect()
+    const x = point.x - rect.left,
+      y = point.y - rect.top
+    circle.style.transform = 'translate(' + x + 'px,' + y + 'px) translate(-50%,-50%)'
+    circle.style.visibility =
+      !peek && x >= 0 && y >= 0 && x <= rect.width && y <= rect.height ? 'visible' : 'hidden'
+  }
+  useLayoutEffect(positionCursor, [zoom, dx, dy, brush, peek, width, height])
+  function focusOn(box: Box) {
+    const next = limit(
+      Math.min((size.width - 42) / (w * box.w), (size.height - 42) / (h * box.h)) / fitScale,
+      1,
+      18,
+    )
+    scale(next)
+    pan({
+      x: (0.5 - box.x - box.w / 2) * w * fitScale * next,
+      y: (0.5 - box.y - box.h / 2) * h * fitScale * next,
+    })
+    if (showSplit) divide(limit(box.x + box.w / 2, 0.01, 0.99))
+  }
   function stroke(event: PointerEvent, d: Drag) {
     const el = frame.current!,
       rect = el.getBoundingClientRect()
@@ -99,6 +152,10 @@ export default function WorkspaceView({
     if (d.kind === 'split') {
       divide(limit(x, 0.01, 0.99))
       return
+    }
+    if (d.kind === 'point') {
+      if (Math.hypot(event.clientX - d.origin.x, event.clientY - d.origin.y) <= 5) return
+      d.kind = 'pan'
     }
     if (d.kind === 'pan') {
       pan({
@@ -121,18 +178,34 @@ export default function WorkspaceView({
       return
     }
     const last = d.points.at(-1)
+    // The mask interpolator fills the segment. Cap the oversampling of a
+    // large, zoomed brush without decimating the vertices of the lasso.
+    const spacing = d.tool === 'lasso' ? 0.75 : Math.max(0.75, diameter * factor * 0.045)
     if (
-      !brush ||
+      !d.tool ||
       !draft.current ||
       d.points.length >= 8192 ||
-      (last && Math.hypot((last.x - x) * width, (last.y - y) * height) < 0.75)
+      (last && Math.hypot((last.x - x) * width, (last.y - y) * height) < spacing)
     )
       return
     const r = diameter / (2 * w)
     d.points.push({ x, y, r })
     const c = draft.current
     const ctx = c.getContext('2d')!
-    ctx.strokeStyle = brush === 'add' ? '#ff594f' : '#65d8ff'
+    if (d.tool === 'lasso') {
+      ctx.clearRect(0, 0, c.width, c.height)
+      ctx.strokeStyle = '#fff'
+      ctx.lineWidth = Math.max(1, 1.5 / factor)
+      ctx.fillStyle = '#ff594f'
+      ctx.beginPath()
+      ctx.moveTo(d.points[0].x * c.width, d.points[0].y * c.height)
+      for (let i = 1; i < d.points.length; i++) ctx.lineTo(d.points[i].x * c.width, d.points[i].y * c.height)
+      ctx.closePath()
+      ctx.fill('evenodd')
+      ctx.stroke()
+      return
+    }
+    ctx.strokeStyle = d.tool === 'add' ? '#ff594f' : '#65d8ff'
     ctx.lineWidth = 2 * r * c.width
     ctx.lineCap = 'round'
     ctx.beginPath()
@@ -140,13 +213,24 @@ export default function WorkspaceView({
     ctx.lineTo(x * c.width + 0.01, y * c.height)
     ctx.stroke()
   }
-  function end(e: PointerEvent) {
+  function end(e: PointerEvent, cancel = false) {
     const d = drag.current
     if (d?.id !== e.pointerId) return
     drag.current = undefined
     const c = draft.current
     if (c) c.getContext('2d')!.clearRect(0, 0, c.width, c.height)
-    if (d.kind === 'brush' && d.points.length && brush) onStroke({ points: d.points, mode: brush })
+    if (
+      !cancel &&
+      !peek &&
+      pointing &&
+      d.kind === 'point' &&
+      d.point &&
+      e.type === 'pointerup' &&
+      Math.hypot(e.clientX - d.origin.x, e.clientY - d.origin.y) <= 5
+    )
+      object.add(d.point)
+    if (!cancel && d.kind === 'brush' && d.tool && d.points.length >= (d.tool === 'lasso' ? 3 : 1))
+      onStroke({ points: d.points, mode: d.tool })
   }
   return (
     <section className="gw-stage" aria-label="生成预览">
@@ -171,7 +255,7 @@ export default function WorkspaceView({
         </button>
         <button
           aria-label="按住看原片"
-          disabled={!after || !before}
+          disabled={(!after && !overlay) || !before}
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId)
             onPeek(true)
@@ -183,6 +267,12 @@ export default function WorkspaceView({
           原图
         </button>
         <span />
+        {focusBox && (
+          <button title="放大并居中当前选区，点击缩放百分比恢复全图" onClick={() => focusOn(focusBox)}>
+            <Scan size={14} />
+            定位选区
+          </button>
+        )}
         <button aria-label="缩小预览" disabled={!base} onClick={() => scale(limit(zoom / 1.4, 1, 18))}>
           <Minus size={14} />
         </button>
@@ -198,7 +288,15 @@ export default function WorkspaceView({
         className="gw-surface"
         ref={surface}
         onWheel={(e) => {
-          if (base) scale(limit(zoom * (e.deltaY > 0 ? 1 / 1.16 : 1.16), 1, 18))
+          if (!base || drag.current || !e.deltaY) return
+          const next = limit(zoom * (e.deltaY > 0 ? 1 / 1.16 : 1.16), 1, 18)
+          if (next === 1) return fit()
+          const box = e.currentTarget.getBoundingClientRect()
+          const x = e.clientX - box.left - box.width / 2,
+            y = e.clientY - box.top - box.height / 2
+          pan({ x: x + ((dx - x) * next) / zoom, y: y + ((dy - y) * next) / zoom })
+          scale(next)
+          pointer.current = { x: e.clientX, y: e.clientY }
         }}
       >
         {base ? (
@@ -209,7 +307,17 @@ export default function WorkspaceView({
               width,
               height,
               transform: 'translate(' + dx + 'px,' + dy + 'px)',
-              cursor: brush ? 'none' : zoom > 1 ? 'grab' : showSplit ? 'ew-resize' : 'default',
+              cursor: peek
+                ? 'grab'
+                : brush === 'lasso' || pointing
+                  ? 'crosshair'
+                  : brush
+                    ? 'none'
+                    : zoom > 1
+                      ? 'grab'
+                      : showSplit
+                        ? 'ew-resize'
+                        : 'default',
             }}
             onContextMenu={(e) => e.preventDefault()}
             onDoubleClick={() => {
@@ -219,34 +327,44 @@ export default function WorkspaceView({
               if (drag.current || !e.isPrimary) return
               e.preventDefault()
               const slide = showSplit && (!!(e.target as HTMLElement).closest('.gw-divider') || zoom === 1)
+              const select = pointing && e.button === 0 && !peek
+              const rect = e.currentTarget.getBoundingClientRect()
               const d: Drag = {
                 id: e.pointerId,
-                kind: e.button === 0 && brush ? 'brush' : slide && e.button === 0 ? 'split' : 'pan',
+                kind: select
+                  ? 'point'
+                  : e.button === 0 && brush && !peek
+                    ? 'brush'
+                    : slide && e.button === 0
+                      ? 'split'
+                      : 'pan',
                 from: { x: dx, y: dy },
                 origin: { x: e.clientX, y: e.clientY },
                 points: [],
+                tool: isPointTool(brush) ? null : brush,
+                point: select
+                  ? {
+                      x: limit((e.clientX - rect.left) / rect.width, 0, 1),
+                      y: limit((e.clientY - rect.top) / rect.height, 0, 1),
+                      positive: brush === 'point-add' && !e.altKey,
+                    }
+                  : undefined,
               }
               drag.current = d
               e.currentTarget.setPointerCapture(e.pointerId)
               stroke(e, d)
             }}
             onPointerMove={(e) => {
-              if (brush && cursor.current) {
-                const rect = e.currentTarget.getBoundingClientRect()
-                cursor.current.style.transform =
-                  'translate(' +
-                  (e.clientX - rect.left) +
-                  'px,' +
-                  (e.clientY - rect.top) +
-                  'px) translate(-50%,-50%)'
-                cursor.current.style.visibility = 'visible'
-              }
+              pointer.current = { x: e.clientX, y: e.clientY }
+              if (brush) positionCursor()
               if (drag.current?.id === e.pointerId) stroke(e, drag.current)
             }}
             onPointerLeave={() => {
+              pointer.current = undefined
               if (cursor.current) cursor.current.style.visibility = 'hidden'
             }}
             onPointerUp={end}
+            onPointerCancel={(e) => end(e, true)}
             onLostPointerCapture={end}
           >
             {before && (
@@ -280,6 +398,20 @@ export default function WorkspaceView({
               </div>
             )}
             {overlay && !peek && <ViewPixels source={overlay} />}
+            {pointing &&
+              !peek &&
+              object.points.map((point, i) => (
+                <span
+                  key={i}
+                  aria-hidden="true"
+                  className="gw-object-pin"
+                  data-positive={point.positive}
+                  data-pending={i >= object.completed}
+                  style={{ left: point.x * 100 + '%', top: point.y * 100 + '%' }}
+                >
+                  {point.positive ? '+' : '−'}
+                </span>
+              ))}
             {placing && (
               <PlacementLayer
                 value={placement}
@@ -290,22 +422,24 @@ export default function WorkspaceView({
                 factor={factor}
               />
             )}
-            {brush && (
+            {brush && !pointing && (
               <>
                 <canvas className="gw-draft" ref={draft} width={w} height={h} />
-                <span
-                  ref={cursor}
-                  className="gw-cursor"
-                  style={{ width: diameter * factor, height: diameter * factor }}
-                />
+                {brush !== 'lasso' && (
+                  <span
+                    ref={cursor}
+                    className="gw-cursor"
+                    style={{ width: diameter * factor, height: diameter * factor }}
+                  />
+                )}
               </>
             )}
           </div>
         ) : (
           <div className="gw-empty-art">
             <ImageIcon size={54} strokeWidth={1.1} />
-            <b>文字生成图片</b>
-            <span>填写场景、光线和构图，选择画幅后开始生成</span>
+            <b>{emptyPhoto ?? '文字生成图片'}</b>
+            {!emptyPhoto && <span>填写场景、光线和构图，选择画幅后开始生成</span>}
           </div>
         )}
         {base && (
@@ -317,13 +451,17 @@ export default function WorkspaceView({
       </div>
       <div className="gw-view-help">
         <span>
-          {brush
-            ? '涂抹选区 · 右键拖动画面 · 滚轮缩放'
-            : placing
-              ? '点击定位 · 拖角缩放 · 方向键微调 · 右键平移'
-              : after && before
-                ? '按住空格看原图 · 拖动分隔线对比'
-                : '滚轮缩放 · 放大后拖动平移'}
+          {pointing
+            ? '点击选物 · Alt+单击减选 · 拖动平移'
+            : brush
+              ? brush === 'lasso'
+                ? '圈选后松开 · E 擦除 · 右键平移'
+                : 'B 涂抹 · E 擦除 · [ ] 笔径 · 右键平移'
+              : placing
+                ? '点击定位 · 拖角缩放 · 方向键微调 · 右键平移'
+                : after && before
+                  ? '按住空格看原图 · 拖动分隔线对比'
+                  : '滚轮缩放 · 放大后拖动平移'}
         </span>
         <span>{base ? w + ' × ' + h + ' 预览' : ''}</span>
       </div>

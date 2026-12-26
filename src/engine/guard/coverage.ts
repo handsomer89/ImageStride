@@ -74,18 +74,31 @@ export function coverageFor(input: ImageData, map: Raster, data: Uint8Array, ref
     const trust = unit((norm - 900) / 3200) * unit(1 - residual / 1600)
     return a + (t - a) * trust
   }
+  // A fractional lookup and the four colour taps revisit the same pixels.
+  // Keep a bounded 128 × 32 rolling cache for local mesh/brush traversal,
+  // never a full-resolution alpha layer. Keys prevent distant probes from
+  // reading stale values in a reused slot.
+  const keys = new Uint32Array(guide ? 4096 : 0)
+  const values = new Float64Array(keys.length)
   function refinePixel(x: number, y: number) {
+    const slot = ((y & 31) << 7) + (x & 127)
+    const key = y * width + x + 1
+    if (keys[slot] === key) return values[slot]
     const a = raw(x, y)
-    return a <= 0.015 || a >= 0.985 ? a : refineAt(x, y, a)
+    const result = a <= 0.012 ? 0 : a >= 0.988 ? 1 : refineAt(x, y, a)
+    keys[slot] = key
+    values[slot] = result
+    return result
   }
   return (x, y) => {
+    if (guide && Number.isInteger(x) && Number.isInteger(y))
+      return refinePixel(Math.max(0, Math.min(width - 1, x)), Math.max(0, Math.min(height - 1, y)))
     const a = raw(x, y)
     if (a <= 0.012) return 0
     if (a >= 0.988) return 1
     if (!guide) return a
     x = Math.max(0, Math.min(width - 1, x))
     y = Math.max(0, Math.min(height - 1, y))
-    if (Number.isInteger(x) && Number.isInteger(y)) return refineAt(x, y, a)
     const ix = x | 0,
       iy = y | 0
     const right = Math.min(ix + 1, width - 1),

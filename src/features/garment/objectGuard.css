@@ -1,0 +1,173 @@
+.gg-dialog {
+  width: min(1110px, calc(100vw - 40px));
+  height: min(825px, calc(100dvh - 44px));
+  position: fixed;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #47494e;
+  border-radius: 10px;
+  background: var(--panel);
+  color: #e2e4e8;
+  -webkit-app-region: no-drag;
+  box-shadow: 0 24px 96px #04050799;
+  font-size: 13px;
+}
+.gg-dialog[open] {
+  display: grid;
+  grid-template-rows: 53px minmax(0, 1fr) 44px 58px;
+}
+.gg-dialog::backdrop {
+  background: #08090acb;
+}
+.gg-dialog header,
+.gg-dialog footer,
+.gg-options,
+.gg-hints,
+.gg-legend,
+.gg-zoom,
+.gg-dialog [role='status'] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gg-dialog header,
+.gg-dialog footer,
+.gg-options {
+  padding-inline: 16px;
+}
+.gg-dialog header > svg,
+.gg-dialog [role='status'].gg-warning {
+  color: var(--gold);
+}
+.gg-dialog strong {
+  font-size: 15px;
+}
+.gg-dialog small {
+  color: var(--sub);
+  font-size: 12px;
+}
+.gg-dialog button {
+  height: 30px;
+  padding: 0 9px;
+  font-size: 12px;
+  border-radius: 4px;
+  gap: 5px;
+}
+.gg-dialog button:not(.primary):hover:not(:disabled) {
+  background: #37383c;
+}
+.gg-dialog header > small {
+  padding: 3px 8px;
+  background: #323338;
+  border-radius: 4px;
+}
+.gg-hints {
+  margin-left: auto;
+  margin-right: 12px;
+  gap: 3px;
+}
+.gg-hints small {
+  min-width: 48px;
+  text-align: center;
+}
+.gg-hints button[aria-pressed='true'] {
+  color: var(--gold);
+  background: var(--accent-quiet);
+}
+.gg-hints button + button[aria-label='撤销选点'] {
+  margin-left: 9px;
+}
+.gg-view {
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+  background: #121315;
+}
+.gg-view canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+  cursor: crosshair;
+  touch-action: none;
+}
+.gg-view canvas:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
+.gg-zoom {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  padding: 2px;
+  background: #22242ae8;
+  border: 1px solid #ffffff16;
+  border-radius: 6px;
+  gap: 3px;
+}
+.gg-zoom span {
+  font-variant-numeric: tabular-nums;
+  min-width: 40px;
+  text-align: center;
+  font-size: 12px;
+}
+.gg-options {
+  background: #1a1b1e;
+  font-size: 12px;
+  color: #cdd0d5;
+}
+.gg-options small {
+  margin-left: 14px;
+}
+.gg-options .garment-switch {
+  margin-left: auto;
+  width: 215px;
+}
+.gg-options .garment-switch button {
+  height: 25px;
+  padding: 0;
+}
+.gg-legend i {
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #20cec0;
+}
+.gg-legend i + i {
+  background: #ff7223;
+  margin-left: 6px;
+}
+.gg-dialog [role='status'] {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--sub);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.gg-dialog footer button {
+  min-width: 72px;
+}
+.gg-dialog footer button.primary {
+  min-width: 88px;
+}
+@media (max-width: 760px) {
+  .gg-dialog header > small,
+  .gg-options small {
+    display: none;
+  }
+  .gg-dialog header,
+  .gg-dialog footer,
+  .gg-options {
+    padding-inline: 8px;
+    gap: 4px;
+  }
+  .gg-hints {
+    margin-right: 0;
+  }
+  .gg-dialog header button {
+    padding: 0 5px;
+  }
+}

@@ -1,16 +1,33 @@
 import { useMemo, useRef, type ReactNode } from 'react'
-import { Check, Dices, Brush, Eraser, ImagePlus, RotateCcw, Settings2, Undo2, X } from 'lucide-react'
+import {
+  Check,
+  Dices,
+  Brush,
+  Eraser,
+  ImagePlus,
+  Lasso,
+  MousePointerClick,
+  Redo2,
+  RotateCcw,
+  Settings2,
+  Undo2,
+  X,
+} from 'lucide-react'
 import {
   regions,
   ratios,
   sides,
   newSeed,
   defaultPlacement,
+  regionActions,
+  regionTaskOf,
+  type RegionTask,
   type Workflow,
   type Selection,
 } from '../../engine/generation/workflow'
 import { resize } from '../../engine/render'
-import type { BrushMode } from '../../engine/masks/brush'
+import type { SelectionTool } from '../../engine/generation/marks'
+import { isPointTool, pointLimit } from '../../engine/generation/object'
 import type { Reference } from './reference'
 
 type Settings = { value: Workflow; change: (patch: Partial<Workflow>) => void }
@@ -71,6 +88,42 @@ export function Bar({
   )
 }
 
+const guides: Record<RegionTask, string> = {
+  replace: '选中原物件，给新轮廓留出空间。用擦除工具保留手指。',
+  remove: '选中杂物和残影，边缘多留一点。相距较远的目标可分次消除。',
+  restore: '覆盖破损和裂纹，保留附近完好的纹理、边线作为参照。',
+}
+const localTips = new Map([
+  ['鞋面去污', '点选鞋面后擦掉鞋带、标志和脚踝。只有几处泥点时直接涂抹。'],
+  ['裙摆平整', '只选需要理顺的裙摆，可用擦除保留设计褶裥、鞋子和裙边。'],
+  ['去摩尔纹', '放大后圈住伪色或干涉条纹，留出正常织纹作参照。生成后检查图案和文字。'],
+  ['补草地', '圈住裸土和稀疏处，保留四周完整草叶。可参考同一场地的草地照片。'],
+  ['沙滩清理', '选中杂物，涂满它的投影。靠近海岸线时按干沙、湿沙分开处理。'],
+])
+const repairRegions = { ...regions, background: '保护人物 · 仅修背景' }
+
+export function RegionChooser({ value, choose }: { value: Workflow; choose: (task: RegionTask) => void }) {
+  const active = regionTaskOf(value)
+  return (
+    <>
+      <div role="group" aria-label="局部重绘任务" className="gw-task-switch">
+        {(Object.keys(regionActions) as RegionTask[]).map((key) => (
+          <button
+            key={key}
+            aria-pressed={active === key}
+            onClick={() => {
+              if (active !== key) choose(key)
+            }}
+          >
+            {regionActions[key]}
+          </button>
+        ))}
+      </div>
+      <p className="gw-region-help">{localTips.get(value.name) ?? guides[active]}</p>
+    </>
+  )
+}
+
 export function PaintControls({
   value: w,
   change,
@@ -79,19 +132,36 @@ export function PaintControls({
   size,
   diameter,
   busy,
+  empty,
+  object,
   undo,
+  canRedo,
+  redo,
+  protect,
   erase,
   reset,
   dirty,
   done,
 }: Settings & {
-  eraser: (v: BrushMode) => void
-  brush: BrushMode | null
+  eraser: (v: SelectionTool) => void
+  brush: SelectionTool | null
   size: (v: number) => void
   diameter: number
   busy: boolean
+  empty: boolean
+  object?: {
+    ready: boolean
+    busy: boolean
+    count: number
+    clear: () => void
+    stop: () => void
+    models: () => void
+  }
   dirty: boolean
   undo: () => void
+  canRedo: boolean
+  redo: () => void
+  protect?: () => void
   erase: () => void
   reset: () => void
   done: () => void
@@ -123,12 +193,20 @@ export function PaintControls({
   return (
     <>
       {w.mode === 'edit' && (
-        <Choice<Selection>
-          label="生效区域"
-          value={w.region}
-          choices={regions}
-          change={(region) => change({ region })}
-        />
+        <>
+          <Choice<Selection>
+            label="生效区域"
+            value={w.region}
+            choices={w.name === '老照片修复' ? repairRegions : regions}
+            change={(region) => change({ region })}
+          />
+          {w.name === '老照片修复' && w.region === 'all' && (
+            <p>全图生成可能改变五官。需要保留人物时，选「保护人物 · 仅修背景」或用手动画笔涂抹损伤。</p>
+          )}
+          {w.name === '老照片修复' && w.region === 'background' && (
+            <p>只修复背景。生成前请确认红色选区没有覆盖脸部或衣物，可用擦除修正。</p>
+          )}
+        </>
       )}
       {w.region !== 'all' && (
         <>
@@ -136,27 +214,125 @@ export function PaintControls({
             <p>正在本机生成选区…</p>
           ) : (
             <>
-              <div className="gw-inline">
-                <button aria-pressed={brush === 'add'} onClick={() => eraser('add')}>
+              {object && (
+                <div className="gw-inline gw-object-tools">
+                  <button
+                    disabled={!object.ready}
+                    aria-pressed={isPointTool(brush)}
+                    aria-keyshortcuts="W"
+                    title={
+                      object.ready
+                        ? '在要修的物件内部点击，自动生成选区 W'
+                        : '在「模型与算法」的「模型下载」中选择「点击选物」，安装 SAM 2.1 两个组件。'
+                    }
+                    onClick={() => eraser('point-add')}
+                  >
+                    <MousePointerClick size={14} />
+                    点选物件
+                  </button>
+                  {!object.ready ? (
+                    <button
+                      className="gw-object-models"
+                      title="打开模型中心，查看 SAM 2.1 的两个组件。下载需手动确认。"
+                      onClick={object.models}
+                    >
+                      查看 SAM 2.1 模型
+                    </button>
+                  ) : isPointTool(brush) ? (
+                    <>
+                      <button
+                        aria-pressed={brush === 'point-add'}
+                        onClick={() => eraser('point-add')}
+                        title="点击漏选之处补选"
+                      >
+                        加选
+                      </button>
+                      <button
+                        aria-pressed={brush === 'point-remove'}
+                        disabled={!object.count}
+                        onClick={() => eraser('point-remove')}
+                        title="点击多选之处排除，也可按住 Alt 点击"
+                      >
+                        减选
+                      </button>
+                      <button
+                        onClick={object.clear}
+                        disabled={!object.count}
+                        title="仅清除点选，保留手动修正"
+                      >
+                        重选
+                      </button>
+                    </>
+                  ) : (
+                    <span>
+                      {object.count ? '已点选 ' + object.count + ' 处 · W 补选' : '点击主体自动选区 · W'}
+                    </span>
+                  )}
+                </div>
+              )}
+              <div className="gw-inline gw-paint-tools">
+                <button aria-pressed={brush === 'add'} onClick={() => eraser('add')} title="画笔涂抹 B">
                   <Brush size={14} />
                   涂抹
                 </button>
-                <button aria-pressed={brush === 'remove'} onClick={() => eraser('remove')}>
+                {w.mode === 'fill' && (
+                  <button
+                    aria-pressed={brush === 'lasso'}
+                    onClick={() => eraser('lasso')}
+                    title="沿轮廓圈选，松开闭合 L"
+                  >
+                    <Lasso size={14} />
+                    套索
+                  </button>
+                )}
+                <button
+                  aria-pressed={brush === 'remove'}
+                  onClick={() => eraser('remove')}
+                  title="从选区擦除 E"
+                >
                   <Eraser size={14} />
                   擦除
                 </button>
                 <button aria-label="撤销选区笔画" title="撤销一笔 Ctrl+Z" disabled={!dirty} onClick={undo}>
                   <Undo2 size={15} />
                 </button>
+                <button aria-label="重做选区笔画" title="重做一笔 Ctrl+Y" disabled={!canRedo} onClick={redo}>
+                  <Redo2 size={15} />
+                </button>
                 <button aria-label="还原选区" title="还原初始选区" disabled={!dirty} onClick={reset}>
                   <RotateCcw size={14} />
                 </button>
               </div>
-              {brush && <Bar min={3} max={256} label="画笔直径" value={diameter} change={size} unit=" px" />}
+              {object && isPointTool(brush) ? (
+                <div className="gw-inline gw-object-status" role="status" aria-busy={object.busy}>
+                  <span>
+                    {object.busy
+                      ? '正在本机识别…'
+                      : object.count
+                        ? '可继续点选或用画笔修边'
+                        : '点击物件内部，Alt+单击减选'}
+                    　{object.count} / {pointLimit}
+                  </span>
+                  {object.busy && <button onClick={object.stop}>取消识别</button>}
+                </div>
+              ) : brush === 'lasso' ? (
+                <p>沿物件轮廓拖动，松开自动闭合。</p>
+              ) : (
+                brush && <Bar min={3} max={256} label="画笔直径" value={diameter} change={size} unit=" px" />
+              )}
               <div className="gw-inline">
-                <span>{brush ? '红色部分将被替换' : '可按需手动修正'}</span>
+                <span>{brush ? '红色为选区' : '可手动修正'}</span>
+                {protect && regionTaskOf(w) === 'replace' && (
+                  <button
+                    disabled={empty || object?.busy}
+                    onClick={protect}
+                    title="从选区中扣除识别到的皮肤，可撤销或手动补回误选部分"
+                  >
+                    排除皮肤
+                  </button>
+                )}
                 {brush && (
-                  <button onClick={done}>
+                  <button onClick={done} disabled={object?.busy}>
                     <Check size={13} />
                     完成选区
                   </button>
@@ -179,7 +355,13 @@ export function PromptControls({ value: w, change }: Settings) {
           maxLength={1800}
           aria-label="生成指令"
           value={w.prompt}
-          placeholder={w.mode === 'draw' ? '描述想生成的画面' : '描述需要改什么、保留什么'}
+          placeholder={
+            w.mode === 'draw'
+              ? '描述想生成的画面'
+              : w.mode === 'fill' && regionTaskOf(w) === 'replace'
+                ? '描述希望换成的物件、材质与颜色'
+                : '描述需要改什么、保留什么'
+          }
           onChange={(e) => change({ prompt: e.target.value })}
         />
         <small>{w.prompt.length} / 1800</small>

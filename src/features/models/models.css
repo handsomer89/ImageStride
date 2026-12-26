@@ -58,6 +58,7 @@
   color: var(--sub);
 }
 .mc-plans {
+  flex-wrap: wrap;
   gap: 8px;
   color: #b5b7bd;
   padding: 12px 22px;
@@ -99,7 +100,7 @@
 }
 .mc-main {
   display: grid;
-  grid-template-columns: 1fr 82px 76px 105px;
+  grid-template-columns: minmax(0, 1fr) 82px 76px 116px;
   gap: 12px;
   align-items: center;
 }
@@ -257,5 +258,21 @@
   }
   .mc-prefs {
     padding-block: 8px;
+  }
+}
+@media (max-width: 820px) {
+  .mc-plans {
+    gap: 6px;
+    padding: 8px 16px;
+  }
+  .mc-plans button {
+    padding-inline: 7px;
+  }
+  .mc-main {
+    grid-template-columns: minmax(0, 1fr) 68px 55px 116px;
+    gap: 8px;
+  }
+  .mc-main small {
+    display: none;
   }
 }

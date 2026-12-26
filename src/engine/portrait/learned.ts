@@ -1,6 +1,6 @@
 import { encodeBlend, type ComplexionEdit, type ComplexionSettings } from './complexion'
 import type { Edit } from '../../core/model'
-import { infer, installed } from '../../platform/models'
+import { currentPlan, infer, installed } from '../../platform/models'
 import { analyze } from './detect'
 import {
   extendLandmarks,
@@ -135,6 +135,46 @@ export async function landmarksFor(
   const saved = edit.portrait?.landmarks
   if (saved && (!face || saved.faces.length) && (!body || saved.bodies.length)) return saved
   return extendLandmarks(saved, (await analyze(src, gpu)).points)
+}
+
+// A full preset may need both detectors. Keep the fast joint pass (including
+// its pose hints for small faces). If a model fails to initialize, try only
+// the missing parts in isolation and never renumber a saved person or pose.
+export async function recipeLandmarks(
+  src: HTMLCanvasElement,
+  edit: Edit,
+  gpu: boolean,
+  face: boolean,
+  body: boolean,
+  report: Progress,
+): Promise<Landmarks> {
+  try {
+    return await landmarksFor(src, edit, gpu, face, body)
+  } catch (cause) {
+    const saved = edit.portrait?.landmarks
+    let faces = saved?.faces ?? []
+    let bodies = saved?.bodies ?? []
+    const plan = currentPlan()
+    if (body && !bodies.length && plan.pose) {
+      report('单独定位身形')
+      try {
+        const single = { face: false, group: false, pose: plan.pose }
+        bodies = (await analyze(src, gpu, { plan: single })).points.bodies
+      } catch {
+        /* The face controls below can still be applied. */
+      }
+    }
+    if (face && !faces.length && plan.face) {
+      report('单独定位人脸')
+      try {
+        faces = (await analyze(src, gpu, { facesOnly: true, poseHints: bodies })).points.faces
+      } catch {
+        /* The body controls above can still be applied. */
+      }
+    }
+    if (!faces.length && !bodies.length) throw cause
+    return { faces, bodies }
+  }
 }
 
 export async function selectRepair(

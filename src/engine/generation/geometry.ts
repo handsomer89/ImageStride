@@ -1,4 +1,4 @@
-import { ratios, type Workflow } from './workflow.ts'
+import { ratios, type Workflow, type RegionTask } from './workflow.ts'
 export type Size = { width: number; height: number }
 export type Box = { x: number; y: number; w: number; h: number }
 export const entire: Box = { x: 0, y: 0, w: 1, h: 1 }
@@ -40,9 +40,7 @@ export function extended(size: Size, settings: Pick<Workflow, 'extend' | 'side'>
   }
 }
 
-// Tight brush selections need context. Use a contiguous, in-bounds crop,
-// favouring a square region while still covering long objects and corners.
-export function focusBox(alpha: Uint8Array, size: Size): Box {
+export function maskBounds(alpha: Uint8Array, size: Size) {
   const { width: w, height: h } = size
   if (alpha.length !== w * h) throw Error('选区尺寸不匹配')
   let x = w,
@@ -58,7 +56,19 @@ export function focusBox(alpha: Uint8Array, size: Size): Box {
         b = Math.max(b, v + 1)
       }
   if (r <= x || b <= y) throw Error('请用画笔涂抹需要重绘的区域')
-  const edge = Math.max((r - x) * 1.65, (b - y) * 1.65, Math.min(w, h) * 0.32, 128)
+  return { x, y, r, b }
+}
+
+// Tight brush selections need context. Use a contiguous, in-bounds crop,
+// favouring a square region while still covering long objects and corners.
+export function focusBox(alpha: Uint8Array, size: Size, task?: RegionTask): Box {
+  const { width: w, height: h } = size
+  const { x, y, r, b } = maskBounds(alpha, size)
+  // Keep a little more of the scene for perspective and occlusion when
+  // replacing an item. For a tiny speck, spend more pixels on the defect.
+  const minimum = task === 'remove' ? 0.16 : task === 'restore' ? 0.23 : 0.32
+  const context = task === 'replace' ? 1.94 : task === 'restore' ? 1.8 : 1.65
+  const edge = Math.max(Math.max(r - x, b - y) * context, Math.min(w, h) * minimum, 128)
   const cw = Math.min(w, Math.ceil(edge)),
     ch = Math.min(h, Math.ceil(edge))
   return {

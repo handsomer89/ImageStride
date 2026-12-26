@@ -4,7 +4,7 @@ Windows 桌面版在顶栏「模型与算法」中分别管理视觉模型和生
 
 | 页面 | 用途 | 从空库开始的文件体积 |
 | --- | --- | --- |
-| 模型下载 | 人像、选区、景深、降噪、超清等视觉模型 | [15 份文件](../desktop/models/manifest.cjs)合计 751,036,975 字节，约 716.2 MiB |
+| 模型下载 | 人像、选区、景深、降噪、超清等视觉模型 | [17 份文件](../desktop/models/manifest.cjs)合计 905,563,913 字节，约 863.6 MiB |
 | 算法选择 | 调整各功能的首选方案和所需依赖 | 按需勾选缺少的视觉模型 |
 | 生成模型 | 千问图像 2.1，管理独立的运行环境和权重 | [六份文件](qwen-weights.md)每套取三份，INT8 约 16.10 GiB，实验性双 INT4 约 10.45 GiB |
 
@@ -22,6 +22,7 @@ Windows 桌面版在顶栏「模型与算法」中分别管理视觉模型和生
 | 五官与轻量身形定位 | 人像基础 | 9.1 MiB |
 | 合照、小脸、精细姿态、AI 祛瑕与匀肤 | 人像精修 | 301.3 MiB |
 | 头发、皮肤等分区选择和人物透明边缘 | 选区与换底 | 40.3 MiB |
+| 在照片上点击花束、飞鸟等物体建立选区 | 点击选物 · SAM 2.1 Hiera Small 两份组件 | 147.4 MiB |
 | 只放大低清照片 | Real-ESRGAN 或 QuickSRNet | 4.6 或 5.0 MiB |
 | AI 降噪 | DRUNet 或 NAFNet | 124.5 或 56.2 MiB |
 | 人物匹配 | SFace 和面部精修 | 40.5 MiB |
@@ -30,9 +31,17 @@ Windows 桌面版在顶栏「模型与算法」中分别管理视觉模型和生
 
 体积按每组从空库开始计算。已通过校验的文件可复用。「跨照片人物匹配」「合照增强」「AI 匀肤」「AI 祛瑕」在线下载时会同时选择「面部精修」。两种姿态模型可任选一个。若都已安装，自动模式优先使用精细版，可在「算法选择 → 全身美型」中切换。安装 YuNet 后可在「人脸定位」选择「合照增强」。安装器提供的光影、降噪和超清项目各采用画质优先版本，其他版本可在应用内单独选装。
 
+### 只安装「点击选物」
+
+在安装向导勾选一次「点击选物」，或打开「模型与算法 → 模型下载」，点击「点击选物」再点「下载所选」。两条记录会一起勾选，编码器先安装，解码器随后安装。行内显示「下载两项」时也可直接安装整组。首次安装默认不勾选，「按当前方案」和「选区与换底」均不包含这组文件。
+
+编码器分析画面，解码器结合点击位置生成选区。两个文件都显示「已安装」后才能点击选物。若只剩一项未安装，重新点「点击选物」会只勾选缺少的文件。离线安装可把下表两份原文件放在同一文件夹中，再用「导入文件夹」一起校验。
+
+该模型只负责圈选。比如想更换手中的花束，在创意工作区选择「点选物件」（W），先点花束，再用「加选」或「减选」（Alt + 单击）修正手部与花梗交界。边缘细碎、遮挡或透明材质容易误选，可用画笔修补。选物本身无需千问，执行生成式替换还需单独准备生成模型。只想手绘选区可以跳过这组下载。
+
 ## 单独准备生成模型
 
-安装器的可选项和「按当前方案」只涉及上面的视觉模型。千问权重不包含在 716.2 MiB 内，也不会随首次启动自动下载。仅使用人像精修、降噪等视觉功能时可跳过以下步骤。
+安装器的可选项和「按当前方案」只涉及上面的视觉模型。千问权重不包含在 863.6 MiB 内，也不会随首次启动自动下载。仅使用人像精修、降噪等视觉功能时可跳过以下步骤。
 
 1. 进入「生成模型」，展开「查看许可与来源」。选择可信的本机 ComfyUI 运行环境。Windows 安装包提供调用脚本，需另备该环境、CUDA 版 PyTorch 和支持 BF16 的 NVIDIA 显卡。
 2. 默认使用 Turbo INT8。用「复用已有模型库」选择 ComfyUI 的 `models` 目录。实验性 Turbo INT4 可用「关联 INT4 文件夹」另选主模型和编码器，继续复用原库的 BF16 VAE。关联目录只读，不复制到应用缓存。
@@ -40,7 +49,7 @@ Windows 桌面版在顶栏「模型与算法」中分别管理视觉模型和生
 
 ## 视觉模型下载、直连和手动校验
 
-- MediaPipe 四份模型依次尝试魔搭、HF 镜像、Google 原始文件。MODNet 与两种场景深度文件依次尝试魔搭、HF 镜像和 Hugging Face。YuNet、SFace、Real-ESRGAN、DRUNet 和 NAFNet 先试 HF 镜像，再试 Hugging Face。QuickSRNet 先试 GH-Proxy 的固定原件地址，再试 GitHub Release 原始文件。匀肤和祛瑕走魔搭的版本地址与固定文件修订地址。这两个入口都依赖魔搭。镜像可重定向至上游数据分发节点，不能保证每次都在境内完成传输。
+- MediaPipe 四份模型依次尝试魔搭、HF 镜像、Google 原始文件。MODNet 与两种场景深度文件依次尝试魔搭、HF 镜像和 Hugging Face。YuNet、SFace、SAM 2.1 的两份文件、Real-ESRGAN、DRUNet 和 NAFNet 先试 HF 镜像，再试 Hugging Face。QuickSRNet 先试 GH-Proxy 的固定原件地址，再试 GitHub Release 原始文件。匀肤和祛瑕走魔搭的版本地址与固定文件修订地址。这两个入口都依赖魔搭。镜像可重定向至上游数据分发节点，不能保证每次都在境内完成传输。
 - 默认使用独立的 Node HTTPS 连接，忽略 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY` 和 `NODE_USE_ENV_PROXY`。这能避开应用层代理。**系统级 VPN、TUN 或路由规则仍可能接管直连流量**。必须避免消耗 VPN 流量时，建议改用已核对的本地文件导入。
 - 下载失败后可在「模型下载」勾选「直连全部失败后允许系统代理」，再发起重试。「生成模型」有独立的「直连全部失败后允许重试系统代理」选项。两项默认关闭。勾选后仍会先尝试全部直连地址，均失败后才通过独立的 Electron 临时会话按系统代理设置重试。该会话不使用浏览器的登录 Cookie。
 - 超过 18 秒没有进展会中止当前请求。还有候选来源且剩余超过 256 KiB 时，连续 20 秒平均速度低于 32 KiB/s 会尝试下一来源。视觉模型的断点续传取决于服务器支持，服务器返回完整文件时会从头写入。千问文件另有[逐项下载量限制](../desktop/generation/weights/transfer.cjs)。下载器仅访问清单中的 HTTPS 地址和允许的重定向，校验通过后才将暂存文件改名启用。部分镜像地址使用 `main`，文件内容仍按固定字节数和 SHA-256 校验。详见[清单](../desktop/models/manifest.cjs)、[网络策略](../desktop/models/transport.cjs)和[缓存实现](../desktop/models/store.cjs)。
@@ -54,7 +63,7 @@ Get-ChildItem -LiteralPath "$env:APPDATA\ImageStride\models" -File |
 
 ## 文件与上游依据
 
-表中链接指向固定文件、对应模型卡或仓库文件清单。每份文件的完整 SHA-256、原作者与版本另见 [MediaPipe 四项声明](../third_party/mediapipe/NOTICE.md)及[其余 11 项声明](../third_party/vision-models/NOTICE.md)。镜像提交号与原仓库可能不同，校验对象为完整文件内容。
+表中链接指向固定文件、对应模型卡或仓库文件清单。每份文件的完整 SHA-256、原作者与版本另见 [MediaPipe 四项声明](../third_party/mediapipe/NOTICE.md)及[其余 13 项声明](../third_party/vision-models/NOTICE.md)。镜像提交号与原仓库可能不同，校验对象为完整文件内容。
 
 | 功能和 ID | 来源与固定版本 | 本地文件 | 字节数 | 权重许可 |
 | --- | --- | --- | ---: | --- |
@@ -63,6 +72,8 @@ Get-ChildItem -LiteralPath "$env:APPDATA\ImageStride\models" -File |
 | 全身美型 · 轻量 `pose-lite` | [Google Pose Landmarker Lite · float16/1](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task) | `pose_landmarker_lite.task` | 5,777,746 | Apache-2.0 |
 | 全身美型 · 精细 `pose-heavy` | [Google Pose Landmarker Heavy · float16/1](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task) | `pose_landmarker_heavy.task` | 30,664,242 | Apache-2.0 |
 | 智能选区 `segment` | [Google Selfie Multiclass · float32/1](https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite) | `selfie_multiclass_256x256.tflite` | 16,371,837 | Apache-2.0 |
+| 点击选物 · 编码器 `sam-encoder` | [SAM 2.1 Hiera Small 编码器](https://huggingface.co/agriggio/smart-onnx-models/blob/147fac7377264ca3a8942e681b8016a74d7d93bf/sam2.1_hiera_small_encoder.onnx) | `sam2.1_hiera_small_encoder.onnx` | 138,018,779 | Apache-2.0 |
+| 点击选物 · 解码器 `sam-decoder` | [SAM 2.1 Hiera Small 解码器](https://huggingface.co/agriggio/smart-onnx-models/blob/147fac7377264ca3a8942e681b8016a74d7d93bf/sam2.1_hiera_small_decoder.onnx) | `sam2.1_hiera_small_decoder.onnx` | 16,508,159 | Apache-2.0 |
 | 精细抠图 `matte` | [Xenova MODNet · onnx/model.onnx](https://huggingface.co/Xenova/modnet/blob/fa2fa546052fba4c08921230a26cc69a333fca12/onnx/model.onnx) | `modnet.onnx` | 25,888,640 | Apache-2.0 |
 | AI 超清 `detail` | [Qualcomm Real-ESRGAN-General-x4v3.onnx](https://huggingface.co/qualcomm/Real-ESRGAN-General-x4v3/blob/8afb649e7a9db2636188a040918af9811593b98e/Real-ESRGAN-General-x4v3.onnx) | `realesr_general_x4v3.onnx` | 4,872,481 | BSD-3-Clause |
 | AI 匀肤 `smooth` | [魔搭 iic 人像美肤 · v1.0.4](https://www.modelscope.cn/models/iic/cv_unet_skin_retouching_torch/files?Revision=v1.0.4) | `pytorch_model.pt` | 53,646,276 | Apache-2.0 |
@@ -91,7 +102,7 @@ Get-ChildItem -LiteralPath "$env:APPDATA\ImageStride\models" -File |
 
 ## 开发者离线复验
 
-运行 `npm run models` 只列出视觉模型 ID 和体积。需要测试时可显式运行 `npm run models -- face pose-lite` 或其他视觉模型 ID，工具仅直连并写入仓库下的 `.local/models/`。此目录与已安装应用的个人模型库相互独立。不要将下载文件或带权重的图提交到 Git。
+运行 `npm run models` 只列出视觉模型 ID 和体积。需要测试时可显式运行 `npm run models -- face pose-lite` 准备人像基础，或运行 `npm run models -- sam-decoder` 依次准备点击选物的编码器和解码器。工具仅直连并写入仓库下的 `.local/models/`。此目录与已安装应用的个人模型库相互独立。不要将下载文件或带权重的图提交到 Git。
 
 维护 [QuickSRNet 模板](../scripts/models/build_quick.py)时，使用 ONNX 1.19.1 和命令 `python scripts/models/build_quick.py .local/models/quicksrnet_large_4x_checkpoint_float32.pth.tar`。脚本核对训练文件，再按已知张量名读取 28 组原始字节，不执行归档中的 pickle。
 

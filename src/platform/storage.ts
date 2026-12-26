@@ -81,9 +81,14 @@ export async function keepFile(id: string, file: File) {
     return false
   }
 }
-export async function loadFile(id: string, fbdd = 0) {
+export async function loadFile(id: string, fbdd = 0, recover = false) {
   if (desktop) {
-    const data = await fetch('/photo/' + encodeURIComponent(id) + (fbdd ? '?fbdd=' + fbdd : ''))
+    const data = await fetch(
+      '/photo/' +
+        encodeURIComponent(id) +
+        (fbdd || recover ? '?fbdd=' + fbdd : '') +
+        (recover ? '&recover=1' : ''),
+    )
     if (!data.ok) throw new Error('原片离线、无法解码或已移动')
     return data.blob()
   }

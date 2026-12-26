@@ -7,6 +7,46 @@
   align-items: center;
   gap: 9px;
 }
+.ac-profile {
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.ac-profile > label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 32px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.ac-profile > label select {
+  flex: 1;
+  min-width: 0;
+  max-width: 68%;
+  height: 26px;
+  border: 1px solid var(--detail-border);
+  background: var(--panel);
+  color: inherit;
+  font-weight: 400;
+  border-radius: 4px;
+  padding: 0 7px;
+}
+.ac-profile > label.ac-recover {
+  justify-content: flex-start;
+  font-weight: 400;
+  gap: 6px;
+  cursor: pointer;
+}
+.ac-recover input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+.ac-recover small {
+  margin-left: auto;
+  color: var(--detail-muted);
+  font-size: 11px;
+}
 .ac-panel .panel-title em {
   font-size: 10px;
   letter-spacing: 0.65px;
@@ -182,6 +222,37 @@
 }
 .ac-noise .slide-row {
   grid-template-columns: 75px minmax(0, 1fr) 41px;
+}
+.ac-raw-start {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 1px 0 9px;
+  font-size: 12px;
+  color: #a6a9b1;
+}
+.ac-raw-start span {
+  margin-right: 3px;
+}
+.ac-raw-start button {
+  flex: 1;
+  padding: 4px 5px;
+  color: #cdd0d6;
+  border: 1px solid #44464c;
+  border-radius: 4px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.ac-raw-start button:last-child {
+  flex: 1.4;
+}
+.ac-raw-start button:hover {
+  background: #37393d;
+}
+.ac-raw-start button[aria-pressed='true'] {
+  background: var(--accent-tint);
+  border-color: var(--accent-line);
+  color: var(--gold);
 }
 .ac-noise .ac-lane .slide-row:not(:first-child) label {
   padding-left: 13px;

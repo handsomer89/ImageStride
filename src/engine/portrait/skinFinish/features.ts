@@ -1,4 +1,4 @@
-import type { Point } from '../types.ts'
+import { retouchEye, type Iris } from './eyeCare.ts'
 import {
   SKIN,
   EYE,
@@ -15,7 +15,6 @@ import {
   type Face,
 } from './area.ts'
 
-type Iris = { center: Point; radius: number; span: number }
 function iris(f: Face, left: boolean): Iris | undefined {
   const { points: p, size } = f.area
   const index = left ? 468 : 473
@@ -226,4 +225,10 @@ export function refineFeatures(f: Face) {
   eyes(f)
   mouth(f)
   eyebrows(f)
+  if (f.amount('flashReflection') || f.amount('browEyeDetail')) {
+    for (const left of [true, false]) {
+      const eye = iris(f, left)
+      if (eye) retouchEye(f, eye, left)
+    }
+  }
 }

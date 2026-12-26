@@ -1,7 +1,10 @@
 export type MaskPoint = { x: number; y: number; r: number }
 export type BrushMode = 'add' | 'remove'
 export type BrushStroke = { mode: BrushMode; points: MaskPoint[] }
-export type BrushTarget = { mode: BrushMode; layer: number | 'background' | 'guard' | 'freeze' | 'focus' }
+export type BrushTarget = {
+  mode: BrushMode
+  layer: number | 'background' | 'guard' | 'freeze' | 'focus' | 'garment'
+}
 
 // Coordinates relative to the uncropped frame, radius relative to its width.
 // Fill the gaps between pointer events at high zoom, with a soft outer quarter.

@@ -74,10 +74,11 @@ const neural = { mode: 'neural', protect: true } as const
 const tone = { strength: 65, texture: 40 }
 const lut = parseCube('LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1')
 
-function studio(points: Landmarks = { faces: [face()], bodies: [] }) {
+function studio(points: Landmarks = { faces: [face()], bodies: [] }, compact = false) {
   const reads: string[] = [],
     inferred: string[] = [],
-    detections: unknown[] = []
+    detections: unknown[] = [],
+    edges: number[] = []
   const masks = { map: raster(6), matte: raster(1), depth: raster(1) }
   const models = {
     method: () => 'matte',
@@ -126,13 +127,15 @@ function studio(points: Landmarks = { faces: [face()], bodies: [] }) {
   })
   const recipe = load<typeof import('../../src/features/editor/recipe.ts')>('features/editor/recipe', {
     './scene': scene,
+    '../../platform/desktop': { desktop: { compact } },
     '../../engine/portrait/learned': learned,
     '../../platform/models': models,
     '../../engine/masks/prepare': maskIO,
     '../../engine/render': {
-      sourceFor: async (photo: Photo) => {
+      sourceFor: async (photo: Photo, edge: number) => {
         reads.push(photo.id)
-        return { width: photo.width, height: photo.height }
+        edges.push(edge)
+        return fit(photo, edge)
       },
     },
   })
@@ -150,8 +153,160 @@ function studio(points: Landmarks = { faces: [face()], bodies: [] }) {
     }
     return recipe.prepareEffects(photo, edit, effects, protect, false, () => {}, original)
   }
-  return { ...recipe, apply, reads, inferred, masks, models, detections }
+  return { ...recipe, apply, reads, edges, inferred, masks, models, detections }
 }
+
+function fit({ width, height }: { width: number; height: number }, edge: number) {
+  const scale = Math.min(1, edge / Math.max(width, height))
+  return { width: Math.round(width * scale), height: Math.round(height * scale) } as HTMLCanvasElement
+}
+
+test('同一张合照的当前预览、批量非当前图、临时导出按同一档位判断小脸，复用解码画布', async () => {
+  for (const compact of [false, true]) {
+    const s = studio(undefined, compact)
+    const edit = { ...blank(), portrait: portrait(face(0.5, 138 / 6040)) }
+    const photo = { id: 'group', width: 6040, height: 4032, edit } as Photo
+    const preset: Preset = {
+      name: '合影',
+      values: {},
+      portrait: { acne: 40, spots: 13, textureKeep: 27, rosy: 15 },
+      repair: { mode: 'hybrid', protect: false },
+      complexion: tone,
+    }
+    const edge = compact ? 2048 : 3072
+    const preview = fit(photo, edge)
+    let previewReads = 0
+    const current = await s.prepareEffects(
+      photo,
+      edit,
+      preset,
+      false,
+      false,
+      () => {},
+      null,
+      async () => {
+        previewReads++
+        return preview
+      },
+    )
+    assert.equal(previewReads, 1)
+    assert.deepEqual(s.reads, [])
+    const batch = await s.prepareEffects(photo, edit, preset, false, false, () => {})
+    assert.deepEqual(s.reads, [photo.id])
+    assert.deepEqual(s.edges, [edge])
+    let exports = 0
+    const full = fit(photo, 6040)
+    const exportEdges: number[] = []
+    const { prepareLook } = load<typeof import('../../src/features/export/prepareLook.ts')>(
+      'features/export/prepareLook',
+      {
+        '../editor/recipe': s,
+        '../../engine/render': {
+          sourceFor: async () => {
+            exports++
+            return full
+          },
+          resize: (canvas: HTMLCanvasElement, size: number) => {
+            exportEdges.push(size)
+            return fit(canvas, size)
+          },
+        },
+        '../../platform/models': s.models,
+        '../presets/RequiredModels': { modelRequirements: () => [] },
+      },
+    )
+    const plan = prepareLook({ id: 'test', preset, protect: false }, false)
+    const exported = await plan.prepare(photo, new AbortController().signal, () => {})
+    assert.equal(exports, 1)
+    assert.equal(exported.decoded, full)
+    assert.deepEqual(exportEdges, [edge])
+    assert.deepEqual(batch, current)
+    assert.deepEqual(exported.photo.edit, current.edit)
+    assert.deepEqual(exported.warnings, [...current.issues])
+    assert.deepEqual(s.detections, [])
+    assert.equal(current.edit.portrait?.values.acne, 40)
+    assert.equal(current.edit.portrait?.values.textureKeep, 27)
+    if (compact) {
+      assert.equal(current.edit.repair?.mode, 'classic')
+      assert.equal(current.edit.complexion, undefined)
+      assert.deepEqual(s.inferred, [])
+      assert.deepEqual([...current.issues], ['人脸较小，已使用经典修补', '人脸较小，已跳过 AI 匀肤'])
+    } else {
+      assert.equal(current.edit.repair?.patches.length, 1)
+      assert.equal(current.edit.complexion?.patches.length, 1)
+      assert.deepEqual(s.inferred, ['blemish', 'tone', 'blemish', 'tone', 'blemish', 'tone'])
+      assert.equal(current.issues.size, 0)
+    }
+  }
+})
+
+test('所有人脸都过小时仅混合模式保留经典部分，纯 AI 和原本手调不被替换', async () => {
+  const s = studio()
+  const base: Edit = { ...blank(), portrait: portrait(face(0.25, 0.024), face(0.75, 0.035)) }
+  const request: Effects = {
+    portrait: { acne: 36, spots: 17, textureKeep: 28, rosy: 11 },
+    repair: { mode: 'hybrid', protect: true },
+  }
+  const fallback = await s.apply(base, request)
+  assert.equal(fallback.edit.portrait?.values.acne, 36)
+  assert.equal(fallback.edit.portrait?.values.spots, 17)
+  assert.equal(repairFor(fallback.edit.repair, null).mode, 'classic')
+  assert.deepEqual([...fallback.issues], ['人脸较小，已使用经典修补'])
+  const pure = await s.apply(base, { ...request, repair: neural })
+  assert.equal(pure.edit.portrait?.values.acne, undefined)
+  assert.equal(pure.edit.portrait?.values.textureKeep, undefined)
+  assert.equal(pure.edit.portrait?.values.rosy, 11)
+  assert.deepEqual([...pure.issues], ['人脸较小，已跳过 AI 祛瑕'])
+  const locked = structuredClone(base)
+  locked.portrait!.manual = ['acne']
+  locked.portrait!.values.acne = 84
+  const kept = await s.apply(locked, request, false)
+  assert.equal(kept.edit.portrait?.values.acne, 84)
+  assert.equal(kept.edit.portrait?.values.spots, undefined)
+  assert.equal(kept.edit.portrait?.values.rosy, 11)
+  assert.ok(!kept.issues.has('人脸较小，已使用经典修补'))
+  assert.deepEqual(s.inferred, [])
+})
+
+test('仍有可用人脸时只生成相应补丁，未把推理故障误当成尺寸问题', async () => {
+  const s = studio()
+  const base = { ...blank(), portrait: portrait(face(0.25, 0.024), face(0.75)) }
+  const request: Effects = {
+    portrait: { acne: 29, rosy: 10 },
+    repair: { mode: 'hybrid', protect: true },
+    complexion: tone,
+  }
+  const partial = await s.apply(base, request)
+  assert.deepEqual(
+    partial.edit.repair?.patches.map((p) => p.face),
+    [1],
+  )
+  assert.deepEqual(
+    partial.edit.complexion?.patches.map((p) => p.face),
+    [1],
+  )
+  assert.equal(partial.edit.repair?.mode, 'hybrid')
+  assert.deepEqual([...partial.issues], ['部分人脸较小，使用经典修补', '部分人脸较小，跳过匀肤'])
+  assert.deepEqual(s.inferred, ['blemish', 'tone'])
+  s.models.infer = async () => {
+    throw Error('所选人脸太小或不够清晰，建议换用大图或手动点修')
+  }
+  const failed = await s.apply(base, request)
+  assert.deepEqual([...failed.issues], ['祛瑕失败', 'AI 匀肤不可用'])
+  assert.equal(failed.edit.portrait?.values.acne, undefined)
+  assert.equal(failed.edit.portrait?.values.rosy, 10)
+  assert.equal(failed.edit.repair, undefined)
+  assert.equal(failed.edit.complexion, undefined)
+})
+
+test('只计算智能选区仍使用 1600 像素上限，不增加解码次数', async () => {
+  for (const compact of [false, true]) {
+    const s = studio(undefined, compact)
+    await s.apply(blank(), { semantic: [{ ...defaultRegion, exposure: 0.5 }] })
+    assert.deepEqual(s.edges, [1600])
+    assert.deepEqual(s.reads, ['target'])
+  }
+})
 
 test('上次同步的调整可再次更新，手改和旧项目仅保护相应组', async () => {
   const s = studio()
@@ -473,6 +628,47 @@ test('追加选区保留笔刷和手动保护，最多八层，强度缩放不�
   assert.equal(preset.semantic?.[0].opacity, 80)
   assert.equal(base.semantic?.layers.length, 7)
 })
+test('跨格式套用 RAW 专属预设不清空已有细节，混合配方仍写入可用设置', async () => {
+  const s = studio()
+  const profile = { kind: 'portrait', amount: 80 } as const
+  const source = { ...developDefaults, profile, recover: true as const }
+  const old = { ...blank(), develop: { ...developDefaults, luminance: 54, blotches: 64, amount: 34 } }
+  for (const develop of [source, { ...developDefaults, fbdd: 1 }, { ...source, fbdd: 2 }]) {
+    const result = await s.apply(old, { develop }, false)
+    assert.equal(result.edit.develop, old.develop)
+    assert.equal(isManual(result.edit, 'develop'), true)
+    assert.equal(result.issues.size, 1)
+    assert.match([...result.issues][0], /非 RAW/)
+  }
+  const mixed = await s.apply(old, { develop: { ...source, colorNoise: 45, blotches: 30 } }, false)
+  assert.deepEqual(mixed.edit.develop, { ...developDefaults, colorNoise: 45, blotches: 30 })
+  assert.equal(mixed.issues.size, 0)
+  assert.deepEqual(source.profile, profile)
+  assert.equal(source.recover, true)
+  const synced = await s.apply(mixed.edit, { develop: source }, true)
+  assert.equal(synced.edit.develop, mixed.edit.develop)
+  assert.equal(synced.issues.size, 1)
+  const manual = await s.apply(old, { develop: source }, true)
+  assert.equal(manual.edit.develop, old.develop)
+  assert.equal(manual.issues.size, 0)
+  // An explicit reset with no RAW-only fields still clears existing values.
+  const reset = await s.apply(old, { develop: developDefaults }, false)
+  assert.deepEqual(reset.edit.develop, developDefaults)
+  s.models.installed = () => false
+  const requested = { ...source, neural: 60, model: 'drunet' as const, colorNoise: 71 }
+  const fallback = await s.apply(old, { develop: requested }, false)
+  assert.deepEqual(fallback.edit.develop, {
+    ...developDefaults,
+    luminance: 35,
+    colorNoise: 71,
+    blotches: 43,
+  })
+  assert.equal(fallback.issues.size, 1)
+  assert.match([...fallback.issues][0], /经典降噪/)
+  assert.equal(requested.neural, 60)
+  assert.equal(requested.recover, true)
+  assert.deepEqual(s.reads, [])
+})
 test('同一张目标照片复用深度和蒙版，预设不覆盖冻结区，无效的 RAW 选项单独跳过', async () => {
   const s = studio()
   const settings = lightingPreset('window', true)
@@ -518,6 +714,12 @@ test('目标没有对应降噪和超清模型时保留其他参数，双三次�
   assert.equal(result.issues.size, 2)
   assert.equal(result.edit.develop?.neural, 0)
   assert.equal(result.edit.develop?.texture, -7)
+  assert.equal(result.edit.develop?.luminance, 26)
+  assert.equal(result.edit.develop?.colorNoise, 36)
+  assert.equal(result.edit.develop?.blotches, 32)
+  assert.equal(result.edit.develop?.model, undefined)
+  assert.equal(develop.neural, 45)
+  assert.ok([...result.issues].some((line) => line.includes('经典降噪')))
   assert.equal(result.edit.detail, undefined)
   assert.equal(
     (await s.apply(blank(), { detail: { strength: 0, model: 'bicubic' } })).edit.detail?.model,

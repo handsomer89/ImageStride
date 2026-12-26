@@ -1,13 +1,27 @@
-import { useState } from 'react'
-import { Scan, Link2, Plus, X, Eye, EyeOff, RotateCcw, FlipHorizontal2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { Scan, Link2, Plus, X, Eye, EyeOff, RotateCcw, FlipHorizontal2, WandSparkles } from 'lucide-react'
 import { Fold, Slider } from '../editor/Adjust'
 import { ModelNeeded, useModels } from '../models/ModelCenter'
 import { separate } from '../../engine/masks/prepare'
+import { garmentMask } from '../../engine/garment/settings'
 import {
   defaultRegion,
   targets,
   adjustments,
   targetName,
+  effectiveTargets,
+  trimRetouch,
+  hasLocalRetouch,
+  hairKeys,
+  bodyKeys,
+  localRetouchKeys,
+  localRetouchLabels,
+  naturalRegions,
+  quickRegion,
+  hasRetouchArea,
+  startPartialRegion,
+  type LocalRetouchKey,
+  type NaturalRegion,
   type RegionTones,
   type RegionLayer,
 } from '../../engine/masks/semantic'
@@ -21,7 +35,15 @@ export default function SemanticPanel(props: MaskProps) {
   const [linked, link] = useState(false)
   const index = Math.max(0, Math.min(selected, layers.length - 1))
   const current = layers[index]
+  const map = edit.semantic?.map ?? garmentMask(base.garment)
   const haveModel = state.segment?.state === 'ready'
+  const activeBits = current ? effectiveTargets(current) : 0
+  const hair = current && (activeBits === 2 || hasLocalRetouch(current, 2))
+  const skin = current && (activeBits === 4 || hasLocalRetouch(current, 4))
+  const empty = useMemo(
+    () => map && current && !hasRetouchArea(map, current),
+    [map, current?.custom, current?.bits, current?.invert],
+  )
   function focus(i: number) {
     setBrush(null)
     choose(i)
@@ -31,20 +53,21 @@ export default function SemanticPanel(props: MaskProps) {
     onChange(
       {
         ...base,
-        semantic: next.length && edit.semantic ? { map: edit.semantic.map, layers: next } : undefined,
+        semantic: next.length && map ? { map, layers: next } : undefined,
       },
       title,
     )
   }
   function adjust(patch: Partial<RegionLayer>, title?: string) {
     change(
-      layers.map((l, i) => (i === index ? { ...l, ...patch } : l)),
+      layers.map((l, i) =>
+        i === index ? (patch.bits ? trimRetouch({ ...l, ...patch }) : { ...l, ...patch }) : l,
+      ),
       title,
     )
   }
   function create() {
-    const existing = base.semantic
-    if (existing) {
+    if (map) {
       change([...layers, { ...defaultRegion }], '添加智能蒙版')
       focus(layers.length)
       return
@@ -55,6 +78,57 @@ export default function SemanticPanel(props: MaskProps) {
       focus(0)
       return { ...base, semantic: { map, layers: [{ ...defaultRegion }] } }
     })
+  }
+  function previewResult() {
+    if (props.brush) setBrush(null)
+    if (props.overlay) onOverlay(false)
+  }
+  function quick(style: NaturalRegion) {
+    const next = quickRegion(layers, index, style)
+    if (!next) return
+    const title = '智能选区 · ' + style.name
+    previewResult()
+    link(false)
+    choose(next.index)
+    if (map) {
+      change(next.layers, title)
+      return
+    }
+    void generate(title, async (report) => {
+      report('正在识别' + targetName(style.bits))
+      const map = await separate(original, gpu)
+      return { ...base, semantic: { map, layers: next.layers } }
+    })
+  }
+  function reset() {
+    const cleared = { ...current, ...adjustments }
+    for (const key of localRetouchKeys) delete cleared[key]
+    change(
+      layers.map((l, i) => (i === index ? cleared : l)),
+      '重置选区参数',
+    )
+  }
+  function partial() {
+    if (!map || !current || current.custom) return
+    adjust(startPartialRegion(map, current), '从空白涂抹' + targetName(activeBits))
+    setBrush({ layer: index, mode: 'add' })
+    onOverlay({ layer: index })
+  }
+  function retouch(key: LocalRetouchKey) {
+    const label = localRetouchLabels[key]
+    function update(value: number, commit = false) {
+      previewResult()
+      adjust({ [key]: value }, commit ? '智能选区 · ' + label : undefined)
+    }
+    return (
+      <Slider
+        key={key}
+        name={label}
+        value={current[key] ?? 0}
+        onDrag={(v) => update(v)}
+        onCommit={(v) => update(v, true)}
+      />
+    )
   }
   function setting(k: keyof RegionTones, name: string, min = -100, max = 100, step = 1) {
     return (
@@ -89,14 +163,44 @@ export default function SemanticPanel(props: MaskProps) {
           )
         }
       >
+        {(map || haveModel) && (
+          <div className="mask-quick">
+            {naturalRegions.map((style) => {
+              const full = layers.length >= 8 && !quickRegion(layers, index, style)
+              return (
+                <button
+                  key={style.bits}
+                  className="mask-scan"
+                  disabled={full}
+                  title={
+                    full
+                      ? '已达 8 个蒙版，请先删除一个'
+                      : style.bits === 2
+                        ? '增强发丝质感与头发光泽'
+                        : '匀肤、磨皮和提亮身体皮肤，包含裸露的手臂和手部'
+                  }
+                  onClick={() => quick(style)}
+                >
+                  <WandSparkles size={13} />
+                  {style.name}
+                </button>
+              )
+            })}
+          </div>
+        )}
         {!current ? (
-          haveModel ? (
+          map || haveModel ? (
             <button className="mask-scan" onClick={create}>
               <Scan size={15} />
               识别人物与背景
             </button>
           ) : (
-            <ModelNeeded open={open} ids={['segment']} title="安装智能选区" />
+            <>
+              <ModelNeeded open={open} ids={['segment']} title="安装智能选区" />
+              <small className="mask-caption">
+                识别头发和身体皮肤后，可一键亮发或柔肤，包含裸露的手臂与手部。
+              </small>
+            </>
           )
         ) : (
           <>
@@ -174,22 +278,41 @@ export default function SemanticPanel(props: MaskProps) {
               })}
             </div>
             <MaskTools layer={index} controls={props} />
-            {current.custom && (
+            {current.custom ? (
               <button className="mask-clear" onClick={() => adjust({ custom: undefined }, '清除选区笔刷')}>
                 清除笔刷修正
               </button>
+            ) : (
+              (activeBits === 2 || activeBits === 4) && (
+                <button className="mask-clear" title="从空白选区开始，只调整画笔涂到的位置" onClick={partial}>
+                  只涂局部
+                </button>
+              )
             )}
             <div className="mask-values">
               <div>
                 <span>选区调整</span>
-                <button
-                  aria-label="重置选区参数"
-                  title="重置选区参数"
-                  onClick={() => adjust(adjustments, '重置选区参数')}
-                >
+                <button aria-label="重置选区参数" title="重置选区参数" onClick={reset}>
                   <RotateCcw size={13} />
                 </button>
               </div>
+              {empty && (
+                <small className="mask-caption mask-empty" role="status">
+                  {current.custom
+                    ? '选区为空，请用「添加」刷过要调整的部位。'
+                    : '未识别到清晰的' + targetName(activeBits) + '，可用「添加」补画选区。'}
+                </small>
+              )}
+              {hair && hairKeys.map(retouch)}
+              {skin && bodyKeys.map(retouch)}
+              {skin && (
+                <small className="mask-caption">
+                  身体皮肤包含裸露的手臂、手部。
+                  {!current.custom && activeBits === 4
+                    ? '只修手部可点「只涂局部」，再刷过手部。'
+                    : '用「擦除」排除其他区域。'}
+                </small>
+              )}
               {setting('exposure', '选区曝光', -5, 5, 0.01)}
               {setting('temp', '选区色温')}
               {setting('tint', '选区色调')}

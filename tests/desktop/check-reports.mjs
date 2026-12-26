@@ -1,5 +1,5 @@
 // Check locally generated comparison pages in a fresh offline browser.
-// node tests/desktop/check-reports.mjs release/0.6.0/comparisons 27
+// node tests/desktop/check-reports.mjs release/0.7.0/comparisons 30
 import assert from 'node:assert/strict'
 import { realpath, mkdtemp } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -36,6 +36,9 @@ try {
   for (const key of keys) assert.match(key, /^[a-z]+(?:-[a-z]+)*$/)
   assert.equal(new Set(keys).size, count)
   const newGroups = [
+    'whole',
+    'garment',
+    'region',
     'exposure',
     'under',
     'series',
@@ -112,6 +115,27 @@ try {
     assert.ok(report.overflow <= 1, key + ' 的内容超过可用宽度')
     assert.equal(report.broken, 0)
     await page.screenshot({ path: join(shots, key + '.png') })
+    if (key === 'region') {
+      const samples = frame.locator('#tabs button')
+      await expect(samples).toHaveCount(3)
+      for (let n = 0; n < 3; n++) {
+        await samples.nth(n).click()
+        await expect(samples.nth(n)).toHaveAttribute('aria-pressed', 'true')
+        await frame.locator('#show').selectOption('export')
+        await frame.locator('#outline').check()
+        await expect(frame.locator('#mask')).toBeVisible()
+        if (n) {
+          await frame.locator('#clean').check()
+          await expect(frame.locator('#left')).toHaveText('未加缺陷')
+        }
+        await frame.locator('#show').selectOption('patch')
+        await expect(frame.locator('#split')).toBeDisabled()
+        await expect(frame.locator('#first')).toBeHidden()
+        await frame.locator('#show').selectOption('result')
+        await expect(frame.locator('#split')).toBeEnabled()
+        await frame.evaluate(async () => Promise.all([...document.images].map((image) => image.decode())))
+      }
+    }
     if (key === 'layers') {
       const body = frame.locator('body')
       await expect(body).toHaveAttribute('data-bg', 'grid')

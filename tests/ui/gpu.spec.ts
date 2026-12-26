@@ -149,12 +149,16 @@ test('无法创建硬件上下文时交给 CPU，不能累计 GPU 成功帧', as
   const result = await page.evaluate(() => {
     // 在独立页面模拟浏览器不提供 WebGL 2，无需更改机器的硬件设置。
     Object.defineProperty(OffscreenCanvas.prototype, 'getContext', { value: () => null })
-    const { blank, gpuProcess, gpuInfo } = window.imageTest
+    const { blank, gpuProcess, gpuInfo, gpuDevelop, developDefaults } = window.imageTest
     const edit = blank()
     edit.values.exposure = 0.2
-    return { fallback: gpuProcess(new ImageData(16, 16), edit) === null, ...gpuInfo() }
+    const input = new ImageData(16, 16)
+    const zero = gpuDevelop(input, { ...developDefaults, blotches: 0 }) === input
+    const fallback =
+      gpuDevelop(input, { ...developDefaults, blotches: 70 }) === null && gpuProcess(input, edit) === null
+    return { fallback, zero, ...gpuInfo() }
   })
-  expect(result).toMatchObject({ fallback: true, available: false, frames: 0 })
+  expect(result).toMatchObject({ fallback: true, zero: true, available: false, frames: 0 })
   expect(result.reason).toBeTruthy()
 })
 test('硬件 WebGL2 · 细节降噪、锐化蒙版、透明像素及相邻分块与 CPU 一致', async ({ page }) => {
@@ -250,6 +254,176 @@ test('硬件 WebGL2 · 细节降噪、锐化蒙版、透明像素及相邻分块
   expect(result.mean).toBeLessThan(0.02)
   expect(result.peak).toBeLessThanOrEqual(5)
   expect(result.across).toBeLessThanOrEqual(5)
+})
+
+test('硬件 WebGL2 · 低频彩斑、透明边界、256 行带与 2048 分块对齐 CPU', async ({ page }) => {
+  const info = await page.evaluate(() => window.imageTest.gpuInfo())
+  test.skip(!info.available && !process.env.IMAGESTRIDE_REQUIRE_GPU, info.reason)
+  expect(info.available, info.reason).toBe(true)
+  const report = await page.evaluate(() => {
+    const { gpuDevelop, developCpu, developDefaults, gpuInfo, gpuProcess, blank } = window.imageTest
+    const code = (d: Uint8ClampedArray, i: number) =>
+      Math.floor((299 * d[i] + 587 * d[i + 1] + 114 * d[i + 2] + 500) / 1000)
+    // Broad low-frequency colour casts exercise the fit. Pure random noise
+    // would only exercise the edge rejection path. Include near-gamut areas,
+    // a sharp equal-luma colour step, hidden colours and partial opacity.
+    function picture(w: number, h: number) {
+      const image = new ImageData(w, h)
+      const d = image.data
+      for (let y = 0, i = 0; y < h; y++)
+        for (let x = 0; x < w; x++, i += 4) {
+          const k = (x + 3 * y) % 127
+          const y0 = 44 + ((x >> 6) % 4) * 38 + 12 * Math.cos(x * 0.08 + y * 0.07)
+          const u = 7 * Math.sin(x * 0.34 + y * 0.18),
+            v = 8 * Math.cos(x * 0.24 - y * 0.26)
+          d[i] = y0 + u
+          d[i + 1] = y0 - 0.5 * u - 0.19 * v
+          d[i + 2] = y0 + v
+          if (x % 511 >= 379 && x % 511 <= 417) {
+            d[i] = 236 + u
+            d[i + 1] = 15 + v
+            d[i + 2] = 8 - v
+          }
+          if (x % 521 >= 151 && x % 521 < 225) d.set(x % 521 < 188 ? [90, 75, 76] : [69, 87, 69], i)
+          d[i + 3] = k < 6 ? 0 : k < 23 ? k * 10 : 255
+          if (!d[i + 3]) d.set([255, 0, 255], i)
+        }
+      return image
+    }
+    const noise = { luminance: 30, colorNoise: 45, colorSmoothness: 100 }
+    const micro = { amount: 26, radius: 1.7, masking: 58, texture: 12, clarity: 16 }
+    const stats = []
+    const before = gpuInfo().frames
+    for (const [w, h] of [
+      [1, 1],
+      [1, 2113],
+      [4129, 1],
+      [4119, 65],
+      [129, 2093],
+      [321, 543],
+      [2069, 2077],
+    ]) {
+      const input = picture(w, h)
+      const copy = input.data.slice()
+      if (gpuDevelop(input, { ...developDefaults, blotches: 0 }) !== input)
+        throw Error('零彩斑不应分配渲染结果')
+      const cases = [
+        { blotches: 100 },
+        { blotches: 0, ...noise },
+        { blotches: 57, ...noise },
+        { blotches: 63, ...noise },
+        { blotches: 38, ...micro },
+        { blotches: 77, ...noise, ...micro },
+        { blotches: 0, brightDetail: 100 },
+        { blotches: 66, ...noise, ...micro, brightDetail: 84 },
+        { blotches: 0, ...noise, ...micro, edges: true },
+        { blotches: 63, ...micro, edges: true },
+        { blotches: 63, ...noise, ...micro, edges: true },
+      ]
+      // Use the single pass for the large four-way seam. The long narrow
+      // strips cover all combinations of ping-pong order and edge display.
+      for (const patch of w * h > 1_000_000 ? cases.slice(0, 1) : cases) {
+        const v = { ...developDefaults, ...patch }
+        const edges = 'edges' in patch && patch.edges === true
+        const plain = !v.amount && !v.colorNoise && !('brightDetail' in patch) && !edges
+        const start = performance.now()
+        const gpu = gpuDevelop(input, v, edges)
+        const deviceMs = performance.now() - start
+        if (!gpu) throw Error(gpuInfo().reason)
+        const cpu = developCpu(input, v, edges)
+        const cpuMs = performance.now() - start - deviceMs
+        let peak = 0,
+          total = 0,
+          seam = 0,
+          changed = 0
+        for (let i = 0; i < copy.length; i += 4) {
+          if (gpu.data[i + 3] !== copy[i + 3]) throw Error('彩斑改变了透明度')
+          if (plain && code(gpu.data, i) !== code(copy, i)) throw Error('量化亮度漂移 ' + i)
+          for (let c = 0; c < 4; c++) {
+            if (input.data[i + c] !== copy[i + c]) throw Error('原始缓冲区被修改')
+            if (!copy[i + 3] && gpu.data[i + c] !== copy[i + c]) throw Error('透明像素颜色丢失')
+            const diff = Math.abs(cpu.data[i + c] - gpu.data[i + c])
+            if (gpu.data[i + c] !== copy[i + c]) changed++
+            if (!diff) continue
+            peak = Math.max(peak, diff)
+            total += diff
+            const x = (i / 4) % w,
+              y = Math.floor(i / 4 / w)
+            if (
+              Math.abs(x - Math.max(1, Math.round(x / 2048)) * 2048) <= 33 ||
+              Math.abs(y - Math.max(1, Math.round(y / 256)) * 256) <= 33
+            )
+              seam = Math.max(seam, diff)
+          }
+        }
+        if (plain && w * h > 1000 && changed < w * h * 0.1) throw Error('低频彩斑没有实际生效')
+        stats.push({
+          w,
+          h,
+          plain,
+          edges,
+          peak,
+          seam,
+          mean: total / copy.length,
+          deviceMs,
+          cpuMs,
+          amount: v.blotches,
+          noise: v.colorNoise,
+          sharpen: v.amount,
+        })
+      }
+    }
+    const frames = gpuInfo().frames - before
+    const image = picture(81, 71)
+    const edit = blank()
+    edit.values.exposure = 0.3
+    const followUp = gpuProcess(image, edit)
+    return { stats, frames, followUp: !!followUp }
+  })
+  const large = report.stats.find((row) => row.w * row.h > 1_000_000)!
+  console.log('低频彩斑对照', {
+    frames: report.frames,
+    peak: Math.max(...report.stats.map((r) => r.peak)),
+    seam: Math.max(...report.stats.map((r) => r.seam)),
+    mask: Math.max(...report.stats.filter((r) => r.edges).map((r) => r.peak)),
+    large,
+  })
+  expect(report.frames).toBe(report.stats.length)
+  expect(report.followUp).toBe(true)
+  for (const row of report.stats) {
+    expect(row.peak, JSON.stringify(row)).toBeLessThanOrEqual(row.plain ? 2 : 5)
+    expect(row.seam, JSON.stringify(row)).toBeLessThanOrEqual(row.plain ? 2 : 5)
+    expect(row.mean, JSON.stringify(row)).toBeLessThan(row.plain ? 0.002 : 0.02)
+  }
+})
+
+test('硬件 WebGL2 · 彩斑附件不足只回退这一项，不停用已有 GPU 路径', async ({ page }) => {
+  const info = await page.evaluate(() => window.imageTest.gpuInfo())
+  test.skip(!info.available && !process.env.IMAGESTRIDE_REQUIRE_GPU, info.reason)
+  expect(info.available, info.reason).toBe(true)
+  const result = await page.evaluate(() => {
+    const { gpuDevelop, gpuInfo, developDefaults } = window.imageTest
+    const proto = WebGL2RenderingContext.prototype
+    const get = proto.getParameter
+    const input = new ImageData(100, 100)
+    input.data.fill(95)
+    const before = gpuInfo().frames
+    proto.getParameter = function (p: number) {
+      return p === this.MAX_DRAW_BUFFERS ? 1 : get.call(this, p)
+    }
+    try {
+      const unsupported = gpuDevelop(input, { ...developDefaults, blotches: 35, colorNoise: 44, amount: 67 })
+      const failure = gpuInfo()
+      const normal = gpuDevelop(input, { ...developDefaults, colorNoise: 44, amount: 67 })
+      return { before, declined: unsupported === null, failure, recovered: !!normal, after: gpuInfo() }
+    } finally {
+      proto.getParameter = get
+    }
+  })
+  expect(result.declined && result.recovered).toBe(true)
+  expect(result.failure.reason).toContain('彩斑')
+  expect(result.failure.frames).toBe(result.before)
+  expect(result.after).toMatchObject({ available: true, reason: '', frames: result.before + 1 })
 })
 
 test('硬件 WebGL2 · 后调色、色阶、分级、可选颜色和校准与 CPU 一致', async ({ page }) => {

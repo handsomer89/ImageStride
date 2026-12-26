@@ -11,6 +11,7 @@ import {
   FolderInput,
   Info,
   LoaderCircle,
+  MousePointerClick,
   ScanFace,
   ScanLine,
   Shirt,
@@ -25,6 +26,7 @@ import { desktop } from '../../platform/desktop'
 import Strategies from './Strategies'
 import GenerationModels from '../generation/GenerationModels'
 import { preferenceModels } from '../../core/strategies'
+import { selectedModels, toggleModel } from './downloadPlan'
 import './models.css'
 
 export function useModels() {
@@ -39,6 +41,8 @@ const icons = {
   'pose-lite': ScanLine,
   'pose-heavy': ScanLine,
   segment: Shirt,
+  'sam-encoder': MousePointerClick,
+  'sam-decoder': MousePointerClick,
   matte: Aperture,
   abpn: Sparkles,
   smooth: Aperture,
@@ -55,6 +59,7 @@ const plans: [string, ModelId[]][] = [
   ['人像基础', ['face', 'pose-lite']],
   ['人像精修', ['face', 'pose-heavy', 'yunet', 'abpn', 'smooth']],
   ['选区与换底', ['segment', 'matte']],
+  ['点击选物', ['sam-decoder']],
   ['光影与景深', ['depth', 'matte']],
 ]
 export function ModelButton({ open }: { open: OpenModels }) {
@@ -86,7 +91,7 @@ export function ModelNeeded({
 }) {
   const lib = useModels()
   if (!lib.loaded) return null
-  const needed = lib.catalog.filter((m) => ids.includes(m.id) && !installed(m.id))
+  const needed = selectedModels(lib.catalog, ids).filter((m) => !installed(m.id))
   if (!needed.length && !lib.error) return null
   const pending = needed.some((m) => busy(m.id))
   return (
@@ -115,6 +120,8 @@ function ModelRow({
     pending = busy(id)
   const [details, expand] = useState(false)
   const Icon = icons[id]
+  const missing = selectedModels(lib.catalog, [id]).filter((m) => !installed(m.id) && !busy(m.id))
+  const paired = missing.length === 2 && id.startsWith('sam-')
   const progress = Math.floor((100 * Math.min(model.bytes, state?.received || 0)) / model.bytes)
   return (
     <section data-model={id} className={'mc-row' + (checked ? ' picked' : '')}>
@@ -175,10 +182,21 @@ function ModelRow({
               </button>
               <button
                 className="mc-fetch"
-                aria-label={'下载' + model.name}
-                onClick={() => installModels([id], proxy)}
+                aria-label={'下载' + model.name + (paired ? '及配套组件' : '')}
+                title={
+                  '下载' +
+                  missing.map((m) => m.name).join('、') +
+                  ' · ' +
+                  bytes(missing.reduce((n, m) => n + m.bytes, 0))
+                }
+                onClick={() =>
+                  installModels(
+                    missing.map((m) => m.id),
+                    proxy,
+                  )
+                }
               >
-                {state?.received ? '继续' : '下载'}
+                {paired ? '下载两项' : state?.received ? '继续' : '下载'}
               </button>
             </>
           )}
@@ -269,10 +287,7 @@ export default function ModelCenter({
       setReading(false)
     }
   }
-  const ids = lib.catalog
-    .filter((m) => requested.includes(m.id))
-    .flatMap((m) => [...(m.requires ?? []), m.id])
-  const planned = lib.catalog.filter((m) => ids.includes(m.id) && !installed(m.id) && !busy(m.id))
+  const planned = selectedModels(lib.catalog, requested).filter((m) => !installed(m.id) && !busy(m.id))
   const size = planned.reduce((n, m) => n + m.bytes, 0)
   const ready = lib.catalog.filter((m) => installed(m.id))
   const errors = lib.catalog.some((m) => lib.state[m.id]?.state === 'error')
@@ -281,14 +296,10 @@ export default function ModelCenter({
     node.showModal()
     return () => node.close()
   }, [])
-  function toggle(m: ModelInfo) {
-    if (ids.includes(m.id))
-      select(
-        requested.filter(
-          (id) => id !== m.id && !lib.catalog.find((info) => info.id === id)?.requires?.includes(m.id),
-        ),
-      )
-    else select([...requested, m.id])
+  function selectPlan(ids: ModelId[]) {
+    select(ids)
+    const rows = selectedModels(lib.catalog, ids)
+    focusOn((rows.find((m) => !installed(m.id)) ?? rows[0])?.id)
   }
   return (
     <dialog
@@ -356,14 +367,17 @@ export default function ModelCenter({
       ) : (
         <>
           <div className="mc-plans">
-            <button title="勾选默认方案缺少的模型" onClick={() => select(preferenceModels(lib.preferences))}>
+            <button
+              title="勾选当前方案缺少的模型"
+              onClick={() => selectPlan(preferenceModels(lib.preferences))}
+            >
               按当前方案
             </button>
             {plans.map(([name, item]) => (
               <button
                 key={name}
                 onClick={() =>
-                  select(
+                  selectPlan(
                     name === '光影与景深'
                       ? [
                           lib.preferences.depth === 'depth' ? 'depth' : 'depth-full',
@@ -392,7 +406,7 @@ export default function ModelCenter({
                 key={model.id}
                 model={model}
                 checked={planned.includes(model)}
-                toggle={() => toggle(model)}
+                toggle={() => select(toggleModel(lib.catalog, requested, model.id))}
                 proxy={proxy}
               />
             ))}

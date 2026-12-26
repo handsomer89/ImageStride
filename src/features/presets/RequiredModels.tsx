@@ -6,6 +6,8 @@ import { desktop } from '../../platform/desktop'
 import type { ModelId } from '../../platform/modelTypes'
 import { busy, installed, method } from '../../platform/models'
 import { useModels, type OpenModels } from '../models/ModelCenter'
+import { hasGarment } from '../../engine/garment/settings'
+import { missingModelNotes } from './modelNotes'
 
 export function modelRequirements(p: Preset) {
   const needs = new Set<ModelId>()
@@ -19,7 +21,7 @@ export function modelRequirements(p: Preset) {
     needs.add('abpn')
   }
   if (p.complexion?.strength) needs.add('smooth')
-  if (p.semantic?.length || p.detail?.regions) needs.add('segment')
+  if (p.semantic?.length || p.detail?.regions || hasGarment(p.garment)) needs.add('segment')
   if (p.guard?.enabled) needs.add(p.guard.quality === 'matte' ? 'matte' : 'segment')
   if (p.background) needs.add(p.background.quality === 'matte' ? 'matte' : 'segment')
   if (p.lens?.enabled || lights?.depth) needs.add(method('depth') === 'depth' ? 'depth' : 'depth-full')
@@ -36,15 +38,23 @@ export function RequiredModels({ preset, open }: { preset: Preset; open?: OpenMo
   if (!desktop) return <p className="lb-dependency">模型步骤需使用桌面版</p>
   if (!library.loaded) return null
   const names = needed.map((id) => library.catalog.find((m) => m.id === id)?.name ?? id).join('、')
-  if (!open) return <p className="lb-dependency">尚未安装 {names}</p>
+  const note = missingModelNotes(preset, needed)
+  if (!open)
+    return (
+      <p className="lb-dependency">
+        尚未安装 {names}。{note.details}
+      </p>
+    )
   return (
     <button
       className="lb-dependency"
       onClick={() => open(needed)}
-      title={'新照片可能需要 ' + names + '，缺少模型时会跳过相应步骤。'}
+      title={'新照片可能需要 ' + names + '。' + note.details}
     >
       <Download size={12} />
-      {needed.every(busy) ? '模型准备中' : '补装 ' + needed.length + ' 款模型'} · 缺失步骤将跳过
+      <span>
+        {needed.every(busy) ? '模型准备中' : '补装 ' + needed.length + ' 款模型'} · {note.short}
+      </span>
     </button>
   )
 }

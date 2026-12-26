@@ -272,6 +272,7 @@ export function autoTone(c: HTMLCanvasElement) {
 export type Panel =
   | '调色'
   | '人像'
+  | '衣物'
   | '混色'
   | '质感'
   | '预设'

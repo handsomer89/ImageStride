@@ -1,17 +1,18 @@
-// node tests/desktop/upgrade.mjs -                  # both installed baselines -> existing dev build
-// node tests/desktop/upgrade.mjs <0.6.0.exe>        # both baselines -> packaged candidate
-// node tests/desktop/upgrade.mjs <legacy.exe> <0.6.0.exe>     # one baseline
+// node tests/desktop/upgrade.mjs -                  # installed baselines -> existing dev build
+// node tests/desktop/upgrade.mjs <candidate.exe>    # all baselines -> packaged candidate
+// node tests/desktop/upgrade.mjs <legacy.exe> <candidate.exe>
 import assert from 'node:assert/strict'
 import { join, resolve } from 'node:path'
-import { access } from 'node:fs/promises'
+import { access, readFile } from 'node:fs/promises'
 import { session, workspace, expect, root } from './session.mjs'
 
 const args = process.argv.slice(2)
-if (!args.length || args.length > 3)
+const { version: candidate } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
+const versions = ['0.4.0', '0.5.0', '0.6.0']
+if (!args.length || args.length > versions.length + 1)
   throw Error('请指定 [旧版程序路径…] 和待验证的 Windows 独立程序路径，开发版填 -')
 const latest = args.pop()
 const target = latest === '-' ? '-' : resolve(latest)
-const versions = ['0.4.0', '0.5.0']
 const legacy = args.length
   ? args.map((file) => resolve(file))
   : versions.map((version) => join(root, 'release', version, 'win-unpacked', 'ImageStride.exe'))
@@ -106,7 +107,8 @@ async function mine(ui, names) {
 
 async function settings(ui, expected) {
   await ui.panel('质感')
-  await expect(setting(ui, '原有锐化')).toHaveValue(String(expected.sharpness))
+  if (expected.detail) await expect(setting(ui, '原有锐化')).toHaveCount(0)
+  else await expect(setting(ui, '原有锐化')).toHaveValue(String(expected.sharpness))
   if (expected.blue !== undefined) {
     await ui.panel('混色')
     await ui.page.getByLabel('蓝色', { exact: true }).click()
@@ -118,6 +120,7 @@ async function settings(ui, expected) {
   await expect(setting(ui, '色温')).toHaveValue(String(expected.temp))
   await ui.btn('细节 · 降噪').click()
   await expect(setting(ui, '颜色降噪')).toHaveValue(String(expected.noise))
+  if (expected.detail) await expect(setting(ui, '锐化数量')).toHaveValue(String(expected.detail))
 }
 
 async function migrate(executable) {
@@ -128,14 +131,17 @@ async function migrate(executable) {
   await session(
     ctx,
     async (ui) => {
-      version = await versionOf(ui, false)
+      version = await ui.app.evaluate(({ app }) => app.getVersion())
+      assert.equal(ui.agreementShown, version === '0.6.0')
       assert.ok(versions.includes(version) && !tested.has(version), '旧版本无效或重复 ' + version)
       tested.add(version)
-      console.log('验证 ' + version + ' → 0.6.0')
+      console.log('验证 ' + version + ' → ' + candidate)
       before =
         version === '0.4.0'
           ? { exposure: 0.27, temp: 13, sharpness: 19, noise: 0 }
-          : { exposure: 0.36, temp: -12, sharpness: 23, noise: 24, blue: -28 }
+          : version === '0.6.0'
+            ? { exposure: 0.21, temp: -8, detail: 39, noise: 28, blue: -16 }
+            : { exposure: 0.36, temp: -12, sharpness: 23, noise: 24, blue: -28 }
       initialName = '旧版婚礼 ' + version
       nextName = '新版婚礼 ' + version
       await processor(ui, true)
@@ -149,6 +155,7 @@ async function migrate(executable) {
       if (before.noise) {
         await ui.btn('细节 · 降噪').click()
         await ui.numeric('颜色降噪', before.noise)
+        if (before.detail) await ui.numeric('锐化数量', before.detail)
       }
       if (before.blue !== undefined) {
         await ui.panel('混色')
@@ -156,7 +163,7 @@ async function migrate(executable) {
         await ui.numeric('明度', before.blue)
       }
       await ui.panel('质感')
-      await ui.numeric('锐化', before.sharpness)
+      if (!before.detail) await ui.numeric('锐化', before.sharpness)
       await savePreset(ui, initialName)
       await mine(ui, [initialName])
       await ui.panel('质感')
@@ -169,7 +176,8 @@ async function migrate(executable) {
   await session(
     ctx,
     async (ui) => {
-      assert.equal(await versionOf(ui, true), '0.6.0')
+      // 0.6.0 already records consent to this edition of the terms.
+      assert.equal(await versionOf(ui, version !== '0.6.0'), candidate)
       await expect.poll(ui.digest).toBe(original)
       await checkMarks(ui, true)
       await processor(ui)
@@ -199,7 +207,7 @@ async function migrate(executable) {
   await session(
     ctx,
     async (ui) => {
-      assert.equal(await versionOf(ui, false), '0.6.0')
+      assert.equal(await versionOf(ui, false), candidate)
       await expect.poll(ui.digest).toBe(updated)
       await checkMarks(ui, true)
       await processor(ui)
@@ -212,7 +220,7 @@ async function migrate(executable) {
     },
     target,
   )
-  console.log(version + ' → 0.6.0 首次协议、像素、旗标评分、预设复用、模型偏好和重启通过')
+  console.log(version + ' → ' + candidate + ' 协议、像素、旗标评分、预设复用、模型偏好和重启通过')
 }
 
 for (const executable of legacy) await migrate(executable)

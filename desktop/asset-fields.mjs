@@ -41,6 +41,7 @@ function mapEdit(edit, visit) {
     ['lighting', ['depth', 'matte']],
     ['lens', ['depth', 'matte', 'paint']],
     ['guard', ['matte', 'freeze']],
+    ['garment', ['map', 'custom']],
   ]) {
     const group = edit[name]
     if (!group) continue

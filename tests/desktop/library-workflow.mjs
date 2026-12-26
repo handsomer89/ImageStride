@@ -183,7 +183,7 @@ await session(ctx, async ({ page, btn, screenshot, panel, numeric }) => {
   await btn('保存', save).click()
   await btn('保存预设').click()
   await field.fill(saved)
-  await expect(save.getByRole('status')).toContainText(saved + ' (2)')
+  await expect(save.getByRole('status').filter({ hasText: '已有同名预设' })).toContainText(saved + ' (2)')
   await screenshot('name-conflict')
   await btn('保存', save).click()
   await panel('预设')

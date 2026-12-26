@@ -1,6 +1,6 @@
 import { pack, unpack, sampleMap, transformMap, type Raster } from '../masks/raster.ts'
 import type { Point, Skin } from './types.ts'
-import { enhanceSkin, skinArea } from './skin.ts'
+import { classicSkin, enhanceSkin, finishSkinColour, skinArea } from './skin.ts'
 
 export type RepairMode = 'classic' | 'neural' | 'hybrid'
 export type RepairPatch = {
@@ -105,7 +105,7 @@ export function retouchSkin(raw: ImageData, faces: Subject[], repair?: RepairEdi
   const modes = faces.map((_, i) => repairFor(repair, i))
   const available = new Set(repair.patches.map((p) => p.face))
   // Avoid a full-frame intermediate if no other skin controls are active.
-  let output = enhanceSkin(
+  let output = classicSkin(
     raw,
     faces.map((f, i) =>
       modes[i].mode === 'neural' && available.has(i)
@@ -164,5 +164,5 @@ export function retouchSkin(raw: ImageData, faces: Subject[], repair?: RepairEdi
       }
     }
   }
-  return output
+  return finishSkinColour(raw, faces, output)
 }

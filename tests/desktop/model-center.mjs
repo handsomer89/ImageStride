@@ -24,6 +24,44 @@ await session(ctx, async ({ page, btn, panel, choose, app, screenshot, digest })
   await btn('模型中心', page.locator('.head-right')).click()
   const dialog = page.getByRole('dialog', { name: '模型中心' })
   await expect(dialog.locator('[data-model]')).toHaveCount(manifest.length)
+  const checked = dialog.locator('[data-model] input:checked')
+  await expect(checked).toHaveCount(0)
+  const encoder = dialog.locator('[data-model=sam-encoder]')
+  const decoder = dialog.locator('[data-model=sam-decoder]')
+  await page.setViewportSize({ width: 1024, height: 668 })
+  await btn('点击选物', dialog).click()
+  await expect(checked).toHaveCount(2)
+  await expect(dialog.locator('footer .primary')).toHaveText('下载所选 · 147.4 MiB')
+  for (const row of [encoder, decoder]) {
+    await expect(row).toBeInViewport({ ratio: 0.98 })
+    await expect(row.locator('input')).toBeChecked()
+    await expect(row.locator('.mc-fetch')).toHaveText('下载两项')
+    await expect(row.locator('.mc-fetch')).toHaveAttribute('title', /147\.4 MiB/)
+  }
+  await screenshot('click-selection')
+  await btn('点击选物 · 编码器详情', dialog).click()
+  await expect(encoder.locator('.mc-info')).toContainText('sam2.1_hiera_small_encoder.onnx')
+  await expect(encoder.locator('.mc-info')).toContainText('HF 镜像 → Hugging Face')
+  assert.deepEqual(
+    await dialog
+      .locator('.mc-plans, .mc-scroll, .mc-main, .mc-actions, footer')
+      .evaluateAll((nodes) =>
+        nodes.filter((node) => node.scrollWidth > node.clientWidth + 1).map((node) => node.className),
+      ),
+    [],
+    '小窗口的模型选项和校验信息不应横向溢出',
+  )
+  await btn('点击选物 · 编码器详情', dialog).click()
+  await encoder.locator('input').uncheck()
+  await expect(checked).toHaveCount(0)
+  await decoder.locator('input').check()
+  await expect(checked).toHaveCount(2)
+  await btn('按当前方案', dialog).click()
+  await expect(encoder.locator('input')).not.toBeChecked()
+  await expect(decoder.locator('input')).not.toBeChecked()
+  await expect(dialog.locator('footer .primary')).toHaveText('下载所选 · 586.5 MiB')
+  await btn('清空选择', dialog).click()
+  await page.setViewportSize({ width: 1440, height: 900 })
   await btn('算法选择', dialog).click()
   const choices = dialog.locator('.ms-section')
   await expect(choices).toHaveCount(10)

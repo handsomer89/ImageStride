@@ -5,7 +5,9 @@ import { mainFolder, validLabel, type Entry } from './library.ts'
 export const itemLimit = 128
 export const byteLimit = 8 * presetFileLimit
 export const codeLimit = 48 * 1024
-const payloadLimit = 32 * 1024
+// The complete built-in collection fits in one code. Keep a hard bound on
+// decompression, independent of both the character cap and the file limit.
+const payloadLimit = 64 * 1024
 const utf8 = new TextEncoder()
 const decode = (data: BufferSource) => new TextDecoder('utf-8', { fatal: true }).decode(data)
 async function checksum(data: Uint8Array<ArrayBuffer>) {

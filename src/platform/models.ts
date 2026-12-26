@@ -1,6 +1,6 @@
 import { cleanPreferences, resolveChoice, type Preferences } from '../core/strategies'
 import { desktop } from './desktop'
-import type { ModelId, ModelInfo, ModelState, VisionTask, StrengthMap } from './modelTypes'
+import type { ModelId, ModelInfo, ModelState, VisionTask, StrengthMap, ObjectPoint } from './modelTypes'
 
 export type ModelLibrary = {
   catalog: ModelInfo[]
@@ -122,6 +122,7 @@ export async function infer<T extends VisionTask>(
     rect?: import('./modelTypes').PixelRect
     variant?: ModelId
     denoiseWindow?: import('./modelTypes').DenoiseWindow
+    points?: readonly ObjectPoint[]
     signal?: AbortSignal
     progress?: (done: number, total: number) => void
   } = {},
@@ -130,7 +131,9 @@ export async function infer<T extends VisionTask>(
   const { signal, progress, strength, strengthMap, rect, variant, denoiseWindow } = options
   signal?.throwIfAborted()
   const requestId =
-    task === 'denoise' || task === 'detail' || signal || progress ? crypto.randomUUID() : undefined
+    task === 'denoise' || task === 'detail' || task === 'object' || signal || progress
+      ? crypto.randomUUID()
+      : undefined
   const stop = () => void desktop?.inferenceStop(requestId).catch(() => {})
   const release =
     progress &&
@@ -146,11 +149,9 @@ export async function infer<T extends VisionTask>(
       width: image.width,
       height: image.height,
       gpu,
-      strength,
-      strengthMap,
-      rect,
-      variant,
-      denoiseWindow,
+      ...(task === 'object'
+        ? { points: options.points }
+        : { strength, strengthMap, rect, variant, denoiseWindow }),
     })
     signal?.throwIfAborted()
     const { backend, ms, fallback } = output

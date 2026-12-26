@@ -109,6 +109,7 @@ async function curveAndMask(page) {
 
 async function editLayer(page) {
   await tab(page, '创意')
+  await page.locator('.creative-switch').getByRole('button', { name: '图层', exact: true }).click()
   const layers = page.locator('.cr-layers')
   const before = await preview(page)
   await button(layers, '添加文字').click()

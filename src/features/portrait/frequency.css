@@ -1,10 +1,12 @@
-.pt-frequency {
+.pt-frequency,
+.pt-neck {
   margin-top: 5px;
   border-top: 1px solid var(--line);
   padding-top: 3px;
 }
 
-.pt-frequency small {
+.pt-frequency small,
+.pt-neck small {
   display: block;
   font-size: 11px;
   line-height: 1.6;

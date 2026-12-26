@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Check, ChevronLeft, ChevronRight, Download, FolderOpen, TriangleAlert, X } from 'lucide-react'
 import { Zip, ZipPassThrough } from 'fflate'
 import { method, preferred } from '../../platform/models'
@@ -25,13 +26,19 @@ import {
   type OutputRequest,
 } from './encodeOutput'
 import { fileSize, readLimit } from './jpegLimit'
-import JpegLimitControls, { JpegThumbnail, type LimitInput } from './JpegLimitControls'
-import { useModels } from '../models/ModelCenter'
+import JpegLimitControls, { EncodedThumbnail, type LimitInput } from './JpegLimitControls'
+import OutputProof from './OutputProof'
+import ModelCenter, { useModels } from '../models/ModelCenter'
 import { desktop } from '../../platform/desktop'
 import { Thumbnail } from '../library/Filmstrip'
-import { sizeOf, type Photo } from '../../core/model'
+import type { Photo, Preset } from '../../core/model'
+import type { ModelId } from '../../platform/modelTypes'
+import { withPreset } from '../editor/recipe'
 import { captureExport, pendingPhotos, type ExportTask, type Receipt } from './exportTask'
 import ExportTaskView from './ExportTaskView'
+import ExportLookPicker from './ExportLookPicker'
+import { exportDetail, exportFrame, exportNeural, keepsAlpha, lookSize, type ExportLook } from './exportLook'
+import { prepareLook } from './prepareLook'
 import './export.css'
 import './export-plans.css'
 import './export-task.css'
@@ -41,22 +48,22 @@ export { markExported, type ExportTask } from './exportTask'
 
 type Props = {
   items: Photo[]
+  presets: Preset[]
+  accelerated: boolean
   open: boolean
   projectId: string
   projectName: string
   onTask: (task: ExportTask | null) => void
   onMinimize: () => void
   render: RenderPhoto
-  previewSource?: (photo: Photo) => Promise<HTMLCanvasElement>
-  onModels?: (id: 'segment' | 'detail' | 'quick' | 'denoise' | 'drunet') => void
+  previewSource?: (photo: Photo, decoded?: HTMLCanvasElement) => Promise<HTMLCanvasElement>
+  onModels?: (id: ModelId) => void
   onClose: () => void
   onExported: (projectId: string, photos: Photo[]) => void
 }
 type Progress = { id: string; done: number; total: number; name: string; detail?: boolean }
 type Trial = { photo: Photo; key: string; file?: EncodedPhoto; error?: string }
 const noLimit: LimitInput = { enabled: false, unit: 'MiB', value: '2' }
-
-const keepsAlpha = (photo: Photo) => photo.transparent || photo.edit.background?.mode === 'transparent'
 
 // JPEG and PNG are already compressed. Stream stored entries into Blob chunks
 // so a large batch doesn't require another contiguous JS buffer for the archive.
@@ -106,6 +113,8 @@ function download(blob: Blob, name: string) {
 
 export default function ExportDialog({
   items: selection,
+  presets,
+  accelerated,
   projectId,
   projectName,
   open,
@@ -114,11 +123,16 @@ export default function ExportDialog({
   render,
   onClose,
   onExported,
-  onModels,
+  onModels: openModels,
   previewSource,
 }: Props) {
   const [source] = useState(() => captureExport(projectId, projectName, selection))
-  const items = useMemo(() => source.photos.map((p) => ({ ...p, ...sizeOf(p) })), [source])
+  const [options] = useState(() => ({ presets, accelerated }))
+  const [look, setLook] = useState<ExportLook>()
+  const [needed, setNeeded] = useState<ModelId[]>()
+  const onModels = look ? (id: ModelId) => setNeeded([id]) : openModels
+  const recipe = look && prepareLook(look, options.accelerated)
+  const items = useMemo(() => source.photos.map((p) => exportFrame(p, look)), [source, look])
   const { state } = useModels()
   const capable = items.every((item) => supportsDetail(item.width, item.height))
   const target = method('upscale')
@@ -128,19 +142,30 @@ export default function ExportDialog({
       ? 'quick'
       : 'detail'
   const ready = state[model]?.state === 'ready'
-  const configured = desktop ? items.filter((p) => !!p.edit.detail) : []
+  const configured = desktop ? items.filter((p) => !!exportDetail(p, look)) : []
   const noiseMissing = items.filter(
-    (p) => p.edit.develop?.neural && state[p.edit.develop.model ?? 'denoise']?.state !== 'ready',
+    (p) =>
+      p.edit.develop?.neural &&
+      exportNeural(p, look) === (p.edit.develop.model ?? 'denoise') &&
+      state[p.edit.develop.model ?? 'denoise']?.state !== 'ready',
   )
   const zoneReady = state.segment?.state === 'ready'
-  const usable = configured.every(
-    (p) =>
-      (p.edit.detail?.model === 'bicubic' || state[p.edit.detail?.model ?? 'detail']?.state === 'ready') &&
+  const usable = configured.every((p) => {
+    const detail = exportDetail(p, look)!
+    return (
+      (detail.model === 'bicubic' || state[detail.model ?? 'detail']?.state === 'ready') &&
       supportsDetail(p.width, p.height) &&
-      (!p.edit.detail?.regions || zoneReady),
-  )
+      (!detail.regions || zoneReady)
+    )
+  })
   const [library, setLibrary] = useState(loadExports)
-  const [sizeMode, changeSize] = useState<OutputSize>(configured.length && usable ? 'saved' : 'full')
+  const [requestedSize, setSize] = useState<OutputSize>(configured.length && usable ? 'saved' : 'full')
+  const [explicitSize, setExplicitSize] = useState(false)
+  const sizeMode = lookSize(requestedSize, explicitSize, !!configured.length && usable, look)
+  function changeSize(size: OutputSize) {
+    setExplicitSize(true)
+    setSize(size)
+  }
   const enhance = sizeMode === 'detail'
   const resize = sizeMode === 'edge'
   const savedSize = sizeMode === 'saved'
@@ -153,6 +178,7 @@ export default function ExportDialog({
   const [loadingReview, setPreparing] = useState(false)
   const [encoder] = useState(() => new OutputEncoder())
   const trial = useRef<AbortController | null>(null)
+  const reviewTask = useRef<AbortController | null>(null)
   const [trialStage, setTrialStage] = useState('')
   const [proof, setProof] = useState<Trial>()
   const preparing = loadingReview || !!trialStage
@@ -161,12 +187,13 @@ export default function ExportDialog({
   const dialog = useRef<HTMLDialogElement>(null)
   const job = useRef<AbortController | null>(null)
   const [index, setIndex] = useState(0)
-  const transparent = items.some(keepsAlpha)
+  const transparent = items.some((item) => keepsAlpha(item, look))
   const [selectedFormat, setFormat] = useState<OutputFormat>('image/jpeg')
   const format = transparent ? 'image/png' : selectedFormat
   const [quality, setQuality] = useState(95)
   const [limit, setLimit] = useState<LimitInput>(noLimit)
   const limited = format === 'image/jpeg' && limit.enabled
+  const trialName = limited ? '试算' : '预览'
   const jpegLimit = limited ? readLimit({ value: Number(limit.value), unit: limit.unit }) : undefined
   const validLimit = !limited || !!jpegLimit
   const [edge, setEdge] = useState('2048')
@@ -209,12 +236,17 @@ export default function ExportDialog({
   const pageSize = 4
   const offset = current - (current % pageSize)
   const photo = items[current]
+  const thumbnail = useMemo(
+    () => (photo && look ? withPreset(photo.edit, look.preset, look.protect) : photo?.edit),
+    [photo, look],
+  )
   const receipt = written.get(photo?.id)
   const filename = receipt?.name ?? files[current]?.name
   const maxEdge = resize ? Number(edge) : 0
   const validEdge = !resize || (Number.isInteger(maxEdge) && maxEdge >= 1 && maxEdge <= 65535)
+  const validSize = capable || (!enhance && sizeMode !== 'classic')
   const settings =
-    validEdge && validSequence && validLimit
+    validEdge && validSequence && validLimit && validSize
       ? settingsForExport({
           format,
           quality,
@@ -261,12 +293,12 @@ export default function ExportDialog({
       : sizeMode === 'classic'
         ? classicDetail
         : savedSize
-          ? p.edit.detail
+          ? exportDetail(p, look)
           : undefined
   const setting = settingsFor(photo)
   const usesLargeModel = (p: Photo) => {
     const detail = settingsFor(p)
-    return Boolean(p.edit.develop?.neural || (detail && detail.model !== 'bicubic'))
+    return Boolean(exportNeural(p, look) || (detail && detail.model !== 'bicubic'))
   }
   const intensive = !done && items.some((p) => !written.has(p.id) && usesLargeModel(p))
   const intensiveHint = intensive ? '包含 AI 降噪或超清，原尺寸处理可能需要较长时间' : undefined
@@ -277,14 +309,18 @@ export default function ExportDialog({
     format,
     quality,
     jpegLimit,
+    look: recipe,
   })
   const sample = source.photos[current]
   const currentProof =
-    valid && limited && sample && proof?.photo === sample && proof.key === outputKey(requestFor(sample))
+    valid && sample && proof?.photo === sample && proof.key === outputKey(requestFor(sample))
       ? proof
       : undefined
   const fileBytes = receipt?.bytes ?? currentProof?.file?.blob.size
   const fileQuality = receipt?.quality ?? currentProof?.file?.quality
+  // Only retain the id in a long-running batch. The encoder releases the proof
+  // blob as soon as the inspected file is consumed.
+  const previewedId = currentProof?.file ? currentProof.photo.id : undefined
   const scale = setting
     ? 2
     : photo && maxEdge && validEdge
@@ -304,20 +340,21 @@ export default function ExportDialog({
       job.current = null
       trial.current?.abort()
       trial.current = null
+      reviewTask.current?.abort()
       encoder.clear()
     }
   }, [encoder])
   useEffect(() => {
-    if (!limited || (!open && !job.current)) {
+    if (!open && !job.current) {
       encoder.clear()
       setProof(undefined)
     }
-  }, [limited, open, encoder])
+  }, [open, encoder])
 
   function closeOrCancel() {
     if (trial.current) {
       trial.current.abort()
-      setTrialStage('正在取消试算…')
+      setTrialStage('正在取消' + trialName + '…')
       return
     }
     if (!job.current) {
@@ -362,18 +399,24 @@ export default function ExportDialog({
     if (preparing || job.current || !previewSource) return
     setPreparing(true)
     setError('')
+    const controller = new AbortController()
+    reviewTask.current = controller
     try {
-      const image = await previewSource(source.photos[current])
+      const prepared = await recipe?.prepare(sample, controller.signal, () => {})
+      controller.signal.throwIfAborted()
+      const image = await previewSource(prepared?.photo ?? sample, prepared?.decoded)
+      if (prepared?.warnings?.length) setError('预设提示 · ' + prepared.warnings.join('、'))
       if (dialog.current?.open) setReview(image)
     } catch {
       setError('读取预览失败，请检查原片和编辑设置')
     } finally {
+      reviewTask.current = null
       setPreparing(false)
     }
   }
 
-  async function previewJpeg() {
-    if (preparing || trial.current || job.current || !valid || !jpegLimit || !sample || receipt) return
+  async function previewOutput() {
+    if (preparing || trial.current || job.current || !valid || !sample || receipt || done || picking) return
     const controller = new AbortController()
     const { signal } = controller
     trial.current = controller
@@ -393,7 +436,8 @@ export default function ExportDialog({
       )
       if (!signal.aborted) setProof({ ...meta, file })
     } catch (err) {
-      if (!signal.aborted) setProof({ ...meta, error: err instanceof Error ? err.message : '试算失败' })
+      if (!signal.aborted)
+        setProof({ ...meta, error: err instanceof Error ? err.message : trialName + '失败' })
     } finally {
       if (trial.current === controller) {
         trial.current = null
@@ -422,6 +466,7 @@ export default function ExportDialog({
     const success: Photo[] = []
     const skipped: string[] = []
     const saved = new Map(written)
+    let incomplete = [...saved.values()].filter((record) => record.warnings?.length).length
     const errors = new Map<string, string>()
     let lastRefresh = 0
     let lastPercent = -1
@@ -441,6 +486,7 @@ export default function ExportDialog({
         finished: saved.size,
         failed: errors.size,
         percent,
+        ...(incomplete ? { incomplete } : {}),
       })
     }
     function advance(fraction: number) {
@@ -492,13 +538,15 @@ export default function ExportDialog({
             networkStage('正在写入 · ')
             // A write already in flight must finish and count towards the saved photos.
             const actual = await desktop.writeExport(folder, name, bytes)
+            if (file.warnings?.length) incomplete++
             saved.set(id, {
               name: actual,
               folder,
               width: file.width,
               height: file.height,
-              bytes: file.quality ? blob.size : undefined,
+              bytes: file.quality || look || previewedId === id ? blob.size : undefined,
               quality: file.quality,
+              warnings: file.warnings,
             })
           }
         } catch (err) {
@@ -521,7 +569,9 @@ export default function ExportDialog({
       if (success.length) {
         if (zip) download(zip.finish(), 'ImageStride_' + success.length + '张.zip')
         else if (single) download(single, batch[0].name)
-        onExported(source.projectId, success)
+        // A temporary look is not the library's current edit. Keep existing
+        // export badges intact without claiming this variant is that version.
+        if (!look) onExported(source.projectId, success)
       }
       if (signal.aborted && success.length < batch.length) {
         const remaining = batch.filter(({ photo }) => !saved.has(photo.id))
@@ -550,7 +600,8 @@ export default function ExportDialog({
         setDone(true)
         const kept = updateLibrary({ ...library, last: settings })
         const result = desktop ? '已导出 ' + saved.size + ' 张照片' : '已发起下载，请在浏览器下载列表中查看'
-        setMessage(result + (kept ? '' : ' · 本机未能记住此次参数'))
+        const note = incomplete ? ' · ' + incomplete + ' 张有预设提示' : ''
+        setMessage(result + note + (kept ? '' : ' · 本机未能记住此次参数'))
         publish('done')
       }
     } catch (err) {
@@ -584,14 +635,16 @@ export default function ExportDialog({
       onKeyDown={(e) => e.stopPropagation()}
       onKeyUp={(e) => e.stopPropagation()}
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return
         e.preventDefault()
         dismiss()
       }}
     >
       <header className="ex-header">
         <strong>{tracking ? '导出列表' : '导出照片'}</strong>
-        <span className="ex-summary" title={source.projectName}>
+        <span className="ex-summary" title={source.projectName + (look ? ' · ' + look.preset.name : '')}>
           {tracking ? source.projectName + ' · ' + count + ' 张' : '已选 ' + count + ' 张'}
+          {look && <span className="ex-look-name"> · {look.preset.name}</span>}
         </span>
         {tracking && !progress && !done && !trialStage && (
           <button
@@ -614,7 +667,13 @@ export default function ExportDialog({
           type="button"
           className="ex-close"
           aria-label={
-            trialStage ? '停止试算' : tracking && !done ? '收起导出列表' : progress ? '取消导出' : '关闭'
+            trialStage
+              ? '停止' + trialName
+              : tracking && !done
+                ? '收起导出列表'
+                : progress
+                  ? '取消导出'
+                  : '关闭'
           }
           onClick={dismiss}
         >
@@ -657,13 +716,27 @@ export default function ExportDialog({
             className="ex-image"
             aria-label={photo.name}
             style={
-              keepsAlpha(photo)
+              keepsAlpha(photo, look)
                 ? { background: 'repeating-conic-gradient(#393a3c 0% 25%, #2b2c30 0% 50%) 50% / 16px 16px' }
                 : undefined
             }
           >
-            <Thumbnail thumb={photo.thumb} edit={photo.edit} gallery />
-            {currentProof?.file && <JpegThumbnail file={currentProof.file} />}
+            <Thumbnail thumb={photo.thumb} edit={thumbnail} gallery />
+            {currentProof?.file ? (
+              <>
+                <EncodedThumbnail file={currentProof.file} />
+                <OutputProof
+                  key={currentProof.key}
+                  file={currentProof.file}
+                  name={filename}
+                  quality={quality}
+                  look={look?.preset.name}
+                  disabled={preparing || !!progress || picking || done || !!receipt}
+                />
+              </>
+            ) : !listing && !receipt && !done ? (
+              <small className="ex-look-thumb">缩略图仅供构图与调色参考</small>
+            ) : null}
           </div>
           {!listing && count > 1 && (
             <div className="ex-step">
@@ -677,7 +750,7 @@ export default function ExportDialog({
               {current + 1} / {count}
               <button
                 aria-label="下一张"
-                disabled={current + 1 === count}
+                disabled={preparing || current + 1 === count}
                 onClick={() => setIndex(current + 1)}
               >
                 <ChevronRight size={15} />
@@ -690,14 +763,35 @@ export default function ExportDialog({
           <span>
             {receipt?.width ?? output(photo.width)} × {receipt?.height ?? output(photo.height)} px
           </span>
-          {fileBytes !== undefined && fileQuality !== undefined && (
+          {!listing && !currentProof?.file && photo.cropNote && (
+            <small role="status" className="ex-look-warning">
+              {photo.cropNote}
+            </small>
+          )}
+          {!limited && !listing && !receipt && !done && !currentProof?.file && (
+            <button
+              className={usesLargeModel(photo) ? 'ex-look-try is-intensive' : 'ex-look-try'}
+              disabled={!valid || preparing || !!progress || picking}
+              onClick={previewOutput}
+              title="按当前输出设置渲染本张，不写入文件"
+            >
+              预览本张
+            </button>
+          )}
+          {fileBytes !== undefined && (
             <small className="ex-proof" title={fileBytes + ' 字节'} aria-live="polite">
-              {receipt ? '已写入' : '试算'} {fileSize(fileBytes)} · 质量 {fileQuality}%
+              {receipt ? '已写入' : trialName} {fileSize(fileBytes)}
+              {fileQuality !== undefined && ' · 质量 ' + fileQuality + '%'}
             </small>
           )}
           {currentProof?.error && (
             <small role="alert" className="ex-proof">
               {currentProof.error}
+            </small>
+          )}
+          {!!currentProof?.file?.warnings?.length && (
+            <small role="status" className="ex-look-warning">
+              预设提示 · {currentProof.file.warnings.join('、')}
             </small>
           )}
           {listing && (
@@ -765,10 +859,27 @@ export default function ExportDialog({
             current={current}
             onSelect={setIndex}
             folder={folder}
+            look={look}
           />
         )}
         {!listing && (
           <fieldset className="ex-controls" disabled={preparing || !!progress || done}>
+            {desktop && (
+              <ExportLookPicker
+                presets={options.presets}
+                value={look}
+                count={count}
+                locked={tracking}
+                savedSize={savedSize}
+                onModels={setNeeded}
+                onChange={(next) => {
+                  encoder.clear()
+                  setProof(undefined)
+                  setError('')
+                  setLook(next)
+                }}
+              />
+            )}
             {transparent && (
               <small>
                 {count > 1
@@ -818,7 +929,7 @@ export default function ExportDialog({
                 invalid={!validLimit}
                 disabled={!valid || !!receipt}
                 tested={!!currentProof?.file}
-                preview={previewJpeg}
+                preview={previewOutput}
               />
             )}
             <hr />
@@ -1058,7 +1169,9 @@ export default function ExportDialog({
                   ? '长边须为 1 至 65535 的整数'
                   : !validSequence
                     ? '起始序号须为 1 至 999999 的整数'
-                    : error}
+                    : !validSize
+                      ? '当前裁剪不支持放大，请更换输出尺寸'
+                      : error}
             </span>
           ) : (
             <span>
@@ -1074,7 +1187,7 @@ export default function ExportDialog({
         </div>
         {!done && (
           <button className="ex-secondary" disabled={stopping} onClick={closeOrCancel}>
-            {trialStage ? '取消试算' : progress ? '取消导出' : tracking ? '结束任务' : '取消'}
+            {trialStage ? '取消' + trialName : progress ? '取消导出' : tracking ? '结束任务' : '取消'}
           </button>
         )}
         {desktop && !tracking && (
@@ -1109,6 +1222,16 @@ export default function ExportDialog({
           </button>
         )}
       </footer>
+      {needed &&
+        createPortal(
+          <ModelCenter
+            suggested={needed}
+            gpu={options.accelerated}
+            photo={sample}
+            close={() => setNeeded(undefined)}
+          />,
+          document.body,
+        )}
       {review && setting && (
         <DetailReview
           image={review}

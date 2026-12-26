@@ -9,6 +9,13 @@ const path = relative(await realpath(root), folder)
 if (!['release', '.local'].some((name) => path.startsWith(name + sep)))
   throw Error('请选择仓库内的本地测试或发布目录')
 const candidates = [
+  ['whole', '整套出片', '同一张内置 JPEG 分别应用红幕双人、高感婚宴和暖灯婚宴。检查肤色、五官、肩颈和上衣。'],
+  ['garment', '衣物精修', '从自然褶皱到浅色提亮，再比较局部换色。放大衣领和袖口，观察布料纹理及背景。'],
+  [
+    'region',
+    '替换与修复',
+    '千问本地研究评估。手持花替换、移除模拟飞鸟、修复合成裂纹。可单独查看透明补片和选区。',
+  ],
   [
     'exposure',
     '提亮半档',

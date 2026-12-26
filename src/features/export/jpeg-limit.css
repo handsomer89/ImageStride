@@ -16,23 +16,28 @@
   align-items: center;
   gap: 5px;
 }
-.ex-jpeg button {
+.ex-jpeg button,
+.ex-dialog .ex-look-try {
   height: 32px;
   padding: 0 9px;
   border-radius: 5px;
   color: var(--gold);
   background: var(--accent-tint);
 }
-.ex-jpeg button:enabled:hover {
+.ex-dialog .ex-look-try {
+  margin-top: 8px;
+}
+.ex-jpeg button:enabled:hover,
+.ex-dialog .ex-look-try:enabled:hover {
   background: var(--accent-selected);
 }
 .ex-target input[aria-invalid='true'] {
   border-color: #ee9875;
 }
-.ex-image .ex-jpeg-thumbnail {
-  background: #151618;
+.ex-image :is(.ex-jpeg-thumbnail, .ex-png-thumbnail) {
+  background: inherit;
 }
-.ex-image .ex-jpeg-thumbnail[hidden] {
+.ex-image :is(.ex-jpeg-thumbnail, .ex-png-thumbnail)[hidden] {
   display: none;
 }
 .ex-proof {

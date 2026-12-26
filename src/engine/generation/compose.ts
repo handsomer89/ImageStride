@@ -1,6 +1,7 @@
 import { canvas, pixelsCanvas, read } from '../render'
 import { entire, extended, focusBox, layout, diffusionSize, soften, type Box, type Size } from './geometry'
 import {
+  allowsReference,
   defaultPlacement,
   hasMask,
   instruction,
@@ -13,6 +14,15 @@ import {
 import { constrainAlpha, inspectLayer, layerBox, materialBounds, type LayerKind } from './alpha'
 import { maskImage, type Mask } from './selection'
 import { cleanMatte, matchExtension } from './edges'
+import {
+  clipPatch,
+  matchPatch,
+  patchArea,
+  patchBounds,
+  patchReferenceSize,
+  prepareGuide,
+  stampLayout,
+} from './patch'
 import type { Frame, Request, Result, Reuse } from '../../platform/generation'
 
 export type Candidate = {
@@ -23,7 +33,7 @@ export type Candidate = {
   seconds: number
   device: string
   peakMiB: number
-  layer?: LayerKind
+  layer?: LayerKind | 'patch'
   reused?: Reuse
 }
 
@@ -53,25 +63,36 @@ export function extensionFrame(source: HTMLCanvasElement, w: Workflow) {
   return out
 }
 
+export type RegionSource = { image: HTMLCanvasElement; crop: Box | null }
+
 export function prepareRequest(
   w: Workflow,
   source: HTMLCanvasElement | undefined,
   mask: Mask | undefined,
   ref: HTMLCanvasElement | undefined,
   compact: boolean,
+  local?: RegionSource,
 ) {
   saveWorkflow(w)
   if (w.mode !== 'draw' && !source) throw Error('请先打开照片')
   if (hasMask(w) && (!mask || !mask.alpha.some((x) => x >= 32))) throw Error('请选择需要编辑的区域')
-  const box = mask && w.mode === 'fill' ? focusBox(mask.alpha, mask) : entire
+  const box = mask && w.mode === 'fill' ? focusBox(mask.alpha, mask, w.regionTask) : entire
   const { inference } = layout(source ?? { width: 1, height: 1 }, w, box)
   const frames: Frame[] = []
-  let prompt = instruction(w, !!ref)
+  const canReference = !!ref && allowsReference(w)
+  let prompt = instruction(w, canReference)
   if (w.mode === 'insert') {
     if (ref) frames.push(sample(ref, inference))
   } else if (w.mode !== 'draw' && source) {
     const input = w.mode === 'extend' ? extensionFrame(source, w) : source
-    frames.push(sample(input, inference, box))
+    // A small repair should not be downsampled to the 2048 preview and then
+    // enlarged a second time. Reuse the editor's highest available render and
+    // sample only the chosen area. This never reopens the RAW during a job.
+    frames.push(
+      w.mode === 'fill' && local
+        ? sample(local.image, inference, patchArea(local.crop, box))
+        : sample(input, inference, box),
+    )
     if (mask && isolatedRegion(w)) {
       // Deliver an RGBA layer at the coordinates of the original. Never send
       // unrelated pixels in the RGB channels under a fully transparent area.
@@ -85,11 +106,10 @@ export function prepareRequest(
     if (w.mode === 'extend')
       prompt = '在原照片周围的留白区域延伸自然的场景，填满画面，输出完整的不透明照片。' + prompt
     if (w.mode === 'fill' && mask) {
-      const guide = maskImage(mask, 'reference')
-      frames.push(sample(guide, inference, box))
-      prompt =
-        '编辑 <image1> 这张照片，<image2> 是黑白选区图，只修改白色位置，不要在结果中显示遮罩。' +
-        w.prompt.trim()
+      const guide = sample(maskImage(mask, 'reference'), inference, box)
+      prepareGuide(guide.rgba)
+      frames.push(guide)
+      if (canReference && ref) frames.push(sample(ref, patchReferenceSize(ref, compact)))
     } else if (ref) {
       frames.push(sample(ref, diffusionSize(ref.width / ref.height, Math.min(768, w.resolution))))
     }
@@ -117,6 +137,10 @@ export function resultImage(result: Result, w: Workflow, frames: Frame[]) {
     cropped.getContext('2d')!.putImageData(pixels, -bounds.x, -bounds.y)
     return { image: cropped, layer: 'native' as const }
   }
+  if (w.mode === 'fill') {
+    matchPatch(frames[0].rgba, pixels.data, frames[1].rgba, pixels, w.regionTask)
+    return { image: pixelsCanvas(pixels), layer: 'patch' as const }
+  }
   const layer = isolatedRegion(w) ? inspectLayer(result.rgba, frames[0].rgba).kind : undefined
   return { image: pixelsCanvas(pixels), layer }
 }
@@ -131,6 +155,62 @@ function drawBox(ctx: CanvasRenderingContext2D, src: HTMLCanvasElement, box: Box
     Math.round(box.w * width),
     Math.round(box.h * height),
   )
+}
+
+function softenedMask(mask: Mask, feather: number) {
+  return soften(
+    mask.alpha,
+    mask.width,
+    mask.height,
+    Math.round((feather * Math.max(mask.width, mask.height)) / 1536),
+  )
+}
+
+// Keep the photograph intact. Only the compact generated patch is rescaled,
+// and only inside the final destination. Bound the temporary canvas even for
+// a full-frame selection on a high-resolution RAW file.
+function paintRegion(
+  ctx: CanvasRenderingContext2D,
+  image: HTMLCanvasElement,
+  box: Box,
+  mask: Mask,
+  feather: number,
+  nativeAlpha = false,
+) {
+  const frame = ctx.canvas
+  const { left, top, width, height } = patchBounds(box, frame)
+  const alpha = softenedMask(mask, feather)
+  const tile = canvas(Math.min(width, 2048), Math.min(height, 384))
+  const paint = tile.getContext('2d', { willReadFrequently: true })!
+  paint.imageSmoothingQuality = 'high'
+  for (let y = 0; y < height; y += tile.height)
+    for (let x = 0; x < width; x += tile.width) {
+      const w = Math.min(width - x, tile.width),
+        h = Math.min(height - y, tile.height)
+      paint.clearRect(0, 0, tile.width, tile.height)
+      paint.drawImage(
+        image,
+        box.x * frame.width - left - x,
+        box.y * frame.height - top - y,
+        box.w * frame.width,
+        box.h * frame.height,
+      )
+      const patch = paint.getImageData(0, 0, w, h)
+      clipPatch(
+        patch,
+        {
+          x: (left + x) / frame.width,
+          y: (top + y) / frame.height,
+          w: w / frame.width,
+          h: h / frame.height,
+        },
+        mask,
+        alpha,
+        nativeAlpha,
+      )
+      paint.putImageData(patch, 0, 0)
+      ctx.drawImage(tile, 0, 0, w, h, left + x, top + y, w, h)
+    }
 }
 
 export function compose(
@@ -175,16 +255,47 @@ export function compose(
     drawBox(ctx, image, box)
     return out
   }
+  if (w.mode === 'fill' || (w.mode === 'edit' && w.region === 'clothing')) {
+    paintRegion(ctx, image, box, mask, feather, w.mode === 'edit')
+    return out
+  }
   const stamp = makeLayer(source, result, feather)
   drawBox(ctx, stamp, box)
   return out
 }
 
-// Use the exact same layer for inspection, full-size compositing and creative
-// layers. Adjusting intensity or position never starts another inference.
-export function makeLayer(source: HTMLCanvasElement, result: Candidate, feather: number) {
+// A patch only stores the covered area. Unlike an independently generated
+// object, it remains registered against the original photograph.
+export function makePatch(result: Candidate, feather: number, frame: Size) {
+  const { mask, image, box } = result
+  if (!mask) throw Error('缺少局部补片选区')
+  const { width, height, area, reduced } = stampLayout(mask, frame)
+  const patch = canvas(width, height)
+  const ctx = patch.getContext('2d', { willReadFrequently: true })!
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(
+    image,
+    ((box.x - area.x) * width) / area.w,
+    ((box.y - area.y) * height) / area.h,
+    (box.w * width) / area.w,
+    (box.h * height) / area.h,
+  )
+  const pixels = read(patch)
+  clipPatch(pixels, area, mask, softenedMask(mask, feather))
+  ctx.putImageData(pixels, 0, 0)
+  return { image: patch, area, reduced }
+}
+
+// Adjusting intensity or position never starts another inference.
+export function makeLayer(
+  source: HTMLCanvasElement,
+  result: Candidate,
+  feather: number,
+  frame: Size = source,
+) {
   const { mask, box, workflow: w, image } = result
   if (!mask) return image
+  if (w.mode === 'fill') return makePatch(result, feather, frame).image
   // Clip at the mask's own resolution. Bound the intermediate colour layer
   // to the inference footprint instead of allocating another 24 MP canvas.
   const replaceBackground = w.region === 'background' || w.region === 'sky'
@@ -196,12 +307,7 @@ export function makeLayer(source: HTMLCanvasElement, result: Candidate, feather:
       )
   const paint = stamp.getContext('2d', { willReadFrequently: !!result.layer })!
   drawBox(paint, image, entire)
-  const alpha = soften(
-    mask.alpha,
-    mask.width,
-    mask.height,
-    Math.round((feather * Math.max(mask.width, mask.height)) / 1536),
-  )
+  const alpha = softenedMask(mask, feather)
   if (result.layer) {
     const data = read(stamp)
     if (replaceBackground) {

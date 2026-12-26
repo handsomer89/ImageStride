@@ -8,6 +8,16 @@
 .mask-targets {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
+.mask-quick {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 7px;
+}
+.mask-quick svg,
+.mask-empty[role='status'] {
+  color: var(--gold);
+}
 .bg-modes {
   grid-template-columns: repeat(5, minmax(0, 1fr));
   margin: 14px 15px 12px;

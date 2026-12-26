@@ -8,6 +8,12 @@ export const modes = {
   draw: '文字生图',
 } as const
 export type FlowMode = keyof typeof modes
+export const regionActions = {
+  replace: '局部替换',
+  remove: '消除杂物',
+  restore: '修复破损',
+} as const
+export type RegionTask = keyof typeof regionActions
 export const regions = {
   all: '全图',
   brush: '手动画笔',
@@ -49,6 +55,7 @@ export type Workflow = {
   feather: number
   blend: number
   placement?: Placement
+  regionTask?: RegionTask
 }
 export const defaults: Workflow = {
   name: '自然光调整',
@@ -102,15 +109,52 @@ const templates: Template[] = [
   {
     name: '擦除杂物',
     mode: 'fill',
+    regionTask: 'remove',
+    feather: 2,
     region: 'brush',
     prompt: '清除选中区域内的杂物，延续周围真实背景的纹理、线条、光影与景深。不要添加新物体。',
   },
   {
     name: '局部替换',
     mode: 'fill',
+    regionTask: 'replace',
+    feather: 3,
     region: 'brush',
     prompt:
       '在选中位置生成几朵自然生长的小白花，花茎下端藏于草丛，匹配周围的景深、现场光线和透视。不要出现花束或花瓶。',
+  },
+  {
+    name: '手持物替换',
+    mode: 'fill',
+    regionTask: 'replace',
+    region: 'brush',
+    feather: 2,
+    prompt: '将手里的物件换成一小束奶白色郁金香，花茎自然握在原来的手中，保留手指的遮挡、握姿与原始光线。',
+  },
+  {
+    name: '移除飞鸟',
+    mode: 'fill',
+    regionTask: 'remove',
+    region: 'brush',
+    feather: 2,
+    prompt: '移除涂抹处的飞鸟和残影，按周围天空的色彩渐变和云层纹理自然补齐。',
+  },
+  {
+    name: '建筑修复',
+    mode: 'fill',
+    regionTask: 'restore',
+    region: 'brush',
+    feather: 3,
+    prompt:
+      '修复墙面的破损、裂纹和脱皮，延续周围墙面原有材质、颜色、墙缝走向与透视，保留原本的阴影和自然旧化。',
+  },
+  {
+    name: '道具修复',
+    mode: 'fill',
+    regionTask: 'restore',
+    region: 'brush',
+    feather: 2,
+    prompt: '修复选中道具上的划痕、破口或磨损，根据相邻完好部分还原材质、图案与轮廓，保留反光和接触阴影。',
   },
   {
     name: '影棚布景',
@@ -140,9 +184,87 @@ const templates: Template[] = [
     prompt:
       '清晨的自然光洒在一面米色石灰墙上，左边是一扇透光的白色纱帘窗，柔和的橄榄树影，留白、写实摄影、无人。',
   },
+  {
+    name: '鞋面去污',
+    mode: 'fill',
+    regionTask: 'restore',
+    region: 'brush',
+    feather: 2,
+    prompt:
+      '去掉鞋面上的泥点、灰渍和轻微擦痕。按周围干净部分恢复原本的颜色与皮革或织物质感，保留鞋带、缝线、标志、自然弯折和反光。',
+  },
+  {
+    name: '裙摆平整',
+    mode: 'fill',
+    regionTask: 'restore',
+    region: 'brush',
+    feather: 3,
+    prompt:
+      '理顺裙摆上挤压出的杂乱折痕，让布料沿原来的方向自然垂落。保留设计褶裥、蕾丝花纹、纱层透明感、裙边轮廓、脚部遮挡和落地阴影。',
+  },
+  {
+    name: '去摩尔纹',
+    mode: 'fill',
+    regionTask: 'restore',
+    region: 'brush',
+    feather: 2,
+    prompt:
+      '消除拍摄产生的彩色摩尔纹、干涉条带与波浪状伪色。参照相邻正常区域还原真实的细密纹理，保留原有的条纹、格纹、印花、文字与明暗起伏。',
+  },
+  {
+    name: '补草地',
+    mode: 'fill',
+    regionTask: 'restore',
+    region: 'brush',
+    feather: 3,
+    prompt:
+      '用周围同一片草地自然补齐裸土与斑秃处。延续草叶的朝向、疏密、大小、远近虚实和黄绿变化，保留已有光斑与投影，避免重复排列或新增花朵。',
+  },
+  {
+    name: '沙滩清理',
+    mode: 'fill',
+    regionTask: 'remove',
+    region: 'brush',
+    feather: 2,
+    prompt:
+      '清除选中的沙滩杂物及其投影，沿周围的沙粒、波纹和干湿分界自然补齐。保持海岸线走向、水面反光、浪花边缘和人物的接触阴影。',
+  },
+  {
+    name: '老照片修复',
+    mode: 'edit',
+    region: 'all',
+    feather: 0,
+    blend: 80,
+    prompt:
+      '轻柔修复老照片中的灰尘、细小划痕、污点和折痕。保留原有黑白或彩色影调、年代质感、自然颗粒与构图。保持人物身份、五官、年龄和表情，不美颜，不上色，不编造缺失的面部细节或文字。',
+  },
 ]
 export const workflows = templates.map<Workflow>((p) => ({ ...defaults, ...p }))
 export const templateFor = (mode: FlowMode) => workflows.find((t) => t.mode === mode)!
+export type FlowEntry = { mode: FlowMode; regionTask?: RegionTask; initialTemplate?: string }
+export function startWorkflow({ mode, regionTask, initialTemplate }: FlowEntry): Workflow {
+  const requested = initialTemplate === '墙面修复' ? '建筑修复' : initialTemplate
+  const exact = workflows.find((t) => t.mode === mode && t.name === requested)
+  if (exact) return exact
+  if (mode === 'fill' && regionTask) {
+    const preset = { replace: '手持物替换', remove: '擦除杂物', restore: '建筑修复' }[regionTask]
+    return workflows.find((t) => t.mode === 'fill' && t.name === preset) ?? templateFor('fill')
+  }
+  return templateFor(mode)
+}
+
+export function regionTaskOf(w: Workflow): RegionTask {
+  return w.regionTask ?? (w.name === '擦除杂物' ? 'remove' : 'replace')
+}
+
+export function allowsReference(w: Workflow) {
+  return w.mode !== 'draw' && (w.mode !== 'fill' || regionTaskOf(w) !== 'remove')
+}
+
+export function chooseRegionTask(w: Workflow, regionTask: RegionTask) {
+  const row = startWorkflow({ mode: 'fill', regionTask })
+  return { ...chooseMode(w, 'fill'), regionTask, name: row.name, prompt: row.prompt, feather: row.feather }
+}
 export const sampling = (w: Workflow) =>
   w.variant !== 'standard' ? { steps: 8, cfg: 1 } : { steps: w.steps, cfg: w.cfg }
 export const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0]
@@ -152,7 +274,7 @@ export function hasMask(w: Workflow) {
 
 export function chooseMode(w: Workflow, mode: FlowMode) {
   const row = templateFor(mode)
-  const { placement: _prior, ...rest } = w
+  const { placement: _prior, regionTask: _task, ...rest } = w
   return {
     ...rest,
     name: row.name,
@@ -161,6 +283,7 @@ export function chooseMode(w: Workflow, mode: FlowMode) {
     prompt: row.prompt,
     feather: row.feather,
     aspect: row.aspect,
+    ...(row.regionTask && { regionTask: row.regionTask }),
   }
 }
 
@@ -180,8 +303,19 @@ function text(s: unknown, n: number): s is string {
 }
 function validWorkflow(v: unknown): v is Workflow {
   const positioned = !!v && typeof v === 'object' && Object.hasOwn(v, 'placement')
-  if (!record(v, positioned ? [...Object.keys(defaults), 'placement'] : Object.keys(defaults))) return false
+  const local = !!v && typeof v === 'object' && Object.hasOwn(v, 'regionTask')
+  const fields = Object.keys(defaults)
+  if (positioned) fields.push('placement')
+  if (local) fields.push('regionTask')
+  if (!record(v, fields)) return false
   const row = v as Workflow
+  if (
+    local &&
+    (row.mode !== 'fill' ||
+      typeof row.regionTask !== 'string' ||
+      !Object.hasOwn(regionActions, row.regionTask))
+  )
+    return false
   if (positioned) {
     const p = row.placement
     if (
@@ -241,6 +375,27 @@ export const isolatedRegion = (w: Workflow) =>
 
 export function instruction(w: Workflow, hasReference: boolean, isolated = true) {
   if (!w.prompt.trim()) throw Error('请先填写修图指令或场景描述')
+  if (w.mode === 'fill') {
+    const target = {
+      replace:
+        '替换选区里的原物件，保留相邻部分的遮挡关系、人物手指和姿态，让新物件匹配原图光影、比例和透视。',
+      remove: '移除选区内的目标，无痕还原被遮挡的背景。保持景深、纹理与光照连续，不要添加新物件。',
+      restore: '修复选区内的瑕疵，沿用相邻材质、纹理、曲线与结构，不改变原有造型和透视。',
+    }
+    const reference =
+      hasReference && allowsReference(w)
+        ? w.regionTask === 'restore'
+          ? '<image3> 只提供修复材质和细节参考，不要复制其背景。'
+          : '<image3> 只提供新物件的外形、颜色和纹理参考，不要复制其背景。'
+        : ''
+    return (
+      '编辑原照片 <image1>，<image2> 是与照片对齐的黑白选区，只修改白色位置。' +
+      reference +
+      (w.regionTask ? target[w.regionTask] : '') +
+      w.prompt.trim() +
+      ' 输出与原照片同一构图的完整写实照片，不显示黑白选区、标记或边框。'
+    )
+  }
   if (w.mode === 'insert') {
     const reference = hasReference ? '参考图仅用于确定物件外观，移除原有背景。' : ''
     return (
@@ -267,13 +422,11 @@ export function instruction(w: Workflow, hasReference: boolean, isolated = true)
     )
   }
   const target =
-    w.mode === 'fill'
-      ? '我将需要修改的位置放在画面中部，仅修复该处。'
-      : w.mode === 'background'
-        ? '只替换背景，保持前景人物的大小、位置、轮廓与发型。'
-        : w.mode === 'edit' && w.region !== 'all'
-          ? '仅修改' + regions[w.region] + '区域，保持人物身份、姿态与背景不变。'
-          : ''
+    w.mode === 'background'
+      ? '只替换背景，保持前景人物的大小、位置、轮廓与发型。'
+      : w.mode === 'edit' && w.region !== 'all'
+        ? '仅修改' + regions[w.region] + '区域，保持人物身份、姿态与背景不变。'
+        : ''
   const prefix = hasReference ? '以 <image1> 为待编辑的原照片，<image2> 只用作风格或内容参考。' : ''
   return prefix + target + w.prompt.trim()
 }

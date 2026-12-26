@@ -2,7 +2,10 @@ import { defaults, colorGains, tonalDelta, type Adjustments } from './imaging'
 import { buildTable, type Mixer } from './mixer'
 import type { Edit } from '../core/model'
 import { noiseParams, sharpParams, hasNoise, hasMicro, type DevelopSettings } from './develop/settings'
+import { blotchRadius } from './develop/chroma'
 import denoiseShader from './shaders/denoise.frag?raw'
+import chromaRowsShader from './shaders/chromaRows.frag?raw'
+import chromaShader from './shaders/chroma.frag?raw'
 import microShader from './shaders/micro.frag?raw'
 import adjustShader from './shaders/adjust.frag?raw'
 import skinShader from './shaders/skin.frag?raw'
@@ -14,6 +17,11 @@ type GL = WebGL2RenderingContext
 type Info = { renderer: string; available: boolean; reason: string; frames: number }
 const status: Info = { renderer: '', available: false, reason: '', frames: 0 }
 const tile = 2048
+const chromaBand = 256
+function blotchAmount(v: DevelopSettings) {
+  const value = v.blotches ?? 0
+  return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) / 100 : 0
+}
 const vertex = `#version 300 es
 void main() {
   vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
@@ -63,7 +71,9 @@ function program(gl: GL, fragment: string) {
       .getAttachedShaders(p)
       ?.map((s) => gl.getShaderInfoLog(s))
       .join('\n')
-    throw new Error(logs || gl.getProgramInfoLog(p) || '着色程序链接失败')
+    const reason = logs || gl.getProgramInfoLog(p) || '着色程序链接失败'
+    gl.deleteProgram(p)
+    throw new Error(reason)
   }
   const bindings = new Map<string, WebGLUniformLocation | null>()
   function uniform(name: string) {
@@ -251,17 +261,103 @@ function createRenderer(gl: GL) {
   let intermediate: ReturnType<typeof texture> | undefined
   let buffer: ReturnType<typeof framebuffer> | undefined
 
+  // Two RGBA32I attachments cover a short strip plus the 12-row halos.
+  // At most 2114 × 280 × 32 bytes (18.1 MiB) of extra moment storage,
+  // independent of photo size. No full-tile float targets or CPU readback
+  // between passes. Devices without integer MRT retain the other GPU paths.
+  function createChroma() {
+    if (
+      gl.getParameter(gl.MAX_DRAW_BUFFERS) < 2 ||
+      gl.getParameter(gl.MAX_COLOR_ATTACHMENTS) < 2 ||
+      gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) < 9
+    )
+      throw Error('设备缺少彩斑处理需要的渲染附件或纹理单元')
+    const rows = program(gl, chromaRowsShader)
+    const resolve = program(gl, chromaShader)
+    const sums = texture(7, gl.RGBA32I, gl.RGBA_INTEGER, gl.INT)
+    const products = texture(8, gl.RGBA32I, gl.RGBA_INTEGER, gl.INT)
+    const statistics = framebuffer(sums.handle, products.handle)
+    const reuseInput = framebuffer(original.handle)
+    function prepare(w: number, h: number, source: number, amount: number) {
+      const lines = Math.min(h, chromaBand + 2 * blotchRadius)
+      sums.reserve(w, lines)
+      products.reserve(w, lines)
+      rows.use()
+      gl.uniform1i(rows.uniform('pixels'), source)
+      gl.uniform1i(rows.uniform('reach'), blotchRadius)
+      resolve.use()
+      gl.uniform1i(resolve.uniform('pixels'), source)
+      gl.uniform1i(resolve.uniform('sums'), sums.unit)
+      gl.uniform1i(resolve.uniform('products'), products.unit)
+      gl.uniform1i(resolve.uniform('reach'), blotchRadius)
+      gl.uniform1f(resolve.uniform('gain'), amount * (1.6 - 0.72 * amount))
+      check(gl)
+    }
+    function draw(
+      sw: number,
+      sh: number,
+      cols: number,
+      height: number,
+      dx: number,
+      dy: number,
+      destination: () => void,
+    ) {
+      rows.use()
+      gl.uniform2i(rows.uniform('extent'), sw, sh)
+      resolve.use()
+      gl.uniform2i(resolve.uniform('extent'), sw, sh)
+      gl.uniform2i(resolve.uniform('inset'), dx, dy)
+      for (let y = 0; y < height; y += chromaBand) {
+        const count = Math.min(chromaBand, height - y)
+        const first = Math.max(0, y + dy - blotchRadius)
+        const stop = Math.min(sh, y + dy + count + blotchRadius)
+        statistics()
+        rows.use()
+        gl.uniform1i(rows.uniform('firstRow'), first)
+        gl.viewport(0, 0, sw, stop - first)
+        gl.drawArrays(gl.TRIANGLES, 0, 3)
+        destination()
+        resolve.use()
+        gl.uniform1i(resolve.uniform('firstRow'), first)
+        gl.viewport(0, y, cols, count)
+        gl.drawArrays(gl.TRIANGLES, 0, 3)
+      }
+      check(gl)
+    }
+    return { prepare, draw, reuseInput }
+  }
+  let chroma: ReturnType<typeof createChroma> | undefined
+  let chromaError = ''
+  function rejectChroma(error: unknown) {
+    chromaError = '彩斑处理已回退 CPU。' + (error instanceof Error ? error.message : '显卡不支持该功能')
+    status.reason = chromaError
+    // An incomplete optional target must not poison a later colour pass.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    for (let i = 0; i < 8 && gl.getError() !== gl.NO_ERROR; i++) {
+      /* clear remaining flags */
+    }
+  }
+
   // Run the detail passes before tonal edits. Read only the tile interior and
   // keep noise-filtered overlap on the device for the sharpening pass.
   function develop(input: ImageData, v: DevelopSettings, edges: boolean) {
+    const amount = blotchAmount(v)
     const denoise = hasNoise(v),
+      blotches = amount > 0,
       sharp = hasMicro(v) || edges
-    if (!denoise && !sharp) return input
+    if (!denoise && !blotches && !sharp) return input
+    if (blotches && chromaError) {
+      status.reason = chromaError
+      return null
+    }
     const { width, height } = input
     if (width * height > 128000000) return null
     const n = noiseParams(v),
       s = sharpParams(v)
-    const pad = (denoise ? n.step : 0) + (sharp ? (v.clarity ? 16 : v.texture ? 4 : 3) : 0)
+    const pad =
+      (denoise ? n.step : 0) +
+      (blotches ? blotchRadius : 0) +
+      (sharp ? (v.clarity ? 16 : v.brightDetail ? 12 : v.texture ? 4 : 3) : 0)
     const w = Math.min(tile, width),
       h = Math.min(tile, height)
     const tw = Math.min(width, w + pad * 2),
@@ -269,7 +365,8 @@ function createRenderer(gl: GL) {
     gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0)
     original.reserve(tw, th)
     output.reserve(w, h)
-    if (denoise && sharp) {
+    const afterNoise = blotches || sharp
+    if ((denoise && afterNoise) || (blotches && sharp)) {
       intermediate ??= texture(6, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE)
       intermediate.reserve(tw, th)
       buffer ??= framebuffer(intermediate.handle)
@@ -281,13 +378,20 @@ function createRenderer(gl: GL) {
       gl.uniform4f(clean.uniform('gains'), n.luma, n.chroma, n.invY, n.invC)
       gl.uniform3f(clean.uniform('tuning'), n.contrast, n.step, n.smooth)
     }
+    if (blotches) {
+      chroma ??= createChroma()
+      chroma.prepare(tw, th, denoise ? intermediate!.unit : original.unit, amount)
+    }
     if (sharp) {
       enhance ??= program(gl, microShader)
       enhance.use()
-      gl.uniform1i(enhance.uniform('pixels'), denoise ? intermediate!.unit : original.unit)
+      // One preceding pass writes to intermediate. Two write back into the
+      // original texture, whose uploaded bytes have already been consumed.
+      gl.uniform1i(enhance.uniform('pixels'), denoise !== blotches ? intermediate!.unit : original.unit)
       gl.uniform4f(enhance.uniform('sharpen'), s.gain, s.detail, s.mask, s.radiusScale)
       gl.uniform2f(enhance.uniform('radius'), s.radius2, s.radius3)
       gl.uniform3f(enhance.uniform('presence'), s.texture, s.clarity, s.dehaze)
+      gl.uniform1f(enhance.uniform('brightDetail'), s.brightDetail)
       gl.uniform1i(enhance.uniform('edges'), edges ? 1 : 0)
     }
     const src = new Uint8Array(input.data.buffer, input.data.byteOffset, input.data.byteLength)
@@ -304,14 +408,18 @@ function createRenderer(gl: GL) {
           sh = Math.min(height, y + rows + pad) - top
         original.upload(sw, sh, src, width, 4 * (top * width + left))
         if (denoise) {
-          if (sharp) buffer!()
+          if (afterNoise) buffer!()
           else target()
           clean!.use()
           gl.uniform2i(clean!.uniform('extent'), sw, sh)
-          gl.uniform2i(clean!.uniform('inset'), sharp ? 0 : x - left, sharp ? 0 : y - top)
-          gl.viewport(0, 0, sharp ? sw : cols, sharp ? sh : rows)
+          gl.uniform2i(clean!.uniform('inset'), afterNoise ? 0 : x - left, afterNoise ? 0 : y - top)
+          gl.viewport(0, 0, afterNoise ? sw : cols, afterNoise ? sh : rows)
           gl.drawArrays(gl.TRIANGLES, 0, 3)
           check(gl)
+        }
+        if (blotches) {
+          if (sharp) chroma!.draw(sw, sh, sw, sh, 0, 0, denoise ? chroma!.reuseInput : buffer!)
+          else chroma!.draw(sw, sh, cols, rows, x - left, y - top, target)
         }
         if (sharp) {
           target()
@@ -368,7 +476,7 @@ function createRenderer(gl: GL) {
       }
     return result
   }
-  return { gl, render, develop, finish }
+  return { gl, render, develop, finish, rejectChroma }
 }
 
 let renderer: ReturnType<typeof createRenderer> | null | undefined
@@ -431,7 +539,7 @@ export function gpuProcess(source: ImageData, edit: Edit): ImageData | null {
 }
 
 export function gpuDevelop(input: ImageData, v: DevelopSettings, edges = false): ImageData | null {
-  if (!edges && !hasNoise(v) && !hasMicro(v)) return input
+  if (!edges && !hasNoise(v) && !hasMicro(v) && !blotchAmount(v)) return input
   const device = initialize()
   if (!device) return null
   try {
@@ -442,7 +550,8 @@ export function gpuDevelop(input: ImageData, v: DevelopSettings, edges = false):
     }
     return result
   } catch (error) {
-    disable(error)
+    if (blotchAmount(v) && !device.gl.isContextLost()) device.rejectChroma(error)
+    else disable(error)
     return null
   }
 }

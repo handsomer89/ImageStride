@@ -14,6 +14,8 @@ export type ModelId =
   | 'quick'
   | 'drunet'
   | 'depth-full'
+  | 'sam-encoder'
+  | 'sam-decoder'
 export type ModelInfo = {
   id: ModelId
   name: string
@@ -50,24 +52,25 @@ export type DenoiseWindow = {
   y: number
   noiseBin?: number
 }
-export type VisionTask = 'denoise' | 'faces' | 'matte' | 'blemish' | 'tone' | 'detail' | 'identity' | 'depth'
+export type ObjectPoint = { x: number; y: number; positive: boolean }
+type TileResult = { rgba: Uint8ClampedArray; tiles: number; width: number; height: number }
+type TaskResult = {
+  denoise: TileResult
+  faces: { boxes: FaceBox[] }
+  matte: { mask: Uint8ClampedArray }
+  blemish: { mask: Uint8Array; rgba: Uint8ClampedArray; tiles: number }
+  tone: { blend: Float32Array }
+  detail: TileResult
+  identity: { embedding: Float32Array }
+  depth: { depth: Uint8Array }
+  object: { mask: Uint8Array; reused: boolean; score: number }
+}
+export type VisionTask = keyof TaskResult
 export type InferenceResult<T extends VisionTask> = {
   backend: 'DirectML' | 'CPU'
   ms: number
   fallback: boolean
-} & (T extends 'identity'
-  ? { embedding: Float32Array }
-  : T extends 'depth'
-    ? { depth: Uint8Array }
-    : T extends 'faces'
-      ? { boxes: FaceBox[] }
-      : T extends 'detail' | 'denoise'
-        ? { rgba: Uint8ClampedArray; tiles: number; width: number; height: number }
-        : T extends 'tone'
-          ? { blend: Float32Array }
-          : T extends 'matte'
-            ? { mask: Uint8ClampedArray }
-            : { mask: Uint8Array; rgba: Uint8ClampedArray; tiles: number })
+} & TaskResult[T]
 export type ModelBridge = {
   modelList: () => Promise<{ catalog: ModelInfo[]; states: ModelState[]; initial: ModelId[] }>
   modelInstall: (ids: ModelId[], proxy: boolean) => Promise<ModelState[]>
@@ -88,6 +91,7 @@ export type ModelBridge = {
     rect?: PixelRect
     denoiseWindow?: DenoiseWindow
     variant?: ModelId
+    points?: readonly ObjectPoint[]
   }) => Promise<InferenceResult<T>>
   onDetailProgress: (fn: (event: { done: number; total: number; requestId?: string }) => void) => () => void
   inferenceStop: (requestId?: string) => Promise<void>

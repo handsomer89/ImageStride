@@ -64,6 +64,8 @@ export function photoInfoRows(photo: Photo, source: SourceInfo = {}) {
     .filter(Boolean)
     .join(' · ')
   if (kind) file.push(['文件类型', kind])
+  const original = photo.copyOf && text(photo.sourceName?.split(/[\\/]/).pop())
+  if (original) file.push(['原片名', original])
   const bytes = photo.sample !== undefined || source.bytes === undefined ? '' : fileSize(source.bytes)
   if (bytes) file.push(['文件大小', bytes])
   file.push(['原始尺寸', pixels(photo.width, photo.height)])

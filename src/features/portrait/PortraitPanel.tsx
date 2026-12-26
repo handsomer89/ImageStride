@@ -21,6 +21,7 @@ import type { currentPlan } from '../../platform/models'
 import { supportedBody, supportedFace } from '../../engine/portrait/shape'
 import { faceStyles, faceStylePatch, type FaceStyle } from '../../engine/portrait/facePresets'
 import { texturePreservingFrequency } from '../../engine/portrait/frequency'
+import { colourCorrections } from '../../engine/portrait/skinFinish/colour'
 import { selectedIndex, type SubjectSelection } from '../../engine/portrait/subjects'
 import { portraitScope, resetPortraitSubject, skincare } from '../../engine/portrait/scope'
 import { subjects, changePortrait, valuesFor } from '../../engine/portrait/settings'
@@ -28,6 +29,8 @@ import {
   keyNames,
   pairs,
   skinKeys,
+  skinColourKeys,
+  neckKeys,
   shapeKeys,
   bodyKeys,
   bodyGroups,
@@ -60,7 +63,14 @@ type Props = {
 const empty: Landmarks = { faces: [], bodies: [] }
 const repair: PortraitKey[] = ['acne', 'spots', 'textureKeep', 'oilControl', 'darkCircles', 'eyeBags']
 const lines: PortraitKey[] = ['foreheadLines', 'browLines', 'eyeLines', 'smileLines', 'lipLines']
-const eyes: PortraitKey[] = ['eyesLight', 'sclera', 'irisLight', 'catchlight']
+const eyes: PortraitKey[] = [
+  'eyesLight',
+  'browEyeDetail',
+  'sclera',
+  'irisLight',
+  'flashReflection',
+  'catchlight',
+]
 const teeth: PortraitKey[] = ['teeth', 'toothTone', 'toothDetail']
 const makeup = ['browColor', 'lipColor', 'lipGloss'] as const
 const softLines: PortraitPatch = {
@@ -77,7 +87,7 @@ const tints = [
   ['浓郁', { browColor: 47, lipColor: 65, lipGloss: 20 }],
 ] as const
 const frequency = ['frequency', 'lowFrequency', 'highFrequency'] as const
-const skinControls: PortraitKey[] = ['rosy', 'neutralGray', ...frequency]
+const skinControls: PortraitKey[] = ['rosy', 'neutralGray', ...frequency, ...neckKeys]
 const clearSkin = { smooth: 0, even: 0, brighten: 0 }
 const polish: PortraitPatch = { acne: 70, spots: 46, darkCircles: 28, rosy: 10, eyesLight: 15 }
 export default function PortraitPanel({
@@ -645,6 +655,36 @@ export default function PortraitPanel({
           </Fold>
           {facial && (
             <Fold
+              title="肤色校正"
+              {...section(skinColourKeys)}
+              closed
+              actions={reset('肤色校正', skinColourKeys)}
+            >
+              {!filtered && (
+                <div className="pt-tints" role="group" aria-label="肤色校正方案">
+                  {colourCorrections.map(([name, patch]) => {
+                    const active = skinColourKeys.every(
+                      (key) => values[key] === patch[key] && (!person || scope.fields.has(key)),
+                    )
+                    return (
+                      <button
+                        key={name}
+                        title={skinColourKeys.map((key) => keyNames[key] + ' ' + patch[key]).join('、')}
+                        aria-pressed={active}
+                        onClick={() => !active && update(patch, '肤色校正 · ' + name)}
+                      >
+                        {name}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+              {sliders(skinColourKeys)}
+              {!filtered && !person && <p>逐脸取样。两人受光不同时，可点头像单独调整。</p>}
+            </Fold>
+          )}
+          {facial && (
+            <Fold
               title="面部祛纹"
               {...section(lines)}
               closed
@@ -683,6 +723,16 @@ export default function PortraitPanel({
                 ))}
               {facial && sliders(['rosy'])}
               {facial && !filtered && toneInstall}
+              {facial && show(neckKeys) && (
+                <div className="pt-part pt-neck">
+                  <h4>
+                    下颌与颈部
+                    {reset('下颌与颈部', neckKeys)}
+                  </h4>
+                  {sliders(neckKeys)}
+                  {!filtered && <small>保留下颌主阴影。脸部过小、侧脸或遮挡时可能跳过。</small>}
+                </div>
+              )}
               {facial && show(frequency) && (
                 <div className="pt-part pt-frequency">
                   <h4>
@@ -756,7 +806,11 @@ export default function PortraitPanel({
                   <div className="pt-detail">
                     <h4>眼睛增强{reset('眼睛增强', eyes)}</h4>
                     {sliders(eyes)}
-                    {!filtered && <small>眼神光只增强现有反光，闭眼时跳过。</small>}
+                    {!filtered && (
+                      <small>
+                        闪光反色只修正瞳孔附近的青绿、红色亮点。眼神光只增强已有反光，闭眼时跳过。
+                      </small>
+                    )}
                   </div>
                 )}
                 {show(teeth) && (

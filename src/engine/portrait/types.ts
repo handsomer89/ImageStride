@@ -9,6 +9,8 @@ export const finishNames = {
   lipLines: '唇纹修整',
   sclera: '眼白净化',
   irisLight: '虹膜提亮',
+  flashReflection: '闪光反色',
+  browEyeDetail: '眉眼清晰',
   catchlight: '眼神光增强',
   toothTone: '牙齿祛黄',
   toothDetail: '牙齿清晰度',
@@ -18,7 +20,17 @@ export const finishNames = {
 } as const
 export type FinishKey = keyof typeof finishNames | 'smileLinesRight'
 export const finishKeys = [...Object.keys(finishNames), 'smileLinesRight'] as FinishKey[]
-export type Skin = Partial<Record<FinishKey, number>> & {
+const colourNames = {
+  skinBalance: '肤色均匀',
+  skinRedness: '减淡泛红',
+  skinYellow: '减淡黄气',
+  skinLift: '提亮暗部',
+} as const
+export type SkinColourKey = keyof typeof colourNames
+export const skinColourKeys = Object.keys(colourNames) as SkinColourKey[]
+const neckNames = { neckLines: '淡化颈纹', jawContour: '下颌轮廓', doubleChin: '淡化双下巴' } as const
+export const neckKeys = Object.keys(neckNames) as (keyof typeof neckNames)[]
+export type Skin = Partial<Record<FinishKey | SkinColourKey | keyof typeof neckNames, number>> & {
   acne: number
   spots: number
   darkCircles: number
@@ -43,6 +55,8 @@ const skinNames: Record<Exclude<keyof Skin, 'smileLinesRight'>, string> = {
   frequency: '高低频磨皮',
   lowFrequency: '低频平整',
   highFrequency: '高频增强',
+  ...colourNames,
+  ...neckNames,
   ...finishNames,
 }
 const shapeNames = {
