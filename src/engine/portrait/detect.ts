@@ -1,10 +1,18 @@
 import VisionWorker from './visionWorker?worker&inline'
+import { currentPlan, infer, initModels, installed } from '../../platform/models'
+import type { FaceBox } from '../../platform/modelTypes'
 import type { Landmarks } from './types'
 
-export type Analysis = { points: Landmarks; engine: 'GPU' | 'CPU' | '已保存' }
-const cache = new WeakMap<HTMLCanvasElement, { gpu: boolean; result: Promise<Analysis> }>()
+export type Analysis = {
+  points: Landmarks
+  engine: 'GPU' | 'CPU' | '已保存' | '未安装'
+  groupFailed?: boolean
+}
+type Plan = ReturnType<typeof currentPlan> & { boxes?: FaceBox[] }
+type Mask = { width: number; height: number; data: Uint8Array }
+const cache = new WeakMap<HTMLCanvasElement, { key: string; result: Promise<Analysis> }>()
 let worker: Worker | undefined
-let workerGPU = false
+let workerKey = ''
 let cooldown = 0
 let queue: Promise<unknown> = Promise.resolve()
 
@@ -12,56 +20,98 @@ function release() {
   worker?.terminate()
   worker = undefined
 }
-async function run(canvas: HTMLCanvasElement, gpu: boolean): Promise<Analysis> {
+function size(canvas: HTMLCanvasElement, edge: number) {
+  const k = Math.min(1, edge / Math.max(canvas.width, canvas.height))
+  return {
+    width: Math.max(1, Math.round(canvas.width * k)),
+    height: Math.max(1, Math.round(canvas.height * k)),
+  }
+}
+async function boxes(canvas: HTMLCanvasElement, gpu: boolean) {
+  const c = document.createElement('canvas')
+  Object.assign(c, size(canvas, 1600))
+  const ctx = c.getContext('2d', { willReadFrequently: true })!
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(canvas, 0, 0, c.width, c.height)
+  return (await infer('faces', ctx.getImageData(0, 0, c.width, c.height), gpu)).boxes
+}
+
+async function run<T>(canvas: HTMLCanvasElement, gpu: boolean, plan?: Plan): Promise<T> {
   window.clearTimeout(cooldown)
-  if (workerGPU !== gpu) release()
-  workerGPU = gpu
+  const key = String(gpu) + ':' + (plan?.pose ?? '')
+  if (key !== workerKey) release()
+  workerKey = key
   const runner = (worker ??= new VisionWorker())
-  const k = Math.min(1, 1280 / Math.max(canvas.width, canvas.height))
+  const { width, height } = size(canvas, plan ? (plan.group ? 1600 : 1280) : 512)
   const image = await createImageBitmap(canvas, {
-    resizeWidth: Math.max(1, Math.round(canvas.width * k)),
-    resizeHeight: Math.max(1, Math.round(canvas.height * k)),
+    resizeWidth: width,
+    resizeHeight: height,
     resizeQuality: 'high',
   })
-  const delegate = gpu ? 'GPU' : 'CPU'
   let timeout = 0
   try {
-    const points = await new Promise<Landmarks>((resolve, reject) => {
-      timeout = window.setTimeout(() => reject(Error('识别超时')), 30000)
+    return await new Promise<T>((resolve, reject) => {
+      timeout = window.setTimeout(() => reject(Error('识别超时')), 45000)
       runner.onerror = (e) => {
         e.preventDefault()
         reject(Error(e.message))
       }
       runner.onmessageerror = () => reject(Error('识别进程通信中断'))
       runner.onmessage = ({ data }) => (data.error ? reject(Error(data.error)) : resolve(data))
-      runner.postMessage({ image, delegate }, [image])
+      runner.postMessage({ image, delegate: gpu ? 'GPU' : 'CPU', plan }, [image])
     })
-    return { points, engine: delegate }
   } finally {
     window.clearTimeout(timeout)
     cooldown = window.setTimeout(release, 60000)
   }
 }
-
-// One outstanding request across preview and batch, bounded by a single pair of models.
-export function analyze(canvas: HTMLCanvasElement, gpu: boolean): Promise<Analysis> {
-  const prior = cache.get(canvas)
-  if (prior?.gpu === gpu) return prior.result
-  const result = queue.then(async () => {
-    if (gpu) {
-      try {
-        return await run(canvas, true)
-      } catch (error) {
-        release()
-        console.warn('GPU 人像识别失败，改用 CPU', error)
-      }
-    }
-    return run(canvas, false)
-  })
-  queue = result.catch(() => {
-    cache.delete(canvas)
-    release()
-  })
-  cache.set(canvas, { gpu, result })
+function enqueue<T>(fn: () => Promise<T>) {
+  const result = queue.then(fn)
+  queue = result.catch(release)
   return result
+}
+async function withFallback<T>(canvas: HTMLCanvasElement, gpu: boolean, plan?: Plan) {
+  if (gpu) {
+    try {
+      return { result: await run<T>(canvas, true, plan), engine: 'GPU' as const }
+    } catch (error) {
+      release()
+      console.warn('显卡识别失败，正在重试 CPU', error)
+    }
+  }
+  return { result: await run<T>(canvas, false, plan), engine: 'CPU' as const }
+}
+export async function analyze(
+  canvas: HTMLCanvasElement,
+  gpu: boolean,
+  flags: { facesOnly?: boolean; refresh?: boolean } = {},
+): Promise<Analysis> {
+  await initModels()
+  const plan: Plan = { ...currentPlan(), boxes: [] }
+  if (flags.facesOnly) plan.pose = undefined
+  if (!plan.face && !plan.pose) return { points: { faces: [], bodies: [] }, engine: '未安装' }
+  const key = JSON.stringify([gpu, plan])
+  const prior = cache.get(canvas)
+  if (!flags.refresh && prior?.key === key) return prior.result
+  const result = enqueue(async () => {
+    let groupFailed = false
+    if (plan.group)
+      try {
+        plan.boxes = await boxes(canvas, gpu)
+      } catch (error) {
+        groupFailed = true
+        console.warn('合照增强不可用，使用基础识别', error)
+      }
+    const { result: points, engine } = await withFallback<Landmarks>(canvas, gpu, plan)
+    return { points, engine, groupFailed }
+  })
+  cache.set(canvas, { key, result })
+  result.catch(() => {
+    if (cache.get(canvas)?.result === result) cache.delete(canvas)
+  })
+  return result
+}
+export function segment(canvas: HTMLCanvasElement, gpu: boolean) {
+  if (!installed('segment')) throw Error('请先安装智能选区模型')
+  return enqueue(() => withFallback<Mask>(canvas, gpu))
 }

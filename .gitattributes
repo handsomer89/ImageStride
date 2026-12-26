@@ -1,0 +1,12 @@
+# Raw legal notices, shaders and worker source are embedded in the editor.
+# Keep the same input bytes on Windows and other development machines.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.bin binary
+*.wasm binary

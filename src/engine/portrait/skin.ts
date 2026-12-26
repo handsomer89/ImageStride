@@ -1,4 +1,5 @@
 import type { Point, Skin } from './types'
+import { separateSkin } from './frequency.ts'
 
 // MediaPipe Face Landmarker 的轮廓、眼睑、眉毛及唇缘索引。左右均按画面顺序。
 const oval = [10, 338, 297, 284, 389, 454, 361, 397, 379, 400, 152, 176, 150, 172, 132, 234, 162, 54, 67, 109]
@@ -59,7 +60,7 @@ function polygon(region: Region, ids: number[], scale: number, label: number) {
   }
 }
 
-function faceRegion(input: ImageData, landmarks: Point[]): Region | null {
+function faceRegion(input: ImageData, landmarks: Point[], outline = 0.96): Region | null {
   if (!landmarks || landmarks.length < 468) return null
   const { width, height } = input
   const points = landmarks.map((p) => p && { x: p.x * width, y: p.y * height })
@@ -80,7 +81,7 @@ function faceRegion(input: ImageData, landmarks: Point[]): Region | null {
     p.y -= top
   }
   const region = { points, left, top, w, h, size, mask: new Uint8Array(w * h) }
-  polygon(region, oval, 0.96, SKIN)
+  polygon(region, oval, outline, SKIN)
   polygon(region, lips, 1.17, 0)
   polygon(region, nostrils, 1.14, 0)
   for (const brow of brows) polygon(region, brow, 1.22, 0)
@@ -90,6 +91,20 @@ function faceRegion(input: ImageData, landmarks: Point[]): Region | null {
   }
   polygon(region, mouth, 0.91, TEETH)
   return region
+}
+
+// Restrict learned inpainting to the same protected skin region as the
+// classic repair, even when the detector also proposes hair or makeup.
+export function skinArea(input: ImageData, points: Point[]) {
+  // The trained map already localizes blemishes. Reach the lower jaw without sampling outside the face.
+  const area = faceRegion(input, points, 0.998)
+  const mask = new Uint8Array(input.width * input.height)
+  if (area)
+    for (let y = 0; y < area.h; y++)
+      for (let x = 0; x < area.w; x++) {
+        if (area.mask[y * area.w + x] === SKIN) mask[(area.top + y) * input.width + area.left + x] = 1
+      }
+  return mask
 }
 
 // 红色色差和暗色斑点分别检测。八个方向中至少六个必须呈现同向变化，
@@ -349,7 +364,12 @@ export function enhanceSkin(
     const teeth = level('teeth'),
       eyesLight = level('eyesLight'),
       rosy = level('rosy')
-    if (!(acne || spots || dark || teeth || eyesLight || rosy)) continue
+    const frequency =
+      level('frequency') ||
+      level('lowFrequency') ||
+      level('neutralGray') ||
+      Math.abs(face.params.highFrequency || 0)
+    if (!(acne || spots || dark || teeth || eyesLight || rosy || frequency)) continue
     const region = faceRegion(input, face.points)
     if (!region) continue
     if (!result) {
@@ -359,6 +379,23 @@ export function enhanceSkin(
     if (acne || spots) blemishes(input, result.data, region, acne, spots, level('textureKeep'))
     if (dark || rosy) tint(input, result.data, region, dark, rosy)
     if (teeth || eyesLight) features(input, result.data, region, teeth, eyesLight)
+    if (frequency) {
+      // Keep the existing retouch masks unchanged. Only this final pass also
+      // protects the nose bridge and overlaps with other, even unedited, faces.
+      polygon(region, [6, 98, 97, 2, 326, 327], 1.08, 0)
+      for (const other of faces) {
+        if (!other?.points || other.points === face.points || other.points.length < 468) continue
+        const points = other.points.map(
+          (p) =>
+            p && {
+              x: p.x * input.width - region.left,
+              y: p.y * input.height - region.top,
+            },
+        )
+        polygon({ ...region, points }, oval, 1.02, 0)
+      }
+      separateSkin(result.data, input.width, region, face.params)
+    }
   }
   return result ?? input
 }

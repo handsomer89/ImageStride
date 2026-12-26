@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, Download, FolderOpen, TriangleAlert, X } from 'lucide-react'
 import { Zip, ZipPassThrough } from 'fflate'
+import { defaultDetail, defaultRegions } from '../../engine/masks/detail'
+import DetailReview from './DetailReview'
+import { supportsDetail, upscale, type DetailOptions } from '../../engine/detail'
+import { useModels } from '../models/ModelCenter'
 import { desktop } from '../../platform/desktop'
 import { Thumbnail } from '../library/Filmstrip'
 import type { Edit } from '../../core/model'
@@ -9,11 +13,13 @@ import './export.css'
 type Photo = { id: string; name: string; width: number; height: number; thumb: string; edit: Edit }
 type Props = {
   items: Photo[]
-  render: (id: string, maxEdge: number) => Promise<HTMLCanvasElement>
+  render: (id: string, maxEdge: number, detail?: DetailOptions) => Promise<HTMLCanvasElement>
+  previewSource?: (id: string) => Promise<HTMLCanvasElement>
+  onModels?: (id: 'segment' | 'detail') => void
   onClose: () => void
   onExported: (ids: string[]) => void
 }
-type Progress = { done: number; total: number; name: string }
+type Progress = { done: number; total: number; name: string; detail?: boolean }
 
 function filenames(items: Photo[], suffix: string, custom: string | null, extension: string) {
   const used = new Set<string>()
@@ -100,13 +106,33 @@ function download(blob: Blob, name: string) {
   }
 }
 
-export default function ExportDialog({ items, render, onClose, onExported }: Props) {
+export default function ExportDialog({ items, render, onClose, onExported, onModels, previewSource }: Props) {
+  const { state } = useModels()
+  const capable = items.every((item) => supportsDetail(item.width, item.height))
+  const ready = state.detail?.state === 'ready'
+  const configured = desktop ? items.filter((p) => !!p.edit.detail) : []
+  const zoneReady = state.segment?.state === 'ready'
+  const usable =
+    ready &&
+    configured.every((p) => supportsDetail(p.width, p.height) && (!p.edit.detail?.regions || zoneReady))
+  const [sizeMode, changeSize] = useState(configured.length && usable ? 'saved' : 'full')
+  const enhance = sizeMode === 'detail'
+  const resize = sizeMode === 'edge'
+  const savedSize = sizeMode === 'saved'
+  const initial = configured[0]?.edit.detail ?? defaultDetail
+  const [strength, setStrength] = useState(initial.strength)
+  const [zoned, setZoned] = useState(!!initial.regions && zoneReady)
+  const [areas, setAreas] = useState(initial.regions ?? defaultRegions)
+  const regions = zoned ? areas : undefined
+  const [review, setReview] = useState<HTMLCanvasElement>()
+  const [preparing, setPreparing] = useState(false)
+  const [ratio, setRatio] = useState(0)
   const dialog = useRef<HTMLDialogElement>(null)
   const job = useRef<AbortController | null>(null)
   const [index, setIndex] = useState(0)
-  const [format, setFormat] = useState('image/jpeg')
+  const transparent = items.some((i) => i.edit.background?.mode === 'transparent')
+  const [format, setFormat] = useState(transparent ? 'image/png' : 'image/jpeg')
   const [quality, setQuality] = useState(95)
-  const [resize, setResize] = useState(false)
   const [edge, setEdge] = useState('2048')
   const [custom, setCustom] = useState(false)
   const [suffix, setSuffix] = useState('_精修')
@@ -131,7 +157,13 @@ export default function ExportDialog({ items, render, onClose, onExported }: Pro
   const filename = written.get(photo?.id) ?? names[current]
   const maxEdge = resize ? Number(edge) : 0
   const valid = !resize || (Number.isInteger(maxEdge) && maxEdge >= 1 && maxEdge <= 65535)
-  const scale = photo && maxEdge && valid ? Math.min(1, maxEdge / Math.max(photo.width, photo.height)) : 1
+  const settingsFor = (p: Photo) => (enhance ? { strength, regions } : savedSize ? p.edit.detail : undefined)
+  const setting = settingsFor(photo)
+  const scale = setting
+    ? 2
+    : photo && maxEdge && valid
+      ? Math.min(1, maxEdge / Math.max(photo.width, photo.height))
+      : 1
   const output = (length: number) => Math.max(1, Math.round(length * scale))
 
   useEffect(() => {
@@ -178,11 +210,25 @@ export default function ExportDialog({ items, render, onClose, onExported }: Pro
     }
   }
 
+  async function openReview() {
+    if (preparing || job.current || !previewSource) return
+    setPreparing(true)
+    setError('')
+    try {
+      const image = await previewSource(photo.id)
+      if (dialog.current?.open) setReview(image)
+    } catch {
+      setError('读取预览失败，请检查原片和编辑设置')
+    } finally {
+      setPreparing(false)
+    }
+  }
+
   async function start() {
-    if (job.current || !valid || picking || (desktop && !folder)) return
+    if (preparing || job.current || !valid || picking || (desktop && !folder)) return
     const pending = new Set(failed)
     const batch = items
-      .map(({ id }, i) => ({ id, name: names[i] }))
+      .map((p, i) => ({ id: p.id, name: names[i], detail: settingsFor(p) }))
       .filter(({ id }) => !pending.size || pending.has(id))
     if (!batch.length) return
     const controller = new AbortController()
@@ -199,14 +245,19 @@ export default function ExportDialog({ items, render, onClose, onExported }: Pro
       const zip = !desktop && batch.length > 1 ? archive() : null
       let single: Blob | undefined
       if (zip && batch.length >= 65535) throw new Error('照片过多，请分批导出')
-      for (const { id, name } of batch) {
+      for (const { id, name, detail } of batch) {
         if (signal.aborted) break
-        setProgress({ done: success.length + skipped.length, total: batch.length, name })
+        setRatio(0)
+        setProgress({ done: success.length + skipped.length, total: batch.length, name, detail: !!detail })
         await new Promise((resolve) => setTimeout(resolve, 0))
         if (signal.aborted) break
         let blob: Blob
         try {
-          const canvas = await render(id, maxEdge)
+          const canvas = await render(
+            id,
+            maxEdge,
+            detail ? { ...detail, signal, progress: (done, total) => setRatio(done / total) } : undefined,
+          )
           if (signal.aborted) break
           blob = await encode(canvas, format, quality)
           if (signal.aborted) break
@@ -217,6 +268,7 @@ export default function ExportDialog({ items, render, onClose, onExported }: Pro
             saved.set(id, await desktop.writeExport(folder, name, bytes))
           }
         } catch (err) {
+          if (signal.aborted) break
           skipped.push(id)
           const reason = err instanceof Error ? err.message : '处理失败'
           firstError ||= name + ' · ' + reason.replace(/^Error invoking remote method .*?: Error: /, '')
@@ -308,7 +360,11 @@ export default function ExportDialog({ items, render, onClose, onExported }: Pro
           </div>
           {count > 1 && (
             <div className="ex-step">
-              <button aria-label="上一张" disabled={current === 0} onClick={() => setIndex(current - 1)}>
+              <button
+                aria-label="上一张"
+                disabled={preparing || current === 0}
+                onClick={() => setIndex(current - 1)}
+              >
                 <ChevronLeft size={15} />
               </button>
               {current + 1} / {count}
@@ -328,11 +384,17 @@ export default function ExportDialog({ items, render, onClose, onExported }: Pro
             {output(photo.width)} × {output(photo.height)} px
           </span>
         </section>
-        <fieldset className="ex-controls" disabled={!!progress || done}>
+        <fieldset className="ex-controls" disabled={preparing || !!progress || done}>
+          {transparent && <small>透明背景将使用 PNG 格式保留透明度</small>}
           <div className="ex-field">
             <span>图片格式</span>
             <div className="ex-segment">
-              <button aria-pressed={format === 'image/jpeg'} onClick={() => setFormat('image/jpeg')}>
+              <button
+                disabled={transparent}
+                title={transparent ? '包含透明背景，请使用 PNG' : undefined}
+                aria-pressed={format === 'image/jpeg'}
+                onClick={() => setFormat('image/jpeg')}
+              >
                 JPEG
               </button>
               <button aria-pressed={format === 'image/png'} onClick={() => setFormat('image/png')}>
@@ -361,30 +423,137 @@ export default function ExportDialog({ items, render, onClose, onExported }: Pro
           <hr />
           <label className="ex-field">
             <span>输出尺寸</span>
-            <select value={resize ? 'edge' : 'full'} onChange={(e) => setResize(e.target.value === 'edge')}>
+            <select aria-label="输出尺寸" value={sizeMode} onChange={(e) => changeSize(e.target.value)}>
+              {configured.length > 0 && (
+                <option value="saved" disabled={!usable}>
+                  按照片设置 · {configured.length} 张超清
+                </option>
+              )}
               <option value="full">原尺寸</option>
               <option value="edge">限制长边</option>
+              {desktop && (
+                <option value="detail" disabled={!capable || !ready}>
+                  AI 超清 · 2 倍
+                </option>
+              )}
             </select>
           </label>
-          <div className="ex-field">
-            <span>长边</span>
-            {resize ? (
-              <div className="ex-edge">
-                <input
-                  aria-label="长边像素"
-                  type="number"
-                  min="1"
-                  max="65535"
-                  value={edge}
-                  aria-invalid={!valid}
-                  onChange={(e) => setEdge(e.target.value)}
-                />
-                <small>px · 不放大</small>
+          {enhance && (
+            <div className="ex-field">
+              <span>增强方式</span>
+              <div className="ex-segment">
+                <button type="button" aria-pressed={!zoned} onClick={() => setZoned(false)}>
+                  全图增强
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={zoned}
+                  onClick={() => (zoneReady ? setZoned(true) : onModels?.('segment'))}
+                  title={zoneReady ? '分别调整面部、身体和背景' : '打开模型中心安装智能选区'}
+                >
+                  {zoneReady ? '分区增强' : '安装智能选区'}
+                </button>
               </div>
-            ) : (
-              <small>保留裁剪后的像素尺寸</small>
-            )}
-          </div>
+            </div>
+          )}
+          {savedSize ? (
+            <div className="ex-field">
+              <span>当前照片</span>
+              <small>
+                {!setting
+                  ? '保留原尺寸'
+                  : setting.regions
+                    ? '人脸 ' +
+                      setting.regions.face +
+                      ' · 身体 ' +
+                      setting.regions.body +
+                      ' · 背景 ' +
+                      setting.regions.background
+                    : '全图增强 ' + setting.strength + '%'}
+              </small>
+            </div>
+          ) : enhance && zoned ? (
+            <div className="ex-areas">
+              {(
+                [
+                  ['face', '面部皮肤'],
+                  ['body', '身体与头发'],
+                  ['background', '背景'],
+                ] as const
+              ).map(([key, label]) => (
+                <label key={key} className="ex-field">
+                  <span>{label}</span>
+                  <div className="ex-quality">
+                    <input
+                      aria-label={label + '超清强度'}
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={areas[key]}
+                      onChange={(e) => setAreas({ ...areas, [key]: +e.target.value })}
+                    />
+                    <output>{areas[key]}%</output>
+                  </div>
+                </label>
+              ))}
+            </div>
+          ) : (
+            <div className="ex-field">
+              <span>{enhance ? '超清强度' : '长边'}</span>
+              {enhance ? (
+                <div className="ex-quality">
+                  <input
+                    aria-label="超清强度"
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={strength}
+                    onChange={(e) => setStrength(+e.target.value)}
+                  />
+                  <output>{strength}%</output>
+                </div>
+              ) : resize ? (
+                <div className="ex-edge">
+                  <input
+                    aria-label="长边像素"
+                    type="number"
+                    min="1"
+                    max="65535"
+                    value={edge}
+                    aria-invalid={!valid}
+                    onChange={(e) => setEdge(e.target.value)}
+                  />
+                  <small>px · 不放大</small>
+                </div>
+              ) : (
+                <small>保留裁剪后的像素尺寸</small>
+              )}
+            </div>
+          )}
+          {desktop && !capable && (
+            <small>超清支持裁剪后不超过 838 万像素且长边不超过 5120 像素的照片。</small>
+          )}
+          {desktop && capable && !ready && onModels && (
+            <button className="ex-models" type="button" onClick={() => onModels('detail')}>
+              在模型中心启用 AI 超清
+            </button>
+          )}
+          {configured.length > 0 && !usable && (
+            <small className="ex-warning">
+              有照片的超清设置暂不可用，请检查模型与裁剪尺寸。可选择原尺寸导出。
+            </small>
+          )}
+          {setting && previewSource && (
+            <button className="ex-review" onClick={openReview}>
+              {preparing ? '正在读取原图…' : '预览细节'}
+            </button>
+          )}
+          {setting && (
+            <small>
+              {setting.regions ? '身体区域包括头发、衣服与配饰。' : ''}
+              本机放大两倍，随后合成水印。请核对五官与纹理。
+            </small>
+          )}
           <hr />
           <label className="ex-field">
             <span>文件命名</span>
@@ -410,9 +579,17 @@ export default function ExportDialog({ items, render, onClose, onExported }: Pro
           {progress ? (
             <div className="ex-progress">
               <div>
-                {stopping ? '正在取消…' : progress.done + 1 + ' / ' + progress.total + '　' + progress.name}
+                {stopping
+                  ? '正在取消…'
+                  : progress.done +
+                    1 +
+                    ' / ' +
+                    progress.total +
+                    '　' +
+                    (progress.detail ? '超清 ' + Math.round(ratio * 100) + '% · ' : '') +
+                    progress.name}
               </div>
-              <progress value={progress.done} max={progress.total} />
+              <progress value={progress.done + ratio} max={progress.total} />
             </div>
           ) : !valid || error ? (
             <span className="ex-warning">
@@ -439,7 +616,7 @@ export default function ExportDialog({ items, render, onClose, onExported }: Pro
         {!progress && (
           <button
             className="ex-primary"
-            disabled={!valid || picking || (!!desktop && !folder)}
+            disabled={!valid || preparing || picking || (!!desktop && !folder)}
             onClick={done ? onClose : start}
           >
             {done
@@ -452,6 +629,15 @@ export default function ExportDialog({ items, render, onClose, onExported }: Pro
           </button>
         )}
       </footer>
+      {review && setting && (
+        <DetailReview
+          image={review}
+          onClose={() => setReview(undefined)}
+          run={(source, signal, area) =>
+            upscale(source, { ...setting, signal, preview: { source: review, area } })
+          }
+        />
+      )}
     </dialog>
   )
 }

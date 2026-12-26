@@ -1,0 +1,457 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import test from 'node:test'
+import { compileFunction } from 'node:vm'
+import ts from 'typescript'
+import {
+  blank,
+  isManual,
+  markManualChanges,
+  scaledPreset,
+  syncEdit,
+  type Edit,
+  type Photo,
+  type Preset,
+} from '../../src/core/model.ts'
+import { parseCube } from '../../src/engine/lut.ts'
+import { backgroundDefaults } from '../../src/engine/masks/backdrop.ts'
+import { backdropConfig } from '../../src/engine/masks/background.ts'
+import { pack } from '../../src/engine/masks/raster.ts'
+import { defaultRegion, regionConfig } from '../../src/engine/masks/semantic.ts'
+import { updateComplexion } from '../../src/engine/portrait/complexion.ts'
+import { repairFor, type RepairPatch } from '../../src/engine/portrait/repair.ts'
+import { valuesFor } from '../../src/engine/portrait/settings.ts'
+import type { Landmarks, Point, PortraitEdit } from '../../src/engine/portrait/types.ts'
+import type { Effects } from '../../src/features/editor/recipe.ts'
+
+// The two renderer modules use Vite extensionless imports and transitively load
+// browser workers. Compile only these checked-in modules in memory. Inject I/O
+// per test, leaving real edit, geometry, patch encoding and merge logic intact.
+function load<T>(file: string, mocks: Record<string, unknown>, globals = {}): T {
+  const url = new URL('../../src/' + file + '.ts', import.meta.url)
+  const require = createRequire(url)
+  const { outputText } = ts.transpileModule(readFileSync(url, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  })
+  const run = compileFunction(outputText, ['require', 'exports'], {
+    filename: file,
+    contextExtensions: [globals],
+  })
+  const exports = {}
+  run((id: string) => mocks[id] ?? require(id.endsWith('.ts') ? id : id + '.ts'), exports)
+  return exports as T
+}
+
+function face(x = 0.25, size = 0.2): Point[] {
+  const points = Array.from({ length: 478 }, () => ({ x, y: 0.3 }))
+  points[10].y -= size / 2
+  points[152].y += size / 2
+  points[234].x -= size / 2
+  points[454].x += size / 2
+  return points
+}
+
+function portrait(...faces: Point[][]): PortraitEdit {
+  return { landmarks: { faces, bodies: [] }, values: {}, manual: [], people: {}, bodies: {} }
+}
+
+const raster = (planes: number) => pack(1, 1, planes, new Uint8Array(planes).fill(128))
+const patch = (face: number, planes = 6): RepairPatch => ({
+  face,
+  x: face / 2,
+  y: 0,
+  w: 0.5,
+  h: 0.5,
+  map: raster(planes),
+  count: 1,
+})
+const neural = { mode: 'neural', protect: true } as const
+const tone = { strength: 65, texture: 40 }
+const lut = parseCube('LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1')
+
+function studio(points: Landmarks = { faces: [face()], bodies: [] }) {
+  const reads: string[] = [],
+    inferred: string[] = [],
+    detections: unknown[] = []
+  const masks = { map: raster(6), matte: raster(1) }
+  const models = {
+    installed: () => true,
+    infer: async (key: string, image: ImageData) => {
+      inferred.push(key)
+      const n = image.width * image.height
+      return key === 'tone'
+        ? { blend: new Float32Array(n * 3).fill(0.5) }
+        : { rgba: image.data, mask: new Uint8Array(n) }
+    },
+  }
+  const context = {
+    drawImage() {},
+    getImageData: (_x: number, _y: number, width: number, height: number) => ({
+      width,
+      height,
+      data: new Uint8ClampedArray(width * height * 4),
+    }),
+  }
+  const document = { createElement: () => ({ getContext: () => context }) }
+  const learned = load<typeof import('../../src/engine/portrait/learned.ts')>(
+    'engine/portrait/learned',
+    {
+      '../../platform/models': models,
+      './detect': {
+        analyze: async (_src: unknown, _gpu: boolean, flags?: { facesOnly?: boolean }) => {
+          detections.push(flags)
+          return { points: flags?.facesOnly ? { ...points, bodies: [] } : points }
+        },
+      },
+    },
+    { document },
+  )
+  const recipe = load<typeof import('../../src/features/editor/recipe.ts')>('features/editor/recipe', {
+    '../../engine/portrait/learned': learned,
+    '../../platform/models': models,
+    '../../engine/masks/prepare': { separate: async () => masks.map, matteFor: async () => masks.matte },
+    '../../engine/render': {
+      sourceFor: async (photo: Photo) => {
+        reads.push(photo.id)
+        return { width: photo.width, height: photo.height }
+      },
+    },
+  })
+  function apply(edit: Edit, effects: Effects, protect = true, id = 'target', original?: HTMLCanvasElement) {
+    const photo: Photo = {
+      id,
+      edit,
+      width: 1000,
+      height: 1000,
+      stars: 0,
+      flag: false,
+      name: id,
+      exported: false,
+      thumb: '',
+    }
+    return recipe.prepareEffects(photo, edit, effects, protect, false, () => {}, original)
+  }
+  return { ...recipe, apply, reads, inferred, masks, models, detections }
+}
+
+test('上次同步的调整可再次更新，手改和旧项目仅保护相应组', async () => {
+  const s = studio()
+  const first: Preset = {
+    name: '人像',
+    values: {},
+    lut,
+    complexion: tone,
+    semantic: [{ ...defaultRegion, bits: 8 }],
+    background: { ...backgroundDefaults, quality: 'semantic' },
+  }
+  const result = await s.apply(blank(), first)
+  assert.equal(result.issues.size, 0)
+  const base: Edit = structuredClone(result.edit)
+  const next: Preset = {
+    ...first,
+    lut: { ...lut, strength: 35 },
+    complexion: { ...tone, strength: 37 },
+    semantic: [{ ...defaultRegion, bits: 16 }],
+    background: { ...first.background!, color: '#123456' },
+  }
+  const repeated = await s.apply(s.withPreset(base, next, true), next)
+  assert.equal(repeated.edit.lut?.strength, 35)
+  assert.equal(repeated.edit.complexion?.strength, 37)
+  assert.equal(repeated.edit.semantic?.layers[0].bits, 16)
+  assert.equal(repeated.edit.background?.color, '#123456')
+  assert.equal(repeated.edit.background?.matte, base.background?.matte)
+  assert.equal(repeated.edit.semantic?.map, base.semantic?.map)
+  assert.deepEqual(s.inferred, ['tone'])
+  assert.equal(base.lut?.strength, 100)
+  const touched = markManualChanges(base, { ...base, lut: { ...lut, strength: 22 } })
+  const protectedEdit = (await s.apply(s.withPreset(touched, next, true), next)).edit
+  assert.equal(protectedEdit.lut?.strength, 22)
+  assert.equal(protectedEdit.complexion?.strength, 37)
+  const legacy = { ...base, syncedEffects: undefined }
+  assert.deepEqual((await s.apply(legacy, next)).edit, legacy)
+  assert.equal((await s.apply(legacy, next, false)).edit.lut?.strength, 35)
+})
+
+test('同步从目标原片生成数据，匀肤不丢弃同次检测到的姿态', async () => {
+  const bodies = [[{ x: 0.5, y: 0.2 }]]
+  const s = studio({ faces: [face()], bodies })
+  const { edit, issues } = await s.apply(
+    blank(),
+    {
+      complexion: tone,
+      semantic: [defaultRegion],
+      background: { ...backgroundDefaults, quality: 'semantic' },
+    },
+    true,
+    'photo-B',
+  )
+  assert.equal(issues.size, 0)
+  assert.deepEqual(s.reads, ['photo-B'])
+  assert.equal(s.detections.length, 1)
+  assert.deepEqual(edit.portrait?.landmarks.bodies, bodies)
+  assert.equal(edit.semantic?.map, s.masks.map)
+  assert.equal(edit.background?.matte, s.masks.matte)
+})
+
+test('跨照片同步只传参数，原图笔刷、坐标和人脸补丁不写入目标', async () => {
+  const s = studio()
+  const source: Edit = {
+    ...blank(),
+    portrait: portrait(face(0.8)),
+    spots: [{ x: 0.7, y: 0.2, r: 0.01 }],
+    repair: { ...neural, patches: [patch(0)] },
+    semantic: { map: raster(6), layers: [{ ...defaultRegion, custom: raster(1), exposure: 0.5 }] },
+    background: { ...backgroundDefaults, quality: 'semantic', matte: raster(1) },
+  }
+  source.values.exposure = 1
+  source.portrait!.people[0] = { acne: 90 }
+  const target = { ...blank(), spots: [{ x: 0.1, y: 0.4, r: 0.02 }] }
+  const base = syncEdit(source, target, ['exposure'], false)
+  const { edit, issues } = await s.apply(
+    base,
+    {
+      semantic: source.semantic!.layers.map(regionConfig),
+      background: backdropConfig(source.background!),
+      portrait: { acne: 30 },
+      repair: neural,
+    },
+    false,
+  )
+  assert.equal(issues.size, 0)
+  assert.equal(edit.values.exposure, 1)
+  assert.equal(edit.spots, target.spots)
+  assert.equal(edit.semantic?.layers[0].custom, undefined)
+  assert.equal(edit.semantic?.layers[0].exposure, 0.5)
+  assert.equal(edit.semantic?.map, s.masks.map)
+  assert.equal(edit.background?.matte, s.masks.matte)
+  assert.equal(edit.portrait?.landmarks.faces[0][1].x, 0.25)
+  assert.equal(valuesFor(edit.portrait, { face: 0 }).acne, 30)
+  assert.notEqual(edit.repair?.patches[0].map, source.repair?.patches[0].map)
+  assert.deepEqual(s.inferred, ['blemish'])
+})
+
+test('旧照片只有人脸定位时补全缺失姿态，不替换已有单人设置和人脸编号', async () => {
+  const body = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.3 }))
+  body[11] = { x: 0.62, y: 0.2 }
+  body[12] = { x: 0.38, y: 0.2 }
+  body[23] = { x: 0.58, y: 0.5 }
+  body[24] = { x: 0.42, y: 0.5 }
+  const s = studio({ faces: [face(0.75), face()], bodies: [body] })
+  const p = portrait(face(), face(0.75))
+  p.people[0] = { rosy: 20 }
+  const { edit, issues } = await s.apply({ ...blank(), portrait: p }, { portrait: { waist: 36 } })
+  assert.equal(issues.size, 0)
+  assert.equal(edit.portrait?.values.waist, 36)
+  assert.deepEqual(edit.portrait?.landmarks.bodies, [body])
+  assert.equal(edit.portrait?.landmarks.faces, p.landmarks.faces)
+  assert.deepEqual(edit.portrait?.people, p.people)
+  assert.equal(s.detections.length, 1)
+})
+
+test('缺失五官与姿态时不写入无效参数，保留可用的皮肤调整', async () => {
+  const s = studio({ faces: [[]], bodies: [] })
+  const { edit, issues } = await s.apply(blank(), { portrait: { eyeSize: 42, waist: 27, rosy: 8 } })
+  assert.equal(edit.portrait?.values.eyeSize, undefined)
+  assert.equal(edit.portrait?.values.waist, undefined)
+  assert.equal(edit.portrait?.values.rosy, 8)
+  assert.equal(issues.size, 2)
+})
+
+test('手调祛痘受保护时，同步祛斑不切换算法或保痣选项', async () => {
+  const s = studio()
+  const p = portrait(face())
+  p.values.acne = 80
+  p.manual.push('acne')
+  const base = { ...blank(), portrait: p, repair: { ...neural, patches: [patch(0)] } }
+  const effects: Effects = { portrait: { acne: 30, spots: 40 }, repair: { mode: 'classic', protect: false } }
+  const before = structuredClone(base)
+  const { edit } = await s.apply(base, effects)
+  assert.equal(edit.portrait?.values.acne, 80)
+  assert.equal(edit.portrait?.values.spots, 40)
+  assert.deepEqual(repairFor(edit.repair, null), neural)
+  const forced = (await s.apply(base, effects, false)).edit
+  assert.deepEqual(repairFor(forced.repair, null), effects.repair)
+  assert.equal(forced.portrait?.values.acne, 30)
+  assert.deepEqual(base, before)
+})
+
+test('同步算法时手调单人的经典祛瑕不变，其他人可切换 AI', async () => {
+  const s = studio()
+  const p = portrait(face(), face(0.75))
+  p.people[0] = { acne: 75, spots: 75 }
+  const base: Edit = { ...blank(), portrait: p }
+  const { edit } = await s.apply(base, { portrait: { spots: 33 }, repair: neural })
+  assert.equal(valuesFor(edit.portrait, { face: 0 }).spots, 75)
+  assert.equal(valuesFor(edit.portrait, { face: 1 }).spots, 33)
+  assert.equal(repairFor(edit.repair, 0).mode, 'classic')
+  assert.deepEqual(repairFor(edit.repair, 1), neural)
+})
+
+test('补算新人物时保留小脸已有的修补和匀肤数据，只计算缺项', async () => {
+  const s = studio()
+  const base: Edit = {
+    ...blank(),
+    portrait: portrait(face(0.25, 0.02), face(0.75)),
+    syncedEffects: ['complexion'],
+    repair: { ...neural, people: { 0: { ...neural, protect: false } }, patches: [patch(0)] },
+    complexion: { ...tone, people: { 0: { ...tone, strength: 38 } }, patches: [patch(0, 3)] },
+  }
+  const before = structuredClone(base)
+  const { edit, issues } = await s.apply(base, { portrait: { acne: 40 }, repair: neural, complexion: tone })
+  assert.equal(issues.size, 0)
+  assert.deepEqual(s.inferred.sort(), ['blemish', 'tone'])
+  for (const key of ['repair', 'complexion'] as const) {
+    assert.deepEqual(edit[key]?.patches.map((p) => p.face).sort(), [0, 1])
+    assert.equal(edit[key]?.patches.find((p) => p.face === 0)?.map, base[key]?.patches[0].map)
+    assert.deepEqual(edit[key]?.people, base[key]?.people)
+  }
+  assert.deepEqual(base, before)
+})
+
+test('补丁和定位完整时只改强度，离线原片无需解码或重新推理', async () => {
+  const s = studio()
+  const base: Edit = {
+    ...blank(),
+    portrait: portrait(face()),
+    syncedEffects: ['complexion'],
+    repair: { ...neural, patches: [patch(0)] },
+    complexion: { ...tone, patches: [patch(0, 3)] },
+  }
+  const { edit, issues } = await s.apply(base, {
+    portrait: { acne: 26 },
+    repair: neural,
+    complexion: { strength: 41, texture: 20 },
+  })
+  assert.equal(issues.size, 0)
+  assert.equal(edit.portrait?.values.acne, 26)
+  assert.equal(edit.complexion?.strength, 41)
+  assert.deepEqual(s.inferred, [])
+  assert.deepEqual(s.detections, [])
+  assert.deepEqual(s.reads, [])
+})
+
+test('仅匀肤过一个人时，保留个人设置并同步其他人的全局强度', async () => {
+  const s = studio()
+  const before: Edit = { ...blank(), portrait: portrait(face(), face(0.75)) }
+  const people = { 0: { ...tone, strength: 88 } }
+  const base = markManualChanges(before, {
+    ...before,
+    complexion: {
+      ...tone,
+      strength: 0,
+      people,
+      patches: [patch(0, 3)],
+    },
+  })
+  const { edit } = await s.apply(base, { complexion: tone })
+  assert.equal(edit.complexion?.strength, 65)
+  assert.deepEqual(edit.complexion?.people, people)
+  assert.ok(edit.complexion?.patches.some((p) => p.face === 1))
+})
+
+test('匀肤全局强度手动归零也保护，强制同步仅替换全局值', async () => {
+  const s = studio()
+  const { edit: first } = await s.apply(blank(), { complexion: tone })
+  const personal = updateComplexion(first.complexion!, { ...tone, strength: 81 }, 0)
+  const local = markManualChanges(first, { ...first, complexion: personal })
+  assert.equal(isManual(local, 'complexion'), false)
+  const off = updateComplexion(personal, { ...tone, strength: 0 }, null)
+  const base = markManualChanges(local, { ...local, complexion: off })
+  assert.equal(isManual(base, 'complexion'), true)
+  const kept = await s.apply(base, { complexion: tone })
+  assert.equal(kept.edit.complexion?.strength, 0)
+  const forced = await s.apply(base, { complexion: tone }, false)
+  assert.equal(forced.edit.complexion?.strength, 65)
+  assert.equal(forced.edit.complexion?.people?.[0].strength, 81)
+  assert.equal(isManual(forced.edit, 'complexion'), false)
+  assert.deepEqual(s.inferred, ['tone'])
+})
+
+test('清空最后一个全局人像值时仍保留匀肤补丁对应的定位', async () => {
+  const s = studio()
+  const p = portrait(face(), face(0.75))
+  p.values.spots = 55
+  const base: Edit = {
+    ...blank(),
+    portrait: p,
+    complexion: {
+      ...tone,
+      strength: 0,
+      people: { 1: tone },
+      patches: [patch(1, 3)],
+    },
+  }
+  const { edit } = await s.apply(base, { portrait: { spots: 0 } }, false)
+  assert.equal(valuesFor(edit.portrait).spots, 0)
+  assert.deepEqual(edit.portrait?.landmarks, p.landmarks)
+  assert.equal(edit.complexion, base.complexion)
+})
+
+test('单个模型不可用时保留旧修补，其他可用参数照常更新', async () => {
+  const s = studio()
+  s.models.installed = () => false
+  const p = portrait(face(), face(0.75))
+  p.values.acne = 19
+  const base = { ...blank(), portrait: p, repair: { ...neural, patches: [patch(0)] } }
+  const { edit, issues } = await s.apply(base, {
+    portrait: { acne: 72, textureKeep: 37, rosy: 20 },
+    repair: neural,
+    lut,
+  })
+  assert.ok(issues.size > 0)
+  assert.equal(edit.repair, base.repair)
+  assert.equal(edit.portrait?.values.acne, 19)
+  assert.equal(edit.portrait?.values.textureKeep, undefined)
+  assert.equal(edit.portrait?.values.rosy, 20)
+  assert.equal(edit.lut, lut)
+})
+
+test('推理失败后同一画布可以重试，已成功的补丁可供预览与应用复用', async () => {
+  const s = studio()
+  const original = { width: 1000, height: 1000 } as HTMLCanvasElement
+  const edit = { ...blank(), portrait: portrait(face()) }
+  const apply = () => s.apply(edit, { complexion: tone }, true, 'current', original)
+  const infer = s.models.infer
+  s.models.infer = async () => {
+    throw Error('模型被中断')
+  }
+  const failed = await apply()
+  assert.ok(failed.issues.size > 0)
+  assert.equal(failed.edit.complexion, undefined)
+  s.models.infer = infer
+  const preview = await apply()
+  const committed = await apply()
+  assert.equal(preview.issues.size + committed.issues.size, 0)
+  assert.equal(preview.edit.complexion?.patches.length, 1)
+  assert.equal(preview.edit.complexion?.patches[0].map, committed.edit.complexion?.patches[0].map)
+  assert.deepEqual(s.inferred, ['tone'])
+  assert.deepEqual(s.reads, [])
+})
+
+test('追加选区保留笔刷和手动保护，最多八层，强度缩放不改预设原值', async () => {
+  const s = studio()
+  const custom = raster(1)
+  const layers = Array.from({ length: 7 }, () => ({ ...defaultRegion, custom }))
+  const base: Edit = { ...blank(), semantic: { map: raster(6), layers } }
+  const preset: Preset = {
+    name: '局部',
+    values: {},
+    lut,
+    complexion: tone,
+    portrait: { rosy: 40 },
+    semantic: [{ ...defaultRegion, bits: 16, opacity: 80 }, defaultRegion],
+  }
+  const half = scaledPreset(preset, 50)
+  assert.equal(half.lut?.strength, 50)
+  assert.equal(half.complexion?.strength, 33)
+  assert.equal(half.portrait?.rosy, 20)
+  const { edit, issues } = await s.apply(base, { semantic: half.semantic, append: true })
+  assert.ok(issues.size > 0)
+  assert.equal(edit.semantic?.layers.length, 8)
+  assert.equal(edit.semantic?.layers[0].custom, custom)
+  assert.equal(edit.semantic?.layers[7].opacity, 40)
+  assert.ok(isManual(edit, 'semantic'))
+  assert.equal(preset.semantic?.[0].opacity, 80)
+  assert.equal(base.semantic?.layers.length, 7)
+})

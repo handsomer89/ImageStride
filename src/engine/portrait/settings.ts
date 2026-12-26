@@ -2,6 +2,7 @@ import {
   bodyKeys,
   type Body,
   pairs,
+  legacyLinked,
   portraitKeys,
   portraitDefaults,
   type Point,
@@ -37,12 +38,24 @@ export function subjects(points: Landmarks, aspect: number): Person[] {
   return list
 }
 
+// In 0.3 these four controls affected both sides with just one stored value.
+// Expand each layer *before* combining layers: an old individual setting must
+// override both sides even after the group has independent right-side values.
+function expandLinked(values?: PortraitPatch) {
+  const expanded = { ...values }
+  for (const key of legacyLinked) {
+    const right = pairs[key]!
+    if (values?.[key] !== undefined && values[right] === undefined) expanded[right] = values[key]
+  }
+  return expanded
+}
+
 export function valuesFor(edit?: PortraitEdit, person?: Person) {
   return {
     ...portraitDefaults,
-    ...edit?.values,
-    ...(person?.face !== undefined && edit?.people[person.face]),
-    ...(person?.body !== undefined && edit?.bodies[person.body]),
+    ...expandLinked(edit?.values),
+    ...(person?.face !== undefined && expandLinked(edit?.people[person.face])),
+    ...(person?.body !== undefined && expandLinked(edit?.bodies[person.body])),
   }
 }
 
@@ -60,10 +73,17 @@ export function changePortrait(
 ): PortraitEdit | undefined {
   const next: PortraitEdit = {
     landmarks,
-    values: { ...prev?.values },
+    values: expandLinked(prev?.values),
     people: { ...prev?.people },
     bodies: { ...prev?.bodies },
     manual: [...(prev?.manual ?? [])],
+  }
+  for (const key of legacyLinked) {
+    const right = pairs[key]!
+    if (prev?.manual.includes(key) && prev.values[right] === undefined && !next.manual.includes(right)) {
+      next.manual.push(right)
+      next.values[right] ??= 0
+    }
   }
   for (const k of portraitKeys) {
     const value = patch[k]
@@ -73,7 +93,15 @@ export function changePortrait(
       const i = body ? person.body : person.face
       if (i === undefined) continue
       const entries = body ? next.bodies : next.people
-      const overrides = { ...entries[i] }
+      const overrides = expandLinked(entries[i])
+      if (
+        mode !== 'reset' &&
+        pairs[k] &&
+        overrides[pairs[k]!] === undefined &&
+        legacyLinked.some((name) => name === k) &&
+        patch[pairs[k]!] === undefined
+      )
+        overrides[pairs[k]!] = next.values[pairs[k]!] ?? 0
       if (mode === 'reset') delete overrides[k]
       else overrides[k] = value
       if (Object.keys(overrides).length) entries[i] = overrides
@@ -81,6 +109,8 @@ export function changePortrait(
     } else {
       if (!(body ? landmarks.bodies : landmarks.faces).length) continue
       if (mode === 'protect' && next.manual.includes(k)) continue
+      if (mode !== 'reset' && pairs[k] && legacyLinked.some((name) => name === k))
+        next.values[pairs[k]!] ??= 0
       next.manual = next.manual.filter((m) => m !== k)
       if (mode === 'manual') next.manual.push(k)
       if (value || (mode !== 'reset' && (pairs[k] || Object.values(pairs).includes(k))))
@@ -99,6 +129,11 @@ export function changePortrait(
 export function selectPortrait(values: PortraitPatch, fields: PortraitKey[], percent = 100) {
   const patch: PortraitPatch = {}
   for (const k of fields) patch[k] = Math.round(((values[k] ?? 0) * percent) / 100)
+  for (const key of legacyLinked) {
+    const right = pairs[key]!
+    if (patch[key] !== undefined && values[right] === undefined && patch[right] === undefined)
+      patch[right] = patch[key]
+  }
   return patch
 }
 export function transformPortrait(edit: PortraitEdit, transform: (p: Point) => Point) {

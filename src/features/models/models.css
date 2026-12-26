@@ -1,0 +1,259 @@
+.windows .head-right .model-button {
+  width: auto;
+  padding: 0 7px;
+  font-size: 12px;
+}
+.model-button svg,
+.model-needed svg {
+  color: var(--gold);
+}
+.model-center {
+  padding: 0;
+  width: min(776px, 94vw);
+  max-height: min(875px, 94vh);
+  border: 1px solid #46484e;
+  border-radius: 12px;
+  box-shadow: 0 24px 120px #000b;
+  background: #242529;
+  color: #e6e6e9;
+  overflow: hidden;
+}
+.model-center[open] {
+  display: flex;
+  flex-direction: column;
+}
+.model-center::backdrop {
+  background: #060709a6;
+}
+.model-center header,
+.mc-plans,
+.mc-main label,
+.mc-actions,
+.model-center footer,
+.mc-prefs,
+.mc-prefs label,
+.model-center footer div,
+.mc-sub {
+  display: flex;
+  align-items: center;
+}
+.model-center header {
+  padding: 15px 22px;
+  gap: 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 15px;
+}
+.model-center header svg:first-child {
+  color: var(--gold);
+}
+.model-center header small {
+  color: var(--sub);
+  font-size: 12px;
+  margin-left: auto;
+}
+.model-center header button {
+  padding: 4px;
+}
+.model-center header button svg:first-child {
+  color: var(--sub);
+}
+.mc-plans {
+  gap: 8px;
+  color: #b5b7bd;
+  padding: 12px 22px;
+  font-size: 12px;
+}
+.mc-plans button {
+  background: #34363b;
+  padding: 5px 10px;
+  border: 1px solid #45474c;
+  border-radius: 5px;
+  color: #e2e3e7;
+}
+.mc-plans button:hover {
+  border-color: #c1a04b;
+  color: var(--gold);
+}
+.mc-plans button:last-child {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.mc-plans button:nth-last-child(2) {
+  background: transparent;
+  border: 0;
+  color: var(--sub);
+}
+.mc-scroll {
+  overflow: auto;
+  min-height: 70px;
+  padding: 0 18px;
+}
+.mc-row {
+  border-top: 1px solid var(--line);
+  padding: 10px 6px;
+}
+.mc-row.picked {
+  background: #ffcf5408;
+}
+.mc-main {
+  display: grid;
+  grid-template-columns: 1fr 82px 76px 105px;
+  gap: 12px;
+  align-items: center;
+}
+.mc-main label {
+  gap: 11px;
+  cursor: pointer;
+  min-width: 0;
+}
+.mc-main label > svg {
+  color: #b8bac2;
+}
+.mc-main label > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mc-main small,
+.mc-sub,
+.mc-bytes,
+.mc-state,
+.mc-info {
+  font-size: 12px;
+  color: #aaadb5;
+}
+.mc-main b {
+  font-weight: 500;
+  font-size: 13px;
+}
+.mc-main small {
+  color: #9296a1;
+}
+.mc-main input,
+.mc-prefs input {
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--gold);
+}
+.mc-sub,
+.mc-info {
+  padding-left: 58px;
+  margin: 2px 0 0;
+  gap: 10px;
+  line-height: 1.65;
+}
+.mc-info {
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.mc-sub progress {
+  width: 200px;
+  accent-color: var(--gold);
+  height: 6px;
+}
+.mc-main label .mc-ok,
+.mc-state.ready {
+  color: #8ac9a9;
+}
+.mc-warn,
+.mc-state.error,
+.mc-state.downloading {
+  color: #ffc176;
+}
+.mc-actions {
+  justify-content: flex-end;
+  gap: 3px;
+}
+.mc-actions button {
+  height: 26px;
+  min-width: 26px;
+  padding: 0 4px;
+  font-size: 12px;
+  color: #bbbdc5;
+}
+.mc-actions button[aria-expanded='true'] {
+  transform: rotate(180deg);
+}
+.mc-actions .mc-fetch {
+  color: var(--gold);
+}
+.mc-state,
+.mc-bytes {
+  text-align: right;
+}
+.model-center footer {
+  justify-content: space-between;
+  padding: 14px 22px;
+  gap: 8px;
+  background: #202125;
+  border-top: 1px solid var(--line);
+}
+.model-center footer div {
+  gap: 9px;
+  color: #b7b9c1;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.model-center footer .primary {
+  height: 35px;
+  padding: 0 16px;
+}
+.mc-prefs {
+  padding: 12px 22px;
+  font-size: 12px;
+  gap: 18px;
+  border-top: 1px solid var(--line);
+}
+.mc-prefs label {
+  gap: 7px;
+}
+.mc-prefs select {
+  background: #1b1c20;
+  padding: 4px 7px;
+  border: 1px solid #45474c;
+  border-radius: 4px;
+}
+.model-needed {
+  width: 100%;
+  background: #ffcf540a;
+  border: 1px solid #ffcf5436;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 9px;
+  color: #e6cc83;
+  font-size: 12px;
+}
+.model-needed:hover {
+  background: #ffcf5412;
+}
+.model-needed.compact {
+  padding: 6px;
+}
+.model-needed small {
+  margin-left: auto;
+  font-size: 11px;
+  color: #babbc3;
+}
+.mc-spin {
+  animation: spin 1.2s linear infinite;
+}
+@media (max-width: 1250px) {
+  .model-button span {
+    display: none;
+  }
+}
+@media (max-height: 760px) {
+  .mc-row {
+    padding-block: 7px;
+  }
+  .mc-main small {
+    display: none;
+  }
+  .mc-prefs {
+    padding-block: 8px;
+  }
+}

@@ -1,12 +1,25 @@
 # ImageStride 第三方组件声明
 
-以下组件各自保留原有版权声明和许可条款。Windows 桌面版还使用 [Electron](https://github.com/electron/electron)，安装目录随附 Electron 和 Chromium 许可文件。桌面专用的 LibRaw 解码器与绑定见[分发声明及对应源码](desktop/raw/NOTICE.md)，人脸检测器见 [pico 声明](third_party/pico/NOTICE)。
+以下组件各自保留原有版权声明和许可条款。Windows 桌面版使用 [Electron](https://github.com/electron/electron)，安装目录随附 Electron 和 Chromium 许可文件。桌面专用的 LibRaw 解码器与绑定见[分发声明及对应源码](desktop/raw/NOTICE.md)。内嵌的轻量人脸检测级联文件见 [pico 声明](third_party/pico/NOTICE)。
 
-## MediaPipe Tasks Vision 与关键点模型
+## Windows 本地推理运行库
 
-Windows 人像面板使用 [@mediapipe/tasks-vision 1.5.0](https://www.npmjs.com/package/@mediapipe/tasks-vision/v/1.5.0)（Apache-2.0）。安装目录 `resources/licenses/mediapipe/` 内提供上游 LICENSE 和完整 NOTICE，含相关依赖声明与隐私说明。应用的内容安全策略与会话拦截器禁止向外部网络发送请求。
+- [@mediapipe/tasks-vision 1.5.0](https://www.npmjs.com/package/@mediapipe/tasks-vision/v/1.5.0) 采用 Apache-2.0，用于面部、姿态和分区推理。`resources/licenses/mediapipe/` 内提供上游 LICENSE 和完整 NOTICE，含相关依赖声明与隐私说明。
+- [ONNX Runtime Node 1.31.1](https://www.npmjs.com/package/onnxruntime-node/v/1.31.1) 采用 MIT 许可。微软 DirectML 1.15.4 采用[独立许可](third_party/onnxruntime/DirectML-LICENSE.txt)。组件版本、适用条款和依赖声明详见 [Windows 推理组件声明](third_party/onnxruntime/NOTICE.md)及安装目录 `resources/licenses/onnxruntime/`。
 
-Face Landmarker 和 Pose Landmarker Lite 随包分发，详见[模型归属](third_party/mediapipe/NOTICE.md)和[权重来源与许可](docs/model-sources.md)。安装目录 `resources/licenses/mediapipe-models/` 内另附许可与归属声明。
+## 按需安装的视觉模型
+
+Windows 安装包提供运行库、计算图模板和许可声明。下列九份模型权重由用户选装或从本地导入，许可独立于应用和运行库。照片推理在本机执行。模型下载由主进程按清单发起，来源与网络设置见[模型安装与来源指南](docs/model-sources.md)。
+
+| 模型 | 权重许可及随附声明 |
+| --- | --- |
+| Google MediaPipe Face Landmarker、Pose Landmarker Lite 和 Heavy、Selfie Multiclass | [Apache-2.0](third_party/mediapipe/LICENSE) · [四份模型归属](third_party/mediapipe/NOTICE.md) |
+| OpenCV YuNet 2023mar | [MIT](third_party/vision-models/LICENSE.yunet)，Copyright (c) 2020 Shiqi Yu |
+| MODNet，Xenova 发布的 ONNX 文件 | [Apache-2.0](third_party/vision-models/LICENSE.apache) |
+| Qualcomm 发布的 Real-ESRGAN General x4v3 ONNX 文件 | [BSD-3-Clause](third_party/vision-models/LICENSE.realesrgan)，Copyright (c) 2021, Xintao Wang |
+| ModelScope 人像美肤模型中的匀肤与祛瑕两份权重 | [Apache-2.0](third_party/vision-models/LICENSE.apache)，见[模型卡](https://www.modelscope.cn/models/iic/cv_unet_skin_retouching_torch/summary) |
+
+ImageStride 基于 Alibaba, Inc. and its affiliates 的 [ModelScope 美肤实现](https://github.com/modelscope/modelscope/tree/055496c59786022f8ecaf6b241cb8ea4b3a00d63/modelscope/models/cv/skin_retouching)改写了部分计算图和局部处理逻辑。上游代码采用 [Apache-2.0](third_party/vision-models/LICENSE.apache)。改动、来源和校验值见[视觉模型声明](third_party/vision-models/NOTICE.md)。Windows 安装目录 `resources/licenses/mediapipe-models/` 与 `resources/licenses/vision-models/` 分别提供上述模型的归属和许可原文。
 
 ## React、React DOM 与 Scheduler
 

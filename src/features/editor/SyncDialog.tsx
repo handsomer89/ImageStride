@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, X } from 'lucide-react'
-import { groups, keys, labels, type Key, type Photo, type Preset } from '../../core/model'
-import { portraitKeys, pairs, keyNames, type PortraitPatch } from '../../engine/portrait/types'
+import { groups, keys, labels, isManual, type Key, type Photo, type Preset } from '../../core/model'
+import type { Effects } from './recipe'
+import { regionConfig } from '../../engine/masks/semantic'
+import { backdropConfig } from '../../engine/masks/background'
+import { portraitKeys, pairs, keyNames } from '../../engine/portrait/types'
 import { selectPortrait } from '../../engine/portrait/settings'
 import './sync.css'
 
@@ -20,7 +23,7 @@ type Props = {
     withCurves: boolean,
     withLocal: boolean,
     withLayers: boolean,
-    portrait?: PortraitPatch,
+    effects: Effects,
   ) => void
   onClose: () => void
 }
@@ -53,6 +56,14 @@ export default function SyncDialog({
   const [fields, setFields] = useState(layersOnly ? [] : adjusted)
   const [withMixer, setMixer] = useState(!layersOnly && !!current.edit.mixer)
   const [withCurves, setCurves] = useState(!layersOnly && !!current.edit.curves)
+  const [withLut, setLut] = useState(!layersOnly && !!current.edit.lut)
+  const [withDetail, setDetail] = useState(!layersOnly && !!current.edit.detail)
+  const [withTone, setTone] = useState(!layersOnly && !!current.edit.complexion?.strength)
+  const [withRegions, setRegions] = useState(!layersOnly && !!current.edit.semantic)
+  const customBackground = current.edit.background?.mode === 'image'
+  const shareBackground = !!current.edit.background && !customBackground
+  const [withBackground, setBackground] = useState(!layersOnly && shareBackground)
+  const [append, setAppend] = useState(false)
   const [withLocal, setLocal] = useState(false)
   const [withLayers, setLayers] = useState(layersOnly)
   const [targets, setTargets] = useState(() => new Set(selected))
@@ -67,8 +78,14 @@ export default function SyncDialog({
       photo.edit.manual.some((key) => fields.includes(key)) ||
       (withMixer && photo.edit.manualMixer) ||
       (withCurves && photo.edit.manualCurves) ||
-      (withLocal && photo.edit.local) ||
-      (withLayers && photo.edit.layers?.length),
+      (photo.edit.repair?.manual && (beauty.includes('acne') || beauty.includes('spots'))) ||
+      (withDetail && isManual(photo.edit, 'detail')) ||
+      (withLut && isManual(photo.edit, 'lut')) ||
+      (withTone && isManual(photo.edit, 'complexion')) ||
+      (withRegions && !append && isManual(photo.edit, 'semantic')) ||
+      (withBackground && isManual(photo.edit, 'background')) ||
+      (withLocal && isManual(photo.edit, 'local')) ||
+      (withLayers && isManual(photo.edit, 'layers')),
   )
   const count =
     fields.length +
@@ -76,6 +93,11 @@ export default function SyncDialog({
     Number(withMixer) +
     Number(withCurves) +
     Number(withLocal) +
+    Number(withDetail) +
+    Number(withLut) +
+    Number(withTone) +
+    Number(withRegions) +
+    Number(withBackground) +
     Number(withLayers)
   const valid = count > 0 && (save ? !!name.trim() : chosen.length > 0)
 
@@ -102,9 +124,28 @@ export default function SyncDialog({
   function submit() {
     if (!valid) return
     const params = beauty.length ? selectPortrait(portrait!.values, beauty) : undefined
+    const effects: Effects = {}
+    if (params) effects.portrait = params
+    if (params && (params.acne !== undefined || params.spots !== undefined)) {
+      const repair = current.edit.repair
+      effects.repair = repair
+        ? { mode: repair.mode, protect: repair.protect }
+        : { mode: 'classic', protect: true }
+    }
+    if (withTone && current.edit.complexion) {
+      const { strength, texture } = current.edit.complexion
+      effects.complexion = { strength, texture }
+    }
+    if (withDetail) effects.detail = current.edit.detail
+    if (withLut) effects.lut = current.edit.lut
+    if (withRegions && current.edit.semantic)
+      effects.semantic = current.edit.semantic.layers.map(regionConfig)
+    if (withBackground && current.edit.background && (!customBackground || !save)) {
+      effects.background = backdropConfig(current.edit.background)
+      if (customBackground && !save) effects.backdropImage = current.edit.background.image
+    }
     if (save) {
-      const preset: Preset = { name: name.trim(), values: {} }
-      if (params) preset.portrait = params
+      const preset: Preset = { name: name.trim(), values: {}, ...effects }
       if (withMixer) preset.mixer = current.edit.mixer
       if (withCurves) preset.curves = current.edit.curves
       for (const key of fields) preset.values[key] = values[key]
@@ -118,7 +159,7 @@ export default function SyncDialog({
         withCurves,
         withLocal,
         withLayers,
-        params,
+        { ...effects, append },
       )
     }
   }
@@ -210,6 +251,11 @@ export default function SyncDialog({
             onClick={() => {
               setBeauty(available)
               setFields(keys)
+              setLut(!!current.edit.lut)
+              setTone(!!current.edit.complexion?.strength)
+              setRegions(!!current.edit.semantic)
+              setBackground(shareBackground)
+              setDetail(!!current.edit.detail)
               setLocal(!save && !!current.edit.local)
               setLayers(!save && !!current.edit.layers?.length)
               setCurves(!!current.edit.curves)
@@ -222,6 +268,11 @@ export default function SyncDialog({
             onClick={() => {
               setBeauty(active)
               setFields(adjusted)
+              setLut(!!current.edit.lut)
+              setTone(!!current.edit.complexion?.strength)
+              setRegions(!!current.edit.semantic)
+              setBackground(shareBackground)
+              setDetail(!!current.edit.detail)
               setLocal(!save && !!current.edit.local)
               setLayers(!save && !!current.edit.layers?.length)
               setCurves(!!current.edit.curves)
@@ -234,6 +285,11 @@ export default function SyncDialog({
             onClick={() => {
               setBeauty([])
               setFields([])
+              setLut(false)
+              setTone(false)
+              setRegions(false)
+              setBackground(false)
+              setDetail(false)
               setLocal(false)
               setLayers(false)
               setCurves(false)
@@ -311,6 +367,81 @@ export default function SyncDialog({
               </div>
             </div>
           )}
+          {!!current.edit.complexion?.strength && (
+            <div className="sy-group">
+              <label className="sy-title">
+                <input type="checkbox" checked={withTone} onChange={(e) => setTone(e.target.checked)} />
+                AI 匀肤
+              </label>
+              <div className="sy-desc">
+                匀肤强度 {current.edit.complexion.strength} · 肌理保留 {current.edit.complexion.texture}
+              </div>
+            </div>
+          )}
+          {current.edit.lut && (
+            <div className="sy-group">
+              <label className="sy-title">
+                <input type="checkbox" checked={withLut} onChange={(e) => setLut(e.target.checked)} />
+                滤镜
+              </label>
+              <div className="sy-desc">
+                {current.edit.lut.name} · {current.edit.lut.strength}%
+              </div>
+            </div>
+          )}
+          {current.edit.semantic && (
+            <div className="sy-group">
+              <label className="sy-title">
+                <input type="checkbox" checked={withRegions} onChange={(e) => setRegions(e.target.checked)} />
+                智能选区
+              </label>
+              <div className="sy-desc">
+                在目标照片重新分区，不复制笔刷
+                {!save && (
+                  <select
+                    aria-label="智能选区合并方式"
+                    value={append ? 'add' : 'replace'}
+                    onChange={(e) => setAppend(e.target.value === 'add')}
+                  >
+                    <option value="replace">替换</option>
+                    <option value="add">叠加</option>
+                  </select>
+                )}
+              </div>
+            </div>
+          )}
+          {current.edit.detail && (
+            <div className="sy-group">
+              <label className="sy-title">
+                <input type="checkbox" checked={withDetail} onChange={(e) => setDetail(e.target.checked)} />
+                AI 超清
+              </label>
+              <div className="sy-desc">
+                导出 2 倍 ·{' '}
+                {current.edit.detail.regions ? '分区增强' : '全图 ' + current.edit.detail.strength + '%'}
+              </div>
+            </div>
+          )}
+          {current.edit.background && (
+            <div className="sy-group">
+              <label className="sy-title">
+                <input
+                  type="checkbox"
+                  disabled={customBackground && save}
+                  checked={withBackground}
+                  onChange={(e) => setBackground(e.target.checked)}
+                />
+                背景
+              </label>
+              <div className="sy-desc">
+                {customBackground
+                  ? save
+                    ? '自定义图片仅留在项目中，无法存入预设。'
+                    : '勾选后同时复制自定义背景图片，人物边缘单独计算。'
+                  : '使用目标照片的人物边缘和当前换底设置'}
+              </div>
+            </div>
+          )}
           {!save && current.edit.local && (
             <div className="sy-group">
               <label className="sy-title">
@@ -353,7 +484,7 @@ export default function SyncDialog({
             ? '请勾选至少一项参数。单人调整和手动修补仅保留在当前照片。'
             : fields.some((k) => values[k] === 0) || beauty.some((k) => !portrait?.values[k])
               ? '勾选值为 0 的参数会将该项设为 0。'
-              : '人像仅同步所有人的参数，按目标照片重新定位。单人调整、裁剪、液化和点修留在本张。'}
+              : '同步所有人参数和所选祛瑕方式。单人调整、笔刷、裁剪、液化和点修留在本张。'}
         </small>
       </div>
       <footer className="sy-footer">

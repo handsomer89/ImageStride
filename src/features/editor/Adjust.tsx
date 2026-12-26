@@ -1,3 +1,4 @@
+import PresetFiles from './PresetFiles'
 import { useEffect, useRef, useState, useMemo, type ReactNode, type CSSProperties } from 'react'
 import {
   ChevronDown,
@@ -24,7 +25,7 @@ import {
 } from '../../core/model'
 import { colorNames, type Mixer } from '../../engine/mixer'
 import { read, resize, pixelsCanvas, renderPixels } from '../../engine/render'
-import { detectFaces, type Face } from '../../engine/faces'
+import type { Face } from '../../engine/faces'
 import { histogram } from '../../engine/imaging'
 
 export function Slider({
@@ -205,7 +206,11 @@ export function FaceSelect({
   const [people, setPeople] = useState<{ face: Face; thumb: string }[] | null>(null)
   useEffect(() => {
     setPeople(null)
-    const timer = setTimeout(() => {
+    if (import.meta.env.MODE === 'desktop') return
+    let live = true
+    const timer = setTimeout(async () => {
+      const { detectFaces } = await import('../../engine/faces')
+      if (!live) return
       const source = resize(original, 540)
       const results = detectFaces(read(source))
       for (const f of individuals) if (!results.some((g) => sameFace(f, g))) results.push(f)
@@ -229,7 +234,10 @@ export function FaceSelect({
         }),
       )
     }, 15)
-    return () => clearTimeout(timer)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
   }, [original])
   return (
     <div className="faces">
@@ -272,7 +280,7 @@ function autoTone(c: HTMLCanvasElement) {
   }
 }
 
-export type Panel = '调色' | '人像' | '混色' | '质感' | '预设' | '历史' | '曲线' | '局部'
+export type Panel = '调色' | '人像' | '混色' | '质感' | '预设' | '历史' | '曲线' | '局部' | '背景'
 const shades = ['#fa665f', '#ff993c', '#ffdb4a', '#60cd73', '#36ccd5', '#538bff', '#b680f8', '#e670bd']
 export function MixPanel({
   edit,
@@ -442,6 +450,7 @@ export function Adjust({ panel, original, processed, edit, drag, apply, selectFa
 export function Looks({
   original,
   presets,
+  onAdd,
   apply,
   save,
   creative,
@@ -450,6 +459,7 @@ export function Looks({
 }: {
   original: HTMLCanvasElement
   presets: Preset[]
+  onAdd: (preset: Preset) => void
   apply: (preset: Preset) => void
   save: () => void
   creative: boolean
@@ -469,6 +479,7 @@ export function Looks({
           ...blank(),
           mixer: p.mixer,
           curves: p.curves,
+          lut: p.lut,
           values: { ...defaults, ...p.values },
         }),
       ).toDataURL('image/jpeg'),
@@ -497,16 +508,28 @@ export function Looks({
           </button>
         ))}
       </div>
+      {mine && (
+        <PresetFiles
+          presets={presets}
+          active={preset}
+          onAdd={(p) => {
+            preview(null)
+            setIndex(0)
+            setAmount(100)
+            onAdd(p)
+          }}
+        />
+      )}
       <div className="look-grid" onMouseLeave={() => preview(null)}>
         {entries.map((p, i) => (
           <button
             key={i}
             className={index === i ? 'chosen' : ''}
-            onMouseEnter={() => preview(scaledPreset(p, amount))}
+            onMouseEnter={() => preview(amount ? scaledPreset(p, amount) : null)}
             onClick={() => setIndex(i)}
             onDoubleClick={() => {
               preview(null)
-              apply(scaledPreset(p, amount))
+              if (amount) apply(scaledPreset(p, amount))
             }}
           >
             <img src={tiles[i]} alt="" />
@@ -525,14 +548,14 @@ export function Looks({
             reset={100}
             onDrag={(v) => {
               setAmount(v)
-              preview(scaledPreset(preset, v))
+              preview(v ? scaledPreset(preset, v) : null)
             }}
             onCommit={(v) => {
               setAmount(v)
               preview(null)
             }}
           />
-          <button className="primary" onClick={() => apply(scaledPreset(preset, amount))}>
+          <button className="primary" disabled={!amount} onClick={() => apply(scaledPreset(preset, amount))}>
             {creative ? '应用配方到所选 ' + count + ' 张' : '应用「' + preset.name + '」'}
           </button>
           <p>{creative ? '为所选照片批量套用配方，保留各张手动调整。' : '悬停预览，双击应用到当前照片。'}</p>

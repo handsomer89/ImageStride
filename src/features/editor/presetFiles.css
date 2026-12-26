@@ -1,0 +1,53 @@
+.preset-files {
+  padding: 0 14px 12px;
+  font-size: 12px;
+}
+.pf-tools {
+  display: flex;
+  gap: 7px;
+}
+.pf-tools button {
+  flex: 1;
+  border: 1px solid #42444a;
+  background: #2b2c30;
+  height: 28px;
+  color: #d7d9de;
+}
+.pf-tools button:hover:enabled {
+  background: #36373c;
+}
+.pf-tools .pf-import {
+  color: var(--gold);
+  border-color: #615640;
+}
+.preset-files small,
+.pf-notice {
+  display: block;
+  color: var(--sub);
+  font-size: 11px;
+  margin: 7px 0 0;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.pf-notice {
+  background: #191a1d;
+  border-radius: 5px;
+  padding: 7px 9px;
+}
+.pf-notice[role='alert'] {
+  color: #ffbb91;
+}
+.pf-notice button {
+  float: right;
+  width: 18px;
+  height: 17px;
+}
+.pf-notice summary {
+  cursor: pointer;
+  color: var(--gold);
+}
+.pf-notice details {
+  max-height: 124px;
+  overflow: auto;
+  margin-top: 3px;
+}

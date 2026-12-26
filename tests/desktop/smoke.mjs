@@ -11,7 +11,7 @@ const expect = baseExpect.configure({ timeout: 25_000 })
 if (executablePath) {
   await access(executablePath)
 } else {
-  const html = await readFile(join(root, 'dist/index.html'), 'utf8')
+  const html = await readFile(join(root, 'dist/windows/index.html'), 'utf8')
   assert.ok(
     html.includes('device-chip') && html.includes('选择文件夹'),
     '请先执行 npm run build 生成桌面版页面',

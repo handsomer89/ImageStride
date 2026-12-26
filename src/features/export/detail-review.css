@@ -1,0 +1,252 @@
+.detail-review {
+  --dr-accent: var(--gold, #ffcf54);
+  --dr-sub: #adb0b7;
+  --dr-rule: #3b3c41;
+  box-sizing: border-box;
+  margin: auto;
+  padding: 0;
+  width: min(730px, 96vw);
+  max-height: 95vh;
+  border: 1px solid #48494f;
+  border-radius: 11px;
+  color: #eceef1;
+  background: #25262a;
+  box-shadow: 0 20px 80px #000a;
+  font:
+    13px/1.5 'Microsoft YaHei UI',
+    'PingFang SC',
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.detail-review::backdrop {
+  background: #0606099c;
+}
+.detail-review * {
+  box-sizing: border-box;
+}
+.detail-review header,
+.detail-review footer,
+.dr-heading,
+.dr-meta,
+.dr-wait {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+}
+.detail-review header {
+  height: 50px;
+  padding: 0 14px 0 20px;
+  border-bottom: 1px solid var(--dr-rule);
+}
+.detail-review header > svg {
+  color: var(--dr-accent);
+}
+.detail-review strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+.detail-review header span,
+.detail-review footer span,
+.dr-meta span,
+.dr-nav p {
+  color: var(--dr-sub);
+  font-size: 12px;
+}
+.detail-review button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  font: inherit;
+  color: inherit;
+  background: none;
+  cursor: pointer;
+}
+.detail-review button:hover {
+  background: #ffffff10;
+}
+.detail-review :focus-visible {
+  outline: 1px solid var(--dr-accent);
+  outline-offset: 2px;
+}
+.detail-review header button {
+  margin-left: auto;
+  width: 28px;
+  height: 28px;
+}
+.dr-body {
+  display: grid;
+  grid-template-columns: 256px 1fr;
+}
+.dr-nav {
+  padding: 16px 18px;
+  border-right: 1px solid var(--dr-rule);
+  background: #232428;
+}
+.dr-heading,
+.dr-meta {
+  justify-content: space-between;
+}
+.dr-heading button {
+  color: var(--dr-sub);
+  font-size: 12px;
+  height: 24px;
+  padding: 0 6px;
+}
+.dr-heading button:hover {
+  color: white;
+}
+.detail-review button.dr-map {
+  cursor: crosshair;
+  width: 100%;
+  height: 272px;
+  background: #151618;
+  margin: 10px 0 14px;
+  overflow: hidden;
+  touch-action: none;
+}
+.dr-map span {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.dr-map canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.dr-map i {
+  position: absolute;
+  border: 1px solid var(--dr-accent);
+  box-shadow:
+    0 0 0 1px #100d0440 inset,
+    0 0 0 300px #05060a66;
+  cursor: grab;
+}
+.dr-map:active,
+.dr-map:active i {
+  cursor: grabbing;
+}
+.dr-meta {
+  margin: 4px 0;
+  color: #d9dae0;
+  font-size: 12px;
+}
+.dr-nav p {
+  margin: 11px 0 0;
+  line-height: 1.65;
+}
+.dr-stage {
+  display: grid;
+  place-items: center;
+  position: relative;
+  padding: 20px;
+  min-width: 0;
+  overflow: hidden;
+  background: #191a1d;
+}
+.dr-pair {
+  position: relative;
+  max-width: 100%;
+  background: repeating-conic-gradient(#36373a 0 25%, #424347 0 50%) 0 0/18px 18px;
+}
+.dr-pair canvas,
+.dr-slider {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.dr-slider {
+  cursor: ew-resize;
+  touch-action: none;
+}
+.dr-slider i {
+  position: absolute;
+  height: 100%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: #fff;
+  box-shadow: 0 0 4px #0008;
+  pointer-events: none;
+}
+.dr-slider i svg {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 29px;
+  height: 29px;
+  padding: 4px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  color: #282828;
+  background: #fff;
+  box-shadow: 0 1px 7px #0005;
+}
+.dr-slider:active i,
+.dr-slider:active i svg {
+  background: var(--dr-accent);
+}
+.dr-tag,
+.dr-wait {
+  position: absolute;
+  font-size: 12px;
+  color: #f3f3f5;
+  background: #151619d6;
+  border-radius: 4px;
+  padding: 4px 10px;
+  pointer-events: none;
+}
+.dr-tag {
+  left: 30px;
+  top: 30px;
+}
+.dr-ai {
+  right: 30px;
+  left: auto;
+  color: var(--dr-accent);
+}
+.dr-wait {
+  padding: 10px 16px;
+}
+.dr-wait svg {
+  animation: dr-spin 1s linear infinite;
+}
+@keyframes dr-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dr-wait svg {
+    animation: none;
+  }
+}
+.detail-review footer {
+  padding: 14px 20px;
+  border-top: 1px solid var(--dr-rule);
+}
+.detail-review footer span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.detail-review footer span[role='alert'] {
+  color: #ffb497;
+}
+.detail-review button.dr-primary {
+  min-width: 88px;
+  padding: 0 16px;
+  height: 32px;
+  background: var(--dr-accent);
+  color: #211b08;
+  font-weight: 600;
+}
+.detail-review button.dr-primary:hover {
+  background: #ffda78;
+}

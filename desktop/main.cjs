@@ -1,11 +1,22 @@
-const { app, protocol, session, dialog, ipcMain, BrowserWindow, Menu, shell } = require('electron')
+const {
+  app,
+  protocol,
+  session,
+  dialog,
+  ipcMain,
+  BrowserWindow,
+  Menu,
+  shell,
+  utilityProcess,
+} = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const { openLibrary } = require('./library.cjs')
 const { createExporter } = require('./exports.cjs')
 const raw = require('./raw.cjs')
+const { createModelService } = require('./models/service.cjs')
 const { visionAsset } = require('./vision.cjs')
-const lowMemory = process.argv.includes('--compact-memory') || require('node:os').totalmem() < 20 * 1024 ** 3
+const profiles = new Set(['auto', 'compact', 'standard'])
 
 const site = 'stride://editor/'
 const documentURL = site + 'index.html'
@@ -26,7 +37,7 @@ app.commandLine.appendSwitch('force_high_performance_gpu')
 app.commandLine.appendSwitch('disable-background-networking')
 const primary = app.requestSingleInstanceLock()
 if (!primary) app.quit()
-let win, catalog
+let win, catalog, models
 let ready = false,
   quitting = false,
   waiting = false
@@ -54,14 +65,16 @@ function local(e) {
     e.senderFrame.url === documentURL
   )
 }
-function bridge() {
+function bridge(setProfile) {
   const exporter = createExporter({ dialog, shell, window: win })
   const filters = [
     { name: '照片与相机 RAW', extensions: catalog.extensions },
     { name: '相机 RAW', extensions: raw.rawExtensions },
   ]
   const handlers = {
-    load: () => catalog.load(),
+    ...models.handlers,
+    setMemoryProfile: setProfile,
+    load: () => catalog.loadTransfer(),
     save: (lib) => catalog.save(lib),
     pick: async (folder) => {
       const result = await dialog.showOpenDialog(
@@ -111,12 +124,35 @@ function bridge() {
 async function boot() {
   const dir = app.getPath('userData')
   fs.mkdirSync(dir, { recursive: true })
-  catalog = openLibrary(path.join(dir, 'library.sqlite3'), raw, lowMemory)
   const preferences = path.join(dir, 'window.json')
   let prefs = {}
   try {
     prefs = JSON.parse(fs.readFileSync(preferences, 'utf8'))
   } catch {}
+  if (!prefs || typeof prefs !== 'object') prefs = {}
+  let profile = profiles.has(prefs.memory) ? prefs.memory : 'auto'
+  const lowMemory =
+    process.argv.includes('--compact-memory') ||
+    profile === 'compact' ||
+    (profile === 'auto' && require('node:os').totalmem() < 20 * 1024 ** 3)
+  catalog = openLibrary(path.join(dir, 'library.sqlite3'), raw, lowMemory)
+  function saveSettings(width, height, next = profile) {
+    const staging = preferences + '.' + require('node:crypto').randomUUID()
+    try {
+      fs.writeFileSync(
+        staging,
+        JSON.stringify({ width, height, maximized: win.isMaximized(), memory: next }),
+        { flag: 'wx' },
+      )
+      fs.renameSync(staging, preferences)
+    } catch (error) {
+      try {
+        fs.unlinkSync(staging)
+      } catch {}
+      throw error
+    }
+    profile = next
+  }
   const ses = session.defaultSession
   ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
   ses.setPermissionCheckHandler(() => false)
@@ -124,7 +160,7 @@ async function boot() {
     { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
     (_details, cb) => cb({ cancel: true }),
   )
-  const html = fs.readFileSync(path.join(__dirname, '../dist/index.html'))
+  const html = fs.readFileSync(path.join(__dirname, '../dist/windows/index.html'))
   protocol.handle('stride', async (request) => {
     if (request.method !== 'GET') return new Response(null, { status: 405 })
     if (request.url === documentURL)
@@ -136,7 +172,7 @@ async function boot() {
         },
       })
     if (request.url.startsWith(site + 'vision/'))
-      return visionAsset(request.url.slice((site + 'vision/').length))
+      return visionAsset(request.url.slice((site + 'vision/').length), models.store)
     if (request.url.startsWith(site + 'photo/')) {
       const id = request.url.slice((site + 'photo/').length)
       if (/^[0-9a-f-]{36}$/i.test(id))
@@ -172,6 +208,7 @@ async function boot() {
       additionalArguments: [
         '--studio-version=' + app.getVersion(),
         '--studio-memory=' + (lowMemory ? 'compact' : 'normal'),
+        '--studio-profile=' + profile,
       ],
     },
   })
@@ -211,14 +248,20 @@ async function boot() {
     quitting = true
     const { width, height } = win.getNormalBounds()
     try {
-      fs.writeFileSync(preferences, JSON.stringify({ width, height, maximized: win.isMaximized() }))
+      saveSettings(width, height)
     } catch {}
   })
   win.once('ready-to-show', () => {
     if (prefs.maximized !== false) win.maximize()
     win.show()
   })
-  bridge()
+  models = createModelService({ app, dialog, utilityProcess, win, compact: lowMemory })
+  bridge((next) => {
+    if (!profiles.has(next)) throw Error('无效的内存模式')
+    const { width, height } = win.getNormalBounds()
+    saveSettings(width, height, next)
+    return profile
+  })
   queued.push(...requestedFiles(process.argv))
   try {
     await win.loadURL(documentURL)
@@ -240,5 +283,8 @@ if (primary) {
       app.exit(1)
     })
   app.on('window-all-closed', () => app.quit())
-  app.on('will-quit', () => catalog?.close())
+  app.on('will-quit', () => {
+    models?.close()
+    catalog?.close()
+  })
 }

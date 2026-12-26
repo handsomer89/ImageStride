@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect } from 'react'
 import { keepFile, saveLibrary, removePhotos, loadFile } from '../platform/storage'
 import { desktop, type Source } from '../platform/desktop'
 import { importPhoto } from '../engine/render'
+import { sameEdit } from '../core/equality'
 import type { Edit, Library, Photo, Project } from '../core/model'
 
 type Change = { title: string; before: Photo[]; after: Photo[] }
@@ -136,10 +137,7 @@ export function useStudio(initial: Library, persistent: boolean) {
       const q = patch(p)
       if (
         q === p ||
-        ((p.edit === q.edit || JSON.stringify(p.edit) === JSON.stringify(q.edit)) &&
-          p.flag === q.flag &&
-          p.stars === q.stars &&
-          p.label === q.label)
+        (sameEdit(p.edit, q.edit) && p.flag === q.flag && p.stars === q.stars && p.label === q.label)
       )
         return p
       before.push(p)

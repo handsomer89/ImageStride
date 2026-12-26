@@ -1,6 +1,7 @@
 import type { Edit, Photo } from '../core/model'
 import { sizeOf, blank } from '../core/model'
 import { renderPixels } from './pipeline'
+import { upscale, type DetailOptions } from './detail'
 import { renderExport } from './workerClient'
 export { renderPixels, setHardware } from './pipeline'
 import { prepareLayers, renderLayers } from './layers'
@@ -103,11 +104,12 @@ export function cropCanvas(full: HTMLCanvasElement, edit: Edit) {
     )
   return out
 }
-export async function outputFor(photo: Photo, maxEdge: number, preview = false) {
+export async function outputFor(photo: Photo, maxEdge: number, preview = false, detail?: DetailOptions) {
   const src = await sourceFor(photo, preview ? maxEdge : 0)
   const data = preview ? renderPixels(read(src), photo.edit) : await renderExport(src, photo.edit)
   src.getContext('2d')!.putImageData(data, 0, 0)
-  const finished = cropCanvas(src, photo.edit)
+  const cropped = cropCanvas(src, photo.edit)
+  const finished = detail ? await upscale(cropped, detail) : cropped
   if (photo.edit.layers?.length) {
     await prepareLayers(photo.edit.layers)
     renderLayers(finished, photo.edit.layers)

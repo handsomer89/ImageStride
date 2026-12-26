@@ -3,6 +3,7 @@ dist/
 release/
 .cache/
 .local/
+third_party/mediapipe/*.task
 test-results/
 playwright-report/
 *.log

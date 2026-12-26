@@ -1,12 +1,16 @@
 import type { Edit, Spot } from '../core/model'
 import { processImage } from './imaging'
 import { valuesFor } from './portrait/settings'
-import { enhanceSkin } from './portrait/skin'
+import { applyComplexion } from './portrait/complexion'
+import { retouchSkin } from './portrait/repair'
 import { sculpt } from './portrait/shape'
 import { liquify } from './liquify'
 import { mixColors } from './mixer'
 import { gpuProcess } from './gpu'
 import { applyCurves } from './curves'
+import { applyLut } from './lut'
+import { applySemantic, type Overlay } from './masks/semantic'
+import { applyBackdrop } from './masks/backdrop'
 import { applyLocal, localDefaults } from './localAdjust'
 // Repair each spot by interpolating opposing edge samples. A soft feather
 // gives a continuous boundary. Spots are replayed in their original order.
@@ -44,10 +48,11 @@ let hardware = true
 export function setHardware(enabled: boolean) {
   hardware = enabled
 }
-export function renderPixels(raw: ImageData, edit: Edit, overlay = false) {
+export function renderPixels(raw: ImageData, edit: Edit, overlay: Overlay = false) {
   const p = edit.portrait
   const faces = p?.landmarks.faces.map((points, face) => ({ points, params: valuesFor(p, { face }) }))
-  const source = faces ? enhanceSkin(raw, faces) : raw
+  const repaired = faces ? retouchSkin(raw, faces, edit.repair) : raw
+  const source = edit.complexion ? applyComplexion(repaired, edit.complexion) : repaired
   // Keep tiny thumbnails on CPU to avoid readback overhead.
   let result = hardware && raw.width * raw.height >= 100000 ? gpuProcess(source, edit) : null
   if (!result) {
@@ -55,7 +60,12 @@ export function renderPixels(raw: ImageData, edit: Edit, overlay = false) {
     if (edit.mixer) result = mixColors(result, edit.mixer)
   }
   if (edit.curves) result = applyCurves(result, edit.curves)
-  if (edit.local || overlay) result = applyLocal(result, edit.local ?? localDefaults, overlay)
+  if (edit.lut) result = applyLut(result, edit.lut)
+  if (edit.local || overlay === true)
+    result = applyLocal(result, edit.local ?? localDefaults, overlay === true)
+  const focus = typeof overlay === 'object' ? overlay.layer : undefined
+  if (edit.semantic) result = applySemantic(result, edit.semantic, typeof focus === 'number' ? focus : -1)
+  if (edit.background) result = applyBackdrop(result, edit.background, focus === 'background')
   if (p && faces) {
     const bodies = p.landmarks.bodies.map((points, body) => ({ points, params: valuesFor(p, { body }) }))
     result = sculpt(result, faces, bodies)

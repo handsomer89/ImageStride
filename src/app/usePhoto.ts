@@ -1,14 +1,16 @@
 import { useEffect, useState, useMemo, useRef } from 'react'
 import { desktop } from '../platform/desktop'
 import { sourceFor, renderPixels, read, resize, pixelsCanvas } from '../engine/render'
+import type { Overlay } from '../engine/masks/semantic'
 import type { Edit, Photo } from '../core/model'
 export function usePhoto(
   current: Photo | undefined,
   edit: Edit,
   draft: boolean,
   hardware: boolean,
-  overlay: boolean,
+  overlay: Overlay,
   reload: number,
+  compareClassic = false,
 ) {
   const id = current?.id
   const rotation = current?.edit.rotation,
@@ -62,5 +64,11 @@ export function usePhoto(
     const data = renderPixels(src, edit, overlay)
     return data === pixels ? original : pixelsCanvas(data)
   }, [edit, pixels, fast, draft, original, hardware, overlay])
-  return { original, processed, error }
+  const alternative = useMemo(() => {
+    const src = draft ? fast : pixels
+    if (!src || !original || !compareClassic || !edit.repair) return
+    const data = renderPixels(src, { ...edit, repair: undefined })
+    return data === pixels ? original : pixelsCanvas(data)
+  }, [edit, pixels, fast, draft, original, hardware, compareClassic])
+  return { original, processed, error, alternative }
 }

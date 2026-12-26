@@ -264,3 +264,20 @@
     grid-template-columns: 1fr;
   }
 }
+.sy-desc {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  color: #c3c5cc;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.sy-desc select {
+  margin-left: auto;
+  border-radius: 4px;
+  background: #191a1e;
+  border: 1px solid #46474c;
+  padding: 4px 8px;
+  color: #e8e8eb;
+}

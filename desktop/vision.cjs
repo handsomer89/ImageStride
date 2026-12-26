@@ -1,26 +1,37 @@
 const { readFile } = require('node:fs/promises')
 const { join } = require('node:path')
+const { manifest } = require('./models/manifest.cjs')
 
-// Never use a request path as a filesystem path. Only the packaged WASM loader
-// has a script MIME type. All model bytes stay on this origin.
-const wasm = '../node_modules/@mediapipe/tasks-vision/wasm'
-const models = '../third_party/mediapipe'
-const assets = new Map([
-  ['vision_wasm_internal.js', [wasm, 'text/javascript']],
-  ['vision_wasm_internal.wasm', [wasm, 'application/wasm']],
-  ['face_landmarker.task', [models, 'application/octet-stream']],
-  ['pose_landmarker_lite.task', [models, 'application/octet-stream']],
+const allowed = new Map(
+  manifest
+    .filter((m) => ['face', 'pose-lite', 'pose-heavy', 'segment'].includes(m.id))
+    .map((m) => [m.file, m]),
+)
+const runtime = new Map([
+  ['vision_wasm_internal.js', 'text/javascript'],
+  ['vision_wasm_internal.wasm', 'application/wasm'],
 ])
-async function visionAsset(name) {
-  const entry = assets.get(name)
-  if (entry) {
-    try {
-      const bytes = await readFile(join(__dirname, entry[0], name))
-      return new Response(bytes, {
-        headers: { 'Content-Type': entry[1], 'X-Content-Type-Options': 'nosniff' },
-      })
-    } catch {}
+// A model response is only available once the store verified the exact build.
+// Raw ONNX and PTH files stay outside the renderer.
+async function visionAsset(name, store) {
+  const type = runtime.get(name)
+  const model = allowed.get(name)
+  if (!type && !model) return new Response(null, { status: 404 })
+  try {
+    const location = type
+      ? join(__dirname, '../node_modules/@mediapipe/tasks-vision/wasm', name)
+      : await store.path(model.id)
+    const data = await readFile(location)
+    if (model && data.length !== model.bytes) throw Error('invalid model')
+    return new Response(data, {
+      headers: {
+        'Content-Type': type ?? 'application/octet-stream',
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store',
+      },
+    })
+  } catch {
+    return new Response(null, { status: 404 })
   }
-  return new Response(null, { status: 404 })
 }
 module.exports = { visionAsset }

@@ -1,9 +1,10 @@
-import { useEffect, useState, useRef, useMemo } from 'react'
+import { useEffect, useState, useRef, useMemo, useLayoutEffect } from 'react'
 import { Help, Popup } from './Help'
 import { usePhoto } from './usePhoto'
 import {
   ChevronDown,
   PanelsTopLeft,
+  Wallpaper,
   Sparkles,
   SquarePen,
   Undo2,
@@ -50,34 +51,36 @@ import { useStudio } from './useStudio'
 import {
   adjust,
   patchValues,
+  markManualChanges,
   transform,
   syncEdit,
   sizeOf,
   blank,
-  keys,
   sameFace,
   type Edit,
   type Library,
   type Photo,
   type Preset,
 } from '../core/model'
-import { analyze } from '../engine/portrait/detect'
-import { changePortrait } from '../engine/portrait/settings'
-import { supportedBody } from '../engine/portrait/shape'
-import {
-  bodyKeys,
-  portraitKeys,
-  type Body,
-  type Landmarks,
-  type PortraitPatch,
-} from '../engine/portrait/types'
-import { outputFor, sourceFor, setHardware } from '../engine/render'
+import { withPreset, prepareEffects, needsAnalysis, type Effects } from '../features/editor/recipe'
+import DetailPanel, { detailSource } from '../features/export/DetailPanel'
+import { outputFor, setHardware } from '../engine/render'
 import { flush, loadFile, keepFile } from '../platform/storage'
-import { desktop, type Source } from '../platform/desktop'
+import { desktop, type Source, type MemoryProfile } from '../platform/desktop'
 import { gpuInfo } from '../engine/gpu'
 import { exportStats } from '../engine/workerClient'
-import PortraitPanel from '../features/portrait/PortraitPanel'
+import ModelCenter, { ModelButton, type OpenModels } from '../features/models/ModelCenter'
+import { initModels, installModels, inferenceStats } from '../platform/models'
+import type { ModelId } from '../platform/modelTypes'
+import PortraitWorkspace, { modeNames } from '../features/portrait/PortraitWorkspace'
+import type { Generate } from '../engine/portrait/learned'
 import CurvePanel from '../features/editor/CurvePanel.tsx'
+import LutPanel from '../features/editor/LutPanel'
+import SemanticPanel from '../features/masks/SemanticPanel'
+import BackgroundPanel from '../features/masks/BackgroundPanel'
+import { paintRegion, type Overlay } from '../engine/masks/semantic'
+import { paintMatte } from '../engine/masks/background'
+import type { BrushTarget, MaskPoint } from '../engine/masks/brush'
 import LocalPanel from '../features/editor/LocalPanel'
 import Creative from '../features/creative/Creative'
 import Culling from '../features/library/CullingDialog.tsx'
@@ -100,6 +103,7 @@ type Dialog =
   | 'help'
   | 'remove'
   | 'analyzing'
+  | 'models'
   | 'device'
   | 'cull'
   | 'search'
@@ -116,6 +120,7 @@ const panels = [
   ['混色', Palette],
   ['曲线', ChartSpline],
   ['局部', Blend],
+  ['背景', Wallpaper],
   ['质感', Aperture],
   ['预设', Layers],
   ['历史', History],
@@ -126,22 +131,63 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const { project, library, current, photos, selected, saved, history, say } = s
   const [page, setPage] = useState<Page>('精修')
   const [panel, setPanel] = useState<Panel>('调色')
-  const [tool, setTool] = useState<Tool>('hand')
+  const [tool, activateTool] = useState<Tool>('hand')
+  const [brush, selectBrush] = useState<BrushTarget | null>(null)
+  function setTool(value: Tool) {
+    if (brush) setOverlay(false)
+    selectBrush(null)
+    activateTool(value)
+  }
+  function setBrush(value: BrushTarget | null) {
+    activateTool('hand')
+    selectBrush(value)
+  }
   const [mode, setMode] = useState<Mode>('single')
   const [modal, show] = useState<Dialog>(null)
+  const [suggested, suggest] = useState<ModelId[]>([])
+  const openModels: OpenModels = (ids = []) => {
+    suggest(ids)
+    show('models')
+  }
+  useEffect(() => {
+    if (!desktop) return
+    void initModels().then((ids) => {
+      if (ids.length) {
+        openModels(ids)
+        void installModels(ids)
+      }
+    })
+  }, [])
   const [removing, setRemoving] = useState<string[]>([])
   const [draft, setDraft] = useState<Edit | null>(null)
   const [progress, setProgress] = useState('')
   const cancelBatch = useRef(false)
+  const busy = useRef(false)
+  const blocker = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const node = blocker.current
+    if (!node) return
+    node.showModal()
+    return () => node.close()
+  }, [modal, !!s.importing])
+  function cancelProcessing() {
+    if (cancelBatch.current) return
+    cancelBatch.current = true
+    setProgress('正在取消…')
+    void desktop?.inferenceStop().catch(() => {})
+  }
   const [look, setLook] = useState<Preset | null>(null)
   const [peek, setPeek] = useState(false)
   const [zen, setZen] = useState(false)
   const [guides, setGuides] = useState(false)
   const [reload, setReload] = useState(0)
-  const [overlay, setOverlay] = useState(false)
+  const [compareRepair, setCompareRepair] = useState(false)
+  const [overlay, setOverlay] = useState<Overlay>(false)
+  const [memory, setMemory] = useState<MemoryProfile>(desktop?.memoryProfile ?? 'auto')
+  const [memoryError, setMemoryError] = useState(false)
   const [hardware, switchHardware] = useState(() => localStorage.getItem('compute') !== 'cpu')
   const [activeLayer, selectLayer] = useState('')
-  const [recipe, setRecipe] = useState(false)
+  const [creativeTab, selectCreativeTab] = useState<'layers' | 'ai' | 'design'>('layers')
   const [home, setHome] = useState(false)
   const device = gpuInfo()
   const accelerated = hardware && device.available
@@ -155,130 +201,131 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const gallery = page === '图库',
     creative = page === '创意'
   const edit = draft ?? current?.edit ?? blank()
-  const [lookPoints, setLookPoints] = useState<{ id: string; points: Landmarks }>()
-  const orientation = current?.id + ':' + edit.rotation + ':' + edit.mirror + ':' + reload
-  function withPortrait(e: Edit, patch?: PortraitPatch, points?: Landmarks, protect = false) {
-    if (!patch || !points) return e
-    return {
-      ...e,
-      portrait: changePortrait(e.portrait, points, patch, undefined, protect ? 'protect' : 'sync'),
-    }
-  }
-  function withPreset(e: Edit, p: Preset, points?: Landmarks) {
-    const next = patchValues(e, p.values, false)
-    if (p.mixer) {
-      next.mixer = p.mixer
-      next.manualMixer = false
-    }
-    if (p.curves) {
-      next.curves = p.curves
-      next.manualCurves = false
-    }
-    const result = creative
-      ? syncEdit(
-          next,
-          e,
-          keys.filter((k) => p.values[k] !== undefined),
-          true,
-          !!p.mixer,
-          !!p.curves,
-        )
-      : next
-    return withPortrait(result, p.portrait, points, creative)
-  }
+  const [lookResult, setLookResult] = useState<{ source: Edit; preset: Preset; edit: Edit }>()
   const preview = useMemo(
     () =>
-      look
-        ? withPreset(
-            edit,
-            look,
-            edit.portrait?.landmarks ?? (lookPoints?.id === orientation ? lookPoints.points : undefined),
-          )
-        : edit,
-    [look, edit, creative, lookPoints, orientation],
+      !look
+        ? edit
+        : lookResult?.source === edit && lookResult.preset === look
+          ? lookResult.edit
+          : withPreset(edit, look, creative),
+    [edit, look, creative, lookResult],
   )
-  const { original, processed, error } = usePhoto(
+  const comparing =
+    compareRepair &&
+    mode === 'compare' &&
+    preview.repair &&
+    (preview.repair.mode !== 'classic' ||
+      Object.values(preview.repair.people ?? {}).some((p) => p.mode !== 'classic')) &&
+    panel === '人像' &&
+    page === '精修'
+  const { original, processed, error, alternative } = usePhoto(
     current,
     preview,
     !!draft,
     accelerated,
-    overlay && panel === '局部' && page === '精修',
+    page === '精修' && (panel === '局部' || panel === '背景') ? overlay : false,
     reload,
+    !!comparing,
   )
   useEffect(() => {
-    if (!desktop || !original || edit.portrait || !look?.portrait) return
+    if (!look || !desktop || !original || !needsAnalysis(look)) {
+      setLookResult(undefined)
+      return
+    }
     let live = true
-    analyze(original, accelerated)
-      .then(({ points }) => {
-        if (live) setLookPoints({ id: orientation, points })
-      })
-      .catch(() => {
-        if (live) say('预览时人像定位失败')
-      })
+    const timer = window.setTimeout(async () => {
+      const result = await prepareEffects(
+        current,
+        withPreset(edit, look, creative),
+        look,
+        creative,
+        accelerated,
+        () => {
+          if (!live) throw Error('预览已结束')
+        },
+        original,
+      )
+      if (live) setLookResult({ source: edit, preset: look, edit: result.edit })
+    }, 180)
     return () => {
       live = false
+      window.clearTimeout(timer)
     }
-  }, [original, look, accelerated, orientation, edit.portrait, say])
+  }, [original, look, current, edit, creative, accelerated])
+  const generate: Generate = async (title, task) => {
+    if (busy.current) return
+    busy.current = true
+    cancelBatch.current = false
+    setProgress(title + ' · 正在本机处理')
+    show('analyzing')
+    try {
+      const result = await task((label) => {
+        if (cancelBatch.current) throw Error('已取消')
+        setProgress(label)
+      })
+      if (!cancelBatch.current) setEdit(result, title)
+      else say('已取消，保留上次设置')
+    } catch (error) {
+      say(
+        cancelBatch.current
+          ? '已取消，保留上次设置'
+          : error instanceof Error
+            ? error.message
+            : '本机处理失败',
+      )
+    } finally {
+      busy.current = false
+      close()
+    }
+  }
   async function applyBatch(
     items: Photo[],
-    patch: PortraitPatch | undefined,
+    effects: Effects,
     protect: boolean,
     title: string,
-    editFor: (p: Photo, points?: Landmarks, fields?: PortraitPatch) => Edit,
+    editFor: (photo: Photo) => Edit,
     after?: () => void,
   ) {
+    if (busy.current) return
+    busy.current = true
+    setProgress(title + ' · 正在本机处理')
     const prepared = new Map<string, Edit>()
-    let skipped = 0,
-      failed = 0
+    const misses = new Set<string>()
+    let skipped = 0
     cancelBatch.current = false
-    if (patch) show('analyzing')
+    if (needsAnalysis(effects)) show('analyzing')
     else close()
     try {
       for (const [i, p] of items.entries()) {
-        let points = p.edit.portrait?.landmarks
-        let applicable: PortraitPatch | undefined
-        if (patch) {
-          setProgress('定位人像 ' + (i + 1) + ' / ' + items.length + ' · ' + p.name)
-          const fields = portraitKeys.filter(
-            (k) => patch[k] !== undefined && (!protect || !p.edit.portrait?.manual.includes(k)),
-          )
-          if (fields.length) {
-            try {
-              if (!points) {
-                const canvas = p.id === current.id && original ? original : await sourceFor(p, 1280)
-                points = (await analyze(canvas, accelerated)).points
-              }
-              const { width, height } = sizeOf(p, false)
-              const available: PortraitPatch = {}
-              let missing = false
-              for (const k of fields) {
-                const usable = bodyKeys.includes(k as keyof Body)
-                  ? points.bodies.some((b) => supportedBody(b, width, height, k as keyof Body))
-                  : points.faces.length > 0
-                if (usable || (!patch[k] && p.edit.portrait?.values[k])) available[k] = patch[k]
-                else if (patch[k]) missing = true
-              }
-              if (missing) skipped++
-              if (Object.keys(available).length) applicable = available
-            } catch {
-              failed++
-            }
-          }
-          if (cancelBatch.current) {
-            say('已取消，本次参数未应用')
-            return
-          }
+        const result = await prepareEffects(
+          p,
+          editFor(p),
+          effects,
+          protect,
+          accelerated,
+          (label) => {
+            if (cancelBatch.current) throw Error('已取消')
+            setProgress(label + ' · ' + (i + 1) + ' / ' + items.length + ' · ' + p.name)
+          },
+          p.id === current.id ? original : null,
+        )
+        if (cancelBatch.current) {
+          say('已取消，本次参数未应用')
+          return
         }
-        prepared.set(p.id, editFor(p, points, applicable))
+        if (result.issues.size) skipped++
+        for (const issue of result.issues) misses.add(issue)
+        prepared.set(p.id, result.edit)
       }
       const n = s.commit(title, (p) => (prepared.has(p.id) ? { ...p, edit: prepared.get(p.id)! } : p))
       after?.()
       say(
         (n ? '已应用到 ' + n + ' 张照片，可一次撤销' : '没有需要更新的参数') +
-          (skipped ? ' · ' + skipped + ' 张缺少人脸或姿态，跳过对应项' : '') +
-          (failed ? ' · ' + failed + ' 张识别失败' : ''),
+          (skipped ? ' · ' + skipped + ' 张跳过部分效果（' + [...misses].join('、') + '）' : ''),
       )
     } finally {
+      busy.current = false
       close()
     }
   }
@@ -304,7 +351,9 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   }, [current?.id])
   useEffect(() => {
     setOverlay(false)
-  }, [panel, page])
+    setCompareRepair(false)
+    selectBrush(null)
+  }, [panel, page, current?.id])
   const onIncoming = useRef((files: Source[]) => s.add(files))
   onIncoming.current = async (files) => {
     if (modal || s.importing) {
@@ -342,6 +391,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     show(null)
   }
   function view(next: Mode) {
+    setCompareRepair(false)
     setMode(next)
     if (next === 'reference' && !referencePhoto) show('reference')
   }
@@ -406,9 +456,29 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     setName('')
     show('projects')
   }
+  function jump(position: number) {
+    if (busy.current) return
+    setDraft(null)
+    setOverlay(false)
+    selectBrush(null)
+    setLook(null)
+    setCompareRepair(false)
+    s.jump(position)
+  }
   function setEdit(e: Edit, title: string) {
     setDraft(null)
-    s.change(e, title)
+    s.change(markManualChanges(current.edit, e), title)
+  }
+  function paintMask(points: MaskPoint[], done: boolean) {
+    if (!brush) return
+    const prev = current.edit
+    const stroke = { points, mode: brush.mode }
+    const e = { ...prev }
+    if (brush.layer === 'background' && prev.background) e.background = paintMatte(prev.background, stroke)
+    else if (typeof brush.layer === 'number' && prev.semantic)
+      e.semantic = paintRegion(prev.semantic, brush.layer, stroke)
+    if (done) setEdit(e, brush.mode === 'add' ? '添加选区' : '擦除选区')
+    else setDraft(e)
   }
   function selectTool(next: Tool) {
     setTool(tool === next ? 'hand' : next)
@@ -454,7 +524,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       if (ctrl) {
         if (k === 'a') s.all(visibleIds.current)
         else if (k === "'") copyPhoto(current.id)
-        else if (k === 'z' || k === 'y') s.jump(history.position + (k === 'y' || e.shiftKey ? 1 : -1))
+        else if (k === 'z' || k === 'y') jump(history.position + (k === 'y' || e.shiftKey ? 1 : -1))
         else if (k === 'c') show('sync')
         else if (k === 'e') show('export')
         else return
@@ -497,20 +567,63 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const undo = history.position > 0,
     redo = history.position < history.actions.length
   const pageTitle = saved === 'saved' ? '已保存到本机' : saved === 'saving' ? '正在保存' : '仅当前页面'
+  const maskProps = canEdit
+    ? {
+        edit,
+        base: current.edit,
+        original,
+        gpu: accelerated,
+        generate,
+        open: openModels,
+        brush,
+        setBrush,
+        overlay,
+        onOverlay: setOverlay,
+        onChange: (e: Edit, title?: string) => (title ? setEdit(e, title) : setDraft(e)),
+      }
+    : null
+  const detailTools = desktop && canEdit && (
+    <DetailPanel
+      key={current.id}
+      photo={current}
+      open={openModels}
+      onCrop={() => {
+        revealPanel('质感')
+        setTool('crop')
+      }}
+      onChange={(detail) => setEdit({ ...current.edit, detail }, detail ? 'AI 超清' : '移除超清设置')}
+    />
+  )
   const rail = (
     <>
       <div className="inspector" key={creative ? 'recipe' : panel}>
         {creative && (
           <div className="creative-switch">
-            <button className={!recipe ? 'active' : ''} onClick={() => setRecipe(false)}>
+            <button
+              className={creativeTab === 'layers' ? 'active' : ''}
+              onClick={() => selectCreativeTab('layers')}
+            >
               图层
             </button>
-            <button className={recipe ? 'active' : ''} onClick={() => setRecipe(true)}>
+            {desktop && (
+              <button
+                className={creativeTab === 'ai' ? 'active' : ''}
+                onClick={() => selectCreativeTab('ai')}
+              >
+                AI 工具
+              </button>
+            )}
+            <button
+              className={creativeTab === 'design' ? 'active' : ''}
+              onClick={() => selectCreativeTab('design')}
+            >
               批量设计
             </button>
           </div>
         )}
-        {creative && !recipe ? (
+        {creative && creativeTab === 'ai' ? (
+          detailTools
+        ) : creative && creativeTab === 'layers' ? (
           <Creative
             key={current?.id}
             layers={edit.layers ?? []}
@@ -524,18 +637,15 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             <Looks
               original={original}
               presets={library.presets}
+              onAdd={(preset) => s.setLibrary((prev) => ({ ...prev, presets: [preset, ...prev.presets] }))}
               save={() => show('save')}
               creative={creative}
               preview={setLook}
               count={selected.length}
               apply={(p) => {
                 setLook(null)
-                void applyBatch(
-                  creative ? batch : [current],
-                  p.portrait,
-                  creative,
-                  '应用「' + p.name + '」',
-                  (q, points, portrait) => withPreset(q.edit, { ...p, portrait }, points),
+                void applyBatch(creative ? batch : [current], p, creative, '应用「' + p.name + '」', (q) =>
+                  withPreset(q.edit, p, creative),
                 )
               }}
             />
@@ -548,7 +658,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                 .map((title, i) => (
                   <button
                     key={i}
-                    onClick={() => s.jump(i)}
+                    onClick={() => jump(i)}
                     className={history.position === i ? 'active' : i > history.position ? 'future' : ''}
                   >
                     <span>{String(i).padStart(2, '0')}</span>
@@ -561,7 +671,14 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             <p className="muted-note">点击任意步骤，回到当时的项目编辑状态。最多保留最近 60 步。</p>
           </>
         ) : desktop && panel === '人像' && canEdit ? (
-          <PortraitPanel
+          <PortraitWorkspace
+            open={openModels}
+            generate={generate}
+            compare={!!comparing}
+            onCompare={(active) => {
+              setMode(active ? 'compare' : 'single')
+              setCompareRepair(active)
+            }}
             key={current.id + ':' + edit.rotation + ':' + edit.mirror + ':' + reload}
             gpu={accelerated}
             original={original}
@@ -579,17 +696,25 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               else setDraft(e)
             }}
           />
+        ) : panel === '背景' && desktop && maskProps ? (
+          <BackgroundPanel key={current.id} {...maskProps} />
         ) : panel === '局部' ? (
-          <LocalPanel
-            value={edit.local}
-            overlay={overlay}
-            onOverlay={setOverlay}
-            onChange={(local, commit) => {
-              const e = { ...current.edit, local }
-              if (commit) setEdit(e, '局部调色')
-              else setDraft(e)
-            }}
-          />
+          <>
+            {desktop && maskProps && <SemanticPanel key={current.id} {...maskProps} />}
+            <LocalPanel
+              value={edit.local}
+              overlay={overlay === true}
+              onOverlay={(on) => {
+                selectBrush(null)
+                setOverlay(on)
+              }}
+              onChange={(local, commit) => {
+                const e = { ...current.edit, local }
+                if (commit) setEdit(e, '局部调色')
+                else setDraft(e)
+              }}
+            />
+          </>
         ) : canEdit && panel === '混色' ? (
           <MixPanel
             edit={edit}
@@ -598,25 +723,39 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           />
         ) : (
           canEdit && (
-            <Adjust
-              original={original}
-              processed={processed}
-              edit={edit}
-              panel={panel}
-              drag={(v) => setDraft(adjust(current.edit, v))}
-              apply={(v, title, reset) => {
-                const e = current.edit
-                if (!reset) setEdit(adjust(e, v), title)
-                else if (e.face && panel === '人像')
-                  setEdit({ ...e, individuals: e.individuals.filter((f) => !sameFace(e.face!, f)) }, title)
-                else setEdit(patchValues(e, v, false), title)
-              }}
-              selectFace={(face) => setEdit({ ...current.edit, face }, '选择人物')}
-            />
+            <>
+              <Adjust
+                original={original}
+                processed={processed}
+                edit={edit}
+                panel={panel}
+                drag={(v) => setDraft(adjust(current.edit, v))}
+                apply={(v, title, reset) => {
+                  const e = current.edit
+                  if (!reset) setEdit(adjust(e, v), title)
+                  else if (e.face && panel === '人像')
+                    setEdit({ ...e, individuals: e.individuals.filter((f) => !sameFace(e.face!, f)) }, title)
+                  else setEdit(patchValues(e, v, false), title)
+                }}
+                selectFace={(face) => setEdit({ ...current.edit, face }, '选择人物')}
+              />
+              {panel === '质感' && detailTools}
+              {panel === '调色' && (
+                <LutPanel
+                  key={current.id}
+                  value={edit.lut}
+                  onChange={(lut, commit) => {
+                    const e = { ...current.edit, lut }
+                    if (commit) setEdit(e, '滤镜 · LUT')
+                    else setDraft(e)
+                  }}
+                />
+              )}
+            </>
           )
         )}
       </div>
-      {creative && !recipe ? (
+      {creative && creativeTab === 'layers' ? (
         <div className="sync-bar">
           <button onClick={() => show('sync')}>同步图层</button>
           <button onClick={() => switchPage('精修')}>返回精修</button>
@@ -635,12 +774,14 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       )}
       {!creative && (
         <nav className="panel-rail">
-          {panels.map(([name, Icon]) => (
-            <button key={name} className={panel === name ? 'active' : ''} onClick={() => revealPanel(name)}>
-              <Icon size={21} />
-              {name}
-            </button>
-          ))}
+          {panels
+            .filter(([name]) => desktop || name !== '背景')
+            .map(([name, Icon]) => (
+              <button key={name} className={panel === name ? 'active' : ''} onClick={() => revealPanel(name)}>
+                <Icon size={21} />
+                {name}
+              </button>
+            ))}
           <button title="帮助与软件信息" className="about" onClick={() => show('help')}>
             <Info size={17} />
             帮助
@@ -724,6 +865,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           ))}
         </nav>
         <div className="head-right">
+          {desktop && <ModelButton open={openModels} />}
+
           {desktop && (
             <button
               className="device-chip"
@@ -744,7 +887,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           </button>
           <i />
           <button
-            onClick={() => s.jump(history.position - 1)}
+            onClick={() => jump(history.position - 1)}
             title="撤销 Ctrl + Z"
             aria-label="撤销"
             disabled={!undo}
@@ -752,7 +895,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             <Undo2 size={18} />
           </button>
           <button
-            onClick={() => s.jump(history.position + 1)}
+            onClick={() => jump(history.position + 1)}
             title="重做 Ctrl + Y"
             aria-label="重做"
             disabled={!redo}
@@ -857,16 +1000,24 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                   专注
                 </button>
               </div>
-              <div className="stage">
+              <div className={'stage' + (edit.background?.mode === 'transparent' ? ' show-alpha' : '')}>
                 {canEdit ? (
                   <Viewer
                     key={current.id}
                     original={original}
                     edited={processed}
+                    alternative={alternative}
+                    effectLabel={
+                      comparing
+                        ? preview.repair!.mode === 'classic'
+                          ? '单人祛瑕'
+                          : modeNames[preview.repair!.mode]
+                        : undefined
+                    }
                     guides={guides}
                     layers={edit.layers}
                     onLayerDrag={
-                      creative && !recipe
+                      creative && creativeTab === 'layers'
                         ? (layer, done) => {
                             selectLayer(layer.id)
                             const e = {
@@ -891,6 +1042,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                       setTool('hand')
                     }}
                     onCancel={() => setTool('hand')}
+                    onPaint={brush && !creative ? paintMask : undefined}
                     onWarp={(path, done) => {
                       const e = { ...current.edit, warps: [...current.edit.warps, ...path] }
                       if (done) setEdit(e, '手动液化')
@@ -999,25 +1151,24 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           onHelp={() => show('help')}
         />
       )}
-      {modal === 'analyzing' && (
-        <div className="blocker">
+      {(modal === 'analyzing' || !!s.importing) && (
+        <dialog
+          className="blocker"
+          ref={blocker}
+          aria-label="正在本机处理"
+          onCancel={(e) => {
+            e.preventDefault()
+            if (modal === 'analyzing') cancelProcessing()
+          }}
+        >
           <LoaderCircle />
-          {progress}
-          <button
-            className="primary"
-            onClick={() => {
-              cancelBatch.current = true
-            }}
-          >
-            取消
-          </button>
-        </div>
-      )}
-      {s.importing && (
-        <div className="blocker">
-          <LoaderCircle />
-          {s.importing}
-        </div>
+          <span aria-live="polite">{s.importing || progress}</span>
+          {modal === 'analyzing' && (
+            <button className="primary" onClick={cancelProcessing} disabled={cancelBatch.current}>
+              取消
+            </button>
+          )}
+        </dialog>
       )}
       {s.notice && !modal && (
         <div role="status" className="notice">
@@ -1101,6 +1252,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       )}
       {modal === 'cull' && (
         <Culling
+          onModels={() => openModels(['face', 'yunet'])}
           photos={photos}
           onClose={close}
           onApply={(ids) => {
@@ -1129,11 +1281,29 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           />
         </Popup>
       )}
+      {modal === 'models' && <ModelCenter suggested={suggested} close={close} />}
       {modal === 'device' && (
         <Popup title="硬件加速" close={close}>
           <div className="device-info">
             <b>{accelerated ? 'GPU 加速已启用' : 'CPU 处理'}</b>
             <p>{device.renderer || '未检测到可用显卡'}</p>
+            {Object.entries(inferenceStats).map(([k, v]) => (
+              <p key={k}>
+                {
+                  {
+                    faces: '合照增强',
+                    matte: '精细抠图',
+                    blemish: 'AI 祛瑕',
+                    tone: 'AI 匀肤',
+                    detail: 'AI 超清',
+                  }[k]
+                }{' '}
+                · {v.backend} · {v.ms} ms {v.fallback ? '（显卡不可用，已回退）' : ''}
+              </p>
+            ))}
+            <button className="primary" style={{ padding: '6px 12px' }} onClick={() => openModels()}>
+              管理本地模型
+            </button>
             <p>
               当前会话已完成 {device.frames} 次 GPU 预览渲染，后台导出使用 GPU {exportStats.gpu} /{' '}
               {exportStats.total} 张。无调色的照片无需经过着色器。{device.reason}
@@ -1152,15 +1322,47 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               优先使用高性能显卡
             </label>
             <p>
-              GPU 用于人脸和姿态识别、曝光、影调、色彩、HSL、锐化和柔肤。不可用时自动改用 CPU。
-              瑕疵修复、五官与身形变形、RAW 解码、局部调色和编码由 CPU 完成。
+              人脸、姿态和智能选区优先使用 WebGL。AI 祛瑕、匀肤、合照增强、精细抠图和超清优先使用
+              DirectML，失败时改用 CPU。 GPU 也支持基础调色、HSL、锐化和柔肤。传统祛瑕、几何形变、RAW
+              解码、局部调色和编码由 CPU 完成。
             </p>
             <p>
+              当前使用
               {desktop?.compact
                 ? '节省内存 · 2048 像素预览 · 48 MiB 预览缓存'
                 : '标准模式 · 3072 像素预览 · 112 MiB 预览缓存'}
-              。 识别按需启动，结果仅保存在本地，导出逐张处理。
+              。识别按需启动，导出逐张处理。
             </p>
+            {desktop && (
+              <>
+                <label>
+                  内存模式
+                  <select
+                    aria-label="内存模式"
+                    value={memory}
+                    onChange={(e) => {
+                      const value = e.target.value as MemoryProfile
+                      setMemoryError(false)
+                      desktop
+                        ?.setMemoryProfile(value)
+                        .then(setMemory)
+                        .catch(() => setMemoryError(true))
+                    }}
+                  >
+                    <option value="auto">自动 · 根据物理内存</option>
+                    <option value="compact">节省显存与内存</option>
+                    <option value="standard">标准模式</option>
+                  </select>
+                </label>
+                <small role="status">
+                  {memoryError
+                    ? '无法保存设置，请检查本机目录权限。'
+                    : memory !== desktop.memoryProfile
+                      ? '已保存，重新打开软件后生效。'
+                      : '节省模式缩小预览并及时释放不用的模型，不降低导出尺寸。'}
+                </small>
+              </>
+            )}
           </div>
         </Popup>
       )}
@@ -1187,7 +1389,9 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       {(modal === 'sync' || modal === 'save') && (
         <SyncDialog
           save={modal === 'save'}
-          layersOnly={creative && !recipe && modal === 'sync' && !!current.edit.layers?.length}
+          layersOnly={
+            creative && creativeTab === 'layers' && modal === 'sync' && !!current.edit.layers?.length
+          }
           current={current}
           photos={photos}
           selected={selected}
@@ -1197,29 +1401,15 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             say('已保存至「预设 · 我的」')
           }}
           onClose={close}
-          onSync={(ids, fields, protect, withMixer, withCurves, withLocal, withLayers, patch) => {
+          onSync={(ids, fields, protect, withMixer, withCurves, withLocal, withLayers, effects) => {
             const targets = new Set(ids)
             void applyBatch(
               photos.filter((p) => targets.has(p.id) && p.id !== current.id),
-              patch,
+              effects,
               protect,
               '批量同步 ' + ids.length + ' 张',
-              (p, points, portrait) =>
-                withPortrait(
-                  syncEdit(
-                    current.edit,
-                    p.edit,
-                    fields,
-                    protect,
-                    withMixer,
-                    withCurves,
-                    withLocal,
-                    withLayers,
-                  ),
-                  portrait,
-                  points,
-                  protect,
-                ),
+              (p) =>
+                syncEdit(current.edit, p.edit, fields, protect, withMixer, withCurves, withLocal, withLayers),
               () => s.focus(current.id, ids),
             )
           }}
@@ -1228,7 +1418,9 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       {modal === 'export' && (
         <ExportDialog
           items={exportItems}
-          render={(id, edge) => outputFor(photos.find((p) => p.id === id)!, edge)}
+          render={(id, edge, detail) => outputFor(photos.find((p) => p.id === id)!, edge, false, detail)}
+          previewSource={(id) => detailSource(photos.find((p) => p.id === id)!)}
+          onModels={(id) => openModels([id])}
           onClose={close}
           onExported={(ids) =>
             s.update({ photos: photos.map((p) => (ids.includes(p.id) ? { ...p, exported: true } : p)) })

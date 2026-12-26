@@ -1,33 +1,74 @@
-# 本地关键点模型的来源和许可
+# 本地 AI 模型安装、来源与许可
 
-ImageStride 采用 Google 发布的两份 MediaPipe 模型包，固定到 `float16/1`。原始下载文件、权重与元数据保持不变。[模型声明](../third_party/mediapipe/NOTICE.md)记录了作者、下载地址和完整性校验值。
+Windows 安装包包含推理运行库、计算图模板和许可文件。**模型中心的九份权重单独选装**，全部下载合计 368,830,857 字节，约 351.7 MiB。可只装需要的几项。修图、识别和导出在本机执行，模型下载请求不包含照片、关键点或项目内容。
 
-## 发布记录
+## 怎么选
 
-| 模型 | 固定版本 | 字节数 | Google 对象版本号 |
-| --- | --- | ---: | --- |
-| [Face Landmarker](https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker#models) | [face_landmarker.task](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task) | 3,758,596 | `1683136941916318` |
-| [Pose Landmarker Lite](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker#models) | [pose_landmarker_lite.task](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task) | 5,777,746 | `1682624736756847` |
+1. 首次交互安装时，在「选择本地 AI 模型（可选）」勾选功能。安装器只记录选择，首次启动 ImageStride 时才尝试下载。留空即可跳过。升级、静默安装或首次下载中断后，都可在软件内补装。
+2. 点击「模型」进入「模型中心」。可以用快捷选择，也可以在单项右侧点击「下载」。勾选多项后点击「下载所选」。展开「来源与校验值」可查看文件名、来源顺序、许可和完整 SHA-256。
+3. 关闭面板后下载会继续。点击「取消」可停止对应任务，保留了有效断点的任务可点击「继续」。显示「已安装」后即可离线使用。点击垃圾桶并确认可移除权重，已保存的人像定位、修补和蒙版仍可使用。再次计算时需要相应模型。
+4. 离线安装时，从下方链接取得指定版本的原文件。用「导入文件夹」一次载入匹配清单的全部模型，跳过已有文件和子目录。也可用模型行的文件夹按钮只导入一个文件。请按清单改好文件名，单独补齐依赖。大小或 SHA-256 不符时不会启用。请勿解压 `.task`、重新导出 ONNX 或用同名其他版本替代。
 
-Google 开发者文档在 **Models** 表格中链接到下列模型卡。两张卡片均明确标注 `apache-2.0`，并记录整个 `.task` 文件的大小和 SHA-256。下载的固定版本与模型卡记录相符。表中对象版本号取自固定版本的响应头，模型卡列出的 `latest` 别名有独立的对象版本号。
+| 需要的功能 | 选择项 | 首次下载约需 |
+| --- | --- | ---: |
+| 五官与轻量身形定位 | 人像基础 | 9.1 MiB |
+| 合照、小脸、精细姿态、AI 祛瑕与匀肤 | 人像精修 | 301.3 MiB |
+| 头发、皮肤等分区选择和人物透明边缘 | 选区与换底 | 40.3 MiB |
+| 只放大低清照片 | 单选 AI 超清 | 4.6 MiB |
 
-- [Face Landmarker 模型卡](https://huggingface.co/litert-community/MediaPipe-FaceLandmarker/blob/cfb66f449dc5cb9f8dada3d52174d4cdae1c9ef1/README.md)包含人脸检测、478 个面部关键点、表情系数以及几何元数据。SHA-256 为 `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`。
-- [Pose Landmarker Lite 模型卡](https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Lite/blob/105f65fd3484e46a25fe517a3722932d4392083c/README.md)包含人体检测和 33 个姿态关键点的轻量模型。SHA-256 为 `59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a`。
+体积按每组从空库开始计算。已通过校验的文件可复用。「合照增强」「AI 匀肤」「AI 祛瑕」在线下载时会同时选择「面部精修」。两种姿态模型可任选一个。若都已安装，自动模式优先使用精细版，可在「姿态识别」中切换。安装 YuNet 后可单独开关「合照增强」。
 
-## 再分发依据
+## 下载、直连和手动校验
 
-以上声明对应模型包本身。Google 在各组件的模型卡中也注明了 Apache License 2.0，分别见 [BlazeFace 第 1 页](https://huggingface.co/litert-community/MediaPipe-FaceLandmarker/blob/cfb66f449dc5cb9f8dada3d52174d4cdae1c9ef1/MediaPipe%20BlazeFace%20Model%20Card%20%28Short%20Range%29.pdf)、[Face Mesh V2 第 1 页](https://huggingface.co/litert-community/MediaPipe-FaceLandmarker/blob/cfb66f449dc5cb9f8dada3d52174d4cdae1c9ef1/Model%20Card%20MediaPipe%20Face%20Mesh%20V2.pdf)、[Blendshape V2 第 1 页](https://huggingface.co/litert-community/MediaPipe-FaceLandmarker/blob/cfb66f449dc5cb9f8dada3d52174d4cdae1c9ef1/Model%20Card%20Blendshape%20V2.pdf)和 [BlazePose GHUM 3D 第 2 页](https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Lite/blob/105f65fd3484e46a25fe517a3722932d4392083c/Model%20Card%20BlazePose%20GHUM%203D.pdf)。
-
-根据 [Apache License 2.0 第 2、4 节](https://www.apache.org/licenses/LICENSE-2.0)，在遵循许可条件时可复制、分发这些模型。发布 ImageStride 时请随模型附上 [LICENSE](../third_party/mediapipe/LICENSE) 和 [NOTICE.md](../third_party/mediapipe/NOTICE.md)，保留适用的上游声明。若后续修改模型，需要明确标注修改，重新核对来源和校验值。运行库和其他依赖各自的声明另见[第三方组件声明](../THIRD_PARTY_NOTICES.md)。
-
-## 适用范围
-
-面部模型用于定位五官，姿态模型适合单人且头部可见的场景。严重遮挡、侧脸、多人重叠或人物过小都可能导致定位错误。编辑时应先检查作用区域，保留手动修正与撤销。模型卡将身份识别、监控与生命安全决策列为适用范围之外的用途。
-
-## 校验本地文件
-
-在仓库根目录使用 PowerShell 计算校验值，与上方记录逐一核对。
+- MediaPipe 四份模型依次尝试魔搭、HF 镜像、Google 原始文件。MODNet 依次尝试魔搭、HF 镜像和 Hugging Face。YuNet 与 Real-ESRGAN 先试 HF 镜像，再试 Hugging Face。匀肤和祛瑕走魔搭的版本地址与固定文件修订地址。这两个入口都依赖魔搭。镜像可重定向至上游数据分发节点，不能保证每次都在境内完成传输。
+- 默认使用独立的 Node HTTPS 连接，忽略 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY` 和 `NODE_USE_ENV_PROXY`。这能避开应用层代理。**系统级 VPN、TUN 或路由规则仍可能接管直连流量**。必须避免消耗 VPN 流量时，建议改用已核对的本地文件导入。
+- 下载失败后可在模型中心勾选「直连全部失败后允许系统代理」，再发起重试。该选择默认关闭，不随安装选择保存。勾选后仍会先尝试全部直连地址，均失败后才通过独立的 Electron 临时会话按系统代理设置重试。该会话不使用浏览器的登录 Cookie。
+- 超过 18 秒没有进展会中止当前请求。还有候选来源且剩余超过 256 KiB 时，连续 20 秒平均速度低于 32 KiB/s 会尝试下一来源。断点续传取决于服务器支持，服务器返回完整文件时会从头写入。下载器仅访问清单中的 HTTPS 地址和允许的重定向，校验通过后才将暂存文件改名启用。部分镜像地址使用 `main`，文件内容仍按固定字节数和 SHA-256 校验。详见[清单](../desktop/models/manifest.cjs)、[网络策略](../desktop/models/transport.cjs)和[缓存实现](../desktop/models/store.cjs)。
+- 默认 Windows 用户目录为 `%APPDATA%\ImageStride\models`。自定义配置目录时，以 Electron 的 `userData\models` 为准。以下 PowerShell 命令只读取本地文件，结果可与模型中心及下方声明对照。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath 'third_party/mediapipe/face_landmarker.task', 'third_party/mediapipe/pose_landmarker_lite.task'
+Get-ChildItem -LiteralPath "$env:APPDATA\ImageStride\models" -File |
+  Get-FileHash -Algorithm SHA256 |
+  Format-List Path, Hash
 ```
+
+## 文件与上游依据
+
+表中链接指向固定文件、对应模型卡或仓库文件清单。每份文件的完整 SHA-256、原作者与版本另见 [MediaPipe 四项声明](../third_party/mediapipe/NOTICE.md)及[其余五项声明](../third_party/vision-models/NOTICE.md)。镜像提交号与原仓库可能不同，校验对象为完整文件内容。
+
+| 功能和 ID | 来源与固定版本 | 本地文件 | 字节数 | 权重许可 |
+| --- | --- | --- | ---: | --- |
+| 面部精修 `face` | [Google Face Landmarker · float16/1](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task) | `face_landmarker.task` | 3,758,596 | Apache-2.0 |
+| 合照增强 `yunet` | [OpenCV YuNet · 2023mar](https://huggingface.co/opencv/face_detection_yunet/blob/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310/face_detection_yunet_2023mar.onnx) | `face_detection_yunet_2023mar.onnx` | 232,589 | MIT |
+| 全身美型 · 轻量 `pose-lite` | [Google Pose Landmarker Lite · float16/1](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task) | `pose_landmarker_lite.task` | 5,777,746 | Apache-2.0 |
+| 全身美型 · 精细 `pose-heavy` | [Google Pose Landmarker Heavy · float16/1](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task) | `pose_landmarker_heavy.task` | 30,664,242 | Apache-2.0 |
+| 智能选区 `segment` | [Google Selfie Multiclass · float32/1](https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite) | `selfie_multiclass_256x256.tflite` | 16,371,837 | Apache-2.0 |
+| 精细抠图 `matte` | [Xenova MODNet · onnx/model.onnx](https://huggingface.co/Xenova/modnet/blob/fa2fa546052fba4c08921230a26cc69a333fca12/onnx/model.onnx) | `modnet.onnx` | 25,888,640 | Apache-2.0 |
+| AI 超清 `detail` | [Qualcomm Real-ESRGAN-General-x4v3.onnx](https://huggingface.co/qualcomm/Real-ESRGAN-General-x4v3/blob/8afb649e7a9db2636188a040918af9811593b98e/Real-ESRGAN-General-x4v3.onnx) | `realesr_general_x4v3.onnx` | 4,872,481 | BSD-3-Clause |
+| AI 匀肤 `smooth` | [魔搭 iic 人像美肤 · v1.0.4](https://www.modelscope.cn/models/iic/cv_unet_skin_retouching_torch/files?Revision=v1.0.4) | `pytorch_model.pt` | 53,646,276 | Apache-2.0 |
+| AI 祛瑕 `abpn` | [魔搭 iic 人像美肤 · v1.0.4](https://www.modelscope.cn/models/iic/cv_unet_skin_retouching_torch/files?Revision=v1.0.4) | `joint_20210926.pth` | 227,618,450 | Apache-2.0 |
+
+### 实际用途与限制
+
+- [面部关键点](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker)用于五官和轮廓定位。[YuNet](yunet.md)为远景或多人照片提供额外候选区域，候选框需要通过面部网格复核才能精修。遮挡和模糊仍可能造成漏检。
+- 两种[姿态模型](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker)均提供 33 个关键点。上游模型卡主要面向单人、头部可见的场景，多人和远景结果需人工复核。应用不以这些结果进行身份识别、监控或安全决策。
+- [Selfie Multiclass](https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfie-Multiclass)区分背景、头发、身体皮肤、脸部皮肤、衣物和配饰。[MODNet](https://github.com/ZHKKKe/MODNet#license)估计人物透明度，发丝、半透明材质和相近色背景可能误选。
+- [AI 超清](detail.md)使用 [Real-ESRGAN v0.2.5.0](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0)的通用轻量网络。模型原生输出四倍，按块降采样至二倍后合成。纹理、睫毛和细字可能出现推测细节。
+- [魔搭模型卡](https://www.modelscope.cn/models/iic/cv_unet_skin_retouching_torch/summary)介绍的美肤工作流含多个组件。ImageStride 只取混合图层预测、局部瑕疵检测和修补三个网络，使用本地关键点裁切和保护蒙版。未引入其 RetinaFace 检测器和独立皮肤分割美白流程。`abpn` 是本项目的祛瑕文件 ID，不能据此推断已复现 [ABPN 论文](https://openaccess.thecvf.com/content/CVPR2022/papers/Lei_ABPN_Adaptive_Blend_Pyramid_Network_for_Real-Time_Local_Retouching_of_CVPR_2022_paper.pdf)的完整方法。小脸可能效果有限，痣、雀斑和细小饰品请对照原片复查。
+
+### 代码、权重与分发
+
+[运行库声明](../THIRD_PARTY_NOTICES.md)分别说明 MediaPipe Tasks Vision、ONNX Runtime 和 DirectML 条款。模型卡和上游仓库单独给出权重许可。安装包包含 [MediaPipe 许可](../third_party/mediapipe/LICENSE)、[YuNet 许可](../third_party/vision-models/LICENSE.yunet)、[Real-ESRGAN 许可](../third_party/vision-models/LICENSE.realesrgan)和 [Apache License 2.0](../third_party/vision-models/LICENSE.apache)。重新分发时应保留适用的版权、许可及免责声明，并标明修改。模型权重的许可不能推及上游训练集、样片或其他独立资源。
+
+## 开发者离线复验
+
+运行 `npm run models` 只列出模型 ID 和体积。需要测试时可显式运行 `npm run models -- face pose-lite` 或其他 ID，工具仅直连并写入仓库下的 `.local/models/`。此目录与已安装应用的个人模型库相互独立。不要将下载文件或带权重的图提交到 Git。
+
+仅在维护美肤网络模板时需要 [build_retouch.py](../scripts/models/build_retouch.py) 和 Python 环境。脚本按已验证的 PyTorch 2.11、ONNX 1.19.1 与 NumPy 组合编写。以下命令读取事先核对过的原始文件，并重建 `desktop/ai/abpn/` 中的三个 JSON 模板。普通安装、推理与打包都不需要执行它们。
+
+```powershell
+python scripts/models/build_retouch.py .local/models/pytorch_model.pt
+python scripts/models/build_retouch.py .local/models/joint_20210926.pth
+```
+
+脚本先核对 SHA-256，再以 `weights_only=True` 和 CPU 模式读取模型。生成文件只含图结构、固定算子参数、张量偏移及校验值。桌面端用[本地装配代码](../desktop/ai/abpn/index.cjs)从已验证的原件按范围读取浮点张量，在内存组装 ONNX 并校验整图。运行时不执行 pickle、下载的 Python 代码或模型仓库脚本。

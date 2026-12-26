@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { Check, Eye, ImagePlus, Maximize, Minus, Plus, RotateCcw, X } from 'lucide-react'
 import './viewer.css'
+import type { MaskPoint } from '../../engine/masks/brush'
 import type { Warp } from '../../engine/liquify'
 import { hitLayer, renderLayers, type Layer } from '../../engine/layers'
 
@@ -13,6 +14,8 @@ type ViewerProps = {
   guides?: boolean
   original: HTMLCanvasElement
   edited: HTMLCanvasElement
+  alternative?: HTMLCanvasElement
+  effectLabel?: string
   reference?: HTMLCanvasElement
   width: number
   height: number
@@ -20,6 +23,7 @@ type ViewerProps = {
   crop: Crop | null
   mode: 'single' | 'compare' | 'reference'
   tool: 'hand' | 'crop' | 'heal' | 'liquify'
+  onPaint?: (points: MaskPoint[], done: boolean) => void
   onWarp: (path: Warp[], final: boolean) => void
   showOriginal: boolean
   onCrop: (crop: Crop | null) => void
@@ -230,7 +234,10 @@ function Workspace(props: ViewerProps) {
   const [brush, setBrush] = useState(32)
   const [diameter, setDiameter] = useState(130)
   const warping = tool === 'liquify'
-  const brushWidth = warping ? diameter : brush
+  const painting = !!props.onPaint && !cropping && tool === 'hand'
+  const [paintSize, setPaintSize] = useState(48)
+  const paint = useRef<{ id: number; points: MaskPoint[] } | null>(null)
+  const brushWidth = painting ? paintSize : warping ? diameter : brush
   const stroke = useRef<{ id: number; last: Point; path: Warp[] } | null>(null)
   const layerDrag = useRef<{ id: number; offset: Point; layer: Layer } | null>(null)
   const [view, setView] = useState(fit)
@@ -290,11 +297,18 @@ function Workspace(props: ViewerProps) {
   function renderPane(side: 'left' | 'right') {
     const primary = side === 'right'
     const isRef = !primary && mode === 'reference'
-    const useOriginal = !primary || originalVisible
-    const image = isRef ? reference : useOriginal ? original : edited
-    const healing = primary && (tool === 'heal' || warping) && !originalVisible
+    const alternate = !primary && mode === 'compare' && !originalVisible && props.alternative
+    const useOriginal = (!primary && !alternate) || originalVisible
+    const image = isRef ? reference : useOriginal ? original : alternate || edited
+    const healing = primary && (tool === 'heal' || warping || painting) && !originalVisible
     const frame = frameAt(pane, isRef && image ? { w: image.width, h: image.height } : size, view)
-    const label = isRef ? '参考图' : useOriginal ? '原图' : '效果图'
+    const label = isRef
+      ? '参考图'
+      : useOriginal
+        ? '原图'
+        : alternate
+          ? '经典祛瑕'
+          : (props.effectLabel ?? '效果图')
     const hideCursor = () => {
       if (primary && cursor.current) cursor.current.hidden = true
     }
@@ -329,7 +343,18 @@ function Workspace(props: ViewerProps) {
           }
           if (healing && e.button === 0) {
             if (inside(p)) {
-              if (warping) {
+              if (painting) {
+                e.currentTarget.setPointerCapture(e.pointerId)
+                const points = [
+                  {
+                    x: crop.x + p.x * crop.w,
+                    y: crop.y + p.y * crop.h,
+                    r: (paintSize * crop.w) / (2 * frame.w),
+                  },
+                ]
+                paint.current = { id: e.pointerId, points }
+                props.onPaint?.(points, false)
+              } else if (warping) {
                 e.currentTarget.setPointerCapture(e.pointerId)
                 stroke.current = { id: e.pointerId, last: p, path: [] }
               } else onHeal(crop.x + p.x * crop.w, crop.y + p.y * crop.h, (brush * crop.w) / (2 * frame.w))
@@ -362,6 +387,22 @@ function Workspace(props: ViewerProps) {
             })
           } else if (healing && cursor.current) {
             const p = localPoint(e, frame)
+            const marks = paint.current
+            if (marks?.id === e.pointerId && inside(p)) {
+              const next = {
+                x: crop.x + p.x * crop.w,
+                y: crop.y + p.y * crop.h,
+                r: (paintSize * crop.w) / (2 * frame.w),
+              }
+              const last = marks.points[marks.points.length - 1]
+              if (
+                Math.hypot(((last.x - next.x) * frame.w) / crop.w, ((last.y - next.y) * frame.h) / crop.h) >=
+                1
+              ) {
+                marks.points.push(next)
+                props.onPaint?.(marks.points, false)
+              }
+            }
             const trail = stroke.current
             if (trail?.id === e.pointerId && inside(p)) {
               const dx = p.x - trail.last.x,
@@ -393,6 +434,11 @@ function Workspace(props: ViewerProps) {
             layerDrag.current = null
           }
           pan.current = null
+          if (paint.current?.id === e.pointerId) {
+            const points = paint.current.points
+            paint.current = null
+            props.onPaint?.(points, true)
+          }
           if (stroke.current?.id === e.pointerId) {
             const path = stroke.current.path
             stroke.current = null
@@ -449,20 +495,26 @@ function Workspace(props: ViewerProps) {
         {mode !== 'single' && renderPane('left')}
         {renderPane('right')}
       </div>
-      {(tool === 'heal' || warping) && (
+      {(tool === 'heal' || warping || painting) && (
         <div className="isv-options isv-brush">
           <label>
-            {warping ? '推拉笔径' : '点修笔径'}
+            {painting ? '选区笔径' : warping ? '推拉笔径' : '点修笔径'}
             <input
               type="range"
               min={warping ? 25 : 6}
-              max={warping ? 360 : 160}
+              max={warping || painting ? 360 : 160}
               value={brushWidth}
-              onChange={(e) => (warping ? setDiameter : setBrush)(Number(e.target.value))}
+              onChange={(e) =>
+                (painting ? setPaintSize : warping ? setDiameter : setBrush)(Number(e.target.value))
+              }
             />
           </label>
           <span>{brushWidth} px</span>
-          <button type="button" title={warping ? '结束液化' : '结束点修'} onClick={onCancel}>
+          <button
+            type="button"
+            title={painting ? '结束选区笔刷' : warping ? '结束液化' : '结束点修'}
+            onClick={onCancel}
+          >
             <Check size={16} />
           </button>
         </div>

@@ -1,0 +1,67 @@
+.lut-panel {
+  font-size: 12px;
+  color: #cdd0d6;
+}
+.lut-library,
+.lut-delete {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.lut-library {
+  margin: 3px 0 6px;
+}
+.lut-library span {
+  flex: none;
+}
+.lut-library select {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 5px;
+  background: #18191b;
+  border: 1px solid #3c3d43;
+  border-radius: 4px;
+  text-overflow: ellipsis;
+}
+.lut-library button,
+.lut-delete button {
+  height: 28px;
+  padding: 0 5px;
+  gap: 3px;
+}
+.lut-library .lut-import {
+  color: var(--gold);
+  border: 1px solid #585042;
+  padding: 0 7px;
+}
+.lut-delete {
+  background: #191a1d;
+  border-radius: 4px;
+  padding: 5px 7px;
+}
+.lut-delete span {
+  flex: 1;
+}
+.lut-delete button:last-child,
+.lut-panel p[role='alert'] {
+  color: #ffbc8f;
+}
+.fold-header .lut-toggle[aria-pressed='true'] {
+  color: var(--gold);
+}
+.lut-panel fieldset {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+.lut-panel fieldset:disabled {
+  opacity: 0.5;
+}
+.lut-panel p {
+  margin: 4px 0;
+  line-height: 1.5;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}

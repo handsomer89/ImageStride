@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readdir, realpath, writeFile } from 'node:fs/promises'
 import { join, relative, resolve } from 'node:path'
 import { totalmem } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { prime } from './model-cache.mjs'
 import { _electron, expect as baseExpect } from '@playwright/test'
 import { createInterface } from 'node:readline'
 
@@ -18,6 +19,7 @@ const source = join(work, 'portrait-24mp.jpg')
 const expect = baseExpect.configure({ timeout: 60000 })
 const executablePath = process.argv[2] ? resolve(process.argv[2]) : undefined
 const runs = []
+const learned = process.argv.includes('--learned')
 console.log('24 MP 人像实测', work)
 function launch(profile, compact = false) {
   return _electron.launch({
@@ -53,13 +55,21 @@ try {
 // A driver can account shared surfaces more than once. Not a hardware minimum.
 function measureGpu(pids, report) {
   if (process.platform !== 'win32') return
-  assert.ok(pids.every(Number.isInteger))
-  const command =
-    '$ErrorActionPreference="Stop"; $ids=@(' +
-    pids.join(',') +
-    '); ' +
-    'Get-Counter -Counter "\\GPU Process Memory(*)\\Dedicated Usage" -Continuous -SampleInterval 1 | ForEach-Object { ' +
-    '$sum=0; foreach ($s in $_.CounterSamples) { if ($s.InstanceName -match "^pid_([0-9]+)_" -and $ids -contains [int]$Matches[1]) { $sum += $s.CookedValue } }; [Console]::WriteLine([long]$sum) }'
+  const command = String.raw`
+    $ErrorActionPreference="Stop"
+    $category=[System.Diagnostics.PerformanceCounterCategory]::new('GPU Process Memory')
+    while($true){
+      $sample=$category.ReadCategory()['Dedicated Usage']
+      if(!$sample){throw 'Cannot read WDDM process memory'}
+      $values=@()
+      foreach($s in $sample.Values) {
+        if($s.InstanceName -match '^pid_([0-9]+)_' -and $s.RawValue -gt 0) {
+          $values += $Matches[1]+":"+[long]$s.RawValue
+        }
+      }
+      [Console]::WriteLine(($values -join ","))
+      Start-Sleep -Milliseconds 100
+    }`
   const counter = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -71,18 +81,41 @@ function measureGpu(pids, report) {
     report.counterUnavailable = true
   })
   createInterface({ input: counter.stdout }).on('line', (n) => {
-    if (!Number.isFinite(Number(n)) || Number(n) <= 0) return
+    // A native inference utility process starts lazily after the first model request.
+    // Ignore every PID outside this isolated Electron instance.
+    let bytes = 0,
+      native = 0
+    for (const pair of n.split(',')) {
+      const [id, value] = pair.split(':').map(Number)
+      if (pids.has(id) && Number.isFinite(value)) {
+        bytes += value
+        if (pids.get(id)) native += value
+      }
+    }
+    if (!bytes) return
     report.gpuSamples++
-    report.dedicatedMiB = Math.max(report.dedicatedMiB ?? 0, Math.round(Number(n) / 1048576))
+    if (native) report.nativeGpuSamples++
+    report.nativeDedicatedMiB = Math.max(report.nativeDedicatedMiB ?? 0, Math.round(native / 1048576))
+    report.dedicatedMiB = Math.max(report.dedicatedMiB ?? 0, Math.round(bytes / 1048576))
   })
   return counter
 }
 for (const compact of [false, true]) {
   const output = join(work, compact ? 'compact' : 'normal')
   await mkdir(output)
+  await prime(
+    join(work, compact ? 'low' : 'standard'),
+    learned ? ['face', 'pose-heavy', 'abpn', 'smooth', 'yunet', 'matte', 'segment'] : ['face', 'pose-lite'],
+  )
   const app = await launch(compact ? 'low' : 'standard', compact)
   let timer, counter
-  const report = { compact, totalMiB: Math.round(totalmem() / 1048576), workingSetMiB: 0, gpuSamples: 0 }
+  const report = {
+    learned,
+    compact,
+    totalMiB: Math.round(totalmem() / 1048576),
+    workingSetMiB: 0,
+    gpuSamples: 0,
+  }
   try {
     await app.evaluate(
       ({ dialog }, { source, output }) => {
@@ -100,13 +133,38 @@ for (const compact of [false, true]) {
     const preview = page.locator('.isv-photo canvas').first()
     await expect(preview).toBeVisible()
     report.device = await page.locator('.device-chip').getAttribute('title')
-    counter = measureGpu(await app.evaluate(({ app }) => app.getAppMetrics().map((p) => p.pid)), report)
+    const pids = new Map()
+    report.nativeGpuSamples = 0
+    report.nativeProcessSeen = false
+    report.processTypes = []
+    report.nativeWorkingSetMiB = 0
+    counter = measureGpu(pids, report)
+    let sampling = false
     timer = setInterval(async () => {
-      const ram = await app
-        .evaluate(({ app }) => app.getAppMetrics().reduce((n, p) => n + p.memory.workingSetSize, 0))
-        .catch(() => 0)
-      report.workingSetMiB = Math.max(report.workingSetMiB, Math.round(ram / 1024))
-    }, 200)
+      if (sampling) return
+      sampling = true
+      const stats = await app
+        .evaluate(({ app }) =>
+          app
+            .getAppMetrics()
+            .map((p) => [p.pid, p.memory.workingSetSize, p.type, p.name ?? p.serviceName ?? '']),
+        )
+        .catch(() => [])
+      let sum = 0
+      for (const [pid, ws, type, description] of stats) {
+        const name = type + ' ' + description
+        if (!report.processTypes.includes(name)) report.processTypes.push(name)
+        const native = /推理|node\.mojom\.NodeService|NodeService|ImageStride/i.test(description)
+        pids.set(pid, native)
+        if (native) {
+          report.nativeProcessSeen = true
+          report.nativeWorkingSetMiB = Math.max(report.nativeWorkingSetMiB, Math.round(ws / 1024))
+        }
+        sum += ws
+      }
+      report.workingSetMiB = Math.max(report.workingSetMiB, Math.round(sum / 1024))
+      sampling = false
+    }, 100)
     await page.keyboard.press('Control+o')
     await expect(page.locator('.isv-meta')).toContainText('portrait-24mp.jpg')
     await expect(preview).toBeVisible()
@@ -118,6 +176,14 @@ for (const compact of [false, true]) {
     report.detectMs = Date.now() - t
     report.engine = await page.locator('.pt-status').innerText()
     await button('自然美肤').click()
+    if (learned) {
+      const ai = Date.now()
+      await button('AI 祛瑕').click()
+      await expect(button('与经典对比')).toBeVisible()
+      await button('AI 匀肤').click()
+      await expect(page.getByLabel('匀肤强度数值')).toBeVisible()
+      report.skinMs = Date.now() - ai
+    }
     await button('面部重塑').click()
     for (const [name, value] of [
       ['瘦脸', 35],
@@ -127,6 +193,19 @@ for (const compact of [false, true]) {
       const field = page.getByLabel(name + '数值', { exact: true })
       await field.fill(String(value))
       await field.press('Enter')
+    }
+    if (learned) {
+      const ai = Date.now()
+      await button('局部').click()
+      await button('识别人物与背景').click()
+      await button('头发').click()
+      const field = page.getByLabel('选区曝光数值')
+      await field.fill('0.15')
+      await field.press('Enter')
+      await button('背景', page.locator('.panel-rail')).click()
+      await button('精细抠图').click()
+      await expect(button('纯色')).toHaveAttribute('aria-pressed', 'true')
+      report.maskMs = Date.now() - ai
     }
     await page.locator('.export-action').click()
     const dialog = page.getByRole('dialog', { name: '导出照片' })

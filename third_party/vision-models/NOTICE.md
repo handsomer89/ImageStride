@@ -1,0 +1,72 @@
+# Optional vision models and adapted inference code
+
+ImageStride compiled this notice for the five optional models below.
+The Windows installer includes the attribution and license texts. Users
+obtain the model files separately through the model manager or local import.
+The size and SHA-256 refer to the original file before inference. A mirror,
+local filename or change of runtime does not change the applicable license.
+
+## YuNet · face proposals
+
+- `face_detection_yunet_2023mar.onnx` · 232,589 bytes
+- SHA-256 `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`
+- Copyright (c) 2020 Shiqi Yu. The [OpenCV Zoo model directory](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) and [OpenCV model card](https://huggingface.co/opencv/face_detection_yunet/blob/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310/README.md) identify the [MIT license](LICENSE.yunet) for these model files.
+- [Original ONNX file](https://huggingface.co/opencv/face_detection_yunet/blob/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310/face_detection_yunet_2023mar.onnx). The local JavaScript decoder implements proposal scoring and suppression with additional overlapping crops. [OpenCV's FaceDetectorYN implementation](https://github.com/opencv/opencv/blob/4.x/modules/objdetect/src/face_detect.cpp) is a reference for decoding. OpenCV itself has a separate [source license](https://github.com/opencv/opencv/blob/4.x/LICENSE).
+
+## MODNet · portrait matting
+
+- `onnx/model.onnx` cached as `modnet.onnx` · 25,888,640 bytes
+- SHA-256 `07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9`
+- [Xenova ONNX release](https://huggingface.co/Xenova/modnet/blob/fa2fa546052fba4c08921230a26cc69a333fca12/onnx/model.onnx) and [model card](https://huggingface.co/Xenova/modnet/blob/fa2fa546052fba4c08921230a26cc69a333fca12/README.md) · [Apache License 2.0](LICENSE.apache).
+- MODNet by Zhanghan Ke, Jiayu Sun, Kaican Li, Qiong Yan and Rynson W. H. Lau. The [original project](https://github.com/ZHKKKe/MODNet#license) applies Apache 2.0 to its code, models and demos with an exception for specified GIF files. ImageStride uses the ONNX model to estimate alpha and does not include those GIFs.
+
+## Real-ESRGAN General x4v3 · detail enhancement
+
+- `Real-ESRGAN-General-x4v3.onnx` cached as `realesr_general_x4v3.onnx` · 4,872,481 bytes
+- SHA-256 `c176659ed7fcefdb3c1a69c00120af8a909aed9aaa350f2664751e9a6b0571c6`
+- Copyright (c) 2021, Xintao Wang. The [Qualcomm ONNX file](https://huggingface.co/qualcomm/Real-ESRGAN-General-x4v3/blob/8afb649e7a9db2636188a040918af9811593b98e/Real-ESRGAN-General-x4v3.onnx) is used under the [BSD 3-Clause License](LICENSE.realesrgan). See [Qualcomm's license reference](https://huggingface.co/qualcomm/Real-ESRGAN-General-x4v3/blob/main/LICENSE) and the [original license](https://github.com/xinntao/Real-ESRGAN/blob/v0.2.5.0/LICENSE).
+- [Qualcomm's model definition](https://github.com/qualcomm/ai-hub-models/blob/main/src/qai_hub_models/models/real_esrgan_general_x4v3/model.py) names `realesr-general-x4v3.pth` from [Real-ESRGAN v0.2.5.0](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0). The application uses the exported model with local tiling, downsampling and strength blending. It does not use the Qualcomm SDK or the upstream Python inference program.
+
+## ModelScope · skin tone and blemish repair
+
+### Weights
+
+The [ModelScope model card](https://www.modelscope.cn/models/iic/cv_unet_skin_retouching_torch/summary)
+and [v1.0.4 metadata](https://www.modelscope.cn/api/v1/models/iic/cv_unet_skin_retouching_torch/repo?Revision=v1.0.4&FilePath=README.md)
+declare [Apache License 2.0](LICENSE.apache). Both files appear in the
+[v1.0.4 repository listing](https://www.modelscope.cn/api/v1/models/iic/cv_unet_skin_retouching_torch/repo/files?Revision=v1.0.4&Recursive=true)
+at file revision `30f890aab89b787aae93c3f396dbf32714bd950e`.
+
+| File and use | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `pytorch_model.pt` · blend prediction | 53,646,276 | `760d0c0b95c4e0a692165677fe2b82dbdf8fbbd4a3780ca966599c627b082993` |
+| `joint_20210926.pth` · detection and inpainting | 227,618,450 | `c9e1388b19d9334c90db08308c86de208f535920ee381ae8a9cb63484a78351a` |
+
+### Code and modifications
+
+Copyright (c) Alibaba, Inc. and its affiliates. The [upstream source](https://github.com/modelscope/modelscope/tree/055496c59786022f8ecaf6b241cb8ea4b3a00d63/modelscope/models/cv/skin_retouching)
+is covered by the [ModelScope repository license](https://github.com/modelscope/modelscope/blob/055496c59786022f8ecaf6b241cb8ea4b3a00d63/LICENSE).
+The accompanying [Apache License 2.0](LICENSE.apache) is a copy from that revision.
+
+ImageStride adapted the detection U-Net, gated inpainting U-Net and blend
+prediction U-Net to fixed ONNX operators in `scripts/models/build_retouch.py`.
+The resulting `desktop/ai/abpn/{detect,repair,smooth}.json` templates contain
+graph structure and tensor offsets. The Windows app reconstructs each graph
+in memory using verified tensor bytes from the selected file. It does not
+execute the checkpoint as code. ImageStride's JavaScript implementation
+uses landmark-based crops, local masks, selective tile processing and
+adjustable compositing. The upstream RetinaFace and skin-whitening stages
+are outside this implementation.
+
+The model card cites Biwen Lei et al., [ABPN, CVPR 2022](https://openaccess.thecvf.com/content/CVPR2022/papers/Lei_ABPN_Adaptive_Blend_Pyramid_Network_for_Real-Time_Local_Retouching_of_CVPR_2022_paper.pdf).
+The file ID `abpn` in ImageStride refers to the two-network local repair
+checkpoint. ImageStride implements selected stages of the published
+multi-model workflow. It does not reproduce the full research pipeline
+or include its training data.
+
+## Runtime licenses
+
+The ONNX Runtime, DirectML and MediaPipe runtime licenses are supplied
+separately under `resources/licenses/onnxruntime/` and
+`resources/licenses/mediapipe/`. The four MediaPipe model notices are
+in `resources/licenses/mediapipe-models/`.

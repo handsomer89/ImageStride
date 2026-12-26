@@ -4,6 +4,8 @@ import { desktop } from '../platform/desktop'
 import thirdParty from '../../THIRD_PARTY_NOTICES.md?raw'
 import license from '../../LICENSE?raw'
 import faceLicense from '../../third_party/pico/LICENSE?raw'
+import visionNotice from '../../third_party/vision-models/NOTICE.md?raw'
+import runtimeNotice from '../../third_party/onnxruntime/NOTICE.md?raw'
 import modelNotice from '../../third_party/mediapipe/NOTICE.md?raw'
 import rawNotice from '../../desktop/raw/NOTICE.md?raw'
 
@@ -71,17 +73,28 @@ export function Help() {
       </p>
       <p>示例照片由 AI 生成。人像工具在本机运行，可能漏检或误选。创意页可编辑图层或批量应用配方。</p>
       {desktop && (
-        <p>
-          人像面板按需识别面部与姿态。点击头像可单独精修，点击小锁可分开调整左右侧。自动祛斑可能影响痣或雀斑，请按住空格对照原片。
-        </p>
+        <>
+          <p>
+            点击顶栏「模型」选装所需功能。优先尝试国内直连，也可导入已下载的文件夹。所有推理都在电脑上进行。移除模型后，已保存的修补、定位和选区仍保留。
+          </p>
+          <p>
+            人像面板按需识别面部与姿态。点击头像可单独精修，点击小锁可分开调整左右侧。自动祛斑可能影响痣或雀斑，请按住空格对照原片。
+          </p>
+          <p>
+            「局部」支持智能选区和手动补画。「背景」可替换证件照底色、虚化或导出透明 PNG。在「质感」或「创意 →
+            AI 工具」中先看局部对比，再启用二倍超清导出。模型可能推测错误纹理，请复核原图。
+          </p>
+        </>
       )}
       {[
         ['ImageStride · MITNC-1.1', license],
-        ['本地人脸检测 · pico', faceLicense],
+        ...(!desktop ? [['本地人脸检测 · pico', faceLicense]] : []),
         ['第三方组件许可', thirdParty],
         ...(desktop
           ? [
-              ['人像与姿态模型 · MediaPipe', modelNotice],
+              ['关键点和分区模型 · MediaPipe', modelNotice],
+              ['合照、精修、抠图和超清模型', visionNotice],
+              ['推理引擎 · ONNX Runtime', runtimeNotice],
               ['LibRaw 解码器与许可', rawNotice],
             ]
           : []),

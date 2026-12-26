@@ -9,7 +9,7 @@ import { _electron, expect as baseExpect } from '@playwright/test'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const local = join(root, '.local')
 const executablePath = process.argv[2] ? resolve(process.argv[2]) : undefined
-await access(executablePath || join(root, 'dist/index.html'))
+await access(executablePath || join(root, 'dist/windows/index.html'))
 assert.equal(relative(await realpath(root), await realpath(local)), '.local')
 const files = ['sample0.CR2', 'sample2.NEF']
 const sources = files.map((name) => join(local, 'raw-lab', name))

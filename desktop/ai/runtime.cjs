@@ -1,0 +1,161 @@
+// This module runs inside a separate utility process. No downloaded script,
+// Python interpreter, pickle loader or arbitrary graph path is exposed to IPC.
+process.env.ORT_DISABLE_TELEMETRY = '1'
+const ort = require('onnxruntime-node')
+const { readFile } = require('node:fs/promises')
+const { createHash } = require('node:crypto')
+const { definition } = require('../models/manifest.cjs')
+const { availableParallelism } = require('node:os')
+const backendNames = { cpu: 'CPU', dml: 'DirectML' }
+ort.env.logLevel = 'error'
+
+function tensor(input, width, height, channels = 3) {
+  return new ort.Tensor('float32', input, [1, channels, height, width])
+}
+function rgb(data, n) {
+  const floats = new Float32Array(n * 3)
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < 3; k++) floats[k * n + i] = data[4 * i + k] / 127.5 - 1
+  }
+  return floats
+}
+async function verified(id, file) {
+  const model = definition(id)
+  const bytes = await readFile(file)
+  if (bytes.length !== model.bytes || createHash('sha256').update(bytes).digest('hex') !== model.sha256)
+    throw Error('模型校验失败，请在模型中心修复')
+  return bytes
+}
+function createRuntime() {
+  let key
+  const sessions = new Map()
+  const cpuOnly = new Set()
+  async function clear() {
+    for (const s of sessions.values()) await s.release()
+    sessions.clear()
+    key = undefined
+  }
+  async function run(input, backend) {
+    const { id, location, rgba, width, height, task, compact } = input
+    const current = backend + '-' + (compact ? id : id === 'abpn' || id === 'smooth' ? 'repair' : 'vision')
+    if (key !== current) {
+      await clear()
+      key = current
+    }
+    let checkpoint
+    async function session(name) {
+      if (sessions.has(name)) return sessions.get(name)
+      checkpoint ??= await verified(id, location)
+      let data = checkpoint
+      if (id === 'smooth') data = require('./abpn/index.cjs').buildSmoothing(checkpoint)
+      if (id === 'abpn') {
+        const graph = require('./abpn/index.cjs')
+        data = name === 'detector' ? graph.buildDetector(checkpoint) : graph.buildRepair(checkpoint)
+      }
+      const s = await ort.InferenceSession.create(data, {
+        executionProviders: [backend],
+        executionMode: 'sequential',
+        graphOptimizationLevel: 'all',
+        enableMemPattern: false,
+        enableCpuMemArena: !compact,
+        intraOpNumThreads: Math.min(compact ? 4 : 8, availableParallelism()),
+        interOpNumThreads: 1,
+        logSeverityLevel: 3,
+      })
+      sessions.set(name, s)
+      return s
+    }
+    switch (task) {
+      case 'faces': {
+        const s = await session('yunet')
+        const { detectFaces } = require('./yunet.cjs')
+        const boxes = await detectFaces({
+          rgba,
+          width,
+          height,
+          run: async (data) => {
+            const out = await s.run({ [s.inputNames[0]]: tensor(data, 640, 640) })
+            return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.data]))
+          },
+        })
+        return { boxes }
+      }
+      case 'matte': {
+        const s = await session('modnet')
+        const out = await s.run({ input: tensor(rgb(rgba, width * height), width, height) })
+        const f = out.output.data
+        if (f.length !== width * height || !f.every(Number.isFinite)) throw Error('无效的抠图结果')
+        return { mask: Uint8ClampedArray.from(f, (v) => Math.round(v * 255)) }
+      }
+      case 'detail': {
+        const s = await session('upscale')
+        const { upscale } = require('./detail/index.cjs')
+        const output = { upscaled_image: tensor(new Float32Array(3 * 512 * 512), 512, 512) }
+        return upscale({
+          rgba,
+          width,
+          height,
+          strength: input.strength,
+          strengthMap: input.strengthMap,
+          onProgress: input.onProgress,
+          signal: input.signal ?? new AbortController().signal,
+          run: async (data) => {
+            const out = await s.run({ image: tensor(data, 128, 128) }, output)
+            return out.upscaled_image.data
+          },
+        })
+      }
+      case 'tone': {
+        const s = await session('smoothing')
+        const out = await s.run({ input: tensor(rgb(rgba, width * height), width, height) })
+        const blend = out.blend.data
+        if (blend.length !== width * height * 3 || !blend.every(Number.isFinite))
+          throw Error('匀肤模型输出无效')
+        return { blend }
+      }
+      case 'blemish': {
+        const { retouch } = require('./abpn/retouch.cjs')
+        return retouch({
+          rgba,
+          width,
+          height,
+          detect: async (data) => {
+            const s = await session('detector')
+            const out = await s.run({ input: tensor(data, 768, 768) })
+            return out.probability.data
+          },
+          repair: async (image, mask) => {
+            const s = await session('repair')
+            const out = await s.run({ image: tensor(image, 576, 576), mask: tensor(mask, 576, 576, 1) })
+            return out.restored.data
+          },
+        })
+      }
+      default:
+        throw Error('未知任务')
+    }
+  }
+  async function infer(input) {
+    const start = performance.now()
+    let backend = input.gpu && !cpuOnly.has(input.id) ? 'dml' : 'cpu'
+    let result
+    try {
+      result = await run(input, backend)
+    } catch (error) {
+      await clear()
+      if (backend === 'cpu' || input.signal?.aborted) throw error
+      console.warn('DirectML failed, retrying with CPU:', String(error).slice(0, 300))
+      cpuOnly.add(input.id)
+      backend = 'cpu'
+      result = await run(input, backend)
+    }
+    return {
+      ...result,
+      backend: backendNames[backend],
+      fallback: input.gpu && backend === 'cpu',
+      ms: Math.round(performance.now() - start),
+    }
+  }
+  return { infer, clear }
+}
+module.exports = { createRuntime }

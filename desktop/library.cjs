@@ -1,7 +1,14 @@
 const { DatabaseSync } = require('node:sqlite')
 const fs = require('node:fs/promises')
 const path = require('node:path')
-const { randomUUID } = require('node:crypto')
+const { randomUUID, createHash } = require('node:crypto')
+const { assetId, isAssetId, mapAssets, expandTransfer } = require('./asset-fields.mjs')
+
+function reference(payload) {
+  if (typeof payload !== 'string' || !payload.length || payload.length > 32 * 1024 * 1024)
+    throw new Error('编辑数据长度无效')
+  return assetId(createHash('sha256').update(payload).digest('hex'))
+}
 
 function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
   const db = new DatabaseSync(filename)
@@ -11,7 +18,9 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
     PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS catalog (id INTEGER PRIMARY KEY CHECK(id=1), content TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, original TEXT, thumbnail TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS edit_assets (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
     CREATE TEMP TABLE live (id TEXT PRIMARY KEY);
+    CREATE TEMP TABLE live_edit_assets (id TEXT PRIMARY KEY);
   `)
   const pending = new Map()
   const raw = new Set(rawExtensions)
@@ -20,6 +29,9 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
   const existing = db.prepare('SELECT original FROM photos WHERE id=?')
   const insert = db.prepare('INSERT INTO photos(id,original,thumbnail) VALUES(?,?,?)')
   const keep = db.prepare('INSERT INTO live VALUES(?)')
+  const getAsset = db.prepare('SELECT payload FROM edit_assets WHERE id=?')
+  const insertAsset = db.prepare('INSERT INTO edit_assets VALUES(?,?) ON CONFLICT(id) DO NOTHING')
+  const keepAsset = db.prepare('INSERT INTO live_edit_assets SELECT id FROM edit_assets WHERE id=?')
   const put = db.prepare(
     'INSERT INTO catalog(id,content) VALUES(1,?) ON CONFLICT DO UPDATE SET content=excluded.content',
   )
@@ -31,7 +43,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
     if (entry) cachedBytes -= entry.bytes
     raws.delete(id)
   }
-  function load() {
+  function loadTransfer() {
     const record = db.prepare('SELECT content FROM catalog WHERE id=1').get()
     if (!record) return
     const lib = JSON.parse(record.content)
@@ -46,15 +58,58 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
         p.thumb = thumbs.get(p.id)
         if (!p.thumb) throw new Error('项目中的缩略图记录不完整')
       }
-    return lib
+    // Check each referenced row once, including when an older app has removed
+    // photos. Do not send stale asset rows left in the DB by a downgraded app.
+    const values = new Map()
+    const manifest = mapAssets(lib, (key) => {
+      if (isAssetId(key) && !values.has(key)) {
+        const payload = getAsset.get(key)?.payload
+        if (!payload || reference(payload) !== key) throw new Error('项目中的编辑数据不完整')
+        values.set(key, payload)
+      }
+      return key
+    })
+    return { ...manifest, editAssetsV1: [...values] }
+  }
+  function load() {
+    const packet = loadTransfer()
+    return packet && expandTransfer(packet)
+  }
+  function persistAssets(library, supplied) {
+    const live = new Set()
+    const inline = new Map()
+    const result = mapAssets(library, (value) => {
+      const ref = isAssetId(value)
+      const key = ref ? value : (inline.get(value) ?? reference(value))
+      if (live.has(key)) return key
+      // Normal saves carry only new payloads. The plain Library API and
+      // legacy projects can also supply an inline value at the field itself.
+      if (!ref) {
+        inline.set(value, key)
+        insertAsset.run(key, value)
+      } else if (supplied.has(key)) {
+        const payload = supplied.get(key)
+        if (reference(payload) !== key) throw new Error('编辑数据校验失败')
+        insertAsset.run(key, payload)
+        supplied.delete(key)
+      }
+      if (!keepAsset.run(key).changes) throw new Error('项目中的编辑数据引用丢失')
+      live.add(key)
+      return key
+    })
+    if (supplied.size) throw new Error('存在未引用的编辑数据')
+    return result
   }
   // Paths come exclusively from native pickers, drop events or process arguments.
   // The serialized project only contains opaque identifiers and edit operations.
-  function save(library) {
+  function save({ editAssetsV1, ...library }) {
     if (!library.projects.some((p) => p.id === library.active)) throw new Error('项目无效')
-    db.exec('BEGIN IMMEDIATE; DELETE FROM live;')
+    const supplied = new Map(editAssetsV1)
+    if (editAssetsV1 && supplied.size !== editAssetsV1.length) throw new Error('编辑数据引用重复')
+    db.exec('BEGIN IMMEDIATE')
     const inserted = []
     try {
+      db.exec('DELETE FROM live; DELETE FROM live_edit_assets;')
       const projects = library.projects.map((project) => ({
         ...project,
         photos: project.photos.map((photo) => {
@@ -69,14 +124,19 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
           return { id, ...rest }
         }),
       }))
-      put.run(JSON.stringify({ ...library, projects }))
-      db.exec('DELETE FROM photos WHERE id NOT IN (SELECT id FROM live); COMMIT;')
-      for (const id of inserted) pending.delete(id)
-      for (const id of raws.keys()) if (!existing.get(id) && !pending.has(id)) retire(id)
+      put.run(JSON.stringify(persistAssets({ ...library, projects }, supplied)))
+      db.exec(`
+        DELETE FROM photos WHERE id NOT IN (SELECT id FROM live);
+        DELETE FROM edit_assets WHERE id NOT IN (SELECT id FROM live_edit_assets);
+        COMMIT;
+      `)
     } catch (error) {
-      db.exec('ROLLBACK')
+      // A failing trigger or a disk error may already have aborted SQLite's transaction.
+      if (db.isTransaction) db.exec('ROLLBACK')
       throw error
     }
+    for (const id of inserted) pending.delete(id)
+    for (const id of raws.keys()) if (!existing.get(id) && !pending.has(id)) retire(id)
   }
   async function scan(paths) {
     const files = new Set()
@@ -148,6 +208,6 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
     pending.set(next, file ? file.original : pending.get(id))
     return next
   }
-  return { load, save, scan, original, copy, read, locate, extensions, close: () => db.close() }
+  return { load, loadTransfer, save, scan, original, copy, read, locate, extensions, close: () => db.close() }
 }
 module.exports = { openLibrary }

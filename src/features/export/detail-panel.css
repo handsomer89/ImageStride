@@ -1,0 +1,58 @@
+.detail-preset,
+.detail-enable,
+.inspector .detail-open {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+.detail-preset {
+  margin: 6px 0 10px;
+  padding: 3px;
+  background: #1a1b1e;
+  border-radius: 5px;
+}
+.detail-preset button {
+  height: 27px;
+  flex: 1;
+  border-radius: 4px;
+}
+.detail-preset [aria-pressed='true'] {
+  color: var(--gold);
+  background: #36373a;
+}
+.inspector .detail-open {
+  width: 100%;
+  justify-content: center;
+  color: var(--gold);
+  border: 1px solid #645333;
+  height: 30px;
+  border-radius: 4px;
+  background: #ffcf5409;
+  margin: 12px 0;
+}
+.inspector .detail-open:hover {
+  background: #ffcf5414;
+}
+.detail-enable {
+  margin-bottom: 8px;
+  cursor: pointer;
+}
+.detail-enable input {
+  accent-color: var(--gold);
+}
+.detail-enable small {
+  margin-left: auto;
+  color: #b4b7bb;
+  font-size: 11px;
+}
+.detail-note {
+  color: #a3a5ac;
+  line-height: 1.65;
+  margin: 4px 0;
+  font-size: 12px;
+}
+.detail-note button {
+  color: var(--gold);
+  margin-left: 6px;
+}

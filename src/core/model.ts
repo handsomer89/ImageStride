@@ -6,6 +6,22 @@ import type { Mixer } from '../engine/mixer'
 import type { Layer } from '../engine/layers'
 import type { Curves } from '../engine/curves'
 import { scaledCurves } from '../engine/curves.ts'
+import { scaledDetail, type DetailSettings } from '../engine/masks/detail.ts'
+import {
+  transformSemantic,
+  hasRegion,
+  scaleRegions,
+  type SemanticEdit,
+  type RegionSettings,
+} from '../engine/masks/semantic.ts'
+import { transformBackdrop, type PhotoBackdrop, type BackdropConfig } from '../engine/masks/background.ts'
+import { scaledLut, type LutEdit } from '../engine/lut.ts'
+import {
+  transformComplexion,
+  type ComplexionEdit,
+  type ComplexionSettings,
+} from '../engine/portrait/complexion.ts'
+import { transformRepair, type RepairEdit, type RepairSettings } from '../engine/portrait/repair.ts'
 import type { PortraitEdit, PortraitPatch, PortraitKey } from '../engine/portrait/types.ts'
 import { transformPortrait, selectPortrait, hasPortrait } from '../engine/portrait/settings.ts'
 import type { LocalAdjust } from '../engine/localAdjust'
@@ -39,7 +55,10 @@ export const groups: { title: string; keys: Key[] }[] = [
 ]
 export type Spot = { x: number; y: number; r: number }
 type Skin = Pick<Adjustments, 'smooth' | 'even' | 'brighten'>
+const effectGroups = ['lut', 'complexion', 'semantic', 'background', 'local', 'layers', 'detail'] as const
+export type EffectGroup = (typeof effectGroups)[number]
 export type Edit = {
+  syncedEffects?: EffectGroup[]
   values: Adjustments
   manual: Key[]
   rotation: number
@@ -56,6 +75,12 @@ export type Edit = {
   manualCurves?: boolean
   local?: LocalAdjust
   portrait?: PortraitEdit
+  repair?: RepairEdit
+  complexion?: ComplexionEdit
+  semantic?: SemanticEdit
+  background?: PhotoBackdrop
+  lut?: LutEdit
+  detail?: DetailSettings
 }
 export function blank(): Edit {
   return {
@@ -92,6 +117,12 @@ export type Preset = {
   mixer?: Mixer
   curves?: Curves
   portrait?: PortraitPatch
+  repair?: RepairSettings
+  complexion?: ComplexionSettings
+  semantic?: RegionSettings[]
+  background?: BackdropConfig
+  lut?: LutEdit
+  detail?: DetailSettings
 }
 export type Project = { id: string; name: string; photos: Photo[]; current: string; trashed?: boolean }
 export type Library = { projects: Project[]; active: string; presets: Preset[] }
@@ -150,6 +181,12 @@ export const modified = (edit: Edit) =>
     edit.warps.length ||
     edit.individuals.length ||
     (edit.portrait && hasPortrait(edit.portrait)) ||
+    (edit.lut?.enabled && edit.lut.strength > 0) ||
+    edit.semantic?.layers.some(hasRegion) ||
+    edit.complexion?.strength ||
+    Object.values(edit.complexion?.people ?? {}).some((v) => v.strength) ||
+    edit.background ||
+    edit.detail ||
     edit.mixer ||
     edit.curves ||
     edit.local ||
@@ -178,6 +215,38 @@ export function patchValues(edit: Edit, values: Partial<Adjustments>, manual = t
   if (manual) overrides.push(...changed.filter((k) => next[k] !== edit.values[k] || edit.manual.includes(k)))
   return { ...edit, values: next, manual: overrides }
 }
+// Existing libraries have no provenance. Treat their existing effects as manual.
+export function isManual(edit: Edit, key: EffectGroup) {
+  const has =
+    key === 'layers'
+      ? !!edit.layers?.length
+      : key === 'complexion'
+        ? !!(edit.complexion?.manual || edit.complexion?.strength)
+        : !!edit[key]
+  return has && !edit.syncedEffects?.includes(key)
+}
+
+export function syncGroup<K extends EffectGroup>(edit: Edit, key: K, value: Edit[K]) {
+  edit[key] = value
+  if (!edit.syncedEffects?.includes(key)) edit.syncedEffects = [...(edit.syncedEffects ?? []), key]
+}
+
+export function markManualChanges(before: Edit, edit: Edit): Edit {
+  if (!edit.syncedEffects?.length || before.rotation !== edit.rotation || before.mirror !== edit.mirror)
+    return edit
+  const keep = edit.syncedEffects.filter((k) => {
+    // A personal override does not lock the global complexion sliders.
+    if (k === 'complexion' && edit.complexion && before.complexion)
+      return (
+        edit.complexion.strength === before.complexion.strength &&
+        edit.complexion.texture === before.complexion.texture
+      )
+    return edit[k] === before[k]
+  })
+  if (keep.length === edit.syncedEffects.length) return edit
+  return { ...edit, syncedEffects: keep.length ? keep : undefined }
+}
+
 export function syncEdit(
   source: Edit,
   target: Edit,
@@ -194,8 +263,10 @@ export function syncEdit(
   }
   // Face location, crop, and repair marks are specific to the target frame.
   const next = patchValues(target, patch, false)
-  if (withLocal && source.local && (!protect || !target.local)) next.local = source.local
-  if (withLayers && source.layers?.length && (!protect || !target.layers?.length)) next.layers = source.layers
+  if (withLocal && source.local && (!protect || !isManual(target, 'local')))
+    syncGroup(next, 'local', source.local)
+  if (withLayers && source.layers?.length && (!protect || !isManual(target, 'layers')))
+    syncGroup(next, 'layers', source.layers)
   if (withCurves && (!protect || !target.manualCurves)) {
     next.curves = source.curves
     next.manualCurves = false
@@ -205,10 +276,19 @@ export function syncEdit(
   return next
 }
 export function scaledPreset(p: Preset, percent: number): Preset {
+  if (percent <= 0) return { name: p.name, values: {} }
   return {
     ...p,
     portrait: p.portrait && selectPortrait(p.portrait, Object.keys(p.portrait) as PortraitKey[], percent),
     curves: scaledCurves(p.curves, percent),
+    lut: scaledLut(p.lut, percent),
+    detail: p.detail && scaledDetail(p.detail, percent),
+    semantic: scaleRegions(p.semantic, percent),
+    complexion: p.complexion && {
+      ...p.complexion,
+      strength: Math.round((p.complexion.strength * percent) / 100),
+    },
+    background: percent ? p.background : undefined,
     values: scaled(p, percent),
     mixer: p.mixer?.map((m) => ({
       hue: Math.round((m.hue * percent) / 100),
@@ -257,6 +337,10 @@ export function transform(photo: Photo, rotate: boolean): Edit {
   return {
     ...e,
     ...(local ? { local } : {}),
+    ...(e.complexion ? { complexion: transformComplexion(e.complexion, rotate) } : {}),
+    ...(e.semantic ? { semantic: transformSemantic(e.semantic, rotate) } : {}),
+    ...(e.background ? { background: transformBackdrop(e.background, rotate) } : {}),
+    ...(e.repair ? { repair: transformRepair(e.repair, rotate) } : {}),
     ...(e.portrait ? { portrait: transformPortrait(e.portrait, point) } : {}),
     rotation: rotate ? (e.rotation + (e.mirror ? 3 : 1)) % 4 : e.rotation,
     mirror: rotate ? e.mirror : !e.mirror,

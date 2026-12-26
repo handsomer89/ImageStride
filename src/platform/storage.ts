@@ -1,5 +1,6 @@
 import type { Library } from '../core/model'
 import { desktop } from './desktop'
+import { createAssetSession } from './assets'
 
 let database: Promise<IDBDatabase> | undefined
 function open() {
@@ -27,30 +28,16 @@ async function write(key: string, value: unknown) {
     tx.objectStore('assets').put(value, key)
   })
 }
-const stored = new Set<string>()
+const assets = createAssetSession()
 let writes: Promise<void> = Promise.resolve()
-function remember(library: Library) {
-  stored.clear()
-  for (const p of library.projects) for (const photo of p.photos) stored.add(photo.id)
-}
 export async function loadLibrary() {
   if (!desktop) return get<Library | undefined>('library-v1')
   const library = await desktop.load()
-  if (library) remember(library)
-  return library
+  return library && assets.restore(library)
 }
 export function saveLibrary(library: Library) {
   if (!desktop) return write('library-v1', library)
-  writes = writes
-    .catch(() => {})
-    .then(async () => {
-      const projects = library.projects.map((p) => ({
-        ...p,
-        photos: p.photos.map((photo) => (stored.has(photo.id) ? { ...photo, thumb: '' } : photo)),
-      }))
-      await desktop!.save({ ...library, projects })
-      remember(library)
-    })
+  writes = writes.catch(() => {}).then(() => assets.save(library, (packet) => desktop!.save(packet)))
   return writes
 }
 export const flush = () => writes

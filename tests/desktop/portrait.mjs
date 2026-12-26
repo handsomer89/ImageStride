@@ -1,5 +1,6 @@
 // Offline end-to-end checks with the bundled sample project and a fresh profile.
 // Pass a packaged executable as the first argument, or run after npm run build.
+import { prime } from './model-cache.mjs'
 import { _electron, expect as baseExpect } from '@playwright/test'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
@@ -17,6 +18,7 @@ const work = await mkdtemp(join(local, 'portrait-')),
   output = join(work, 'out'),
   profile = join(work, 'profile')
 await Promise.all([mkdir(output), mkdir(profile)])
+await prime(profile, ['face', 'pose-lite'])
 const executablePath = process.argv[2] ? resolve(process.argv[2]) : undefined
 const expect = baseExpect.configure({ timeout: 20000 })
 console.log('人像验收目录', work)
@@ -134,9 +136,15 @@ async function verifyGroup() {
   await page.keyboard.press('Control+o')
   await expect(page.locator('.isv-meta')).toContainText('two-faces.png')
   await expect(status()).toContainText('2 张脸')
-  const halves = () => target().evaluate((canvas) =>
-    [0, 640].map((x) => canvas.getContext('2d').getImageData(x, 0, 640, 768).data
-      .reduce((v, b) => Math.imul(31, v) + b | 0, 7)))
+  const halves = () =>
+    target().evaluate((canvas) =>
+      [0, 640].map((x) =>
+        canvas
+          .getContext('2d')
+          .getImageData(x, 0, 640, 768)
+          .data.reduce((v, b) => (Math.imul(31, v) + b) | 0, 7),
+      ),
+    )
   const original = await halves()
   assert.equal(original[0], original[1])
   await button('人物 1').click()

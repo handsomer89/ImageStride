@@ -38,6 +38,18 @@
   align-items: center;
   gap: 8px;
 }
+.device-info select {
+  color: #e2e3e7;
+  background: #1c1d20;
+  border: 1px solid #404247;
+  border-radius: 4px;
+  padding: 5px 9px;
+}
+.device-info small {
+  display: block;
+  color: #b7bac4;
+  margin-top: 8px;
+}
 .device-info input {
   accent-color: var(--gold);
 }

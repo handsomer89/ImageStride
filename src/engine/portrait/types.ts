@@ -7,126 +7,204 @@ export type Skin = {
   eyesLight: number
   rosy: number
   textureKeep?: number
+  neutralGray?: number
+  frequency?: number
+  lowFrequency?: number
+  highFrequency?: number
 }
-export type Shape = {
-  slimFace: number
-  jaw: number
-  chin: number
-  forehead: number
-  eyeSize: number
-  eyeDistance: number
-  eyeTilt: number
-  noseWidth: number
-  noseLength: number
-  mouthSize: number
-  smile: number
-  slimFaceRight?: number
-  jawRight?: number
-  eyeSizeRight?: number
-  eyeTiltRight?: number
-}
-export type Body = {
-  slimBody: number
-  waist: number
-  shoulders: number
-  arms: number
-  legs: number
-  legLength: number
-}
-export type PortraitValues = Required<Skin & Shape & Body>
-export type PortraitKey = keyof PortraitValues
-export type PortraitPatch = Partial<PortraitValues>
-
-export const portraitDefaults: PortraitValues = {
-  acne: 0,
-  spots: 0,
-  darkCircles: 0,
-  teeth: 0,
-  eyesLight: 0,
-  rosy: 0,
-  slimFace: 0,
-  jaw: 0,
-  chin: 0,
-  forehead: 0,
-  eyeSize: 0,
-  eyeDistance: 0,
-  eyeTilt: 0,
-  noseWidth: 0,
-  noseLength: 0,
-  mouthSize: 0,
-  smile: 0,
-  textureKeep: 0,
-  slimFaceRight: 0,
-  jawRight: 0,
-  eyeSizeRight: 0,
-  eyeTiltRight: 0,
-  slimBody: 0,
-  waist: 0,
-  shoulders: 0,
-  arms: 0,
-  legs: 0,
-  legLength: 0,
-}
-export const keyNames: Record<PortraitKey, string> = {
+const skinNames: Record<keyof Skin, string> = {
   acne: '祛痘',
   spots: '祛斑',
   darkCircles: '淡化黑眼圈',
   teeth: '牙齿美白',
   eyesLight: '眼睛提亮',
   rosy: '肤色红润',
-  slimFace: '瘦脸',
-  jaw: '收下颌',
-  chin: '下巴长度',
-  forehead: '额头高度',
-  eyeSize: '眼睛大小',
-  eyeDistance: '眼间距',
-  eyeTilt: '眼尾上扬',
-  noseWidth: '瘦鼻翼',
-  noseLength: '鼻子长度',
-  mouthSize: '嘴巴大小',
-  smile: '微笑',
   textureKeep: '质感保留',
-  slimFaceRight: '瘦脸 · 右',
-  jawRight: '收下颌 · 右',
-  eyeSizeRight: '眼睛大小 · 右',
-  eyeTiltRight: '眼尾上扬 · 右',
-  slimBody: '一键瘦身',
-  waist: '瘦腰',
-  shoulders: '肩宽收窄',
-  arms: '瘦手臂',
-  legs: '瘦腿',
-  legLength: '长腿',
+  neutralGray: '中性灰平整',
+  frequency: '高低频磨皮',
+  lowFrequency: '低频平整',
+  highFrequency: '高频增强',
 }
-export const portraitKeys = Object.keys(keyNames) as PortraitKey[]
-export const pairs: Partial<Record<PortraitKey, PortraitKey>> = {
-  slimFace: 'slimFaceRight',
-  jaw: 'jawRight',
-  eyeSize: 'eyeSizeRight',
-  eyeTilt: 'eyeTiltRight',
+const shapeNames = {
+  脸型: {
+    slimFace: '瘦脸',
+    temple: '太阳穴',
+    cheekbone: '颧骨收窄',
+    jaw: '收下颌',
+    smallFace: '小脸',
+    vFace: 'V 脸',
+    faceWidth: '脸宽',
+    foreheadWidth: '额头宽度',
+    forehead: '额头高度',
+    philtrum: '人中长度',
+    midFace: '中庭长度',
+    lowerFace: '下庭长度',
+    chin: '下巴长度',
+    chinPoint: '尖下巴',
+    jawLength: '下颌长度',
+  },
+  眉毛: {
+    browThickness: '眉毛粗细',
+    browDistance: '收眉距',
+    browTilt: '眉尾下倾',
+    browArch: '眉峰弧度',
+    browHeight: '眉毛位置',
+  },
+  眼睛: {
+    eyeSize: '眼睛大小',
+    irisSize: '眼瞳大小',
+    eyeHeight: '眼高',
+    eyeWidth: '眼宽',
+    eyeDistance: '眼间距',
+    innerCorner: '内眼角',
+    outerCorner: '外眼角',
+    lowerLid: '眼睑下至',
+    eyeTilt: '眼尾上扬',
+    eyePosition: '眼睛位置',
+  },
+  鼻子: {
+    noseSize: '鼻子大小',
+    nosePosition: '鼻子上移',
+    noseShift: '鼻子左右',
+    noseBridge: '鼻梁宽度',
+    noseWidth: '瘦鼻翼',
+    noseLength: '鼻子长度',
+    noseTip: '鼻尖大小',
+  },
+  嘴巴: {
+    mouthSize: '嘴巴大小',
+    mouthWidth: '嘴宽',
+    mouthPosition: '嘴巴下移',
+    mouthShift: '嘴巴左右',
+    gumCover: '露龈调整',
+    cupidBow: 'M 唇',
+    mouthTilt: '嘴巴倾斜',
+    upperLip: '丰上唇',
+    lowerLip: '丰下唇',
+    smile: '微笑',
+  },
 }
-export const skinKeys: PortraitKey[] = [
-  'acne',
-  'spots',
-  'darkCircles',
-  'teeth',
-  'eyesLight',
-  'rosy',
-  'textureKeep',
-]
-export const shapeKeys: PortraitKey[] = [
+const bodyNames = {
+  整体: { slimBody: '一键瘦身' },
+  肩颈: { neckLength: '脖子长度', neckWidth: '瘦脖子', shoulderLift: '直角肩', shoulders: '肩宽收窄' },
+  上身: {
+    arms: '瘦手臂',
+    upperArm: '瘦上臂',
+    forearm: '瘦前臂',
+    waist: '瘦腰',
+    waistLength: '腰部长度',
+    torsoLength: '上身长度',
+  },
+  腿部: {
+    legs: '瘦腿',
+    thigh: '瘦大腿',
+    calf: '瘦小腿',
+    legLength: '长腿',
+    thighLength: '大腿长度',
+    calfLength: '小腿长度',
+  },
+}
+type Members<T> = { [K in keyof T]: keyof T[K] }[keyof T]
+type FaceKey = Members<typeof shapeNames>
+type BodyKey = Members<typeof bodyNames>
+const facePairs = [
   'slimFace',
+  'temple',
+  'cheekbone',
   'jaw',
-  'chin',
+  'faceWidth',
+  'foreheadWidth',
   'forehead',
+  'chinPoint',
+  'browThickness',
+  'browDistance',
+  'browTilt',
+  'browArch',
+  'browHeight',
   'eyeSize',
+  'irisSize',
+  'eyeHeight',
+  'eyeWidth',
   'eyeDistance',
+  'innerCorner',
+  'outerCorner',
+  'lowerLid',
   'eyeTilt',
-  'noseWidth',
-  'noseLength',
-  'mouthSize',
-  'smile',
-]
-export const bodyKeys: (keyof Body)[] = ['slimBody', 'waist', 'shoulders', 'arms', 'legs', 'legLength']
+  'eyePosition',
+  'gumCover',
+] as const satisfies readonly FaceKey[]
+const bodyPairs = [
+  'neckWidth',
+  'shoulderLift',
+  'shoulders',
+  'arms',
+  'upperArm',
+  'forearm',
+] as const satisfies readonly BodyKey[]
+
+// Old project files only know the original keys. New fields are optional until the
+// project layer resolves all defaults. Explicit zero always differs from omission.
+type LegacyFace =
+  | 'slimFace'
+  | 'jaw'
+  | 'chin'
+  | 'forehead'
+  | 'eyeSize'
+  | 'eyeDistance'
+  | 'eyeTilt'
+  | 'noseWidth'
+  | 'noseLength'
+  | 'mouthSize'
+  | 'smile'
+type LegacyBody = 'slimBody' | 'waist' | 'shoulders' | 'arms' | 'legs' | 'legLength'
+export type Shape = Record<LegacyFace, number> &
+  Partial<Record<FaceKey | `${(typeof facePairs)[number]}Right`, number>>
+export type Body = Record<LegacyBody, number> &
+  Partial<Record<BodyKey | `${(typeof bodyPairs)[number]}Right`, number>>
+export type PortraitValues = Required<Skin & Shape & Body>
+export type PortraitKey = keyof PortraitValues
+export type PortraitPatch = Partial<PortraitValues>
+export const legacyLinked = ['forehead', 'eyeDistance', 'shoulders', 'arms'] as const
+
+function groups<T extends Record<string, Record<string, string>>>(source: T) {
+  return Object.entries(source).map(([title, group]) => ({ title, keys: Object.keys(group) as Members<T>[] }))
+}
+export const shapeGroups = groups(shapeNames)
+export const bodyGroups = groups(bodyNames)
+export const skinKeys = Object.keys(skinNames) as PortraitKey[]
+export const shapeKeys = shapeGroups.flatMap((g) => g.keys) as (keyof Shape)[]
+export const bodyKeys = bodyGroups.flatMap((g) => g.keys) as (keyof Body)[]
+const labels = {
+  ...skinNames,
+  ...shapeNames.脸型,
+  ...shapeNames.眉毛,
+  ...shapeNames.眼睛,
+  ...shapeNames.鼻子,
+  ...shapeNames.嘴巴,
+  ...bodyNames.整体,
+  ...bodyNames.肩颈,
+  ...bodyNames.上身,
+  ...bodyNames.腿部,
+}
+export const keyNames = { ...labels } as Record<PortraitKey, string>
+export const pairs: Partial<Record<PortraitKey, PortraitKey>> = {}
+for (const k of facePairs) {
+  const other = `${k}Right` as const
+  pairs[k] = other
+  keyNames[other] = labels[k] + ' · 右'
+  shapeKeys.push(other)
+}
+for (const k of bodyPairs) {
+  const other = `${k}Right` as const
+  pairs[k] = other
+  keyNames[other] = labels[k] + ' · 右'
+  bodyKeys.push(other)
+}
+// Keep left/right checkboxes adjacent in the preset and batch dialogs.
+export const portraitKeys = (Object.keys(labels) as PortraitKey[]).flatMap((k) =>
+  pairs[k] ? [k, pairs[k]!] : [k],
+)
+export const portraitDefaults = Object.fromEntries(portraitKeys.map((k) => [k, 0])) as PortraitValues
 export type Landmarks = { faces: Point[][]; bodies: Point[][] }
 export type PortraitEdit = {
   values: PortraitPatch

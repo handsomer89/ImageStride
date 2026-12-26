@@ -299,3 +299,35 @@
     flex-basis: 100%;
   }
 }
+.ex-dialog .ex-models {
+  font-size: 12px;
+  color: var(--gold);
+  justify-content: flex-start;
+}
+.ex-dialog .ex-models:hover {
+  text-decoration: underline;
+}
+.ex-dialog .ex-review {
+  border: 1px solid #675735;
+  border-radius: 5px;
+  height: 30px;
+  color: var(--ex-accent);
+  background: #ffcf540a;
+}
+.ex-dialog .ex-review:hover {
+  background: #ffcf5414;
+}
+.ex-dialog .ex-areas {
+  background: #1f2024;
+  border-radius: 6px;
+  padding: 4px 9px;
+}
+@media (max-height: 730px) {
+  .ex-controls {
+    padding: 12px 18px;
+    gap: 7px;
+  }
+  .ex-controls hr {
+    margin: 1px 0;
+  }
+}
