@@ -42,7 +42,9 @@ type Props = {
   onRepair: () => void
   blemishTool?: ReactNode
   skinTool?: ReactNode
-  onSubject?: (faceIndex: number | null) => void
+  onSubject?: (faceIndex: number | null, points: Landmarks) => void
+  onMatch?: (faceIndex: number | null) => void
+  smoothing?: string
 }
 const empty: Landmarks = { faces: [], bodies: [] }
 const repair: PortraitKey[] = ['acne', 'spots', 'textureKeep', 'darkCircles']
@@ -61,6 +63,8 @@ export default function PortraitPanel({
   blemishTool,
   skinTool,
   onSubject,
+  onMatch,
+  smoothing = 'smooth',
 }: Props) {
   const saved = base.portrait?.landmarks
   const head = useRef<HTMLDivElement>(null)
@@ -140,8 +144,8 @@ export default function PortraitPanel({
   const person = picked?.person
   const selectedFace = person ? (person.face ?? -1) : selected ? -1 : null
   useLayoutEffect(() => {
-    onSubject?.(selectedFace)
-  }, [selectedFace, onSubject])
+    onSubject?.(selectedFace, points)
+  }, [selectedFace, points, onSubject])
   const face = picked?.area ?? null
   const facial = person ? !!face : !!points.faces.length
   const eligible = useMemo(() => {
@@ -179,6 +183,17 @@ export default function PortraitPanel({
   const engine = backend === 'GPU' ? <Gpu size={14} /> : backend === 'CPU' ? <Cpu size={14} /> : null
   const resetIndividual = (e: Edit) =>
     face ? e.individuals.filter((f) => !sameFace(f, face)) : e.individuals
+  function beautify() {
+    // Natural skin uses a single smoothing route. Keep independent low/high
+    // frequency refinements and person-specific overrides on other faces.
+    const frequency = smoothing === 'frequency' ? 34 : 0
+    const neutralGray = smoothing === 'neutral' ? 45 : 0
+    update({ ...polish, frequency, neutralGray }, '自然美肤', {
+      smooth: smoothing === 'smooth' ? 32 : 0,
+      even: 24,
+      brighten: 14,
+    })
+  }
   function update(
     patch: PortraitPatch,
     title?: string,
@@ -338,11 +353,17 @@ export default function PortraitPanel({
       <div className="portrait-head" ref={head}>
         <div className="panel-title">
           人像美化
-          <button
-            className="auto"
-            disabled={!facial}
-            onClick={() => update(polish, '自然美肤', { smooth: 32, even: 24, brighten: 14 })}
-          >
+          {onMatch && (
+            <button
+              className="pt-match"
+              title="跨照片人物匹配"
+              aria-label="跨照片人物匹配"
+              onClick={() => onMatch(selectedFace === -1 ? null : selectedFace)}
+            >
+              <span>跨照片</span>人物匹配
+            </button>
+          )}
+          <button className="auto" disabled={!facial} onClick={beautify}>
             <WandSparkles size={14} />
             自然美肤
           </button>

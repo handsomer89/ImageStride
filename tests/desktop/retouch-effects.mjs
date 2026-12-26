@@ -44,6 +44,7 @@ await session(
     const original = await savePng(dir, 'original')
     await panel('人像')
     await expect(page.locator('.pt-status')).toContainText('1 张脸')
+    await btn('经典', page.getByRole('group', { name: '祛瑕方式' })).click()
     await numeric('祛痘', 85)
     await numeric('祛斑', 85)
     const classic = await savePng(dir, 'classic')
@@ -158,9 +159,14 @@ await session(
       ['快速抠图', 'classic'],
       ['精细抠图', 'neural'],
     ]) {
-      await btn(name).click()
+      await btn('模型中心', page.locator('.head-right')).click()
+      const center = page.locator('.model-center')
+      await btn('算法选择', center).click()
+      await btn(name === '快速抠图' ? '快速分区' : '精细抠图', center).click()
+      await btn('关闭', center).click()
+      await btn(key === 'classic' ? '一键抠图' : '重新抠图').click()
       await expect(page.locator('.blocker')).toBeHidden()
-      await expect(btn(name)).toHaveAttribute('aria-pressed', 'true')
+      await expect(btn('重新抠图')).toBeVisible()
       results[key] = compare(original, await savePng(bg, key))
     }
     await numeric('去除杂色', 75)

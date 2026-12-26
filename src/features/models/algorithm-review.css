@@ -1,0 +1,460 @@
+.algorithm-review {
+  --ar-border: #3b3c42;
+  --ar-muted: #b1b4be;
+  width: min(1160px, calc(100vw - 34px));
+  height: min(801px, calc(100dvh - 34px));
+  max-width: 98vw;
+  max-height: 97dvh;
+  padding: 0;
+  margin: auto;
+  border: 1px solid #484a52;
+  border-radius: 11px;
+  box-shadow: 0 24px 92px #040507bd;
+  background: #242529;
+  color: #eaebef;
+  font-size: 12px;
+  overflow: hidden;
+}
+.algorithm-review[open] {
+  display: grid;
+  grid-template-rows: 48px minmax(0, 1fr) 46px;
+}
+.algorithm-review::backdrop {
+  background: #08090dc2;
+}
+.ar-head,
+.ar-foot,
+.ar-row,
+.ar-tools,
+.ar-tools > div,
+.ar-insight,
+.ar-wait,
+.ar-grip,
+.ar-grip span {
+  display: flex;
+  align-items: center;
+}
+.ar-head,
+.ar-foot {
+  padding: 0 16px;
+  gap: 12px;
+}
+.ar-head {
+  border-bottom: 1px solid var(--ar-border);
+}
+.ar-head > svg {
+  color: var(--gold);
+}
+.ar-head strong {
+  font-size: 15px;
+}
+.ar-head > span {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #37383e;
+  color: #dcdee4;
+}
+.ar-head small {
+  color: var(--ar-muted);
+  margin-left: auto;
+  font-size: 12px;
+}
+.ar-resolution {
+  color: #d9dbe0;
+  font-size: 12px;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.ar-resolution input {
+  accent-color: var(--gold);
+}
+.ar-head button {
+  width: 27px;
+  height: 27px;
+}
+.ar-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 274px;
+  min-height: 0;
+}
+.ar-main {
+  display: grid;
+  grid-template-rows: 51px minmax(0, 1fr) 43px;
+  min-width: 0;
+  background: #1b1c20;
+}
+.ar-tools {
+  justify-content: space-between;
+  gap: 7px;
+  padding: 0 15px;
+}
+.ar-tools > div {
+  gap: 3px;
+  border-radius: 6px;
+  background: #111215;
+  padding: 3px;
+}
+.ar-tools button,
+.ar-foot button,
+.ar-wait button,
+.ar-card button {
+  height: 26px;
+  padding: 0 10px;
+  color: #c2c5cd;
+  font-size: 12px;
+}
+.ar-tools [aria-pressed='true'] {
+  background: #383940;
+  color: var(--gold);
+}
+.ar-area,
+.ar-wait {
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  background: #101115;
+  overflow: hidden;
+  justify-content: center;
+}
+.ar-wait {
+  flex-direction: column;
+  gap: 13px;
+  padding: 18px;
+  color: #c5c7d0;
+}
+.ar-wait svg {
+  color: var(--gold);
+}
+.ar-area {
+  display: grid;
+  place-items: center;
+}
+.ar-frame {
+  position: relative;
+  touch-action: none;
+  overflow: hidden;
+  background: #161719;
+  outline: none;
+}
+.ar-half {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.ar-frame canvas {
+  position: absolute;
+  pointer-events: none;
+  display: block;
+}
+.ar-grip {
+  position: absolute;
+  top: 0;
+  width: 26px;
+  bottom: 0;
+  transform: translateX(-50%);
+  cursor: ew-resize;
+  justify-content: center;
+}
+.ar-grip::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: white;
+  box-shadow: 0 0 3px 1px #14151999;
+}
+.ar-grip span {
+  height: 26px;
+  min-width: 26px;
+  position: relative;
+  border-radius: 50%;
+  border: 1px solid white;
+  background: #24262ad9;
+  justify-content: center;
+  box-shadow: 0 1px 5px #10111588;
+}
+.ar-grip:hover span,
+.ar-grip:focus-visible span {
+  color: #18181b;
+  background: var(--gold);
+  border-color: var(--gold);
+}
+.ar-grip:focus-visible {
+  outline: none;
+}
+.ar-grip:focus-visible span {
+  box-shadow:
+    0 0 0 2px #131417a6,
+    0 0 0 3px var(--gold);
+}
+.ar-frame:focus-visible,
+.ar-card select:focus-visible {
+  outline: 1px solid var(--gold);
+  outline-offset: -1px;
+}
+.ar-badge {
+  pointer-events: none;
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 4px 10px;
+  border: 1px solid #ffffff18;
+  border-radius: 4px;
+  background: #101116bf;
+  box-shadow: 0 1px 3px #10121555;
+  color: #f1f2f3;
+}
+.ar-badge.right {
+  left: auto;
+  right: 12px;
+}
+.ar-insight,
+.ar-foot {
+  justify-content: space-between;
+  color: var(--ar-muted);
+}
+.ar-insight {
+  padding: 0 15px;
+  gap: 10px;
+}
+.ar-insight strong {
+  font-weight: 500;
+  color: #d5d7df;
+  white-space: nowrap;
+}
+.ar-peek {
+  display: flex;
+  flex-shrink: 0;
+  gap: 3px;
+}
+.ar-peek button {
+  min-width: 29px;
+  padding: 5px 8px;
+  font-size: 12px;
+  background: #2e3035;
+  border: 1px solid #42444a;
+  color: #d5d7df;
+  touch-action: none;
+}
+.ar-peek button[aria-pressed='true'],
+.ar-peek button:hover {
+  color: var(--gold);
+  border-color: #8d753d;
+}
+.ar-peek button:focus-visible {
+  outline: 1px solid var(--gold);
+}
+.ar-controls {
+  border-left: 1px solid var(--ar-border);
+  padding: 12px 15px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.ar-row {
+  justify-content: space-between;
+  gap: 7px;
+}
+.ar-row strong {
+  font-size: 13px;
+}
+.ar-options > button,
+.ar-locator button {
+  height: 25px;
+  color: var(--ar-muted);
+  padding-inline: 5px;
+}
+.ar-locator {
+  padding-bottom: 11px;
+  border-bottom: 1px solid var(--ar-border);
+}
+.ar-faces {
+  display: flex;
+  position: relative;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  scrollbar-width: thin;
+}
+.ar-faces button {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  padding: 1px;
+  flex: none;
+}
+.ar-faces button[aria-pressed='true'] {
+  border-color: var(--gold);
+}
+.ar-faces button:hover,
+.ar-faces button:focus-visible {
+  border-color: white;
+}
+.ar-faces canvas {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+.ar-locator button.ar-thumb {
+  padding: 0;
+  position: relative;
+  display: block;
+  touch-action: none;
+  cursor: crosshair;
+  border-radius: 2px;
+  margin: 8px auto 10px;
+  overflow: hidden;
+}
+.ar-thumb canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.ar-thumb span,
+.ar-thumb i {
+  position: absolute;
+  pointer-events: none;
+  border: 1px solid var(--gold);
+}
+.ar-thumb span {
+  box-shadow:
+    0 0 0 1px #0007,
+    0 0 0 450px #06070c80;
+}
+.ar-thumb i {
+  width: 13px;
+  height: 13px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  box-shadow: 0 1px 3px #070809;
+}
+.ar-size,
+.ar-card .ar-row > span,
+.ar-card p,
+.ar-tip {
+  color: var(--ar-muted);
+}
+.ar-options {
+  margin-top: 8px;
+}
+.ar-card {
+  margin-top: 9px;
+  padding: 11px;
+  border: 1px solid #404147;
+  border-radius: 7px;
+  background: #1e1f23;
+}
+.ar-card b {
+  color: var(--gold);
+  font-size: 13px;
+  font-weight: 600;
+}
+.ar-card select {
+  background: #303137;
+  padding: 3px 5px;
+  height: 27px;
+  border-radius: 4px;
+  border: 1px solid #474951;
+  color: #f1f2f5;
+  min-width: 0;
+  flex: 1;
+}
+.ar-card small {
+  font-size: 11px;
+  color: #c2c5ce;
+}
+.ar-card p {
+  margin: 7px 0 9px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.ar-card p.ar-error {
+  color: #ffb68e;
+}
+.ar-card button {
+  background: #39342b;
+  color: var(--gold);
+  border: 1px solid #6c5937;
+}
+.ar-card button:enabled:hover {
+  background: #4c402a;
+  border-color: var(--gold);
+}
+.ar-tip {
+  margin: 11px 0 0;
+  line-height: 1.6;
+}
+.ar-foot {
+  border-top: 1px solid var(--ar-border);
+}
+.ar-foot button,
+.ar-wait button {
+  background: #323339;
+  color: #e4e5ea;
+  border: 1px solid #45464c;
+  height: 28px;
+}
+.ar-foot button:hover,
+.ar-wait button:hover {
+  color: var(--gold);
+  border-color: #9b8152;
+}
+@media (max-height: 735px) {
+  .algorithm-review[open] {
+    grid-template-rows: 41px minmax(0, 1fr) 40px;
+  }
+  .ar-controls {
+    padding: 8px 12px;
+  }
+  .ar-locator {
+    padding-bottom: 7px;
+  }
+  .ar-options {
+    margin-top: 6px;
+  }
+  .ar-card {
+    padding: 8px 10px;
+    margin-top: 6px;
+  }
+  .ar-card p,
+  .ar-locator button.ar-thumb {
+    margin-block: 6px;
+  }
+  .ar-tip {
+    margin-top: 7px;
+  }
+  .ar-main {
+    grid-template-rows: 45px minmax(0, 1fr) 39px;
+  }
+}
+@media (max-width: 1080px) {
+  .ar-insight > span {
+    display: none;
+  }
+  .ar-body {
+    grid-template-columns: minmax(0, 1fr) 254px;
+  }
+  .ar-tools {
+    padding-inline: 9px;
+  }
+  .ar-tools button {
+    padding-inline: 7px;
+  }
+}
+@media (max-width: 915px) {
+  .ar-tools {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px 8px;
+  }
+  .ar-main {
+    grid-template-rows: 78px minmax(0, 1fr) 44px;
+  }
+  .ar-insight {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px;
+  }
+}

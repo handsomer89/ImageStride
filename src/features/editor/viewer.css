@@ -343,3 +343,35 @@
     padding: 0 4px;
   }
 }
+.isv-pane[data-action='place'] {
+  cursor: crosshair;
+}
+.isv-pin {
+  position: absolute;
+  pointer-events: none;
+  width: 24px;
+  height: 24px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 1px solid #fff;
+  box-shadow:
+    0 0 0 1px #0008,
+    0 2px 7px #0007;
+  display: grid;
+  place-items: center;
+}
+.isv-pin::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  background: var(--gold);
+  border-radius: 50%;
+  box-shadow: 0 1px 2px #000b;
+}
+.isv-options.isv-hint span {
+  flex: 1;
+  width: auto;
+  white-space: nowrap;
+  font-size: 12px;
+  padding-left: 8px;
+}

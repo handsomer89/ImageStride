@@ -2,7 +2,7 @@
 
 [项目首页](../README.md) · [模型来源与许可](model-sources.md) · [渲染实测](rendering.md)
 
-ImageStride 0.4 把面部和姿态定位、瑕疵检测与修补、肤色调整、背景分离和超清拆成可选步骤。详见[九个可选模型](model-sources.md)。传统算法和模型可在同一张照片上对照。保留手动点修，便于处理遮挡、雀斑、痣和妆容。
+ImageStride 0.5 把面部和姿态定位、瑕疵检测与修补、肤色调整、背景分离和超清拆成可选步骤。详见[15 份可选权重](model-sources.md)。传统算法和模型可在同一张照片上对照。保留手动点修，便于处理遮挡、雀斑、痣和妆容。
 
 ## 同一张人像的对照
 
@@ -37,7 +37,7 @@ ImageStride 0.4 把面部和姿态定位、瑕疵检测与修补、肤色调整�
 
 ## 8 GB 和 12–16 GB 怎么选
 
-[本机 0.4.0 大图测试](rendering.md)的标准模式的进程专用显存采样最高读数约 2.66 GiB，节省模式约 1.81 GiB。当前优先保留 8 GB 显存目标。**目前没有足够依据按这两档显存划分可用功能。** 在本次查阅的资料中，未找到与 ImageStride 相同输入、并发和后端条件下的显存峰值对照。
+[本机 0.5.0 大图测试](rendering.md)在 2400 万像素上叠加美肤、形变保护、双灯、景深和降噪，专用显存采样最高读数约 2.60 GiB，节省模式约 1.67 GiB。当前优先保留 8 GB 显存目标。**仍需在 8 GB 显存与 16 GB 内存的设备上复验。** 采样间隔、桌面占用和不同显卡的内存分配都可能影响结果。
 
 - [阿里模型卡原文](https://www.modelscope.cn/api/v1/models/iic/cv_unet_skin-retouching/repo?Revision=master&FilePath=README.md)的 `widgets.inferencespec.gpu_memory` 为 `16000`，描述在线示例的资源配置。它没有给出本地推理峰值或最低显存。
 - [RapidRetouch 人脸清单](https://github.com/crispin81/RapidRetouch/blob/master/engine/src/rapidretouch_engine/manifests/face_landmarker.yaml)和[人体分割清单](https://github.com/crispin81/RapidRetouch/blob/master/engine/src/rapidretouch_engine/manifests/selfie_multiclass.yaml)把最低专用显存列为 0，允许 CPU 运行。[RetouchFormer 的 690 MB](https://huggingface.co/Davidscut/RetouchFormer/tree/main)是权重文件大小。两者都无法说明大图运行时的显存占用。

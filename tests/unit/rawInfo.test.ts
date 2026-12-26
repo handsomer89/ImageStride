@@ -1,0 +1,183 @@
+import assert from 'node:assert/strict'
+import { test, type TestContext } from 'node:test'
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { openLibrary } from '../../desktop/library.cjs'
+import { cameraSummary, checkFbdd } from '../../desktop/raw/camera.cjs'
+import { decodeRaw, rawExtensions } from '../../desktop/raw.cjs'
+import { makeDng } from '../fixtures/dng.mjs'
+
+test('只传递拍摄参数，忽略定位、时间、作者、序列号和不可信的异常值', () => {
+  let privateRead = false
+  function privateField() {
+    privateRead = true
+    throw Error('不应请求这些字段')
+  }
+  const info = cameraSummary({
+    getIParams: () => ({
+      make: ' Canon ',
+      model: 'EOS\u0000junk',
+      colors: 3,
+      filters: 1263225675,
+      get xmpdata() {
+        return privateField()
+      },
+      software: 'editor',
+    }),
+    getImgOther: () => ({
+      iso_speed: 3199.9999,
+      shutter: 0.05000000074505806,
+      aperture: 1.2000000476837158,
+      focal_len: 50,
+      get artist() {
+        return privateField()
+      },
+      get parsed_gps() {
+        return privateField()
+      },
+      timestamp: 123n,
+      serial: '123',
+    }),
+    getLensInfo: privateField,
+  })
+  assert.equal(privateRead, false)
+  assert.deepEqual(info, {
+    make: 'Canon',
+    model: 'EOS',
+    bayer: true,
+    iso: 3200,
+    shutter: 0.05,
+    aperture: 1.2,
+    focalLength: 50,
+  })
+  assert.deepEqual(
+    cameraSummary({
+      getIParams: () => ({ make: 'UNKNOWN', model: 'x'.repeat(155), filters: 9, colors: 3 }),
+      getImgOther: () => ({ iso_speed: 0, shutter: Infinity, aperture: -1, focal_len: NaN }),
+    }),
+    { bayer: false },
+  )
+  assert.equal(cameraSummary({}), undefined)
+  assert.deepEqual(cameraSummary({ getImgOther: () => ({ shutter: 0.000125 }) }), { shutter: 0.000125 })
+  assert.equal(cameraSummary({ getIParams: () => ({ filters: 124000, colors: 4 }) }).bayer, false)
+})
+
+test('FBDD 参数须为合法整数，在读取原片前拒绝异常请求', async () => {
+  for (const level of [-1, 3, '1', 1.1, Infinity, NaN, null, {}, true]) {
+    assert.throws(() => checkFbdd(level), /0、1 或 2/)
+    await assert.rejects(decodeRaw('missing.dng', level), /0、1 或 2/)
+  }
+})
+
+async function folder(t: TestContext) {
+  const dir = await mkdtemp(join(tmpdir(), 'stride-raw-info-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  return dir
+}
+
+const thumbnail = 'data:image/png;base64,AA=='
+const project = (photos: unknown[]) => ({ projects: [{ id: 'p', photos }], active: 'p' })
+
+test('真实 LibRaw 的三档 FBDD 生成不同像素，方向、元数据和原片不变', async (t) => {
+  const dir = await folder(t)
+  const file = join(dir, 'portrait.dng')
+  const bytes = makeDng(6)
+  await writeFile(file, bytes)
+  const decoder = { rawExtensions, decodeRaw }
+  const db = join(dir, 'library.sqlite3')
+  let library = openLibrary(db, decoder)
+  try {
+    const [entry] = await library.scan([file])
+    assert.equal(entry.raw, true)
+    assert.equal(library.cameraInfo(entry.id), undefined)
+    const expected = { make: 'ImageStride', model: 'sample', bayer: true }
+    const normal = await library.read(entry.id)
+    assert.deepEqual(library.cameraInfo(entry.id), expected)
+    assert.deepEqual(await library.read(entry.id, 0), normal)
+    const light = await library.read(entry.id, 1)
+    const full = await library.read(entry.id, 2)
+    for (const p of [normal, light, full]) {
+      assert.equal(p.readUInt32BE(16), 80)
+      assert.equal(p.readUInt32BE(20), 120)
+    }
+    assert.notDeepEqual(light, normal)
+    assert.notDeepEqual(full, normal)
+    assert.notDeepEqual(light, full)
+    assert.deepEqual(library.cameraInfo(entry.id), expected)
+    const copy = { ...entry, id: library.copy(entry.id), thumb: thumbnail }
+    assert.deepEqual(library.cameraInfo(copy.id), expected)
+    assert.equal(await library.read(copy.id, 2), full)
+    library.save(project([{ ...entry, thumb: thumbnail }, copy]))
+    library.close()
+    library = openLibrary(db, decoder)
+    const photos = library.load().projects[0].photos
+    for (const p of photos) assert.deepEqual(p.camera, expected)
+    assert.deepEqual(await readFile(file), bytes)
+  } finally {
+    library.close()
+  }
+})
+
+test('老项目加载不触发解码，触发后保留元数据，切换虚拟副本和降噪级别独立缓存', async (t) => {
+  const dir = await folder(t)
+  const file = join(dir, 'test.nef')
+  const db = join(dir, 'library.sqlite3')
+  await writeFile(file, 'first')
+  const calls: number[] = []
+  const decoder = {
+    rawExtensions: ['nef'],
+    async decodeRaw(path: string, level: number, notify: (camera: { model: string }) => void) {
+      const name = await readFile(path, 'utf8')
+      calls.push(level)
+      notify({ model: name })
+      return Buffer.from(name + level)
+    },
+  }
+  let library = openLibrary(db, decoder, true)
+  try {
+    const [entry] = await library.scan([file])
+    library.save(project([{ ...entry, thumb: thumbnail }]))
+    library.close()
+    library = openLibrary(db, decoder, true)
+    assert.equal(library.load().projects[0].photos[0].camera, undefined)
+    assert.equal(calls.length, 0)
+    const a = entry.id,
+      b = library.copy(a)
+    assert.deepEqual(
+      (await Promise.all([library.read(a, 0), library.read(b, 0)])).map((x) => x.toString()),
+      ['first0', 'first0'],
+    )
+    assert.deepEqual(calls, [0])
+    const info = library.cameraInfo(a)
+    info.model = 'modified'
+    assert.deepEqual(library.cameraInfo(b), { model: 'first' })
+    await library.read(a, 1)
+    await library.read(b, 2)
+    assert.deepEqual(calls, [0, 1, 2])
+    assert.equal(String(await library.read(a, 1)), 'first1')
+    assert.equal(String(await library.read(a)), 'first0')
+    assert.deepEqual(calls, [0, 1, 2, 0])
+    library.save(
+      project([
+        { ...entry, thumb: '' },
+        { ...entry, id: b, thumb: thumbnail },
+      ]),
+    )
+    assert.deepEqual(library.load().projects[0].photos[0].camera, { model: 'first' })
+    const moved = join(dir, 'new', 'test.nef')
+    await mkdir(join(dir, 'new'))
+    await writeFile(moved, 'second')
+    await library.locate(a, moved)
+    assert.equal(library.cameraInfo(a), undefined)
+    assert.equal(String(await library.read(a)), 'second0')
+    assert.deepEqual(library.cameraInfo(a), { model: 'second' })
+    assert.deepEqual(library.cameraInfo(b), { model: 'first' })
+    assert.equal(String(await library.read(b)), 'first0')
+    library.save(project([]))
+    assert.equal(library.cameraInfo(a), undefined)
+    assert.equal(library.cameraInfo(b), undefined)
+  } finally {
+    library.close()
+  }
+})

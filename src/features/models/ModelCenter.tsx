@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   Aperture,
+  SunMedium,
+  ContactRound,
   Box,
   Check,
   CircleAlert,
@@ -17,23 +19,17 @@ import {
   UsersRound,
   X,
 } from 'lucide-react'
-import {
-  models,
-  observeModels,
-  installed,
-  busy,
-  installModels,
-  manageModel,
-  setDetection,
-} from '../../platform/models'
+import { models, observeModels, installed, busy, installModels, manageModel } from '../../platform/models'
 import type { ModelId, ModelInfo } from '../../platform/modelTypes'
 import { desktop } from '../../platform/desktop'
+import Strategies from './Strategies'
+import { preferenceModels } from '../../core/strategies'
 import './models.css'
 
 export function useModels() {
   return useSyncExternalStore(observeModels, models)
 }
-export type OpenModels = (ids?: ModelId[]) => void
+export type OpenModels = (ids?: ModelId[], feature?: string) => void
 export function bytes(count: number) {
   return count < 1024 * 1024 ? Math.round(count / 1024) + ' KiB' : (count / 1048576).toFixed(1) + ' MiB'
 }
@@ -47,11 +43,18 @@ const icons = {
   smooth: Aperture,
   detail: ScanLine,
   yunet: UsersRound,
+  depth: SunMedium,
+  sface: ContactRound,
+  denoise: Sparkles,
+  drunet: Sparkles,
+  'depth-full': SunMedium,
+  quick: ScanLine,
 }
 const plans: [string, ModelId[]][] = [
   ['人像基础', ['face', 'pose-lite']],
   ['人像精修', ['face', 'pose-heavy', 'yunet', 'abpn', 'smooth']],
   ['选区与换底', ['segment', 'matte']],
+  ['光影与景深', ['depth', 'matte']],
 ]
 export function ModelButton({ open }: { open: OpenModels }) {
   const library = useModels()
@@ -60,12 +63,12 @@ export function ModelButton({ open }: { open: OpenModels }) {
   return (
     <button
       className="model-button"
-      title={'本地模型 · 已安装 ' + ready + ' / ' + library.catalog.length}
+      title={'本地模型与算法 · 已安装 ' + ready + ' / ' + library.catalog.length}
       aria-label="模型中心"
       onClick={() => open()}
     >
       {pending ? <LoaderCircle className="mc-spin" size={16} /> : <Box size={16} />}
-      <span>模型</span>
+      <span>模型与算法</span>
     </button>
   )
 }
@@ -213,10 +216,35 @@ function ModelRow({
     </section>
   )
 }
-export default function ModelCenter({ suggested, close }: { suggested: ModelId[]; close: () => void }) {
+export default function ModelCenter({
+  suggested,
+  close,
+  feature,
+  original,
+  gpu,
+  photo,
+}: {
+  photo?: import('../../core/model').Photo
+  suggested: ModelId[]
+  close: () => void
+  feature?: string
+  original?: HTMLCanvasElement
+  gpu: boolean
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
   const lib = useModels()
+  const [methods, setMethods] = useState(!!feature)
   const [requested, select] = useState<ModelId[]>(suggested)
+  const [focusId, focusOn] = useState<ModelId | undefined>(suggested[0])
+  useEffect(() => {
+    if (!methods && focusId && lib.loaded) {
+      const target = Array.from(dialog.current?.querySelectorAll<HTMLElement>('[data-model]') ?? []).find(
+        (s) => s.dataset.model === focusId,
+      )
+      target?.scrollIntoView({ block: 'center' })
+      focusOn(undefined)
+    }
+  }, [methods, focusId, lib.loaded])
   const [proxy, allow] = useState(false)
   const [reading, setReading] = useState(false)
   const [result, setResult] = useState('')
@@ -246,7 +274,7 @@ export default function ModelCenter({ suggested, close }: { suggested: ModelId[]
   const size = planned.reduce((n, m) => n + m.bytes, 0)
   const ready = lib.catalog.filter((m) => installed(m.id))
   const errors = lib.catalog.some((m) => lib.state[m.id]?.state === 'error')
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = dialog.current!
     node.showModal()
     return () => node.close()
@@ -270,7 +298,7 @@ export default function ModelCenter({ suggested, close }: { suggested: ModelId[]
     >
       <header>
         <Box size={19} />
-        <strong>模型中心</strong>
+        <strong>模型与算法</strong>
         <small>
           已安装 {ready.length} / {lib.catalog.length} · {bytes(ready.reduce((n, m) => n + m.bytes, 0))}
         </small>
@@ -278,91 +306,110 @@ export default function ModelCenter({ suggested, close }: { suggested: ModelId[]
           <X size={18} />
         </button>
       </header>
-      <div className="mc-plans">
-        <span>快捷选择</span>
-        {plans.map(([name, item]) => (
-          <button key={name} onClick={() => select(item)}>
-            {name}
-          </button>
-        ))}
-        <button onClick={() => select([])}>清空选择</button>
-        <button disabled={reading} title="校验并导入文件夹内所有已知模型，跳过已安装项" onClick={fromFolder}>
-          <FolderInput size={14} />
-          {reading ? '校验中…' : '导入文件夹'}
+      <nav className="mc-tabs" aria-label="模型管理">
+        <button aria-pressed={!methods} onClick={() => setMethods(false)}>
+          模型下载
         </button>
-      </div>
-      <div className="mc-scroll">
-        {lib.catalog.map((model) => (
-          <ModelRow
-            key={model.id}
-            model={model}
-            checked={planned.includes(model)}
-            toggle={() => toggle(model)}
-            proxy={proxy}
-          />
-        ))}
-        {lib.error && <div className="mc-warn">{lib.error}</div>}
-      </div>
-      <div className="mc-prefs">
-        <label>
-          姿态识别
-          <select
-            aria-label="姿态识别"
-            value={lib.pose}
-            onChange={(e) => setDetection(e.target.value as typeof lib.pose, lib.group)}
-          >
-            <option value="auto">自动 · 优先精细</option>
-            <option value="lite" disabled={!installed('pose-lite')}>
-              轻量
-            </option>
-            <option value="heavy" disabled={!installed('pose-heavy')}>
-              精细
-            </option>
-          </select>
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            disabled={!installed('yunet')}
-            checked={lib.group && installed('yunet')}
-            onChange={(e) => setDetection(lib.pose, e.target.checked)}
-          />
-          合照增强
-        </label>
-        {(errors || proxy) && (
-          <label className="mc-warn">
-            <input type="checkbox" checked={proxy} onChange={(e) => allow(e.target.checked)} />
-            直连全部失败后允许系统代理
-          </label>
-        )}
-      </div>
-      <footer>
-        <div>
-          {errors ? <CircleAlert size={16} /> : <Info size={16} />}
-          <span role="status">
-            {result ||
-              (errors
-                ? '下载失败可续传，或导入与校验值相符的本地文件。'
-                : '优先国内直连，下载完成后校验。推理全程在本机。')}
-            <br />
-            关闭此面板后下载继续，照片不会随请求发送。
-          </span>
-        </div>
-        <button
-          className="primary"
-          disabled={reading || !planned.length}
-          onClick={() => {
-            installModels(
-              planned.map((m) => m.id),
-              proxy,
-            )
-            select([])
+        <button aria-pressed={methods} onClick={() => setMethods(true)}>
+          算法选择
+        </button>
+        <span>{methods ? '优先画质 · 可按功能单独调整' : '模型按需安装 · 照片始终留在本机'}</span>
+      </nav>
+      {methods ? (
+        <Strategies
+          photo={photo}
+          feature={feature}
+          library={lib}
+          original={original}
+          gpu={gpu}
+          pick={(ids) => {
+            select(ids)
+            focusOn(ids[0])
+            setMethods(false)
           }}
-        >
-          <Download size={15} />
-          下载所选{planned.length ? ' · ' + bytes(size) : ''}
-        </button>
-      </footer>
+        />
+      ) : (
+        <>
+          <div className="mc-plans">
+            <button title="勾选默认方案缺少的模型" onClick={() => select(preferenceModels(lib.preferences))}>
+              按当前方案
+            </button>
+            {plans.map(([name, item]) => (
+              <button
+                key={name}
+                onClick={() =>
+                  select(
+                    name === '光影与景深'
+                      ? [
+                          lib.preferences.depth === 'depth' ? 'depth' : 'depth-full',
+                          lib.preferences.cutout === 'semantic' ? 'segment' : 'matte',
+                        ]
+                      : item,
+                  )
+                }
+              >
+                {name}
+              </button>
+            ))}
+            <button onClick={() => select([])}>清空选择</button>
+            <button
+              disabled={reading}
+              title="校验并导入文件夹内所有已知模型，跳过已安装项"
+              onClick={fromFolder}
+            >
+              <FolderInput size={14} />
+              {reading ? '校验中…' : '导入文件夹'}
+            </button>
+          </div>
+          <div className="mc-scroll">
+            {lib.catalog.map((model) => (
+              <ModelRow
+                key={model.id}
+                model={model}
+                checked={planned.includes(model)}
+                toggle={() => toggle(model)}
+                proxy={proxy}
+              />
+            ))}
+            {lib.error && <div className="mc-warn">{lib.error}</div>}
+          </div>
+          {(errors || proxy) && (
+            <div className="mc-prefs">
+              <label className="mc-warn">
+                <input type="checkbox" checked={proxy} onChange={(e) => allow(e.target.checked)} />
+                直连全部失败后允许系统代理
+              </label>
+            </div>
+          )}
+          <footer>
+            <div>
+              {errors ? <CircleAlert size={16} /> : <Info size={16} />}
+              <span role="status">
+                {result ||
+                  (errors
+                    ? '下载失败可续传，或导入与校验值相符的本地文件。'
+                    : '优先国内直连，下载完成后校验。推理全程在本机。')}
+                <br />
+                关闭此面板后下载继续，照片不会随请求发送。
+              </span>
+            </div>
+            <button
+              className="primary"
+              disabled={reading || !planned.length}
+              onClick={() => {
+                installModels(
+                  planned.map((m) => m.id),
+                  proxy,
+                )
+                select([])
+              }}
+            >
+              <Download size={15} />
+              下载所选{planned.length ? ' · ' + bytes(size) : ''}
+            </button>
+          </footer>
+        </>
+      )}
     </dialog>
   )
 }

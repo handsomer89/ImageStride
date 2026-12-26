@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict'
+import { guardDefaults } from '../../src/engine/guard/mask.ts'
+import { lightingPreset } from '../../src/engine/lighting/settings.ts'
+import { lensDefaults } from '../../src/engine/depth/lens.ts'
+import { developDefaults } from '../../src/engine/develop/settings.ts'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import test from 'node:test'
@@ -39,7 +43,7 @@ function load<T>(file: string, mocks: Record<string, unknown>, globals = {}): T 
     contextExtensions: [globals],
   })
   const exports = {}
-  run((id: string) => mocks[id] ?? require(id.endsWith('.ts') ? id : id + '.ts'), exports)
+  run((id: string) => mocks[id] ?? require(/\.(ts|mjs)$/.test(id) ? id : id + '.ts'), exports)
   return exports as T
 }
 
@@ -74,9 +78,10 @@ function studio(points: Landmarks = { faces: [face()], bodies: [] }) {
   const reads: string[] = [],
     inferred: string[] = [],
     detections: unknown[] = []
-  const masks = { map: raster(6), matte: raster(1) }
+  const masks = { map: raster(6), matte: raster(1), depth: raster(1) }
   const models = {
-    installed: () => true,
+    method: () => 'matte',
+    installed: (_id?: string) => true,
     infer: async (key: string, image: ImageData) => {
       inferred.push(key)
       const n = image.width * image.height
@@ -107,10 +112,23 @@ function studio(points: Landmarks = { faces: [face()], bodies: [] }) {
     },
     { document },
   )
+  const maskIO = { separate: async () => masks.map, matteFor: async () => masks.matte }
+  const scene = load<typeof import('../../src/features/editor/scene.ts')>('features/editor/scene', {
+    '../../platform/models': models,
+    '../../engine/portrait/learned': learned,
+    '../../engine/masks/prepare': maskIO,
+    '../../engine/depth/prepare': {
+      depthFor: async () => {
+        inferred.push('depth')
+        return masks.depth
+      },
+    },
+  })
   const recipe = load<typeof import('../../src/features/editor/recipe.ts')>('features/editor/recipe', {
+    './scene': scene,
     '../../engine/portrait/learned': learned,
     '../../platform/models': models,
-    '../../engine/masks/prepare': { separate: async () => masks.map, matteFor: async () => masks.matte },
+    '../../engine/masks/prepare': maskIO,
     '../../engine/render': {
       sourceFor: async (photo: Photo) => {
         reads.push(photo.id)
@@ -454,4 +472,55 @@ test('追加选区保留笔刷和手动保护，最多八层，强度缩放不�
   assert.ok(isManual(edit, 'semantic'))
   assert.equal(preset.semantic?.[0].opacity, 80)
   assert.equal(base.semantic?.layers.length, 7)
+})
+test('同一张目标照片复用深度和蒙版，预设不覆盖冻结区，无效的 RAW 选项单独跳过', async () => {
+  const s = studio()
+  const settings = lightingPreset('window', true)
+  settings.lights[0].target = 'subject'
+  const source = {
+    lighting: settings,
+    guard: guardDefaults,
+    lens: lensDefaults,
+    develop: { ...developDefaults, fbdd: 1, luminance: 52, colorNoise: 33 },
+  }
+  const freeze = raster(1)
+  const original = { ...blank(), guard: { ...guardDefaults, matte: raster(1), freeze } }
+  const result = await s.apply(original, source, false)
+  assert.deepEqual(s.inferred, ['depth'])
+  assert.deepEqual(s.reads, ['target'])
+  assert.equal(result.edit.guard?.freeze, freeze)
+  assert.equal(result.edit.lens?.depth, s.masks.depth)
+  assert.equal(result.edit.lighting?.depth, s.masks.depth)
+  assert.equal(result.edit.lens?.matte, result.edit.guard?.matte)
+  assert.equal(result.edit.lighting?.matte, result.edit.guard?.matte)
+  assert.equal(result.edit.develop?.fbdd, 0)
+  assert.equal(result.edit.develop?.colorNoise, 33)
+  assert.equal(source.develop.fbdd, 1)
+  assert.equal(result.issues.size, 1)
+  const manual = markManualChanges(result.edit, {
+    ...result.edit,
+    lens: { ...result.edit.lens!, strength: 9 },
+  })
+  const other = await s.apply(
+    manual,
+    { lens: { ...lensDefaults, strength: 95 }, lighting: { ...settings, strength: 7 } },
+    true,
+  )
+  assert.equal(other.edit.lens?.strength, 9)
+  assert.equal(other.edit.lighting?.strength, 7)
+  assert.equal(other.issues.size, 0)
+})
+test('目标没有对应降噪和超清模型时保留其他参数，双三次放大不需安装', async () => {
+  const s = studio()
+  s.models.installed = () => false
+  const develop = { ...developDefaults, model: 'drunet' as const, neural: 45, texture: -7 }
+  const result = await s.apply(blank(), { detail: { strength: 35, model: 'quick' }, develop })
+  assert.equal(result.issues.size, 2)
+  assert.equal(result.edit.develop?.neural, 0)
+  assert.equal(result.edit.develop?.texture, -7)
+  assert.equal(result.edit.detail, undefined)
+  assert.equal(
+    (await s.apply(blank(), { detail: { strength: 0, model: 'bicubic' } })).edit.detail?.model,
+    'bicubic',
+  )
 })

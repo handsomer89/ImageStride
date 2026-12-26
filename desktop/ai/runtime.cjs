@@ -37,7 +37,14 @@ function createRuntime() {
   }
   async function run(input, backend) {
     const { id, location, rgba, width, height, task, compact } = input
-    const current = backend + '-' + (compact ? id : id === 'abpn' || id === 'smooth' ? 'repair' : 'vision')
+    const current =
+      backend +
+      '-' +
+      (compact || id === 'denoise' || id === 'drunet' || id === 'depth-full' || id === 'depth'
+        ? id
+        : id === 'abpn' || id === 'smooth'
+          ? 'repair'
+          : 'vision')
     if (key !== current) {
       await clear()
       key = current
@@ -47,6 +54,7 @@ function createRuntime() {
       if (sessions.has(name)) return sessions.get(name)
       checkpoint ??= await verified(id, location)
       let data = checkpoint
+      if (id === 'quick') data = require('./detail/quick.cjs').buildQuick(checkpoint)
       if (id === 'smooth') data = require('./abpn/index.cjs').buildSmoothing(checkpoint)
       if (id === 'abpn') {
         const graph = require('./abpn/index.cjs')
@@ -66,6 +74,31 @@ function createRuntime() {
       return s
     }
     switch (task) {
+      case 'denoise':
+        return require('./denoise/index.cjs').denoise({
+          rgba,
+          width,
+          height,
+          model: id,
+          session: await session(id),
+          strength: input.strength,
+          tensor,
+          compact,
+          onProgress: input.onProgress,
+          signal: input.signal,
+          rect: input.rect,
+          denoiseWindow: input.denoiseWindow,
+        })
+      case 'identity':
+        return require('./matching/index.cjs').identify({
+          rgba,
+          width,
+          height,
+          session: await session('sface'),
+          tensor,
+        })
+      case 'depth':
+        return require('./depth.cjs').estimate({ rgba, width, height, session: await session(id), tensor })
       case 'faces': {
         const s = await session('yunet')
         const { detectFaces } = require('./yunet.cjs')
@@ -88,10 +121,11 @@ function createRuntime() {
         return { mask: Uint8ClampedArray.from(f, (v) => Math.round(v * 255)) }
       }
       case 'detail': {
-        const s = await session('upscale')
+        const s = await session(id === 'quick' ? 'upscale-quick' : 'upscale')
         const { upscale } = require('./detail/index.cjs')
         const output = { upscaled_image: tensor(new Float32Array(3 * 512 * 512), 512, 512) }
         return upscale({
+          model: id === 'quick' ? 'quick' : 'real',
           rgba,
           width,
           height,

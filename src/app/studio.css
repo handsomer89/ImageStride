@@ -279,7 +279,7 @@ svg.lucide {
 .zen .film,
 .zen .tools,
 .zen .topbar,
-.zen aside {
+.zen .work > aside {
   display: none;
 }
 .exit-zen {
@@ -291,7 +291,7 @@ svg.lucide {
   padding: 0 10px;
   font-size: 12px;
 }
-aside {
+.work > aside {
   grid-column: 2;
   grid-row: 1/-1;
   border-left: 1px solid #101114;
@@ -301,7 +301,7 @@ aside {
   grid-template-columns: minmax(0, 1fr) var(--rail);
   background: var(--panel);
 }
-.creative aside {
+.creative .work > aside {
   grid-template-columns: 100%;
 }
 .panel-rail {

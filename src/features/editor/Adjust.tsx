@@ -31,6 +31,7 @@ import { histogram } from '../../engine/imaging'
 export function Slider({
   name,
   value,
+  accessibleName = name,
   onDrag,
   onCommit,
   min = 0,
@@ -40,6 +41,7 @@ export function Slider({
   reset = 0,
 }: {
   name: string
+  accessibleName?: string
   value: number
   onDrag: (v: number) => void
   onCommit: (v: number) => void
@@ -52,7 +54,8 @@ export function Slider({
   const active = useRef(false)
   const [input, setInput] = useState<string | null>(null)
   const pct = (n: number) => ((n - min) / (max - min)) * 100
-  const fmt = (v: number) => (v > 0 && min < 0 ? '+' : '') + v.toFixed(step < 1 ? 2 : 0)
+  const precision = step === 0.1 ? 1 : step < 1 ? 2 : 0
+  const fmt = (v: number) => (v > 0 && min < 0 ? '+' : '') + v.toFixed(precision)
   const restored = useRef(false)
   return (
     <div className="slide-row">
@@ -61,7 +64,7 @@ export function Slider({
       </label>
       <input
         type="range"
-        aria-label={name}
+        aria-label={accessibleName}
         step={step}
         value={value}
         min={min}
@@ -90,7 +93,7 @@ export function Slider({
       />
       <input
         className="numeric"
-        aria-label={name + '数值'}
+        aria-label={accessibleName + '数值'}
         value={input ?? fmt(value)}
         onFocus={(e) => {
           restored.current = false
@@ -103,12 +106,18 @@ export function Slider({
             restored.current = true
             e.currentTarget.blur()
           }
-          if (e.key === 'Enter') e.currentTarget.blur()
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+            // The blur may synchronously open the progress dialog. Do not
+            // send the same key's activation to its focused Cancel button.
+            e.preventDefault()
+            e.stopPropagation()
+            e.currentTarget.blur()
+          }
         }}
         onBlur={() => {
           const n = Number(input)
           if (!restored.current && input?.trim() && Number.isFinite(n) && value !== n)
-            onCommit(Number(Math.max(min, Math.min(max, n)).toFixed(step < 1 ? 2 : 0)))
+            onCommit(Number(Math.max(min, Math.min(max, n)).toFixed(precision)))
           setInput(null)
         }}
       />
@@ -142,7 +151,7 @@ export function Fold({
   )
 }
 
-function Histogram({ image }: { image: HTMLCanvasElement }) {
+export function Histogram({ image }: { image: HTMLCanvasElement }) {
   const d = useMemo(() => {
     const series = histogram(read(resize(image, 420)))
     const peak = Math.max(
@@ -183,13 +192,13 @@ function Histogram({ image }: { image: HTMLCanvasElement }) {
   )
 }
 
-const grad: Partial<Record<Key, string>> = {
+export const grad: Partial<Record<Key, string>> = {
   temp: 'linear-gradient(90deg,#6099ff,#ceb9b2 50%,#f2cb52)',
   tint: 'linear-gradient(90deg,#63d993,#c2bcb7 50%,#ed78dc)',
   saturation: 'linear-gradient(90deg,#777,#a98891,#f26f67)',
   vibrance: 'linear-gradient(90deg,#6c767d,#81b4a1,#5fd9ce)',
 }
-function range(k: Key) {
+export function range(k: Key) {
   if (k === 'exposure') return { min: -5, max: 5, step: 0.01 }
   return { min: groups.slice(3).some((g) => g.keys.includes(k)) ? 0 : -100, max: 100, step: 1 }
 }
@@ -264,7 +273,7 @@ export function FaceSelect({
   )
 }
 
-function autoTone(c: HTMLCanvasElement) {
+export function autoTone(c: HTMLCanvasElement) {
   const pixels = read(resize(c, 200)).data
   const lum = [] as number[]
   for (let i = 0; i < pixels.length; i += 4)
@@ -280,7 +289,7 @@ function autoTone(c: HTMLCanvasElement) {
   }
 }
 
-export type Panel = '调色' | '人像' | '混色' | '质感' | '预设' | '历史' | '曲线' | '局部' | '背景'
+export type Panel = '调色' | '人像' | '混色' | '质感' | '预设' | '历史' | '曲线' | '局部' | '背景' | '光影'
 const shades = ['#fa665f', '#ff993c', '#ffdb4a', '#60cd73', '#36ccd5', '#538bff', '#b680f8', '#e670bd']
 export function MixPanel({
   edit,
@@ -480,6 +489,8 @@ export function Looks({
           mixer: p.mixer,
           curves: p.curves,
           lut: p.lut,
+          develop: p.develop,
+          lighting: p.lighting && !p.lighting.useDepth ? p.lighting : undefined,
           values: { ...defaults, ...p.values },
         }),
       ).toDataURL('image/jpeg'),

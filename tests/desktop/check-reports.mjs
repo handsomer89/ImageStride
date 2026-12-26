@@ -1,0 +1,75 @@
+// Check locally generated comparison pages in a fresh offline browser.
+// node tests/desktop/check-reports.mjs release/0.5.0/comparisons 14
+import assert from 'node:assert/strict'
+import { realpath, mkdtemp } from 'node:fs/promises'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { relative, join, sep } from 'node:path'
+import { chromium, expect } from '@playwright/test'
+
+const root = await realpath(fileURLToPath(new URL('../../', import.meta.url)))
+const dir = await realpath(process.argv[2])
+const path = relative(root, dir)
+assert.ok(['release', '.local'].some((name) => path.startsWith(name + sep)))
+const shots = await mkdtemp(join(root, '.local', 'reports-'))
+console.log('对照页截图', shots)
+const browser = await chromium.launch({ channel: 'msedge' })
+try {
+  const context = await browser.newContext({
+    offline: true,
+    viewport: { width: 1536, height: 924 },
+    serviceWorkers: 'block',
+  })
+  const attempts = [],
+    errors = []
+  await context.route(/^https?:/, (route) => {
+    attempts.push(route.request().url())
+    return route.abort()
+  })
+  const page = await context.newPage()
+  page.on('pageerror', (e) => errors.push(e.message))
+  await page.goto(pathToFileURL(join(dir, 'index.html')).href)
+  const tabs = page.locator('nav a')
+  const count = await tabs.count()
+  assert.ok(count > 0)
+  if (process.argv[3]) assert.equal(count, Number(process.argv[3]))
+  for (let i = 0; i < count; i++) {
+    const tab = tabs.nth(i)
+    const key = (await tab.getAttribute('href')).slice(1)
+    assert.match(key, /^[a-z]+$/)
+    await tab.click()
+    await expect(tab).toHaveAttribute('aria-current', 'true')
+    await expect(page.locator('#open')).toHaveAttribute('href', key + '.html')
+    const frame = await (await page.locator('iframe').elementHandle()).contentFrame()
+    await frame.waitForURL(pathToFileURL(join(dir, key + '.html')).href, { waitUntil: 'load' })
+    await frame.waitForFunction(
+      () => document.body.innerText.length > 50 && document.querySelector('canvas,img,svg'),
+    )
+    await frame.evaluate(async () => {
+      await Promise.all([...document.images].filter((img) => img.src).map((img) => img.decode()))
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+    })
+    const report = await frame.evaluate(() => ({
+      title: document.title,
+      overflow: document.documentElement.scrollWidth - innerWidth,
+      broken: [...document.images].filter((img) => img.src && !img.naturalWidth).length,
+    }))
+    console.log(key, report.title)
+    assert.ok(report.overflow <= 1, key + ' 的内容超过可用宽度')
+    assert.equal(report.broken, 0)
+    await page.screenshot({ path: join(shots, key + '.png') })
+    if ((await frame.locator('#modes').count()) && (await frame.locator('#pick').count())) {
+      await frame.getByRole('button', { name: '滑动对比', exact: true }).click()
+      const last = frame.locator('#pick button').last()
+      await last.click()
+      await expect(last).toHaveAttribute('aria-pressed', 'true')
+      await frame.locator('#in').click()
+      await frame.getByRole('button', { name: '三栏对比', exact: true }).click()
+      await expect(frame.locator('body')).toHaveAttribute('data-mode', 'columns')
+    }
+  }
+  assert.deepEqual(errors, [])
+  assert.deepEqual(attempts, [])
+  console.log(count + ' 份报告可离线浏览，未请求网络资源')
+} finally {
+  await browser.close()
+}

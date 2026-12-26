@@ -25,7 +25,21 @@ export type RegionTones = typeof adjustments
 export type RegionSettings = RegionTones & { bits: number; invert: boolean; enabled: boolean }
 export type RegionLayer = RegionSettings & { custom?: Raster }
 export type SemanticEdit = { map: Raster; layers: RegionLayer[] }
-export type Overlay = boolean | { layer: number | 'background' }
+export type Overlay =
+  | boolean
+  | {
+      layer:
+        | number
+        | 'background'
+        | 'guard'
+        | 'freeze'
+        | 'focus'
+        | 'depth'
+        | 'clipping'
+        | 'edges'
+        | 'shadows'
+        | 'highlights'
+    }
 export const defaultRegion: RegionSettings = { ...adjustments, bits: 62, invert: false, enabled: true }
 export function targetName(bits: number) {
   const name = targets.find((t) => t[1] === bits)

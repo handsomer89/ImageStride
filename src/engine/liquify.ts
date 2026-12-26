@@ -54,7 +54,7 @@ function sample(src: ImageData, out: Uint8ClampedArray, i: number, x: number, y:
 }
 
 /** 按笔触顺序叠加形变。逆向追踪采样坐标，整组笔触只对原图插值一次。 */
-export function liquify(source: ImageData, warps: Warp[]): ImageData {
+export function liquify(source: ImageData, warps: Warp[], resample = sample): ImageData {
   if (!warps.length) return source
   const { width, height } = source
   const strokes = stamps(width, height, warps).reverse()
@@ -96,7 +96,7 @@ export function liquify(source: ImageData, warps: Warp[]): ImageData {
             px -= s.dx * t * t
             py -= s.dy * t * t
           }
-          if (px !== x || py !== y) sample(source, output.data, (y * width + x) * 4, px, py)
+          if (px !== x || py !== y) resample(source, output.data, (y * width + x) * 4, px, py)
         }
       }
     }

@@ -33,6 +33,16 @@ function mapEdit(edit, visit) {
       matte: raster(edit.background.matte),
       ...(edit.background.image ? { image: raster(edit.background.image) } : {}),
     }
+  for (const [name, fields] of [
+    ['lighting', ['depth', 'matte']],
+    ['lens', ['depth', 'matte', 'paint']],
+    ['guard', ['matte', 'freeze']],
+  ]) {
+    const group = edit[name]
+    if (!group) continue
+    result[name] = { ...group }
+    for (const key of fields) if (group[key]) result[name][key] = raster(group[key])
+  }
   for (const field of ['repair', 'complexion']) {
     const effect = edit[field]
     if (!effect?.patches) continue

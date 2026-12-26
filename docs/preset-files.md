@@ -16,6 +16,10 @@
 | `Highlights2012`、`Shadows2012`、`Whites2012`、`Blacks2012` | 分别映射高光、阴影、白色色阶和黑色色阶。 |
 | `Temperature`、`Tint` | 相对色温和色调按 −100 到 +100 导入。缺少对应字段时读取 `IncrementalTemperature`、`IncrementalTint`。只有白平衡名称时不会猜测相机的实际白点。 |
 | `Saturation`、`Vibrance`、`ConvertToGrayscale` | 分别映射饱和度、自然饱和度。黑白开启时将饱和度设为 −100。 |
+| `LuminanceSmoothing`、`LuminanceNoiseReductionDetail`、`LuminanceNoiseReductionContrast` | 映射亮度降噪、保留细节和对比度。 |
+| `ColorNoiseReduction`、`ColorNoiseReductionDetail`、`ColorNoiseReductionSmoothness` | 映射颜色降噪、颜色细节和平滑度。 |
+| `SharpenRadius`、`SharpenDetail`、`SharpenEdgeMasking` | 任一出现时，将 `Sharpness` 一并写入细节组。数量 0–150，半径 0.5–3.0。 |
+| `Texture`、`Clarity2012` 或 `Clarity`、`Dehaze` | 映射纹理、清晰度与去除薄雾。厂商模型和输出像素不会导入。 |
 | `Sharpness`、`GrainAmount`、`PostCropVignetteAmount` | 映射锐化、颗粒和暗角。暗角为负数时取绝对值，正数亮角暂时跳过。 |
 | `ToneCurvePV2012` 及红、绿、蓝通道 | 按 RDF 序列读取各控制点，兼容旧版 `ToneCurve`。每条曲线 2–256 个点，输入严格递增，坐标为 0–255 的整数。 |
 | `HueAdjustment`、`SaturationAdjustment`、`LuminanceAdjustment` 各色段 | 分别映射八组 HSL。未指定的色段设为 0。 |
@@ -26,7 +30,9 @@ Adobe 的 [RAW 白平衡与 JPEG/TIFF 相对色温](https://helpx.adobe.com/my_m
 
 ## 原生 ISLOOK
 
-0.4 支持保存全局祛瑕方式和保护开关、匀肤强度和肌理、高低频与中性灰参数、智能选区设置、内置背景、LUT、全图或分区超清。只携带参数和所选滤镜。人脸关键点、单人设置、原片、逐像素修补、智能蒙版、画笔和自定义背景照片均留在当前项目。预设强度为 0 时不应用。
+0.5 可附加调色细节、降噪与放大模型 ID、液化背景保护、灯光和镜头参数。读取时逐项验证范围与模型标识，拒绝深度图、冻结区、对焦坐标和未知字段。只保存全局处理方式，切换本机默认算法不会改写预设。
+
+支持保存全局祛瑕方式和保护开关、匀肤强度和肌理、高低频与中性灰参数、智能选区设置、内置背景、LUT、全图或分区超清。只携带参数和所选滤镜。人脸关键点、单人设置、原片、逐像素修补、智能蒙版、画笔和自定义背景照片均留在当前项目。预设强度为 0 时不应用。
 
 `.islook` 是带版本号的单预设 JSON 文件。以下示例可直接存为 UTF-8 文本 `晴天.islook` 后导入。
 

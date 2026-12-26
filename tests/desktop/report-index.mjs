@@ -1,35 +1,55 @@
 // Assemble trusted, local ImageStride comparison pages. Never bundle the
 // reports or their embedded photos into the app, installer or Git tree.
-import {readFile,writeFile,realpath} from 'node:fs/promises'
-import {fileURLToPath} from 'node:url'
-import {relative,join,sep} from 'node:path'
-const root=fileURLToPath(new URL('../../',import.meta.url))
-const folder=await realpath(process.argv[2])
-const path=relative(await realpath(root),folder)
-if(!['release','.local'].some(name=>path.startsWith(name+sep)))throw Error('请选择仓库内的本地测试或发布目录')
-const candidates=[
- ['skin','祛痘祛斑','对比三种祛瑕方式。放大右脸颊和下巴，按住空格查看原图。'],
- ['marks','保留痣','观察脸颊上的深色小点。保护开关可以减少误修，请保留人工复核。'],
- ['complexion','匀肤','比较传统匀肤和 AI 65、100 档。注意鼻翼、脸颊及发际线的过渡。'],
- ['frequency','磨皮','比较中性灰平整、高低频磨皮和增加高频细节后的肤质。'],
- ['shape','脸型','逐个切换七种脸型。注意下颌、脸宽、眉眼和笑容。'],
- ['pose','身形','Lite 和 Heavy 在 13 张样片中分别有 7 张和 8 张可调整身形。点击 3031 查看瘦腰可用性差异。'],
- ['group','合照','这里比较 YuNet 的整图与切片检测框。工作区还会验证关键点，合成网格最终可编辑头像从 2 增至 16。'],
- ['background','抠图','对照切换底色后的发丝和衣领。右侧在精细模型基础上校正了边缘。'],
- ['strength','超清强度','同一张图缩小并压缩后再放大。35% 更柔和，65% 平衡，100% 更锐利，留意发丝和眼部纹理。'],
- ['networks','超清模型','双三次插值、QuickSRNet 和 Real-ESRGAN 在相同输入上的对照。应用提供 Real-ESRGAN。'],
+import { readFile, writeFile, realpath } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { relative, join, sep } from 'node:path'
+const root = fileURLToPath(new URL('../../', import.meta.url))
+const folder = await realpath(process.argv[2])
+const path = relative(await realpath(root), folder)
+if (!['release', '.local'].some((name) => path.startsWith(name + sep)))
+  throw Error('请选择仓库内的本地测试或发布目录')
+const candidates = [
+  ['noise', '降噪', '同一张加噪样片，对比经典自动、DRUNet 和 NAFNet 的发丝及皮肤纹理。按住空格看带噪原图。'],
+  ['light', '光影', '同一灯位比较经典窗影和 AI 深度窗影，最后一张采用冷暖双灯。'],
+  ['lens', '景深', '对比自动对焦和远处对焦。观察发梢、肩部、草地与高光光斑。'],
+  ['guard', '背景保护', '同一形变下比较墙面和线条。合成网格只测几何误差，人物蒙版质量另需人工检查。'],
+  ['skin', '祛痘祛斑', '对比三种祛瑕方式。放大右脸颊和下巴，按住空格查看原图。'],
+  ['marks', '保留痣', '观察脸颊上的深色小点。保护开关可以减少误修，请保留人工复核。'],
+  ['complexion', '匀肤', '比较传统匀肤和 AI 65、100 档。注意鼻翼、脸颊及发际线的过渡。'],
+  ['frequency', '磨皮', '比较中性灰平整、高低频磨皮和增加高频细节后的肤质。'],
+  ['shape', '脸型', '逐个切换七种脸型。注意下颌、脸宽、眉眼和笑容。'],
+  [
+    'pose',
+    '身形',
+    'Lite 和 Heavy 在 13 张样片中分别有 7 张和 8 张可调整身形。点击 3031 查看瘦腰可用性差异。',
+  ],
+  [
+    'group',
+    '合照',
+    '这里比较 YuNet 的整图与切片检测框。工作区还会验证关键点，合成网格最终可编辑头像从 2 增至 16。',
+  ],
+  ['background', '抠图', '对照切换底色后的发丝和衣领。右侧在精细模型基础上校正了边缘。'],
+  [
+    'strength',
+    '超清强度',
+    '同一张图缩小并压缩后再放大。35% 更柔和，65% 平衡，100% 更锐利，留意发丝和眼部纹理。',
+  ],
+  ['networks', '超清模型', '同一输入对比两种超清方法，QuickSRNet 偏向速度，Real-ESRGAN 更重视细节。'],
 ]
-const reports=[]
-for(const card of candidates){
-  const file=join(folder,card[0]+'.html')
-  const content=await readFile(file,'utf8').catch(err=>{if(err.code!=='ENOENT')throw err})
-  if(!content)continue
-  if(!content.includes('ImageStride')||!content.includes('data:image/'))throw Error('对照文件缺少离线图像 '+file)
+const reports = []
+for (const card of candidates) {
+  const file = join(folder, card[0] + '.html')
+  const content = await readFile(file, 'utf8').catch((err) => {
+    if (err.code !== 'ENOENT') throw err
+  })
+  if (!content) continue
+  if (!content.includes('ImageStride') || !content.includes('data:image/'))
+    throw Error('对照文件缺少离线图像 ' + file)
   reports.push(card)
 }
-if(!reports.length)throw Error('目录中没有可展示的对照报告')
-const version=JSON.parse(await readFile(join(root,'package.json'),'utf8')).version
-const html=`<!doctype html>
+if (!reports.length) throw Error('目录中没有可展示的对照报告')
+const version = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version
+const html = `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"/>
@@ -61,7 +81,7 @@ footer small{margin-left:auto;white-space:nowrap;font-size:11px}
 <body>
 <header>
 <div><svg width="24" height="20" viewBox="0 0 28 22"><path fill="#ffcf54" d="M0 21 11 1h6L6 21zm10 0L21 1h6L16 21z"/></svg>效果对比 <small>${version}</small></div>
-<nav aria-label="效果类别">${reports.map(([key,title])=>'<a href="#'+key+'">'+title+'</a>').join('')}</nav>
+<nav aria-label="效果类别">${reports.map(([key, title]) => '<a href="#' + key + '">' + title + '</a>').join('')}</nav>
 <a target="_blank" rel="noopener" id="open">单独打开<svg fill="none" stroke="currentColor" width="14" height="14" viewBox="0 0 16 16"><path d="M7 3H2v11h11V9M8 8l6-6M9 2h5v5"/></svg></a>
 </header>
 <iframe title="本地效果报告"></iframe>
@@ -86,5 +106,5 @@ window.addEventListener('hashchange',select)
 select()
 </script>
 </body></html>`
-await writeFile(join(folder,'index.html'),html)
-console.log(reports.length+' 组离线对照',folder)
+await writeFile(join(folder, 'index.html'), html)
+console.log(reports.length + ' 组离线对照', folder)

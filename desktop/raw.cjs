@@ -2,6 +2,7 @@
 
 const { join } = require('node:path')
 const { Worker } = require('node:worker_threads')
+const { checkFbdd } = require('./raw/camera.cjs')
 
 // File chooser hints only. LibRaw determines support from the actual stream.
 const rawExtensions = [
@@ -40,16 +41,16 @@ const workerEntry = join(
   'decode.cjs',
 )
 
-function run(file) {
+function run(file, fbdd) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(workerEntry, { workerData: file })
+    const worker = new Worker(workerEntry, { workerData: { file, fbdd } })
     let result
     worker.once('message', (message) => {
       result = message
     })
     worker.once('error', reject)
     worker.once('exit', (code) => {
-      if (code === 0 && result?.png) resolve(Buffer.from(result.png))
+      if (code === 0 && result?.png) resolve(result)
       else reject(new Error(result?.error || 'RAW 解码器意外退出'))
     })
   })
@@ -58,14 +59,17 @@ function run(file) {
 // A full sensor, demosaic buffers and a PNG can together take hundreds of MB.
 // Retire each worker (including its WASM heap) before starting another decode.
 let ready = Promise.resolve()
-async function decodeRaw(file) {
+async function decodeRaw(file, fbdd = 0, onCamera) {
+  checkFbdd(fbdd)
   if (typeof file !== 'string' || !file) throw new TypeError('需要本地 RAW 文件路径')
-  const job = ready.then(() => run(file))
+  const job = ready.then(() => run(file, fbdd))
   ready = job.then(
     () => undefined,
     () => undefined,
   )
-  return job
+  const result = await job
+  if (result.camera) onCamera?.(result.camera)
+  return Buffer.from(result.png)
 }
 
 module.exports = { decodeRaw, rawExtensions }

@@ -16,6 +16,12 @@ type ViewerProps = {
   edited: HTMLCanvasElement
   alternative?: HTMLCanvasElement
   effectLabel?: string
+  alternativeLabel?: string
+  pin?: {
+    kind: 'light' | 'focus' | 'white'
+    position?: Point
+    move: (x: number, y: number, done: boolean) => void
+  }
   reference?: HTMLCanvasElement
   width: number
   height: number
@@ -239,13 +245,17 @@ function Workspace(props: ViewerProps) {
   const paint = useRef<{ id: number; points: MaskPoint[] } | null>(null)
   const brushWidth = painting ? paintSize : warping ? diameter : brush
   const stroke = useRef<{ id: number; last: Point; path: Warp[] } | null>(null)
+  const positioning = useRef<{ id: number; point: Point } | null>(null)
   const layerDrag = useRef<{ id: number; offset: Point; layer: Layer } | null>(null)
   const [view, setView] = useState(fit)
   const [area, setArea] = useState({ w: 0, h: 0 })
   const viewport = useRef<HTMLDivElement>(null)
   const cursor = useRef<HTMLSpanElement>(null)
   const pan = useRef<{ pointer: number; view: View; point: Point } | null>(null)
-  const pane = { w: mode === 'single' ? area.w : (area.w - 1) / 2, h: area.h }
+  // Avoid placing only the right-hand image at a half CSS pixel. Chromium
+  // resamples that pane again, making identical details look softer.
+  const divider = area.w % 2 === 0 ? 2 : 1
+  const pane = { w: mode === 'single' ? area.w : (area.w - divider) / 2, h: area.h }
   const size = { w: width * crop.w, h: height * crop.h }
   const base = fitScale(pane, size)
   const percent = Math.round(view.zoom * base * 100)
@@ -300,14 +310,27 @@ function Workspace(props: ViewerProps) {
     const alternate = !primary && mode === 'compare' && !originalVisible && props.alternative
     const useOriginal = (!primary && !alternate) || originalVisible
     const image = isRef ? reference : useOriginal ? original : alternate || edited
+    const pin = primary && tool === 'hand' && !useOriginal && !painting ? props.pin : undefined
+    const location = pin?.position && {
+      x: (pin.position.x - crop.x) / crop.w,
+      y: (pin.position.y - crop.y) / crop.h,
+    }
+    const toFull = (p: Point) => ({
+      x: crop.x + limit(p.x, 0, 1) * crop.w,
+      y: crop.y + limit(p.y, 0, 1) * crop.h,
+    })
     const healing = primary && (tool === 'heal' || warping || painting) && !originalVisible
     const frame = frameAt(pane, isRef && image ? { w: image.width, h: image.height } : size, view)
+    if (mode !== 'single') {
+      frame.x = Math.round(frame.x)
+      frame.y = Math.round(frame.y)
+    }
     const label = isRef
       ? '参考图'
       : useOriginal
         ? '原图'
         : alternate
-          ? '经典祛瑕'
+          ? (props.alternativeLabel ?? '经典祛瑕')
           : (props.effectLabel ?? '效果图')
     const hideCursor = () => {
       if (primary && cursor.current) cursor.current.hidden = true
@@ -318,7 +341,7 @@ function Workspace(props: ViewerProps) {
         className="isv-pane"
         key={side}
         aria-label={label}
-        data-action={healing ? 'heal' : cropping ? 'crop' : 'pan'}
+        data-action={pin ? 'place' : healing ? 'heal' : cropping ? 'crop' : 'pan'}
         onWheel={(e) => {
           if (cropping || stroke.current) return
           const point = localPoint(e, frame)
@@ -326,13 +349,23 @@ function Workspace(props: ViewerProps) {
           zoom(Math.exp(-delta * 0.002), inside(point) ? point : view)
         }}
         onDoubleClick={(e) => {
-          if (healing || cropping || e.button !== 0) return
+          if (healing || pin || cropping || e.button !== 0) return
           setView(percent === 100 ? fit : zoomAt(view, 1 / base, localPoint(e, frame)))
         }}
         onPointerDown={(e) => {
           if (cropping || (e.button !== 0 && e.button !== 1) || !image) return
           e.preventDefault()
           const p = localPoint(e, frame)
+          if (pin && e.button === 0) {
+            if (!inside(p)) return
+            const point = toFull(p)
+            if (pin.kind === 'light') {
+              e.currentTarget.setPointerCapture(e.pointerId)
+              positioning.current = { id: e.pointerId, point }
+              pin.move(point.x, point.y, false)
+            } else pin.move(point.x, point.y, true)
+            return
+          }
           if (primary && tool === 'hand' && !useOriginal && props.onLayerDrag && props.layers && inside(p)) {
             const layer = hitLayer(props.layers, p.x, p.y, size.w, size.h)
             if (layer) {
@@ -367,6 +400,12 @@ function Workspace(props: ViewerProps) {
           hideCursor()
         }}
         onPointerMove={(e) => {
+          if (pin && positioning.current?.id === e.pointerId) {
+            const point = toFull(localPoint(e, frame))
+            positioning.current.point = point
+            pin.move(point.x, point.y, false)
+            return
+          }
           const move = layerDrag.current
           if (move?.id === e.pointerId) {
             const p = localPoint(e, frame)
@@ -429,6 +468,11 @@ function Workspace(props: ViewerProps) {
         }}
         onPointerLeave={hideCursor}
         onLostPointerCapture={(e) => {
+          if (positioning.current?.id === e.pointerId) {
+            const { point } = positioning.current
+            positioning.current = null
+            props.pin?.move(point.x, point.y, true)
+          }
           if (layerDrag.current?.id === e.pointerId) {
             props.onLayerDrag?.(layerDrag.current.layer, true)
             layerDrag.current = null
@@ -447,16 +491,20 @@ function Workspace(props: ViewerProps) {
         }}
       >
         {image && (
-          <div
-            className="isv-photo"
-            style={{ width: frame.w, height: frame.h, transform: `translate3d(${frame.x}px,${frame.y}px,0)` }}
-          >
+          <div className="isv-photo" style={{ width: frame.w, height: frame.h, left: frame.x, top: frame.y }}>
             <Preview
               image={image}
               revision={revision}
               crop={isRef ? full : crop}
               layers={!useOriginal && !cropping ? props.layers : undefined}
             />
+            {location && inside(location) && (
+              <i
+                aria-hidden="true"
+                className="isv-pin"
+                style={{ left: location.x * 100 + '%', top: location.y * 100 + '%' }}
+              />
+            )}
             {props.guides && !cropping && <div className="thirds" />}
             {cropping && (
               <CropFrame value={draft} ratio={ratioFor(aspect)} frame={frame} onChange={setDraft} />
@@ -491,10 +539,26 @@ function Workspace(props: ViewerProps) {
 
   return (
     <div className="isv-viewer">
-      <div className="isv-viewport" ref={viewport}>
+      <div className="isv-viewport" ref={viewport} style={{ gap: divider }}>
         {mode !== 'single' && renderPane('left')}
         {renderPane('right')}
       </div>
+      {props.pin && (
+        <div className="isv-options isv-brush isv-hint">
+          <span>
+            {
+              {
+                light: '在画面上点击或拖动光源',
+                focus: '点击要保持清晰的区域',
+                white: '点击中性灰区域校正白平衡',
+              }[props.pin.kind]
+            }
+          </span>
+          <button type="button" onClick={onCancel} aria-label="结束画布定位">
+            <X size={15} />
+          </button>
+        </div>
+      )}
       {(tool === 'heal' || warping || painting) && (
         <div className="isv-options isv-brush">
           <label>

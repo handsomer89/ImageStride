@@ -2,6 +2,7 @@ import type { Edit, Photo } from '../core/model'
 import { sizeOf, blank } from '../core/model'
 import { renderPixels } from './pipeline'
 import { upscale, type DetailOptions } from './detail'
+import { prepareNetwork, type NetworkOptions } from './develop/neural'
 import { renderExport } from './workerClient'
 export { renderPixels, setHardware } from './pipeline'
 import { prepareLayers, renderLayers } from './layers'
@@ -75,7 +76,7 @@ export async function sourceFor(photo: Photo, edge = 0) {
     const s = await sample(photo.sample)
     ctx.drawImage(s.img, s.x, s.y, s.width, s.height, -w / 2, -h / 2, w, h)
   } else {
-    const image = await createImageBitmap(await loadFile(photo.id))
+    const image = await createImageBitmap(await loadFile(photo.id, photo.raw ? photo.edit.develop?.fbdd : 0))
     try {
       ctx.drawImage(image, -w / 2, -h / 2, w, h)
     } finally {
@@ -104,8 +105,17 @@ export function cropCanvas(full: HTMLCanvasElement, edit: Edit) {
     )
   return out
 }
-export async function outputFor(photo: Photo, maxEdge: number, preview = false, detail?: DetailOptions) {
+export async function outputFor(
+  photo: Photo,
+  maxEdge: number,
+  preview = false,
+  detail?: DetailOptions,
+  noise?: NetworkOptions,
+) {
   const src = await sourceFor(photo, preview ? maxEdge : 0)
+  if (photo.edit.develop?.neural)
+    await prepareNetwork(src, photo.edit.develop.neural, noise, photo.edit.develop.model)
+  noise?.signal?.throwIfAborted()
   const data = preview ? renderPixels(read(src), photo.edit) : await renderExport(src, photo.edit)
   src.getContext('2d')!.putImageData(data, 0, 0)
   const cropped = cropCanvas(src, photo.edit)

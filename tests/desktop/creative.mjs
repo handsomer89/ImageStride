@@ -10,7 +10,7 @@ await mkdir(output)
 let saved
 await session(ctx, async ({ page, btn, panel, numeric, screenshot, digest, choose }) => {
   await panel('背景')
-  await btn('快速抠图').click()
+  await btn('一键抠图').click()
   await expect(btn('纯色')).toHaveAttribute('aria-pressed', 'true')
   const solid = await digest()
   await btn('我的').click()

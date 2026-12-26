@@ -13,7 +13,7 @@ const resources = join(dir, 'resources')
 const asar = join(resources, 'app.asar')
 const files = listPackage(asar).map((f) => f.replaceAll('\\', '/').replace(/^\//, ''))
 const installed = (await readdir(dir, { recursive: true })).map((f) => f.replaceAll('\\', '/'))
-const forbidden = /\.(onnx|task|pt|pth|safetensors|tflite|ckpt)$/i
+const forbidden = /\.(onnx|task|pt|pth|pth\.tar|safetensors|tflite|ckpt)$/i
 const names = new Set(manifest.map((m) => m.file))
 for (const f of [...installed, ...files]) {
   assert.ok(!forbidden.test(f) && !names.has(f.split('/').at(-1)) && !f.endsWith('facefinder.bin'), f)
@@ -38,6 +38,9 @@ for (const path of [
   'vision-models/NOTICE.md',
   'vision-models/LICENSE.yunet',
   'vision-models/LICENSE.realesrgan',
+  'vision-models/LICENSE.quicksrnet',
+  'vision-models/LICENSE.nafnet',
+  'vision-models/LICENSE.drunet',
   'vision-models/LICENSE.apache',
 ]) {
   const { size } = await stat(join(resources, 'licenses', path))

@@ -48,7 +48,8 @@ await session(ctx, async ({ page, btn, panel, choose, screenshot, numeric, canva
   const scores = []
   for (const group of [false, true]) {
     await btn('模型中心', page.locator('.head-right')).click()
-    await center.getByLabel('合照增强', { exact: true }).last().setChecked(group)
+    await btn('算法选择', center).click()
+    await btn(group ? '合照增强' : '基础定位', center).click()
     await btn('关闭', center).click()
     await panel('人像')
     await expect(status).toContainText(/\d+ 张脸|未发现|未检测|未识别/)

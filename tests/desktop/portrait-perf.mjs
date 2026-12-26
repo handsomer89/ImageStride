@@ -17,9 +17,10 @@ assert.equal(relative(await realpath(root), await realpath(local)), '.local')
 const work = await mkdtemp(join(local, 'perf-portrait-'))
 const source = join(work, 'portrait-24mp.jpg')
 const expect = baseExpect.configure({ timeout: 60000 })
-const executablePath = process.argv[2] ? resolve(process.argv[2]) : undefined
+const executablePath = process.argv[2] && process.argv[2] !== '-' ? resolve(process.argv[2]) : undefined
 const runs = []
-const learned = process.argv.includes('--learned')
+const studio = process.argv.includes('--studio')
+const learned = studio || process.argv.includes('--learned')
 console.log('24 MP 人像实测', work)
 function launch(profile, compact = false) {
   return _electron.launch({
@@ -105,7 +106,18 @@ for (const compact of [false, true]) {
   await mkdir(output)
   await prime(
     join(work, compact ? 'low' : 'standard'),
-    learned ? ['face', 'pose-heavy', 'abpn', 'smooth', 'yunet', 'matte', 'segment'] : ['face', 'pose-lite'],
+    learned
+      ? [
+          'face',
+          'pose-heavy',
+          'abpn',
+          'smooth',
+          'yunet',
+          'matte',
+          'segment',
+          ...(studio ? ['drunet', 'depth-full'] : []),
+        ]
+      : ['face', 'pose-lite'],
   )
   const app = await launch(compact ? 'low' : 'standard', compact)
   let timer, counter
@@ -175,14 +187,13 @@ for (const compact of [false, true]) {
     await expect(page.locator('.pt-status')).toContainText('1 张脸')
     report.detectMs = Date.now() - t
     report.engine = await page.locator('.pt-status').innerText()
+    const startedSkin = Date.now()
     await button('自然美肤').click()
+    await expect(page.locator('.blocker')).toBeHidden()
     if (learned) {
-      const ai = Date.now()
-      await button('AI 祛瑕').click()
       await expect(button('与经典对比')).toBeVisible()
-      await button('AI 匀肤').click()
       await expect(page.getByLabel('匀肤强度数值')).toBeVisible()
-      report.skinMs = Date.now() - ai
+      report.skinMs = Date.now() - startedSkin
     }
     await button('面部重塑').click()
     for (const [name, value] of [
@@ -194,7 +205,35 @@ for (const compact of [false, true]) {
       await field.fill(String(value))
       await field.press('Enter')
     }
-    if (learned) {
+    if (studio) {
+      const tGuard = Date.now()
+      await button('生成', page.locator('.guard-panel')).click()
+      await expect(page.getByLabel('启用背景保护')).toBeChecked()
+      report.guardMs = Date.now() - tGuard
+      const tLight = Date.now()
+      await button('光影', page.locator('.panel-rail')).click()
+      await button('棚拍布光').click()
+      await button('冷暖双灯').click()
+      await expect(button('打光与经典对比')).toBeVisible()
+      report.lightingMs = Date.now() - tLight
+      const tLens = Date.now()
+      await button('镜头虚化').click()
+      await button('生成镜头虚化').click()
+      await expect(button('启用镜头虚化')).toHaveAttribute('aria-pressed', 'true')
+      report.lensMs = Date.now() - tLens
+      const tNoise = Date.now()
+      await button('调色', page.locator('.panel-rail')).click()
+      await button('细节 · 降噪').click()
+      await button('自动降噪').click()
+      await expect(page.getByRole('slider', { name: 'AI 降噪强度' })).toHaveValue('60')
+      await expect(page.locator('.stage-progress')).toBeHidden()
+      report.noiseMs = Date.now() - tNoise
+      await button('100% 对比').click()
+      const noise = page.locator('.noise-review')
+      await expect(button('应用', noise)).toBeEnabled()
+      report.reviewMs = Date.now() - tNoise - report.noiseMs
+      await button('取消', noise).click()
+    } else if (learned) {
       const ai = Date.now()
       await button('局部').click()
       await button('识别人物与背景').click()
@@ -203,7 +242,7 @@ for (const compact of [false, true]) {
       await field.fill('0.15')
       await field.press('Enter')
       await button('背景', page.locator('.panel-rail')).click()
-      await button('精细抠图').click()
+      await button('一键抠图').click()
       await expect(button('纯色')).toHaveAttribute('aria-pressed', 'true')
       report.maskMs = Date.now() - ai
     }
@@ -212,7 +251,7 @@ for (const compact of [false, true]) {
     await button('选择文件夹', dialog).click()
     t = Date.now()
     await button('导出 1 张', dialog).click()
-    await expect(button('完成', dialog)).toBeVisible()
+    await expect(button('完成', dialog)).toBeVisible({ timeout: studio ? 240000 : 60000 })
     report.exportMs = Date.now() - t
     clearInterval(timer)
     counter?.kill()

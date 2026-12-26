@@ -3,6 +3,7 @@
 const { parentPort, workerData } = require('node:worker_threads')
 const { readFile, stat } = require('node:fs/promises')
 const { pathToFileURL } = require('node:url')
+const { cameraSummary, checkFbdd } = require('./camera.cjs')
 const { crc32, deflateSync } = require('node:zlib')
 
 function chunk(type, data) {
@@ -47,7 +48,8 @@ function png({ width, height, colors, bits, data }) {
   return result.buffer
 }
 
-async function decode(path) {
+async function decode({ file: path, fbdd = 0 }) {
+  checkFbdd(fbdd)
   const info = await stat(path)
   if (!info.isFile() || !info.size) throw new Error('RAW 文件为空或不可用')
   // The decoder build uses a wasm32 heap with a 2 GiB maximum.
@@ -66,6 +68,11 @@ async function decode(path) {
     )
     const samples = decoder.getRawWidth() * decoder.getRawHeight()
     if (samples * 8 + input.length >= heap) throw new Error('RAW 像素尺寸超出解码器可用内存')
+    const camera = cameraSummary(decoder)
+    if (fbdd) {
+      if (camera?.bayer === false) throw Error('此 RAW 格式不支持 Bayer 去噪')
+      decoder.setFbddNoiserd(fbdd)
+    }
     decoder.setHalfSize(0)
     decoder.setUseCameraWb(1)
     decoder.setOutputColor(1)
@@ -76,14 +83,14 @@ async function decode(path) {
     decoder.dcrawProcess()
     // The memory writer already applies the orientation from the camera.
     // Reading its final dimensions avoids rotating portrait photographs twice.
-    return png(decoder.dcrawMakeMemImage())
+    return { png: png(decoder.dcrawMakeMemImage()), camera }
   } finally {
     decoder.dispose()
   }
 }
 
 decode(workerData).then(
-  (png) => parentPort.postMessage({ png }, [png]),
+  (frame) => parentPort.postMessage(frame, [frame.png]),
   (err) =>
     parentPort.postMessage({
       error:

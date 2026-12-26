@@ -1,0 +1,85 @@
+.guard-panel .guard-header,
+.guard-panel .guard-header label,
+.guard-panel fieldset > label,
+.guard-label,
+.guard-panel .guard-start {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sub);
+  font-size: 12px;
+}
+.guard-panel .guard-header {
+  gap: 10px;
+}
+.guard-panel .guard-header button {
+  padding: 3px;
+  color: var(--sub);
+}
+.guard-panel input[type='checkbox'] {
+  accent-color: var(--gold);
+  margin: 0;
+}
+.guard-panel .guard-start {
+  padding: 4px 6px;
+  color: var(--gold);
+}
+.guard-panel fieldset {
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  margin: 0;
+}
+.guard-panel fieldset:disabled {
+  opacity: 0.5;
+}
+.guard-panel .guard-modes {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  margin-bottom: 8px;
+  border-radius: 5px;
+  background: #191a1e;
+}
+.guard-panel .guard-modes button {
+  height: 26px;
+  border-radius: 4px;
+  color: #b9bbc3;
+  font-size: 12px;
+  flex: 1;
+}
+.guard-panel .guard-modes [aria-pressed='true'] {
+  background: #3b3c40;
+  color: var(--gold);
+}
+.guard-panel .guard-label {
+  border-top: 1px solid var(--line);
+  padding-top: 9px;
+  margin-top: 12px;
+  color: #dbdce0;
+}
+.guard-label i {
+  background: #27c4ff;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.guard-label.freeze i {
+  background: #ff3041;
+}
+.guard-label button {
+  margin-left: auto;
+  color: var(--sub);
+}
+.guard-label button:disabled {
+  opacity: 0.4;
+}
+.guard-panel .guard-start:hover,
+.guard-header button:hover,
+.guard-label button:hover {
+  color: var(--gold);
+}
+.guard-panel .mask-tools button {
+  white-space: nowrap;
+}

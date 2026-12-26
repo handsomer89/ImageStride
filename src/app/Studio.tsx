@@ -1,6 +1,18 @@
 import { useEffect, useState, useRef, useMemo, useLayoutEffect } from 'react'
 import { Help, Popup } from './Help'
-import { usePhoto } from './usePhoto'
+import { usePhoto, type Comparison } from './usePhoto'
+import DevelopPanel from '../features/develop/DevelopPanel'
+import GuardPanel from '../features/guard/GuardPanel'
+import LightingPanel from '../features/lighting/LightingPanel'
+import LensPanel from '../features/lighting/LensPanel'
+import MatchDialog from '../features/matching/MatchDialog'
+import { hasDepth, hasMatte, lightEdit } from '../features/editor/scene'
+import { hasActiveTone } from '../engine/portrait/toneMode'
+import { placeLight } from '../engine/lighting/settings'
+import { paintGuard } from '../engine/guard'
+import { paintFocus, pickFocus } from '../engine/depth/lens'
+import { sampleBalance } from '../engine/develop/meter'
+import { preferred, installed } from '../platform/models'
 import {
   ChevronDown,
   PanelsTopLeft,
@@ -45,6 +57,10 @@ import {
   Gpu,
   Grid3x3,
   Home,
+  SunMedium,
+  ContactRound,
+  ScanSearch,
+  Focus,
 } from 'lucide-react'
 import './studio.css'
 import { useStudio } from './useStudio'
@@ -69,7 +85,7 @@ import { flush, loadFile, keepFile } from '../platform/storage'
 import { desktop, type Source, type MemoryProfile } from '../platform/desktop'
 import { gpuInfo } from '../engine/gpu'
 import { exportStats } from '../engine/workerClient'
-import ModelCenter, { ModelButton, type OpenModels } from '../features/models/ModelCenter'
+import ModelCenter, { ModelButton, useModels, type OpenModels } from '../features/models/ModelCenter'
 import { initModels, installModels, inferenceStats } from '../platform/models'
 import type { ModelId } from '../platform/modelTypes'
 import PortraitWorkspace, { modeNames } from '../features/portrait/PortraitWorkspace'
@@ -104,6 +120,7 @@ type Dialog =
   | 'remove'
   | 'analyzing'
   | 'models'
+  | 'match'
   | 'device'
   | 'cull'
   | 'search'
@@ -121,6 +138,7 @@ const panels = [
   ['曲线', ChartSpline],
   ['局部', Blend],
   ['背景', Wallpaper],
+  ['光影', SunMedium],
   ['质感', Aperture],
   ['预设', Layers],
   ['历史', History],
@@ -131,21 +149,38 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const { project, library, current, photos, selected, saved, history, say } = s
   const [page, setPage] = useState<Page>('精修')
   const [panel, setPanel] = useState<Panel>('调色')
+  useModels()
+  const [showDetails, setDetails] = useState(false)
+  const [lightTab, setLightTab] = useState<'lighting' | 'lens'>('lighting')
+  const [matchFace, choosePerson] = useState<number | null>(null)
+  const [placing, place] = useState<number | 'white' | 'focus' | null>(null)
+  function activatePoint(next: typeof placing) {
+    if (next !== null) {
+      setTool('hand')
+      setOverlay(false)
+    }
+    place(next)
+  }
   const [tool, activateTool] = useState<Tool>('hand')
   const [brush, selectBrush] = useState<BrushTarget | null>(null)
   function setTool(value: Tool) {
     if (brush) setOverlay(false)
+    if (placing !== null) setDraft(null)
+    place(null)
     selectBrush(null)
     activateTool(value)
   }
   function setBrush(value: BrushTarget | null) {
     activateTool('hand')
+    place(null)
     selectBrush(value)
   }
   const [mode, setMode] = useState<Mode>('single')
   const [modal, show] = useState<Dialog>(null)
   const [suggested, suggest] = useState<ModelId[]>([])
-  const openModels: OpenModels = (ids = []) => {
+  const [modelFeature, setModelFeature] = useState<string>()
+  const openModels: OpenModels = (ids = [], feature) => {
+    setModelFeature(feature)
     suggest(ids)
     show('models')
   }
@@ -181,7 +216,16 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const [zen, setZen] = useState(false)
   const [guides, setGuides] = useState(false)
   const [reload, setReload] = useState(0)
-  const [compareRepair, setCompareRepair] = useState(false)
+  const [comparison, setComparison] = useState<Comparison>(null)
+  function compare(which: Comparison, active: boolean) {
+    setMode(active ? 'compare' : 'single')
+    setOverlay(false)
+    setComparison(active ? which : null)
+  }
+  function match(who: number | null) {
+    choosePerson(who)
+    show('match')
+  }
   const [overlay, setOverlay] = useState<Overlay>(false)
   const [memory, setMemory] = useState<MemoryProfile>(desktop?.memoryProfile ?? 'auto')
   const [memoryError, setMemoryError] = useState(false)
@@ -211,23 +255,53 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           : withPreset(edit, look, creative),
     [edit, look, creative, lookResult],
   )
-  const comparing =
-    compareRepair &&
+  const comparing: Comparison =
     mode === 'compare' &&
-    preview.repair &&
-    (preview.repair.mode !== 'classic' ||
-      Object.values(preview.repair.people ?? {}).some((p) => p.mode !== 'classic')) &&
-    panel === '人像' &&
-    page === '精修'
-  const { original, processed, error, alternative } = usePhoto(
+    page === '精修' &&
+    comparison &&
+    {
+      repair:
+        panel === '人像' &&
+        preview.repair &&
+        (preview.repair.mode !== 'classic' ||
+          Object.values(preview.repair.people ?? {}).some((p) => p.mode !== 'classic')),
+      tone: panel === '人像' && hasActiveTone(preview),
+      guard: panel === '人像' && preview.guard?.enabled,
+      light:
+        panel === '光影' && lightTab === 'lighting' && preview.lighting?.enabled && preview.lighting.useDepth,
+      baseline: panel === '调色',
+      noise: panel === '调色' && preview.develop?.neural,
+    }[comparison]
+      ? comparison
+      : null
+  const labels =
+    comparing &&
+    {
+      repair: [
+        '经典祛瑕',
+        preview.repair?.mode === 'classic' || !preview.repair ? '单人祛瑕' : modeNames[preview.repair.mode],
+      ],
+      tone: ['经典匀肤', 'AI 匀肤'],
+      guard: ['未保护', '背景保护'],
+      light: ['经典打光', 'AI 深度重建'],
+      baseline: ['降噪前', '降噪后'],
+      noise: ['经典降噪', preview.develop?.luminance || preview.develop?.colorNoise ? '混合降噪' : 'AI 降噪'],
+    }[comparing]
+  const { original, before, processed, error, alternative, notice, retryNoise } = usePhoto(
     current,
     preview,
     !!draft,
     accelerated,
-    page === '精修' && (panel === '局部' || panel === '背景') ? overlay : false,
+    page === '精修' ? overlay : false,
     reload,
-    !!comparing,
+    comparing,
   )
+  useEffect(() => {
+    if (comparison && !comparing) {
+      setComparison(null)
+      if (mode === 'compare') setMode('single')
+    }
+  }, [comparison, comparing, mode])
   useEffect(() => {
     if (!look || !desktop || !original || !needsAnalysis(look)) {
       setLookResult(undefined)
@@ -276,6 +350,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       )
     } finally {
       busy.current = false
+      setDraft(null)
       close()
     }
   }
@@ -351,9 +426,11 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   }, [current?.id])
   useEffect(() => {
     setOverlay(false)
-    setCompareRepair(false)
+    if (comparison) setMode('single')
+    setComparison(null)
+    place(null)
     selectBrush(null)
-  }, [panel, page, current?.id])
+  }, [panel, page, lightTab, current?.id])
   const onIncoming = useRef((files: Source[]) => s.add(files))
   onIncoming.current = async (files) => {
     if (modal || s.importing) {
@@ -373,7 +450,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     if (!desktop) return
     return desktop.onClose(async () => {
       if (
-        (s.importing || modal === 'export' || modal === 'analyzing' || draft) &&
+        (s.importing || modal === 'export' || modal === 'analyzing' || modal === 'match' || draft) &&
         !confirm('仍有未完成的操作，关闭后将停止。确认退出？')
       ) {
         desktop!.finishClose(false)
@@ -391,7 +468,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     show(null)
   }
   function view(next: Mode) {
-    setCompareRepair(false)
+    setComparison(null)
     setMode(next)
     if (next === 'reference' && !referencePhoto) show('reference')
   }
@@ -462,7 +539,9 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     setOverlay(false)
     selectBrush(null)
     setLook(null)
-    setCompareRepair(false)
+    if (comparison) setMode('single')
+    setComparison(null)
+    place(null)
     s.jump(position)
   }
   function setEdit(e: Edit, title: string) {
@@ -477,10 +556,25 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     if (brush.layer === 'background' && prev.background) e.background = paintMatte(prev.background, stroke)
     else if (typeof brush.layer === 'number' && prev.semantic)
       e.semantic = paintRegion(prev.semantic, brush.layer, stroke)
-    if (done) setEdit(e, brush.mode === 'add' ? '添加选区' : '擦除选区')
+    else if ((brush.layer === 'guard' || brush.layer === 'freeze') && prev.guard)
+      e.guard = paintGuard(prev.guard, stroke, brush.layer === 'freeze')
+    else if (brush.layer === 'focus' && prev.lens) e.lens = paintFocus(prev.lens, stroke)
+    else return
+    const title =
+      brush.layer === 'focus'
+        ? '修正景深'
+        : brush.layer === 'freeze'
+          ? brush.mode === 'add'
+            ? '冻结区域'
+            : '解冻区域'
+          : brush.mode === 'add'
+            ? '添加选区'
+            : '擦除选区'
+    if (done) setEdit(e, title)
     else setDraft(e)
   }
   function selectTool(next: Tool) {
+    if (next === 'liquify' && tool !== next && desktop) revealPanel('人像')
     setTool(tool === next ? 'hand' : next)
   }
   function revealPanel(next: Panel) {
@@ -530,6 +624,12 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         else return
       } else if (k === 'arrowleft' || k === 'arrowright') step(k === 'arrowleft' ? -1 : 1)
       else if (k === 'escape') {
+        if (placing !== null || brush || comparison) {
+          setTool('hand')
+          if (comparison) view('single')
+          e.preventDefault()
+          return
+        }
         setTool('hand')
         setZen(false)
         s.focus(current.id)
@@ -582,6 +682,45 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         onChange: (e: Edit, title?: string) => (title ? setEdit(e, title) : setDraft(e)),
       }
     : null
+  function position(x: number, y: number, done: boolean) {
+    if (!current || !original) return
+    const base = current.edit
+    if (placing === 'white') {
+      try {
+        const ctx = original.getContext('2d', { willReadFrequently: true })!
+        const sample = ctx.getImageData(
+          Math.max(0, Math.floor(x * original.width) - 2),
+          Math.max(0, Math.floor(y * original.height) - 2),
+          5,
+          5,
+        )
+        setEdit(patchValues(base, sampleBalance(sample)), '白平衡取样')
+        place(null)
+      } catch (error) {
+        say(error instanceof Error ? error.message : '请重新取样')
+      }
+    } else if (placing === 'focus' && base.lens) {
+      setEdit({ ...base, lens: pickFocus(base.lens, x, y) }, '点选对焦')
+      place(null)
+    } else if (typeof placing === 'number' && base.lighting) {
+      const next = { ...base, lighting: placeLight(base.lighting, placing, x, y) }
+      if (done) setEdit(next, '移动光源')
+      else setDraft(next)
+    }
+  }
+  const pin =
+    placing === null || creative
+      ? undefined
+      : {
+          kind: typeof placing === 'number' ? ('light' as const) : placing,
+          position:
+            typeof placing === 'number'
+              ? edit.lighting?.lights[placing]
+              : placing === 'focus'
+                ? edit.lens?.point
+                : undefined,
+          move: position,
+        }
   const detailTools = desktop && canEdit && (
     <DetailPanel
       key={current.id}
@@ -591,7 +730,12 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         revealPanel('质感')
         setTool('crop')
       }}
-      onChange={(detail) => setEdit({ ...current.edit, detail }, detail ? 'AI 超清' : '移除超清设置')}
+      onChange={(detail) =>
+        setEdit(
+          { ...current.edit, detail },
+          detail ? (detail.model === 'bicubic' ? '经典放大' : 'AI 超清') : '移除超清设置',
+        )
+      }
     />
   )
   const rail = (
@@ -622,7 +766,44 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           </div>
         )}
         {creative && creativeTab === 'ai' ? (
-          detailTools
+          <>
+            {canEdit && (
+              <div className="scene-links">
+                <button
+                  onClick={() => {
+                    setLightTab('lighting')
+                    revealPanel('光影')
+                  }}
+                >
+                  <SunMedium size={16} />
+                  光影重塑
+                </button>
+                <button
+                  onClick={() => {
+                    setLightTab('lens')
+                    revealPanel('光影')
+                  }}
+                >
+                  <Focus size={16} />
+                  镜头虚化
+                </button>
+                <button
+                  onClick={() => {
+                    setDetails(true)
+                    revealPanel('调色')
+                  }}
+                >
+                  <ScanSearch size={16} />
+                  细节降噪
+                </button>
+                <button onClick={() => match(null)}>
+                  <ContactRound size={16} />
+                  人物匹配
+                </button>
+              </div>
+            )}
+            {detailTools}
+          </>
         ) : creative && creativeTab === 'layers' ? (
           <Creative
             key={current?.id}
@@ -670,23 +851,110 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             </div>
             <p className="muted-note">点击任意步骤，回到当时的项目编辑状态。最多保留最近 60 步。</p>
           </>
-        ) : desktop && panel === '人像' && canEdit ? (
-          <PortraitWorkspace
-            open={openModels}
-            generate={generate}
-            compare={!!comparing}
-            onCompare={(active) => {
-              setMode(active ? 'compare' : 'single')
-              setCompareRepair(active)
-            }}
-            key={current.id + ':' + edit.rotation + ':' + edit.mirror + ':' + reload}
-            gpu={accelerated}
-            original={original}
-            edit={edit}
-            base={current.edit}
-            onChange={(e, title) => (title ? setEdit(e, title) : setDraft(e))}
-            onRepair={() => setTool('heal')}
-          />
+        ) : desktop && maskProps && panel === '调色' && processed ? (
+          <>
+            <DevelopPanel
+              key={current.id}
+              {...maskProps}
+              showDetails={showDetails}
+              onShowDetails={() => setDetails(false)}
+              photo={current}
+              processed={processed}
+              sampling={placing === 'white'}
+              onLight={(tab) => {
+                setLightTab(tab)
+                revealPanel('光影')
+              }}
+              sample={(on) => activatePoint(on ? 'white' : null)}
+              compare={comparing === 'baseline'}
+              compareClassic={comparing === 'noise'}
+              onClassic={(on) => compare('noise', on)}
+              onCompare={(on) => compare('baseline', on)}
+            />
+            <LutPanel
+              key={'lut-' + current.id}
+              value={edit.lut}
+              onChange={(lut, commit) =>
+                maskProps.onChange({ ...current.edit, lut }, commit ? '滤镜 · LUT' : undefined)
+              }
+            />
+          </>
+        ) : desktop && maskProps && panel === '光影' ? (
+          <>
+            <nav className="scene-tabs" aria-label="光影工具">
+              <button aria-pressed={lightTab === 'lighting'} onClick={() => setLightTab('lighting')}>
+                <SunMedium size={15} />
+                光影重塑
+              </button>
+              <button aria-pressed={lightTab === 'lens'} onClick={() => setLightTab('lens')}>
+                <Aperture size={15} />
+                镜头虚化
+              </button>
+            </nav>
+            {lightTab === 'lighting' ? (
+              <LightingPanel
+                key={current.id}
+                {...maskProps}
+                prepare={(settings, report, refresh) =>
+                  lightEdit(
+                    async () => maskProps.original,
+                    current.edit,
+                    settings,
+                    accelerated,
+                    report,
+                    refresh,
+                  )
+                }
+                depthAvailable={hasDepth(edit)}
+                matteAvailable={hasMatte(edit)}
+                facesAvailable={installed('face') || !!edit.portrait?.landmarks.faces.length}
+                placing={typeof placing === 'number' ? placing : null}
+                onPlace={activatePoint}
+                compare={comparing === 'light'}
+                onCompare={(on) => compare('light', on)}
+                settings={() => openModels([], 'depth')}
+                openModels={(kind) =>
+                  openModels(
+                    kind === 'faces'
+                      ? ['face']
+                      : preferred(kind === 'matte' ? 'cutout' : 'depth').selected.requires,
+                  )
+                }
+              />
+            ) : (
+              <LensPanel
+                key={current.id}
+                {...maskProps}
+                picking={placing === 'focus'}
+                onPick={(on) => activatePoint(on ? 'focus' : null)}
+              />
+            )}
+          </>
+        ) : desktop && panel === '人像' && canEdit && maskProps ? (
+          <>
+            <GuardPanel
+              key={current.id}
+              {...maskProps}
+              compare={comparing === 'guard'}
+              onCompare={(on) => compare('guard', on)}
+            />
+            <PortraitWorkspace
+              open={openModels}
+              generate={generate}
+              compare={comparing === 'repair'}
+              onCompare={(on) => compare('repair', on)}
+              compareTone={comparing === 'tone'}
+              onCompareTone={(on) => compare('tone', on)}
+              onMatch={match}
+              key={current.id + ':' + edit.rotation + ':' + edit.mirror + ':' + reload}
+              gpu={accelerated}
+              original={original}
+              edit={edit}
+              base={current.edit}
+              onChange={(e, title) => (title ? setEdit(e, title) : setDraft(e))}
+              onRepair={() => setTool('heal')}
+            />
+          </>
         ) : panel === '曲线' ? (
           <CurvePanel
             curves={edit.curves}
@@ -775,7 +1043,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       {!creative && (
         <nav className="panel-rail">
           {panels
-            .filter(([name]) => desktop || name !== '背景')
+            .filter(([name]) => desktop || (name !== '背景' && name !== '光影'))
             .map(([name, Icon]) => (
               <button key={name} className={panel === name ? 'active' : ''} onClick={() => revealPanel(name)}>
                 <Icon size={21} />
@@ -1004,16 +1272,12 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                 {canEdit ? (
                   <Viewer
                     key={current.id}
-                    original={original}
+                    original={before ?? original}
                     edited={processed}
                     alternative={alternative}
-                    effectLabel={
-                      comparing
-                        ? preview.repair!.mode === 'classic'
-                          ? '单人祛瑕'
-                          : modeNames[preview.repair!.mode]
-                        : undefined
-                    }
+                    alternativeLabel={labels?.[0]}
+                    effectLabel={labels?.[1]}
+                    pin={pin}
                     guides={guides}
                     layers={edit.layers}
                     onLayerDrag={
@@ -1076,6 +1340,13 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     ) : (
                       <LoaderCircle />
                     )}
+                  </div>
+                )}
+                {notice && !error && (
+                  <div className="stage-progress" role="status">
+                    {notice.startsWith('正在') && <LoaderCircle size={14} />}
+                    {notice}
+                    {retryNoise && <button onClick={retryNoise}>重试</button>}
                   </div>
                 )}
                 {look && <div className="look-peek">预览 · {look.name}</div>}
@@ -1274,14 +1545,46 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               switchPage('精修')
               close()
             }}
-            onPanel={(p) => {
+            onAlgorithms={(feature) => openModels([], feature)}
+            onPanel={(p, term) => {
+              if (p === '调色' && /降噪|去噪|噪点|杂色|锐化|细节/.test(term)) setDetails(true)
+              if (p === '光影') setLightTab(/镜头|虚化|景深|光斑/.test(term) ? 'lens' : 'lighting')
+              if (p === '人像' && /匹配|同一人|跨照/.test(term) && current) {
+                match(null)
+                return
+              }
               revealPanel(p)
               close()
             }}
           />
         </Popup>
       )}
-      {modal === 'models' && <ModelCenter suggested={suggested} close={close} />}
+      {modal === 'match' && current && (
+        <MatchDialog
+          photos={photos}
+          current={current}
+          selected={selected}
+          sourceFace={matchFace}
+          gpu={accelerated}
+          openModels={openModels}
+          onClose={close}
+          onSelect={(ids) => s.focus(current.id, ids)}
+          onApply={(edits, message) => {
+            s.commit('按人物同步', (p) => (edits.has(p.id) ? { ...p, edit: edits.get(p.id)! } : p))
+            say(message)
+          }}
+        />
+      )}
+      {modal === 'models' && (
+        <ModelCenter
+          photo={current}
+          original={before ?? original ?? undefined}
+          gpu={accelerated}
+          feature={modelFeature}
+          suggested={suggested}
+          close={close}
+        />
+      )}
       {modal === 'device' && (
         <Popup title="硬件加速" close={close}>
           <div className="device-info">
@@ -1296,6 +1599,9 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     blemish: 'AI 祛瑕',
                     tone: 'AI 匀肤',
                     detail: 'AI 超清',
+                    identity: '人物匹配',
+                    depth: '场景深度',
+                    denoise: 'AI 降噪',
                   }[k]
                 }{' '}
                 · {v.backend} · {v.ms} ms {v.fallback ? '（显卡不可用，已回退）' : ''}
@@ -1322,9 +1628,9 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               优先使用高性能显卡
             </label>
             <p>
-              人脸、姿态和智能选区优先使用 WebGL。AI 祛瑕、匀肤、合照增强、精细抠图和超清优先使用
-              DirectML，失败时改用 CPU。 GPU 也支持基础调色、HSL、锐化和柔肤。传统祛瑕、几何形变、RAW
-              解码、局部调色和编码由 CPU 完成。
+              人脸、姿态和智能选区优先使用 WebGL。AI
+              祛瑕、匀肤、合照增强、人物匹配、精细抠图、深度、降噪和超清优先使用 DirectML，失败时改用 CPU。
+              GPU 也支持基础调色、HSL、锐化和柔肤。传统祛瑕、几何形变、RAW 解码、局部调色和编码由 CPU 完成。
             </p>
             <p>
               当前使用
@@ -1418,7 +1724,9 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       {modal === 'export' && (
         <ExportDialog
           items={exportItems}
-          render={(id, edge, detail) => outputFor(photos.find((p) => p.id === id)!, edge, false, detail)}
+          render={(id, edge, detail, noise) =>
+            outputFor(photos.find((p) => p.id === id)!, edge, false, detail, noise)
+          }
           previewSource={(id) => detailSource(photos.find((p) => p.id === id)!)}
           onModels={(id) => openModels([id])}
           onClose={close}

@@ -1,10 +1,12 @@
+import type { CameraInfo } from '../engine/develop/settings'
 import type { ModelBridge } from './modelTypes'
 import type { Library } from '../core/model'
 
-export type Source = { id: string; name: string; raw: boolean }
+export type Source = { id: string; name: string; raw: boolean; camera?: CameraInfo }
 export type MemoryProfile = 'auto' | 'compact' | 'standard'
 export type DesktopBridge = ModelBridge & {
   version: string
+  cameraInfo: (id: string) => Promise<CameraInfo | undefined>
   compact: boolean
   memoryProfile: MemoryProfile
   setMemoryProfile: (profile: MemoryProfile) => Promise<MemoryProfile>

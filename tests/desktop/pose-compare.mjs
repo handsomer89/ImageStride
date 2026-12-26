@@ -96,9 +96,12 @@ async function capture(model, work) {
         await btn('全身美型').click()
         controls.push(
           ...(await page
+            .locator('section.fold')
+            .filter({ has: btn('全身美型') })
             .locator('.pt-part input[type=range]')
             .evaluateAll((xs) => xs.map((x) => x.getAttribute('aria-label')))),
         )
+        assert.ok(controls.length > 0 && controls.length <= 17)
       }
       const supported = Object.entries(actions).filter(([key]) => controls.includes(key))
       const outputs = {}

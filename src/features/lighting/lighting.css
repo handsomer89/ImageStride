@@ -1,0 +1,266 @@
+.il-panel {
+  font-size: 12px;
+  color: #d4d6da;
+  padding-bottom: 12px;
+}
+.il-panel .panel-title {
+  color: #eeeeef;
+}
+.il-presets,
+.il-settings {
+  padding: 0 15px 9px;
+}
+.il-panel p {
+  font-size: 12px;
+  line-height: 1.65;
+  margin: 9px 0 1px;
+  color: var(--sub);
+}
+.il-panel p.il-muted {
+  color: #e7c771;
+}
+.il-actions,
+.il-row,
+.il-row > div,
+.il-name,
+.il-colors,
+.il-toggle,
+.il-tabs {
+  display: flex;
+  align-items: center;
+}
+.il-name,
+.il-row,
+.il-colors {
+  justify-content: space-between;
+}
+.il-tabs {
+  gap: 16px;
+  margin: 7px 0 10px;
+  border-bottom: 1px solid var(--line);
+}
+.il-tabs button {
+  height: 31px;
+  color: #b5b7bd;
+  border-radius: 0;
+  position: relative;
+}
+.il-tabs button[aria-pressed='true'] {
+  color: var(--gold);
+}
+.il-tabs button[aria-pressed='true']::after {
+  content: '';
+  height: 2px;
+  position: absolute;
+  inset: auto 0 -1px;
+  background: var(--gold);
+}
+.il-tabs button:hover {
+  background: none;
+  color: #eee;
+}
+.il-tabs .il-rebuild {
+  margin-left: auto;
+  font-size: 11px;
+  gap: 4px;
+}
+.il-toggle {
+  padding: 3px;
+  gap: 3px;
+  border-radius: 5px;
+  background: #191a1d;
+}
+.il-toggle button {
+  height: 28px;
+  color: #b8bbc2;
+  flex: 1;
+  border-radius: 4px;
+}
+.il-toggle button[aria-pressed='true'],
+.il-name button[aria-pressed='true'] {
+  background: #393a3e;
+  color: var(--gold);
+}
+.il-templates {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px 6px;
+}
+.il-templates button {
+  width: 100%;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  font-size: 11.5px;
+  color: #c2c4ca;
+}
+.il-templates img {
+  border-radius: 5px;
+  width: 100%;
+  height: clamp(34px, 5.25vh, 52px);
+  object-fit: cover;
+  outline-offset: -1.5px;
+}
+.il-templates button:hover,
+.il-templates [aria-pressed='true'] {
+  color: var(--gold);
+  background: none;
+}
+.il-templates button:hover img,
+.il-templates [aria-pressed='true'] img {
+  outline: 1.5px solid var(--gold);
+}
+.il-name {
+  padding: 9px 0 2px;
+}
+.il-name b {
+  font-weight: 500;
+  color: var(--gold);
+}
+.il-name button {
+  background: #313236;
+  padding: 5px 7px;
+  font-size: 11.5px;
+  gap: 4px;
+}
+.il-row {
+  padding: 10px 12px 10px 15px;
+  border-top: 1px solid var(--line);
+}
+.il-row [role='group'] {
+  gap: 4px;
+}
+.il-row button {
+  width: 24px;
+  height: 24px;
+}
+.il-panel .il-actions button {
+  color: #c3c5cb;
+}
+.il-panel .il-actions button:hover {
+  color: var(--gold);
+}
+.il-row [role='group'] button {
+  border-radius: 50%;
+  background: #34353a;
+  border: 1px solid #484a50;
+}
+.il-panel button.muted {
+  color: #8b8c92;
+  text-decoration: line-through;
+}
+.il-row [role='group'] [aria-pressed='true'] {
+  color: var(--gold);
+  border-color: #987a38;
+  background: #3c3322;
+}
+.il-row [role='group'] button:hover {
+  border-color: var(--gold);
+}
+.il-direction {
+  display: grid;
+  gap: 9px;
+  align-items: center;
+  grid-template-columns: 62px minmax(0, 1fr);
+}
+.il-compass {
+  width: 62px;
+  height: 62px;
+  cursor: crosshair;
+  border-radius: 50%;
+  touch-action: none;
+}
+.il-compass svg {
+  width: 100%;
+  height: 100%;
+}
+.il-direction .slide-row {
+  grid-template-columns: 49px minmax(0, 1fr) 41px;
+  gap: 7px;
+}
+.il-colors {
+  gap: 7px;
+  margin-top: 7px;
+  min-height: 26px;
+}
+.il-colors input {
+  height: 25px;
+  width: 39px;
+  padding: 1px 2px;
+  background: #1a1b1e;
+  border-radius: 4px;
+  border: 1px solid #5c5e66;
+  cursor: pointer;
+}
+.il-colors button {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  outline-offset: 2px;
+}
+.il-colors button:hover,
+.il-colors button[aria-pressed='true'] {
+  outline: 1px solid var(--gold);
+}
+.il-locator {
+  margin-top: 5px;
+  padding: 13px;
+  background: #16171a;
+  border-radius: 6px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.il-locator > div {
+  position: relative;
+  touch-action: none;
+  cursor: crosshair;
+  max-width: 100%;
+}
+.il-locator canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.il-locator button {
+  position: absolute;
+  width: 19px;
+  height: 19px;
+  transform: translate(-50%, -50%);
+  cursor: grab;
+  border-radius: 50%;
+  background: #16171acc;
+  border: 1px solid white;
+  color: white;
+  box-shadow: 0 0 0 1px #191a1c9c;
+  font-size: 11px;
+  font-weight: 600;
+}
+.il-locator button[aria-pressed='true'] {
+  background: var(--gold);
+  color: #201c17;
+  border-color: #36373a;
+  z-index: 1;
+}
+.il-locator button:active {
+  cursor: grabbing;
+}
+.il-locator button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+@media (max-height: 760px) {
+  .il-templates button {
+    gap: 2px;
+  }
+  .il-templates {
+    row-gap: 4px;
+  }
+  .il-presets,
+  .il-settings {
+    padding-bottom: 5px;
+  }
+  .il-row {
+    padding-block: 7px;
+  }
+}

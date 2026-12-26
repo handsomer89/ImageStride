@@ -9,15 +9,22 @@
 
 ## 按需安装的视觉模型
 
-Windows 安装包提供运行库、计算图模板和许可声明。下列九份模型权重由用户选装或从本地导入，许可独立于应用和运行库。照片推理在本机执行。模型下载由主进程按清单发起，来源与网络设置见[模型安装与来源指南](docs/model-sources.md)。
+Windows 安装包提供运行库、计算图模板和许可声明。下列 15 份模型权重由用户选装或从本地导入，许可独立于应用和运行库。照片推理在本机执行。模型下载由主进程按清单发起，来源与网络设置见[模型安装与来源指南](docs/model-sources.md)。
 
 | 模型 | 权重许可及随附声明 |
 | --- | --- |
 | Google MediaPipe Face Landmarker、Pose Landmarker Lite 和 Heavy、Selfie Multiclass | [Apache-2.0](third_party/mediapipe/LICENSE) · [四份模型归属](third_party/mediapipe/NOTICE.md) |
+| OpenCV SFace 2021dec | [Apache-2.0](third_party/vision-models/LICENSE.apache) · [OpenCV 模型目录](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) |
+| Depth Anything V2 **Small** FP32 与 FP16 | [Apache-2.0](third_party/vision-models/LICENSE.apache) · [上游仓库](https://github.com/DepthAnything/Depth-Anything-V2#license) |
+| DRUNet Color | [MIT](third_party/vision-models/LICENSE.drunet) · [转换及训练数据说明](https://huggingface.co/synthscript/drunet-color-onnx) |
+| NAFNet SIDD width32 | [MIT 与基础组件声明](third_party/vision-models/LICENSE.nafnet) · [ONNX 来源](https://huggingface.co/tomfl/obscura-models) |
+| AIMET QuickSRNet Large 原始浮点训练权重 | [BSD-3-Clause](third_party/vision-models/LICENSE.quicksrnet) · [原模型许可指引](https://huggingface.co/qualcomm/QuickSRNetLarge/blob/main/LICENSE) |
 | OpenCV YuNet 2023mar | [MIT](third_party/vision-models/LICENSE.yunet)，Copyright (c) 2020 Shiqi Yu |
 | MODNet，Xenova 发布的 ONNX 文件 | [Apache-2.0](third_party/vision-models/LICENSE.apache) |
 | Qualcomm 发布的 Real-ESRGAN General x4v3 ONNX 文件 | [BSD-3-Clause](third_party/vision-models/LICENSE.realesrgan)，Copyright (c) 2021, Xintao Wang |
 | ModelScope 人像美肤模型中的匀肤与祛瑕两份权重 | [Apache-2.0](third_party/vision-models/LICENSE.apache)，见[模型卡](https://www.modelscope.cn/models/iic/cv_unet_skin_retouching_torch/summary) |
+
+以上标记依据对应仓库或模型卡。训练数据和肖像等权利需按部署场景另行核对。有关适用范围的未决问题见 [SFace 来源](docs/matching.md)及 [DRUNet 训练数据](docs/neural-denoise.md)。本项目不随安装包分发上述权重。
 
 ImageStride 基于 Alibaba, Inc. and its affiliates 的 [ModelScope 美肤实现](https://github.com/modelscope/modelscope/tree/055496c59786022f8ecaf6b241cb8ea4b3a00d63/modelscope/models/cv/skin_retouching)改写了部分计算图和局部处理逻辑。上游代码采用 [Apache-2.0](third_party/vision-models/LICENSE.apache)。改动、来源和校验值见[视觉模型声明](third_party/vision-models/NOTICE.md)。Windows 安装目录 `resources/licenses/mediapipe-models/` 与 `resources/licenses/vision-models/` 分别提供上述模型的归属和许可原文。
 

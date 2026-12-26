@@ -97,7 +97,12 @@ export function useStudio(initial: Library, persistent: boolean) {
         try {
           const blob = await loadFile(file.id)
           const photo = await importPhoto(new File([blob], file.name))
-          added.push({ ...photo, id: file.id, raw: file.raw })
+          added.push({
+            ...photo,
+            id: file.id,
+            raw: file.raw,
+            camera: file.raw ? await desktop?.cameraInfo(file.id) : undefined,
+          })
         } catch {
           /* Skip damaged or unsupported originals without blocking the project. */
         }

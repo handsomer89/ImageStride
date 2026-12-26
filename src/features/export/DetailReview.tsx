@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronsLeftRight, Crosshair, LoaderCircle, ScanSearch, X } from 'lucide-react'
+import { classicCrop } from '../../engine/bicubic'
 import './detail-review.css'
 
 type Rect = { x: number; y: number; w: number; h: number }
@@ -41,51 +42,6 @@ function cut(image: HTMLCanvasElement, { x, y, w, h }: Rect) {
   crop.height = h
   crop.getContext('2d')!.drawImage(image, x, y, w, h, 0, 0, w, h)
   return crop
-}
-
-// Match the exporter's quarter-pixel Catmull-Rom phases. Browser drawImage
-// filtering varies by GPU and would make the baseline device-dependent.
-function bicubic(image: HTMLCanvasElement, box: Rect, canvas: HTMLCanvasElement) {
-  const area = expand(image, box)
-  const src = new Float32Array(cut(image, area).getContext('2d')!.getImageData(0, 0, area.w, area.h).data)
-  // Interpolate premultiplied color to avoid dark halos on cutouts.
-  for (let i = 0; i < src.length; i += 4) {
-    if (src[i + 3] !== 255) for (let c = 0; c < 3; c++) src[i + c] *= src[i + 3] / 255
-  }
-  const target = canvas.getContext('2d')!
-  const width = box.w * 2,
-    height = box.h * 2
-  const output = target.createImageData(width, height)
-  const row = new Float32Array(area.h * width * 4)
-  function sample(data: Float32Array, start: number, i: number, n: number, stride: number) {
-    const p = i >> 1,
-      d = i % 2 ? 1 : -1
-    return (
-      (-9 * data[start + clamp(p - d, n - 1) * stride] +
-        111 * data[start + p * stride] +
-        29 * data[start + clamp(p + d, n - 1) * stride] -
-        3 * data[start + clamp(p + 2 * d, n - 1) * stride]) /
-      128
-    )
-  }
-  const dx = 2 * (box.x - area.x),
-    dy = 2 * (box.y - area.y)
-  for (let y = 0; y < area.h; y++)
-    for (let x = 0; x < width; x++)
-      for (let k = 0; k < 4; k++) {
-        row[(y * width + x) * 4 + k] = sample(src, y * area.w * 4 + k, dx + x, area.w, 4)
-      }
-  for (let y = 0; y < height; y++)
-    for (let k = 0; k < width * 4; k += 4) {
-      const i = y * width * 4 + k
-      const alpha = sample(row, k + 3, dy + y, area.h, width * 4)
-      output.data[i + 3] = alpha
-      if (output.data[i + 3])
-        for (let c = 0; c < 3; c++) {
-          output.data[i + c] = sample(row, k + c, dy + y, area.h, width * 4) * (255 / alpha)
-        }
-    }
-  target.putImageData(output, 0, 0)
 }
 
 export default function DetailReview({ image, run, onClose }: Props) {
@@ -135,7 +91,7 @@ export default function DetailReview({ image, run, onClose }: Props) {
   }, [image])
   useLayoutEffect(() => {
     try {
-      bicubic(image, box, before.current!)
+      classicCrop(image, box, before.current!)
     } catch {
       setError('无法读取选区，请重新选择照片')
     }

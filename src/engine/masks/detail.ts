@@ -2,7 +2,17 @@ import type { StrengthMap } from '../../platform/modelTypes'
 import { unpack, type Raster } from './raster.ts'
 
 export type DetailRegions = { face: number; body: number; background: number }
-export type DetailSettings = { strength: number; regions?: DetailRegions }
+export type DetailSettings = {
+  strength: number
+  regions?: DetailRegions
+  model?: 'detail' | 'quick' | 'bicubic'
+}
+export const classicDetail: DetailSettings = { strength: 0, model: 'bicubic' }
+export function detailFor(model: string): DetailSettings {
+  if (model === 'quick') return { strength: 35, model }
+  if (model === 'bicubic') return { ...classicDetail }
+  return { ...defaultDetail }
+}
 export const defaultDetail: DetailSettings = { strength: 65 }
 export const defaultRegions: DetailRegions = { face: 40, body: 70, background: 30 }
 export const supportsDetail = (width: number, height: number) =>
@@ -11,6 +21,7 @@ export function scaledDetail(value: DetailSettings, percent: number): DetailSett
   const adjust = (x: number) => Math.round((x * percent) / 100)
   const r = value.regions
   return {
+    ...(value.model ? { model: value.model } : {}),
     strength: adjust(value.strength),
     regions: r && {
       face: adjust(r.face),

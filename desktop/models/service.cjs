@@ -41,7 +41,9 @@ function createModelService({ app, dialog, utilityProcess, win, compact }) {
         type: 'question',
         title: '移除本地模型',
         message: '移除「' + target.name + '」？',
-        detail: '已保存的人像定位、修补和蒙版仍可使用。新照片需要重新下载或导入该模型。',
+        detail: ['drunet', 'denoise', 'detail', 'quick'].includes(id)
+          ? '使用此模型的照片将保留参数。再次查看完整效果或导出成片前，需要重新下载或导入对应模型。'
+          : '已保存的人像定位、修补和蒙版仍可使用。重新计算和处理新照片时需要重新下载或导入该模型。',
         buttons: ['取消', '移除'],
         cancelId: 0,
         defaultId: 0,
@@ -96,7 +98,7 @@ function createModelService({ app, dialog, utilityProcess, win, compact }) {
       return summary
     },
     inference: worker.infer,
-    inferenceStop: () => worker.stop(),
+    inferenceStop: (requestId) => worker.cancel(requestId),
   }
   return {
     handlers,

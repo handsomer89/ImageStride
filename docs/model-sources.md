@@ -1,12 +1,12 @@
 # 本地 AI 模型安装、来源与许可
 
-Windows 安装包包含推理运行库、计算图模板和许可文件。**模型中心的九份权重单独选装**，全部下载合计 368,830,857 字节，约 351.7 MiB。可只装需要的几项。修图、识别和导出在本机执行，模型下载请求不包含照片、关键点或项目内容。
+Windows 安装包包含推理运行库、计算图模板和许可文件。**15 份权重单独选装**，全部下载合计 751,036,975 字节，约 716.2 MiB。可只装需要的几项。修图、识别和导出在本机执行，模型下载请求不包含照片、关键点或项目内容。
 
 ## 怎么选
 
 1. 首次交互安装时，在「选择本地 AI 模型（可选）」勾选功能。安装器只记录选择，首次启动 ImageStride 时才尝试下载。留空即可跳过。升级、静默安装或首次下载中断后，都可在软件内补装。
-2. 点击「模型」进入「模型中心」。可以用快捷选择，也可以在单项右侧点击「下载」。勾选多项后点击「下载所选」。展开「来源与校验值」可查看文件名、来源顺序、许可和完整 SHA-256。
-3. 关闭面板后下载会继续。点击「取消」可停止对应任务，保留了有效断点的任务可点击「继续」。显示「已安装」后即可离线使用。点击垃圾桶并确认可移除权重，已保存的人像定位、修补和蒙版仍可使用。再次计算时需要相应模型。
+2. 点击顶栏「模型与算法」。在「算法选择」调整[各功能的首选方案](algorithms.md)，在「模型下载」管理文件。可以用快捷选择，也可以在单项右侧点击「下载」。勾选多项后点击「下载所选」。展开「来源与校验值」可查看文件名、来源顺序、许可和完整 SHA-256。
+3. 关闭面板后下载会继续。点击「取消」可停止对应任务，保留了有效断点的任务可点击「继续」。显示「已安装」后即可离线使用。点击垃圾桶并确认可移除权重，已保存的人像定位、修补和蒙版仍可使用。再次计算时需要相应模型。AI 降噪和二倍超清每次导出会重新推理，请保留照片使用的权重。
 4. 离线安装时，从下方链接取得指定版本的原文件。用「导入文件夹」一次载入匹配清单的全部模型，跳过已有文件和子目录。也可用模型行的文件夹按钮只导入一个文件。请按清单改好文件名，单独补齐依赖。大小或 SHA-256 不符时不会启用。请勿解压 `.task`、重新导出 ONNX 或用同名其他版本替代。
 
 | 需要的功能 | 选择项 | 首次下载约需 |
@@ -14,13 +14,17 @@ Windows 安装包包含推理运行库、计算图模板和许可文件。**模�
 | 五官与轻量身形定位 | 人像基础 | 9.1 MiB |
 | 合照、小脸、精细姿态、AI 祛瑕与匀肤 | 人像精修 | 301.3 MiB |
 | 头发、皮肤等分区选择和人物透明边缘 | 选区与换底 | 40.3 MiB |
-| 只放大低清照片 | 单选 AI 超清 | 4.6 MiB |
+| 只放大低清照片 | Real-ESRGAN 或 QuickSRNet | 4.6 或 5.0 MiB |
+| AI 降噪 | DRUNet 或 NAFNet | 124.5 或 56.2 MiB |
+| 人物匹配 | SFace 和面部精修 | 40.5 MiB |
+| 光影与景深 | FP32 和 MODNet，或 FP16 和快速分区 | 119.2 或 63.0 MiB |
+| 按当前方案 | 画质优先的十份依赖或轻量优先的五份依赖 | 586.5 或 77.1 MiB |
 
-体积按每组从空库开始计算。已通过校验的文件可复用。「合照增强」「AI 匀肤」「AI 祛瑕」在线下载时会同时选择「面部精修」。两种姿态模型可任选一个。若都已安装，自动模式优先使用精细版，可在「姿态识别」中切换。安装 YuNet 后可单独开关「合照增强」。
+体积按每组从空库开始计算。已通过校验的文件可复用。「跨照片人物匹配」「合照增强」「AI 匀肤」「AI 祛瑕」在线下载时会同时选择「面部精修」。两种姿态模型可任选一个。若都已安装，自动模式优先使用精细版，可在「算法选择 → 全身美型」中切换。安装 YuNet 后可在「人脸定位」选择「合照增强」。安装器提供的光影、降噪和超清项目各采用画质优先版本，其他版本可在应用内单独选装。
 
 ## 下载、直连和手动校验
 
-- MediaPipe 四份模型依次尝试魔搭、HF 镜像、Google 原始文件。MODNet 依次尝试魔搭、HF 镜像和 Hugging Face。YuNet 与 Real-ESRGAN 先试 HF 镜像，再试 Hugging Face。匀肤和祛瑕走魔搭的版本地址与固定文件修订地址。这两个入口都依赖魔搭。镜像可重定向至上游数据分发节点，不能保证每次都在境内完成传输。
+- MediaPipe 四份模型依次尝试魔搭、HF 镜像、Google 原始文件。MODNet 与两种场景深度文件依次尝试魔搭、HF 镜像和 Hugging Face。YuNet、SFace、Real-ESRGAN、DRUNet 和 NAFNet 先试 HF 镜像，再试 Hugging Face。QuickSRNet 先试 GH-Proxy 的固定原件地址，再试 GitHub Release 原始文件。匀肤和祛瑕走魔搭的版本地址与固定文件修订地址。这两个入口都依赖魔搭。镜像可重定向至上游数据分发节点，不能保证每次都在境内完成传输。
 - 默认使用独立的 Node HTTPS 连接，忽略 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY` 和 `NODE_USE_ENV_PROXY`。这能避开应用层代理。**系统级 VPN、TUN 或路由规则仍可能接管直连流量**。必须避免消耗 VPN 流量时，建议改用已核对的本地文件导入。
 - 下载失败后可在模型中心勾选「直连全部失败后允许系统代理」，再发起重试。该选择默认关闭，不随安装选择保存。勾选后仍会先尝试全部直连地址，均失败后才通过独立的 Electron 临时会话按系统代理设置重试。该会话不使用浏览器的登录 Cookie。
 - 超过 18 秒没有进展会中止当前请求。还有候选来源且剩余超过 256 KiB 时，连续 20 秒平均速度低于 32 KiB/s 会尝试下一来源。断点续传取决于服务器支持，服务器返回完整文件时会从头写入。下载器仅访问清单中的 HTTPS 地址和允许的重定向，校验通过后才将暂存文件改名启用。部分镜像地址使用 `main`，文件内容仍按固定字节数和 SHA-256 校验。详见[清单](../desktop/models/manifest.cjs)、[网络策略](../desktop/models/transport.cjs)和[缓存实现](../desktop/models/store.cjs)。
@@ -34,7 +38,7 @@ Get-ChildItem -LiteralPath "$env:APPDATA\ImageStride\models" -File |
 
 ## 文件与上游依据
 
-表中链接指向固定文件、对应模型卡或仓库文件清单。每份文件的完整 SHA-256、原作者与版本另见 [MediaPipe 四项声明](../third_party/mediapipe/NOTICE.md)及[其余五项声明](../third_party/vision-models/NOTICE.md)。镜像提交号与原仓库可能不同，校验对象为完整文件内容。
+表中链接指向固定文件、对应模型卡或仓库文件清单。每份文件的完整 SHA-256、原作者与版本另见 [MediaPipe 四项声明](../third_party/mediapipe/NOTICE.md)及[其余 11 项声明](../third_party/vision-models/NOTICE.md)。镜像提交号与原仓库可能不同，校验对象为完整文件内容。
 
 | 功能和 ID | 来源与固定版本 | 本地文件 | 字节数 | 权重许可 |
 | --- | --- | --- | ---: | --- |
@@ -47,13 +51,22 @@ Get-ChildItem -LiteralPath "$env:APPDATA\ImageStride\models" -File |
 | AI 超清 `detail` | [Qualcomm Real-ESRGAN-General-x4v3.onnx](https://huggingface.co/qualcomm/Real-ESRGAN-General-x4v3/blob/8afb649e7a9db2636188a040918af9811593b98e/Real-ESRGAN-General-x4v3.onnx) | `realesr_general_x4v3.onnx` | 4,872,481 | BSD-3-Clause |
 | AI 匀肤 `smooth` | [魔搭 iic 人像美肤 · v1.0.4](https://www.modelscope.cn/models/iic/cv_unet_skin_retouching_torch/files?Revision=v1.0.4) | `pytorch_model.pt` | 53,646,276 | Apache-2.0 |
 | AI 祛瑕 `abpn` | [魔搭 iic 人像美肤 · v1.0.4](https://www.modelscope.cn/models/iic/cv_unet_skin_retouching_torch/files?Revision=v1.0.4) | `joint_20210926.pth` | 227,618,450 | Apache-2.0 |
+| 人物匹配 `sface` | [OpenCV SFace](https://huggingface.co/opencv/face_recognition_sface/tree/89e1f6f89ab68a12ab974b5b65162abf464a461f) | `face_recognition_sface_2021dec.onnx` | 38,696,353 | Apache-2.0 |
+| 场景深度 `depth-full` | [Depth Anything V2 Small FP32](https://huggingface.co/onnx-community/depth-anything-v2-small/blob/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx) | `depth_anything_v2_small.onnx` | 99,060,839 | Apache-2.0 |
+| 场景深度 `depth` | [Depth Anything V2 Small FP16](https://huggingface.co/onnx-community/depth-anything-v2-small/blob/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model_fp16.onnx) | `depth_anything_v2_small_fp16.onnx` | 49,642,442 | Apache-2.0 |
+| AI 降噪 `drunet` | [DRUNet Color](https://huggingface.co/synthscript/drunet-color-onnx/tree/a2b9fccfa27b197f44a3876c567f5e48970c44a7) | `drunet_color.onnx` | 130,589,232 | MIT |
+| AI 降噪 `denoise` | [NAFNet SIDD](https://huggingface.co/tomfl/obscura-models/tree/d55684db2a6d43c29bed6223c6bbf0fb11bbcdae) | `nafnet-sidd-w32-fp16.onnx` | 58,957,563 | MIT |
+| AI 超清 `quick` | [AIMET QuickSRNet Large](https://github.com/quic/aimet-model-zoo/releases/tag/phase_2_january_artifacts) | `quicksrnet_large_4x_checkpoint_float32.pth.tar` | 5,259,689 | BSD-3-Clause |
 
 ### 实际用途与限制
+
+- [人物匹配](matching.md)和[本地降噪](neural-denoise.md)列出 SFace 与 DRUNet 的训练数据授权注意事项。表中许可依据模型卡和上游声明，未另行确认商业训练数据权限。
+- [光影重塑](lighting.md)和[镜头虚化](lens.md)使用 [Depth Anything V2 Small](https://github.com/DepthAnything/Depth-Anything-V2#license)。其他尺寸的模型可能采用不同许可。
 
 - [面部关键点](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker)用于五官和轮廓定位。[YuNet](yunet.md)为远景或多人照片提供额外候选区域，候选框需要通过面部网格复核才能精修。遮挡和模糊仍可能造成漏检。
 - 两种[姿态模型](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker)均提供 33 个关键点。上游模型卡主要面向单人、头部可见的场景，多人和远景结果需人工复核。应用不以这些结果进行身份识别、监控或安全决策。
 - [Selfie Multiclass](https://huggingface.co/litert-community/MediaPipe-ImageSegmenter-Selfie-Multiclass)区分背景、头发、身体皮肤、脸部皮肤、衣物和配饰。[MODNet](https://github.com/ZHKKKe/MODNet#license)估计人物透明度，发丝、半透明材质和相近色背景可能误选。
-- [AI 超清](detail.md)使用 [Real-ESRGAN v0.2.5.0](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0)的通用轻量网络。模型原生输出四倍，按块降采样至二倍后合成。纹理、睫毛和细字可能出现推测细节。
+- [AI 超清](detail.md)使用 [Real-ESRGAN v0.2.5.0](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0)的通用网络或 [QuickSRNet](https://github.com/quic/aimet-model-zoo/tree/develop/aimet_zoo_torch/quicksrnet)。模型原生输出四倍，按块降采样至二倍后合成。纹理、睫毛和细字可能出现推测细节。
 - [魔搭模型卡](https://www.modelscope.cn/models/iic/cv_unet_skin_retouching_torch/summary)介绍的美肤工作流含多个组件。ImageStride 只取混合图层预测、局部瑕疵检测和修补三个网络，使用本地关键点裁切和保护蒙版。未引入其 RetinaFace 检测器和独立皮肤分割美白流程。`abpn` 是本项目的祛瑕文件 ID，不能据此推断已复现 [ABPN 论文](https://openaccess.thecvf.com/content/CVPR2022/papers/Lei_ABPN_Adaptive_Blend_Pyramid_Network_for_Real-Time_Local_Retouching_of_CVPR_2022_paper.pdf)的完整方法。小脸可能效果有限，痣、雀斑和细小饰品请对照原片复查。
 
 ### 代码、权重与分发
@@ -63,6 +76,8 @@ Get-ChildItem -LiteralPath "$env:APPDATA\ImageStride\models" -File |
 ## 开发者离线复验
 
 运行 `npm run models` 只列出模型 ID 和体积。需要测试时可显式运行 `npm run models -- face pose-lite` 或其他 ID，工具仅直连并写入仓库下的 `.local/models/`。此目录与已安装应用的个人模型库相互独立。不要将下载文件或带权重的图提交到 Git。
+
+维护 [QuickSRNet 模板](../scripts/models/build_quick.py)时，使用 ONNX 1.19.1 和命令 `python scripts/models/build_quick.py .local/models/quicksrnet_large_4x_checkpoint_float32.pth.tar`。脚本核对训练文件，再按已知张量名读取 28 组原始字节，不执行归档中的 pickle。
 
 仅在维护美肤网络模板时需要 [build_retouch.py](../scripts/models/build_retouch.py) 和 Python 环境。脚本按已验证的 PyTorch 2.11、ONNX 1.19.1 与 NumPy 组合编写。以下命令读取事先核对过的原始文件，并重建 `desktop/ai/abpn/` 中的三个 JSON 模板。普通安装、推理与打包都不需要执行它们。
 

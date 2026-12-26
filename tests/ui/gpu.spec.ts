@@ -7,6 +7,8 @@ declare global {
   interface Window {
     imageTest: typeof import('../../src/engine/gpu') &
       typeof import('../../src/engine/imaging') &
+      typeof import('../../src/engine/develop/noise') &
+      typeof import('../../src/engine/develop/settings') &
       typeof import('../../src/engine/mixer') &
       typeof import('../../src/core/model')
   }
@@ -28,6 +30,8 @@ test.beforeEach(async ({ page }) => {
             return `
           export * from '/src/engine/gpu.ts'
           export * from '/src/engine/imaging.ts'
+          export * from '/src/engine/develop/noise.ts'
+          export * from '/src/engine/develop/settings.ts'
           export * from '/src/engine/mixer.ts'
           export * from '/src/core/model.ts'
         `
@@ -146,4 +150,98 @@ test('无法创建硬件上下文时交给 CPU，不能累计 GPU 成功帧', as
   })
   expect(result).toMatchObject({ fallback: true, available: false, frames: 0 })
   expect(result.reason).toBeTruthy()
+})
+test('硬件 WebGL2 · 细节降噪、锐化蒙版、透明像素及相邻分块与 CPU 一致', async ({ page }) => {
+  const info = await page.evaluate(() => window.imageTest.gpuInfo())
+  test.skip(!info.available && !process.env.IMAGESTRIDE_REQUIRE_GPU, info.reason)
+  expect(info.available, info.reason).toBeTruthy()
+  const result = await page.evaluate(() => {
+    const { gpuDevelop, developCpu, developDefaults, gpuInfo, gpuProcess, blank } = window.imageTest
+    let state = 102
+    const rnd = () => ((state = Math.imul(1664525, state) + 1013904223) >>> 0) >>> 24
+    const stats = []
+    for (const [w, h] of [
+      [1, 1],
+      [1, 2077],
+      [2087, 1],
+      [4115, 31],
+      [43, 2078],
+      [638, 115],
+    ]) {
+      const input = new ImageData(w, h)
+      for (let i = 0; i < input.data.length; i++) input.data[i] = rnd()
+      const copy = input.data.slice()
+      if (gpuDevelop(input, developDefaults) !== input) throw Error('中性设置改变了原图')
+      const noise = {
+        luminance: 72,
+        colorNoise: 91,
+        luminanceDetail: 71,
+        luminanceContrast: 46,
+        colorDetail: 12,
+        colorSmoothness: 100,
+      }
+      const sharp = {
+        amount: 130,
+        radius: 2.6,
+        sharpenDetail: 88,
+        masking: 58,
+        texture: -23,
+        clarity: 45,
+        dehaze: 35,
+      }
+      for (const patch of [
+        noise,
+        sharp,
+        { ...noise, ...sharp },
+        { ...noise, ...sharp, masking: 90, edges: true },
+      ]) {
+        const v = { ...developDefaults, ...patch }
+        const edges = 'edges' in v && v.edges === true
+        const cpu = developCpu(input, v, edges)
+        const gpu = gpuDevelop(input, v, edges)
+        if (!gpu) throw Error(gpuInfo().reason)
+        let sum = 0,
+          peak = 0,
+          changed = 0,
+          across = 0
+        for (let i = 0; i < copy.length; i++) {
+          if (copy[i] !== input.data[i]) throw Error('改变了原片')
+          if (i % 4 === 3 && gpu.data[i] !== copy[i]) throw Error('改变了透明度')
+          const diff = Math.abs(cpu.data[i] - gpu.data[i])
+          if (diff > 0) changed++
+          sum += diff
+          peak = Math.max(diff, peak)
+          const x = (i >> 2) % w,
+            y = Math.floor((i >> 2) / w)
+          if (Math.abs(x - 2048) <= 16 || Math.abs(y - 2048) <= 16) across = Math.max(across, diff)
+        }
+        stats.push({
+          w,
+          h,
+          edges,
+          sharp: v.amount,
+          noise: v.luminance,
+          sum,
+          mean: sum / copy.length,
+          peak,
+          changed,
+          across,
+          first: gpu.data[0] + ' vs ' + cpu.data[0],
+        })
+        const p = blank()
+        p.values.exposure = 0.5
+        if (!gpuProcess(input, p)) throw Error('后续调色失败')
+      }
+    }
+    return {
+      stats: stats.filter((s) => s.peak > 2 || s.mean >= 0.02),
+      peak: Math.max(...stats.map((s) => s.peak)),
+      across: Math.max(...stats.map((s) => s.across)),
+      mean: Math.max(...stats.map((s) => s.mean)),
+    }
+  })
+  console.log('细节像素差', result)
+  expect(result.mean).toBeLessThan(0.02)
+  expect(result.peak).toBeLessThanOrEqual(5)
+  expect(result.across).toBeLessThanOrEqual(5)
 })

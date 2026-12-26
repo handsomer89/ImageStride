@@ -11,7 +11,7 @@ import {
   type Subject,
 } from './shapeGeometry.ts'
 
-type Portrait<T> = { points: Point[]; params: T }
+export type Portrait<T> = { points: Point[]; params: T }
 
 // Use the same geometric checks to populate controls and validate batch changes.
 export function supportedFace(points: Point[], width: number, height: number, key: keyof Shape) {
@@ -70,7 +70,7 @@ function displacements(row: Float32Array, y: number, step: number, origin: numbe
 
 // Bilinear interpolation with premultiplied alpha prevents colour fringes on
 // transparent images. All active controls are combined before this single sample.
-function sample(src: ImageData, dst: Uint8ClampedArray, i: number, x: number, y: number) {
+export function sampleWarp(src: ImageData, dst: Uint8ClampedArray, i: number, x: number, y: number) {
   const { width, height, data } = src
   x = Math.max(0, Math.min(width - 1, x))
   y = Math.max(0, Math.min(height - 1, y))
@@ -97,7 +97,12 @@ function sample(src: ImageData, dst: Uint8ClampedArray, i: number, x: number, y:
 }
 
 /** Pass unedited neighbours too. Their landmarks define protected regions. */
-export function sculpt(input: ImageData, faces: Portrait<Shape>[], bodies: Portrait<Body>[]): ImageData {
+export function sculpt(
+  input: ImageData,
+  faces: Portrait<Shape>[],
+  bodies: Portrait<Body>[],
+  sample = sampleWarp,
+): ImageData {
   const { width, height } = input
   const subjects: Subject[] = []
   for (const f of faces) {

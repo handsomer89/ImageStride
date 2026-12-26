@@ -49,8 +49,10 @@ test('model catalog has a single digest per file and domestic-first HTTPS, no UR
     keys.add(m.id)
     assert.match(m.sha256, /^[0-9a-f]{64}$/)
     assert.ok(Number.isSafeInteger(m.bytes) && m.bytes > 0)
-    assert.match(m.file, /^[a-z0-9_]+\.(task|tflite|pth|pt|onnx)$/)
-    assert.ok(['www.modelscope.cn', 'hf-mirror.com'].includes(new URL(m.sources[0].url).hostname))
+    assert.match(m.file, /^[a-z0-9_-]+\.(task|tflite|pth|pth\.tar|pt|onnx)$/)
+    assert.ok(
+      ['www.modelscope.cn', 'hf-mirror.com', 'gh-proxy.com'].includes(new URL(m.sources[0].url).hostname),
+    )
     for (const s of m.sources) assert.equal(new URL(s.url).protocol, 'https:')
   }
   assert.deepEqual(resolveIds(['abpn', 'yunet']), ['face', 'abpn', 'yunet'])

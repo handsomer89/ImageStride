@@ -3,10 +3,13 @@ import { processImage } from './imaging'
 import { valuesFor } from './portrait/settings'
 import { applyComplexion } from './portrait/complexion'
 import { retouchSkin } from './portrait/repair'
-import { sculpt } from './portrait/shape'
-import { liquify } from './liquify'
+import { reshape, showGuard } from './guard'
+import { applyLighting, hasLighting } from './lighting'
+import { blurLens, showFocus } from './depth/bokeh'
+import { developCpu } from './develop/noise'
+import { developDefaults, type DevelopSettings } from './develop/settings'
 import { mixColors } from './mixer'
-import { gpuProcess } from './gpu'
+import { gpuProcess, gpuDevelop } from './gpu'
 import { applyCurves } from './curves'
 import { applyLut } from './lut'
 import { applySemantic, type Overlay } from './masks/semantic'
@@ -48,10 +51,37 @@ let hardware = true
 export function setHardware(enabled: boolean) {
   hardware = enabled
 }
+export function detailPixels(raw: ImageData, v: DevelopSettings, edges = false) {
+  return (
+    (hardware && raw.width * raw.height >= 16000 ? gpuDevelop(raw, v, edges) : null) ??
+    developCpu(raw, v, edges)
+  )
+}
+function clipping(input: ImageData, mode: 'clipping' | 'shadows' | 'highlights') {
+  const { data, width, height } = input
+  const out = new ImageData(width, height)
+  out.data.set(data)
+  for (let i = 0; i < data.length; i += 4) {
+    if (!data[i + 3]) continue
+    if (mode !== 'shadows' && Math.max(data[i], data[i + 1], data[i + 2]) >= 255) {
+      out.data[i] = 255
+      out.data[i + 1] = 36
+      out.data[i + 2] = 20
+    } else if (mode !== 'highlights' && Math.max(data[i], data[i + 1], data[i + 2]) <= 2) {
+      out.data[i] = 30
+      out.data[i + 1] = 90
+      out.data[i + 2] = 255
+    }
+  }
+  return out
+}
 export function renderPixels(raw: ImageData, edit: Edit, overlay: Overlay = false) {
+  const focus = typeof overlay === 'object' ? overlay.layer : undefined
+  if (focus === 'edges') return detailPixels(raw, edit.develop ?? developDefaults, true)
+  const developed = edit.develop ? detailPixels(raw, edit.develop) : raw
   const p = edit.portrait
   const faces = p?.landmarks.faces.map((points, face) => ({ points, params: valuesFor(p, { face }) }))
-  const repaired = faces ? retouchSkin(raw, faces, edit.repair) : raw
+  const repaired = faces ? retouchSkin(developed, faces, edit.repair) : developed
   const source = edit.complexion ? applyComplexion(repaired, edit.complexion) : repaired
   // Keep tiny thumbnails on CPU to avoid readback overhead.
   let result = hardware && raw.width * raw.height >= 100000 ? gpuProcess(source, edit) : null
@@ -63,19 +93,28 @@ export function renderPixels(raw: ImageData, edit: Edit, overlay: Overlay = fals
   if (edit.lut) result = applyLut(result, edit.lut)
   if (edit.local || overlay === true)
     result = applyLocal(result, edit.local ?? localDefaults, overlay === true)
-  const focus = typeof overlay === 'object' ? overlay.layer : undefined
   if (edit.semantic) result = applySemantic(result, edit.semantic, typeof focus === 'number' ? focus : -1)
   if (edit.background) result = applyBackdrop(result, edit.background, focus === 'background')
-  if (p && faces) {
-    const bodies = p.landmarks.bodies.map((points, body) => ({ points, params: valuesFor(p, { body }) }))
-    result = sculpt(result, faces, bodies)
+  if ((focus === 'guard' || focus === 'freeze') && edit.guard)
+    return showGuard(result, edit.guard, focus === 'freeze')
+  if (edit.lighting) result = applyLighting(result, edit.lighting, p?.landmarks)
+  if (edit.lens) {
+    if (focus === 'focus' || focus === 'depth') return showFocus(result, edit.lens, focus === 'depth')
+    result = blurLens(result, edit.lens)
   }
-  const warped = liquify(result, edit.warps)
-  if (!edit.spots.length) return warped
+  const bodies = p?.landmarks.bodies.map((points, body) => ({ points, params: valuesFor(p, { body }) })) ?? []
+  const plate =
+    (hasLighting(edit.lighting) || edit.lens?.enabled) && edit.background?.mode !== 'transparent'
+      ? undefined
+      : edit.background
+  const warped = reshape(result, faces ?? [], bodies, edit.warps, edit.guard, plate)
+  const finish = (pixels: ImageData) =>
+    focus === 'clipping' || focus === 'shadows' || focus === 'highlights' ? clipping(pixels, focus) : pixels
+  if (!edit.spots.length) return finish(warped)
   const target =
     warped === raw ? new ImageData(new Uint8ClampedArray(raw.data), raw.width, raw.height) : warped
   for (const spot of edit.spots) heal(target, spot)
-  return target
+  return finish(target)
 }
 export function hardwareEnabled() {
   return hardware

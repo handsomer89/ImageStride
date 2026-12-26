@@ -26,6 +26,12 @@
   Var ISMatteControl
   Var ISDetailControl
   Var ISDetail
+  Var ISDepthControl
+  Var ISDepth
+  Var ISSfaceControl
+  Var ISSface
+  Var ISDenoiseControl
+  Var ISDenoise
   Var ISPoseControl
   Var ISFace
   Var ISYunet
@@ -52,7 +58,7 @@
       ${EndIf}
     !endif
 
-    !insertmacro MUI_HEADER_TEXT "选择本地 AI 模型（可选）" "首次启动时下载勾选的模型。也可以先安装软件，稍后在「模型中心」添加。"
+    !insertmacro MUI_HEADER_TEXT "选择本地 AI 模型（可选）" "首次启动下载所选模型。也可稍后在「模型与算法」选择其他版本。"
     nsDialogs::Create 1018
     Pop $0
     ${If} $0 == error
@@ -82,9 +88,10 @@
     ${NSD_OnChange} $ISPoseControl ISModelChanged
     !insertmacro ISModelCheck Detail 190u 76u 106u "AI 超清   4.6 MiB"
 
-    ${NSD_CreateLabel} 3u 94u 295u 12u "合照增强、神经网络祛瑕和 AI 匀肤会同时选中人脸精修。"
-    Pop $0
-    ${NSD_CreateLabel} 3u 108u 295u 12u "优先从国内源直连下载，照片与修图数据留在本机。"
+    !insertmacro ISModelCheck Sface 4u 92u 145u "跨照片人物匹配   36.9 MiB"
+    !insertmacro ISModelCheck Depth 156u 92u 140u "光影与景深   94.5 MiB"
+    !insertmacro ISModelCheck Denoise 4u 108u 145u "AI 降噪   124.5 MiB"
+    ${NSD_CreateLabel} 156u 109u 142u 12u "优先国内直连，照片留在本机。"
     Pop $0
     ${NSD_CreateLabel} 3u 125u 295u 13u ""
     Pop $ISModelTotal
@@ -102,6 +109,9 @@
     ${NSD_GetState} $ISSegmentControl $ISSegment
     ${NSD_GetState} $ISMatteControl $ISMatte
     ${NSD_GetState} $ISDetailControl $ISDetail
+    ${NSD_GetState} $ISSfaceControl $ISSface
+    ${NSD_GetState} $ISDepthControl $ISDepth
+    ${NSD_GetState} $ISDenoiseControl $ISDenoise
     ${NSD_CB_GetSelectionIndex} $ISPoseControl $ISPose
 
     ${If} $0 == $ISFaceControl
@@ -109,12 +119,15 @@
       StrCpy $ISYunet 0
       StrCpy $ISAbpn 0
       StrCpy $ISSmooth 0
+      StrCpy $ISSface 0
+      ${NSD_Uncheck} $ISSfaceControl
       ${NSD_Uncheck} $ISYunetControl
       ${NSD_Uncheck} $ISAbpnControl
       ${NSD_Uncheck} $ISSmoothControl
     ${ElseIf} $ISYunet == 1
     ${OrIf} $ISAbpn == 1
     ${OrIf} $ISSmooth == 1
+    ${OrIf} $ISSface == 1
       StrCpy $ISFace 1
       ${NSD_Check} $ISFaceControl
     ${EndIf}
@@ -147,6 +160,15 @@
     ${EndIf}
     ${If} $ISDetail == 1
       !insertmacro ISModelAdd detail 4872481
+    ${EndIf}
+    ${If} $ISSface == 1
+      !insertmacro ISModelAdd sface 38696353
+    ${EndIf}
+    ${If} $ISDepth == 1
+      !insertmacro ISModelAdd depth-full 99060839
+    ${EndIf}
+    ${If} $ISDenoise == 1
+      !insertmacro ISModelAdd drunet 130589232
     ${EndIf}
     ${If} $2 == 0
       ${NSD_SetText} $ISModelTotal "仅安装软件，不下载模型。"

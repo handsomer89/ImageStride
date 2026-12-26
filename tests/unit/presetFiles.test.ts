@@ -106,7 +106,8 @@ test('XMP 曲线按通道保留控制点，HSL 正确映射八种色段，未知
       [255, 235],
     ],
   })
-  assert.deepEqual(result.skipped, ['Texture', 'CameraProfile', 'MaskGroupBasedCorrections'])
+  assert.equal(result.preset.develop?.texture, 22)
+  assert.deepEqual(result.skipped, ['CameraProfile', 'MaskGroupBasedCorrections'])
   assert.deepEqual(result.preset.values, {})
   assert.equal(JSON.stringify(result).includes('private.NEF'), false)
 })
@@ -299,4 +300,55 @@ test('文件入口校验后缀、字节上限、UTF-8，重命名不覆盖原预
   await assert.rejects(readPresetFile(new File(['x'], 'example.js')), /XMP|xmp/)
   const file = new File([serializePreset(base)], 'my.ISLOOK')
   assert.deepEqual((await readPresetFile(file)).preset, base)
+})
+test('XMP 导入亮度颜色降噪、细节、锐化、纹理、清晰度和去雾，忽略厂商 AI 数据', () => {
+  const result = xmp(
+    wrap(
+      'crs:LuminanceSmoothing="25" crs:LuminanceNoiseReductionDetail="60" crs:LuminanceNoiseReductionContrast="11" crs:ColorNoiseReduction="34" crs:ColorNoiseReductionDetail="56" crs:ColorNoiseReductionSmoothness="48" crs:Sharpness="122" crs:SharpenRadius="1.4" crs:SharpenEdgeMasking="43" crs:SharpenDetail="14" crs:Texture="15" crs:Clarity2012="34" crs:Dehaze="-8" crs:DenoiseVersion="1"',
+    ),
+  )
+  assert.deepEqual(result.preset.develop, {
+    fbdd: 0,
+    neural: 0,
+    luminance: 25,
+    luminanceDetail: 60,
+    luminanceContrast: 11,
+    colorNoise: 34,
+    colorDetail: 56,
+    colorSmoothness: 48,
+    amount: 122,
+    radius: 1.4,
+    masking: 43,
+    sharpenDetail: 14,
+    texture: 15,
+    clarity: 34,
+    dehaze: -8,
+  })
+  assert.deepEqual(result.skipped, ['DenoiseVersion'])
+  assert.equal(result.preset.values.sharpness, undefined)
+})
+test('新的细节、镜头、液化保护和灯光预设只保存参数，拒绝私有像素、未知模型与无效灯型', async () => {
+  const { lightingPreset } = await import('../../src/engine/lighting/settings.ts')
+  const { lensDefaults } = await import('../../src/engine/depth/lens.ts')
+  const { guardDefaults } = await import('../../src/engine/guard/mask.ts')
+  const { developDefaults } = await import('../../src/engine/develop/settings.ts')
+  const preset = {
+    ...base,
+    values: {},
+    guard: guardDefaults,
+    lens: lensDefaults,
+    lighting: lightingPreset('window', true),
+    develop: { ...developDefaults, neural: 60, model: 'drunet' as const },
+    detail: { strength: 35, model: 'quick' as const },
+  }
+  const text = serializePreset(preset)
+  assert.deepEqual(parsePresetFile('recipe.islook', text).preset, preset)
+  for (const key of ['lighting', 'guard', 'lens', 'develop', 'detail'] as const) {
+    assert.throws(() => native({ ...preset, [key]: { ...preset[key], depth: { payload: 'private' } } }))
+  }
+  assert.throws(() => native({ ...preset, develop: { ...preset.develop, model: 'C:/unknown.onnx' } }))
+  assert.throws(() => native({ ...preset, detail: { ...preset.detail, model: 'drunet' } }))
+  assert.throws(() => native({ ...preset, lighting: { ...preset.lighting, lights: [] } }))
+  assert.throws(() => native({ ...preset, guard: { ...preset.guard, range: 105 } }))
+  assert.throws(() => native({ ...preset, lens: { ...preset.lens, aperture: 'movie' } }))
 })

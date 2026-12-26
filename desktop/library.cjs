@@ -2,6 +2,7 @@ const { DatabaseSync } = require('node:sqlite')
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { randomUUID, createHash } = require('node:crypto')
+const { checkFbdd } = require('./raw/camera.cjs')
 const { assetId, isAssetId, mapAssets, expandTransfer } = require('./asset-fields.mjs')
 
 function reference(payload) {
@@ -37,6 +38,30 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
   )
   // Cache only successful renders. All originals are still stat'ed on access.
   const raws = new Map()
+  const rawLinks = new Map()
+  const captures = new Map()
+  // A virtual copy can reuse the original decode. FBDD is a decode
+  // parameter, so each level occupies its own LRU slot.
+  function attach(id, key) {
+    if (rawLinks.get(id) === key) return
+    detach(id)
+    rawLinks.set(id, key)
+    const row = captures.get(key) ?? { users: 0 }
+    row.users++
+    captures.set(key, row)
+  }
+  function detach(id) {
+    const key = rawLinks.get(id)
+    if (!key) return
+    rawLinks.delete(id)
+    if (--captures.get(key).users > 0) return
+    captures.delete(key)
+    for (let level = 0; level <= 2; level++) retire(key + ':' + level)
+  }
+  function cameraInfo(id) {
+    const data = captures.get(rawLinks.get(id))?.camera
+    return data && { ...data }
+  }
   let cachedBytes = 0
   function retire(id) {
     const entry = raws.get(id)
@@ -108,6 +133,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
     if (editAssetsV1 && supplied.size !== editAssetsV1.length) throw new Error('编辑数据引用重复')
     db.exec('BEGIN IMMEDIATE')
     const inserted = []
+    const kept = new Set()
     try {
       db.exec('DELETE FROM live; DELETE FROM live_edit_assets;')
       const projects = library.projects.map((project) => ({
@@ -121,6 +147,9 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
             inserted.push(id)
           }
           keep.run(id)
+          kept.add(id)
+          const camera = rest.raw && cameraInfo(id)
+          if (camera) rest.camera = camera
           return { id, ...rest }
         }),
       }))
@@ -136,7 +165,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
       throw error
     }
     for (const id of inserted) pending.delete(id)
-    for (const id of raws.keys()) if (!existing.get(id) && !pending.has(id)) retire(id)
+    for (const id of rawLinks.keys()) if (!kept.has(id) && !pending.has(id)) detach(id)
   }
   async function scan(paths) {
     const files = new Set()
@@ -161,24 +190,34 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
     if (!file) throw new Error('未找到原片')
     return file
   }
-  async function read(id) {
+  async function read(id, fbdd = 0) {
+    checkFbdd(fbdd)
     const file = original(id)
     const stat = await fs.stat(file)
     if (!stat.isFile() || stat.size > 512 * 1024 * 1024) throw new Error('照片过大或不可读')
-    if (!raw.has(suffix(file))) return fs.readFile(file)
-    const key = file + ':' + stat.mtimeMs + ':' + stat.size
-    const current = raws.get(id)
-    if (current?.key === key) {
-      raws.delete(id)
-      raws.set(id, current)
+    if (!raw.has(suffix(file))) {
+      if (fbdd) throw Error('Bayer 去噪仅适用于 RAW 原片')
+      return fs.readFile(file)
+    }
+    const source = file + ':' + stat.mtimeMs + ':' + stat.size
+    attach(id, source)
+    const key = source + ':' + fbdd
+    const current = raws.get(key)
+    if (current) {
+      raws.delete(key)
+      raws.set(key, current)
       return current.result
     }
-    retire(id)
-    const entry = { key, result: decodeRaw(file), bytes: 0 }
-    raws.set(id, entry)
+    const entry = { bytes: 0 }
+    entry.result = Promise.resolve().then(() =>
+      decodeRaw(file, fbdd, (camera) => {
+        if (raws.get(key) === entry) captures.get(source).camera = camera
+      }),
+    )
+    raws.set(key, entry)
     try {
       const bytes = await entry.result
-      if (raws.get(id) === entry) {
+      if (raws.get(key) === entry) {
         entry.bytes = bytes.length
         cachedBytes += entry.bytes
         for (const [key, item] of raws) {
@@ -188,7 +227,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
       }
       return bytes
     } catch (error) {
-      if (raws.get(id) === entry) retire(id)
+      if (raws.get(key) === entry) retire(key)
       throw error
     }
   }
@@ -198,7 +237,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
       throw new Error('请选择与原片同名的文件')
     if (!(await fs.stat(selected)).isFile()) return false
     db.prepare('UPDATE photos SET original=? WHERE id=?').run(selected, id)
-    retire(id)
+    detach(id)
     return true
   }
   function copy(id) {
@@ -206,8 +245,26 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
     if (!file && !pending.has(id)) throw new Error('照片不存在')
     const next = randomUUID()
     pending.set(next, file ? file.original : pending.get(id))
+    if (rawLinks.has(id)) attach(next, rawLinks.get(id))
     return next
   }
-  return { load, loadTransfer, save, scan, original, copy, read, locate, extensions, close: () => db.close() }
+  return {
+    load,
+    loadTransfer,
+    save,
+    scan,
+    original,
+    copy,
+    read,
+    cameraInfo,
+    locate,
+    extensions,
+    close: () => {
+      rawLinks.clear()
+      captures.clear()
+      raws.clear()
+      db.close()
+    },
+  }
 }
 module.exports = { openLibrary }

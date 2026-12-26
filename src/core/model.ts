@@ -6,6 +6,21 @@ import type { Mixer } from '../engine/mixer'
 import type { Layer } from '../engine/layers'
 import type { Curves } from '../engine/curves'
 import { scaledCurves } from '../engine/curves.ts'
+import {
+  hasLighting,
+  scaledLighting,
+  transformLighting,
+  type LightingEdit,
+  type LightingSettings,
+} from '../engine/lighting/settings.ts'
+import { transformGuard, type GuardEdit, type GuardSettings } from '../engine/guard/mask.ts'
+import { transformLens, type LensEdit, type LensSettings } from '../engine/depth/lens.ts'
+import {
+  hasDevelop,
+  scaledDevelop,
+  type DevelopSettings,
+  type CameraInfo,
+} from '../engine/develop/settings.ts'
 import { scaledDetail, type DetailSettings } from '../engine/masks/detail.ts'
 import {
   transformSemantic,
@@ -55,7 +70,19 @@ export const groups: { title: string; keys: Key[] }[] = [
 ]
 export type Spot = { x: number; y: number; r: number }
 type Skin = Pick<Adjustments, 'smooth' | 'even' | 'brighten'>
-const effectGroups = ['lut', 'complexion', 'semantic', 'background', 'local', 'layers', 'detail'] as const
+const effectGroups = [
+  'lut',
+  'complexion',
+  'semantic',
+  'background',
+  'local',
+  'layers',
+  'detail',
+  'guard',
+  'lighting',
+  'lens',
+  'develop',
+] as const
 export type EffectGroup = (typeof effectGroups)[number]
 export type Edit = {
   syncedEffects?: EffectGroup[]
@@ -81,6 +108,10 @@ export type Edit = {
   background?: PhotoBackdrop
   lut?: LutEdit
   detail?: DetailSettings
+  develop?: DevelopSettings
+  lighting?: LightingEdit
+  lens?: LensEdit
+  guard?: GuardEdit
 }
 export function blank(): Edit {
   return {
@@ -109,6 +140,7 @@ export type Photo = {
   thumb: string
   sample?: number
   raw?: boolean
+  camera?: CameraInfo
   copyOf?: string
 }
 export type Preset = {
@@ -123,6 +155,10 @@ export type Preset = {
   background?: BackdropConfig
   lut?: LutEdit
   detail?: DetailSettings
+  develop?: DevelopSettings
+  lighting?: LightingSettings
+  lens?: LensSettings
+  guard?: GuardSettings
 }
 export type Project = { id: string; name: string; photos: Photo[]; current: string; trashed?: boolean }
 export type Library = { projects: Project[]; active: string; presets: Preset[] }
@@ -186,6 +222,10 @@ export const modified = (edit: Edit) =>
     edit.complexion?.strength ||
     Object.values(edit.complexion?.people ?? {}).some((v) => v.strength) ||
     edit.background ||
+    hasDevelop(edit.develop) ||
+    hasLighting(edit.lighting) ||
+    (edit.lens?.enabled && edit.lens.strength) ||
+    (edit.guard?.enabled && edit.guard.strength) ||
     edit.detail ||
     edit.mixer ||
     edit.curves ||
@@ -282,6 +322,10 @@ export function scaledPreset(p: Preset, percent: number): Preset {
     portrait: p.portrait && selectPortrait(p.portrait, Object.keys(p.portrait) as PortraitKey[], percent),
     curves: scaledCurves(p.curves, percent),
     lut: scaledLut(p.lut, percent),
+    develop: p.develop && scaledDevelop(p.develop, percent),
+    lighting: p.lighting && scaledLighting(p.lighting, percent),
+    lens: p.lens && { ...p.lens, strength: Math.round((p.lens.strength * percent) / 100) },
+    guard: p.guard,
     detail: p.detail && scaledDetail(p.detail, percent),
     semantic: scaleRegions(p.semantic, percent),
     complexion: p.complexion && {
@@ -339,6 +383,9 @@ export function transform(photo: Photo, rotate: boolean): Edit {
     ...(local ? { local } : {}),
     ...(e.complexion ? { complexion: transformComplexion(e.complexion, rotate) } : {}),
     ...(e.semantic ? { semantic: transformSemantic(e.semantic, rotate) } : {}),
+    ...(e.lighting ? { lighting: transformLighting(e.lighting, rotate) } : {}),
+    ...(e.lens ? { lens: transformLens(e.lens, rotate) } : {}),
+    ...(e.guard ? { guard: transformGuard(e.guard, rotate) } : {}),
     ...(e.background ? { background: transformBackdrop(e.background, rotate) } : {}),
     ...(e.repair ? { repair: transformRepair(e.repair, rotate) } : {}),
     ...(e.portrait ? { portrait: transformPortrait(e.portrait, point) } : {}),

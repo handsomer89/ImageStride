@@ -1,3 +1,4 @@
+import { cleanPreferences, resolveChoice, type Preferences } from '../core/strategies'
 import { desktop } from './desktop'
 import type { ModelId, ModelInfo, ModelState, VisionTask, StrengthMap } from './modelTypes'
 
@@ -6,21 +7,37 @@ export type ModelLibrary = {
   state: Partial<Record<ModelId, ModelState>>
   error?: string
   loaded: boolean
-  pose: 'auto' | 'lite' | 'heavy'
-  group: boolean
+  preferences: Preferences
+}
+function readPreferences() {
+  const fallback = cleanPreferences({})
+  try {
+    const key = localStorage.getItem('model-strategies')
+    if (key !== null) return cleanPreferences(JSON.parse(key))
+    // Import explicit choices from 0.4.0 only if the new profile is absent.
+    if (localStorage.getItem('pose-quality') === 'lite') fallback.pose = 'lite'
+    if (localStorage.getItem('group-detection') === 'off') fallback.faces = 'base'
+  } catch {}
+  return fallback
 }
 const listeners = new Set<() => void>()
 let snapshot: ModelLibrary = {
   catalog: [],
   state: {},
   loaded: false,
-  pose:
-    localStorage.getItem('pose-quality') === 'lite'
-      ? 'lite'
-      : localStorage.getItem('pose-quality') === 'heavy'
-        ? 'heavy'
-        : 'auto',
-  group: localStorage.getItem('group-detection') !== 'off',
+  preferences: readPreferences(),
+}
+export function preferred(name: string) {
+  return resolveChoice(name, snapshot.preferences, installed)
+}
+export function method(name: string) {
+  const choice = preferred(name)
+  return (choice.active ?? choice.selected).id
+}
+export function setPreferences(next: Preferences) {
+  const preferences = cleanPreferences(next)
+  localStorage.setItem('model-strategies', JSON.stringify(preferences))
+  publish({ preferences })
 }
 export function models() {
   return snapshot
@@ -37,16 +54,13 @@ export const installed = (id: ModelId) => snapshot.state[id]?.state === 'ready'
 export const busy = (id: ModelId) =>
   ['checking', 'queued', 'downloading'].includes(snapshot.state[id]?.state ?? 'missing')
 export function currentPlan() {
-  const lite = installed('pose-lite'),
-    heavy = installed('pose-heavy')
-  const pose = heavy && (!lite || snapshot.pose !== 'lite') ? 'pose-heavy' : lite ? 'pose-lite' : undefined
+  const pose = preferred('pose').active?.requires[0]
   const face = installed('face')
-  return { face, pose, group: face && installed('yunet') && snapshot.group }
-}
-export function setDetection(pose: ModelLibrary['pose'], group: boolean) {
-  localStorage.setItem('pose-quality', pose)
-  localStorage.setItem('group-detection', group ? 'on' : 'off')
-  publish({ pose, group })
+  return {
+    face,
+    pose: pose === 'pose-heavy' || pose === 'pose-lite' ? pose : undefined,
+    group: preferred('faces').active?.id === 'group',
+  }
 }
 function record(event: ModelState) {
   publish({ state: { ...snapshot.state, [event.id]: event } })
@@ -102,20 +116,48 @@ export async function infer<T extends VisionTask>(
   task: T,
   image: ImageData,
   gpu: boolean,
-  strength?: number,
-  strengthMap?: StrengthMap,
+  options: {
+    strength?: number
+    strengthMap?: StrengthMap
+    rect?: import('./modelTypes').PixelRect
+    variant?: ModelId
+    denoiseWindow?: import('./modelTypes').DenoiseWindow
+    signal?: AbortSignal
+    progress?: (done: number, total: number) => void
+  } = {},
 ) {
   if (!desktop) throw Error('本地模型仅在桌面版运行')
-  const output = await desktop.inference({
-    task,
-    rgba: image.data,
-    width: image.width,
-    height: image.height,
-    gpu,
-    strength,
-    strengthMap,
-  })
-  const { backend, ms, fallback } = output
-  inferenceStats[task] = { backend, ms, fallback }
-  return output
+  const { signal, progress, strength, strengthMap, rect, variant, denoiseWindow } = options
+  signal?.throwIfAborted()
+  const requestId =
+    task === 'denoise' || task === 'detail' || signal || progress ? crypto.randomUUID() : undefined
+  const stop = () => void desktop?.inferenceStop(requestId).catch(() => {})
+  const release =
+    progress &&
+    desktop.onDetailProgress((e) => {
+      if (e.requestId === requestId) progress(e.done, e.total)
+    })
+  signal?.addEventListener('abort', stop, { once: true })
+  try {
+    const output = await desktop.inference({
+      task,
+      requestId,
+      rgba: image.data,
+      width: image.width,
+      height: image.height,
+      gpu,
+      strength,
+      strengthMap,
+      rect,
+      variant,
+      denoiseWindow,
+    })
+    signal?.throwIfAborted()
+    const { backend, ms, fallback } = output
+    inferenceStats[task] = { backend, ms, fallback }
+    return output
+  } finally {
+    signal?.removeEventListener('abort', stop)
+    release?.()
+  }
 }

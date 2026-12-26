@@ -1,0 +1,246 @@
+.ac-panel {
+  --detail-muted: #a6a9b1;
+  --detail-border: #3a3c41;
+}
+.ac-panel .panel-title span {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.ac-panel .panel-title em {
+  font-size: 10px;
+  letter-spacing: 0.65px;
+  color: #ebd79b;
+  background: #ffca4610;
+  border: 1px solid #ffcf5442;
+  border-radius: 3px;
+  font-style: normal;
+  padding: 1px 5px;
+  line-height: 15px;
+}
+.ac-hist {
+  position: relative;
+  margin: 0 15px;
+}
+.ac-hist .histogram {
+  margin: 0;
+  height: clamp(75px, 10.6vh, 119px);
+}
+.ac-hist button {
+  position: absolute;
+  top: 4px;
+  background: #1a1b1f9e;
+  color: #999ba4;
+  width: 20px;
+  height: 20px;
+  border-radius: 3px;
+}
+.ac-hist button:first-of-type {
+  left: 3px;
+}
+.ac-hist button:last-of-type {
+  right: 3px;
+}
+.ac-hist button[aria-pressed='true']:first-of-type {
+  color: #668bff;
+}
+.ac-hist button[aria-pressed='true']:last-of-type {
+  color: #ff705f;
+}
+.ac-hist button[aria-pressed='true'] svg {
+  fill: currentColor;
+}
+.ac-meta {
+  margin: 6px 12px 2px;
+  color: #bdc0c7;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.ac-nav,
+.ac-short {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 14px;
+}
+.ac-nav {
+  position: sticky;
+  z-index: 4;
+  top: 0;
+  margin: 4px 0 0;
+  padding: 0 13px;
+  background: var(--panel);
+  height: 41px;
+  border-bottom: 1px solid var(--line);
+}
+.ac-nav button {
+  flex: 1;
+  height: 100%;
+  border-radius: 0;
+  font-size: 12px;
+  color: #afb1ba;
+  border-bottom: 2px solid transparent;
+  gap: 4px;
+}
+.ac-nav button:nth-child(2) {
+  flex: 1.45;
+}
+.ac-nav button[aria-pressed='true'] {
+  color: var(--gold);
+  border-color: var(--gold);
+}
+.ac-nav i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--gold);
+}
+.ac-short {
+  margin-block: 10px;
+  gap: 7px;
+}
+.ac-short button,
+.ac-install {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  border: 1px solid #404248;
+  background: #303136;
+  color: #dedfe5;
+  border-radius: 4px;
+  font-size: 12px;
+  height: 28px;
+  gap: 6px;
+}
+.ac-short button:first-child {
+  color: var(--gold);
+}
+.ac-short button:hover,
+.ac-install:hover {
+  background: #3b3d42;
+}
+.ac-block {
+  scroll-margin-top: 41px;
+}
+.ac-choice {
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+  color: #cdd0d6;
+  align-items: center;
+  margin: 3px 0 7px;
+}
+.ac-choice select {
+  flex: 1;
+  min-width: 90px;
+  max-width: 75%;
+  margin-left: auto;
+  font-size: 12px;
+  background: #1a1b20;
+  color: #e7e8eb;
+  padding: 5px 7px;
+  border: 1px solid #44464c;
+  border-radius: 4px;
+}
+.ac-choice button {
+  width: 26px;
+  height: 27px;
+}
+.ac-choice button[aria-pressed='true'],
+.ac-line button[aria-pressed='true'] {
+  color: var(--gold);
+}
+.ac-noise .slide-row {
+  grid-template-columns: 75px minmax(0, 1fr) 41px;
+}
+.ac-noise .ac-lane .slide-row:not(:first-child) label {
+  padding-left: 13px;
+  color: #a6a9b1;
+}
+.ac-noise .ac-lane {
+  padding: 5px 0;
+  border-top: 1px solid #ffffff0e;
+}
+.ac-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 3px 0 7px;
+  min-height: 25px;
+}
+.ac-line strong {
+  font-size: 12px;
+  color: #dddfe5;
+  margin-right: auto;
+}
+.ac-panel .fold-header button.ac-pixels,
+.ac-line button {
+  font-size: 11px;
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 4px 6px;
+  color: var(--gold);
+  white-space: nowrap;
+}
+.ac-line button.reset {
+  color: #a5a7ae;
+}
+.ac-noise small {
+  display: block;
+  color: #9fa3ad;
+  font-size: 11px;
+  line-height: 1.6;
+  margin: 5px 0;
+}
+.ac-neural {
+  color: var(--gold);
+}
+.ac-install {
+  width: 100%;
+  margin: 6px 0;
+}
+.ac-noise .slide-row label {
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.ac-noise button:disabled {
+  opacity: 0.4;
+}
+@media (max-height: 730px) {
+  .ac-panel .slide-row,
+  .ac-noise .slide-row {
+    height: 30px;
+  }
+  .ac-panel .ac-choice {
+    margin-block: 2px;
+  }
+  .ac-nav {
+    height: 35px;
+  }
+  .ac-panel .ac-short {
+    margin-block: 7px;
+  }
+}
+.ac-method {
+  margin: 8px 0 7px;
+}
+.ac-method button {
+  white-space: nowrap;
+}
+.nr-classic {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 0 9px;
+  border-bottom: 1px solid var(--line);
+  color: #d8d9df;
+  font-size: 12px;
+}
+.nr-classic input {
+  accent-color: var(--gold);
+}

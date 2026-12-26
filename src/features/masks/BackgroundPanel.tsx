@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { RotateCcw, Scissors, Star, Pipette, ImagePlus, Trash2 } from 'lucide-react'
+import { RotateCcw, SlidersHorizontal, Scissors, Star, Pipette, ImagePlus, Trash2 } from 'lucide-react'
 import { Fold, Slider } from '../editor/Adjust'
 import { ModelNeeded, useModels } from '../models/ModelCenter'
+import { preferred } from '../../platform/models'
 import { matteFor } from '../../engine/masks/prepare'
 import { withoutImage, type MatteQuality, type PhotoBackdrop } from '../../engine/masks/background'
 import { backgroundDefaults, type BackgroundSettings } from '../../engine/masks/backdrop'
@@ -134,6 +135,8 @@ export default function BackgroundPanel(props: MaskProps) {
   }
   const has = !!base.semantic || state.segment?.state === 'ready'
   const fine = state.matte?.state === 'ready'
+  const cutout = preferred('cutout')
+  const choice = has && (!fine || cutout.selected.id === 'semantic') ? 'semantic' : 'matte'
   function extract(quality: MatteQuality) {
     setBrush(null)
     onOverlay(false)
@@ -207,37 +210,28 @@ export default function BackgroundPanel(props: MaskProps) {
           <RotateCcw size={14} />
         </button>
       </div>
-      <Fold title="人物抠图">
-        <div className="bg-quality">
-          {has ? (
-            <button
-              className="mask-scan"
-              aria-pressed={settings?.quality === 'semantic'}
-              onClick={() => extract('semantic')}
-            >
-              <Scissors size={14} />
-              快速抠图
-            </button>
-          ) : (
-            <ModelNeeded ids={['segment']} title="安装快速抠图" open={open} />
-          )}
-          {fine ? (
-            <button
-              className="mask-scan"
-              aria-pressed={settings?.quality === 'matte'}
-              onClick={() => extract('matte')}
-            >
-              <Scissors size={14} />
-              精细抠图
-            </button>
-          ) : (
-            <ModelNeeded ids={['matte']} title="安装精细抠图" open={open} />
-          )}
-        </div>
+      <Fold
+        title="人物抠图"
+        actions={
+          <button
+            aria-label="选择抠图算法"
+            title="在模型与算法中对比抠图效果"
+            onClick={() => open([], 'cutout')}
+          >
+            <SlidersHorizontal size={14} />
+          </button>
+        }
+      >
+        {has || fine ? (
+          <button className="mask-scan" onClick={() => extract(choice)}>
+            <Scissors size={14} />
+            {settings ? '重新抠图' : '一键抠图'}
+          </button>
+        ) : (
+          <ModelNeeded ids={cutout.selected.requires} title="安装人物抠图" open={open} />
+        )}
         <small className="mask-caption">
-          {settings
-            ? '重新抠图会清除笔刷修正，保留换底设置。'
-            : '快速模式沿用人物选区。发丝和半透明边缘可用 MODNet 精细抠图。'}
+          {settings ? '重新抠图会清除笔刷修正，保留换底设置。' : '自动分离人物与背景，可继续修正发丝和边缘。'}
         </small>
       </Fold>
       {settings && (

@@ -2,8 +2,9 @@
 // path is 34 stride-one 3×3 convolutions. Each retained output therefore
 // has its entire receptive field, even at an internal tile boundary.
 const side = 128
-const context = 34
-const step = side - 2 * context
+// QuickSRNet Large has 13 spatial 3×3 convolutions and one 1×1 anchor.
+// Keeping its own smaller halo increases the usable tile side from 60 to 102.
+const margins = { real: 34, quick: 13 }
 const high = 4 * side
 const plane = high * high
 const pixelLimit = 8_388_608
@@ -17,7 +18,7 @@ function reflect(i, n) {
 }
 
 // Reflect the actual edges of the source, never the borders of a tile.
-function fill(input, rgba, width, height, left, top) {
+function fill(input, rgba, width, height, left, top, context) {
   const xs = new Int32Array(side)
   for (let x = 0; x < side; x++) xs[x] = reflect(left + x - context, width)
   for (let y = 0, k = 0; y < side; y++) {
@@ -63,7 +64,7 @@ function cubic(data, cols, rows, x, y, k) {
   )
 }
 
-function prepareBlend(map, strength) {
+function prepareBlend(map, strength, step) {
   if (map === undefined) {
     if (!Number.isFinite(strength) || strength < 0 || strength > 100)
       throw new RangeError('超清强度应在 0 到 100 之间')
@@ -101,7 +102,7 @@ function prepareBlend(map, strength) {
 
 // Use output pixel centers in the full image, including at tile seams. Only
 // one tile's weights are kept in memory. A zero tile needs no network pass.
-function sampleBlend({ map, weights, width, height, uniform }, left, top) {
+function sampleBlend({ map, weights, width, height, uniform, step }, left, top) {
   if (!map) return uniform > 0
   const tw = Math.min(step, width - left) * 2
   const th = Math.min(step, height - top) * 2
@@ -131,7 +132,12 @@ function sampleBlend({ map, weights, width, height, uniform }, left, top) {
   return active
 }
 
-function compose({ rgba, width, height, out, cols, rows, uniform, weights, transparent }, result, left, top) {
+function compose(
+  { rgba, width, height, out, cols, rows, uniform, weights, transparent, context, step },
+  result,
+  left,
+  top,
+) {
   const tw = Math.min(step, width - left) * 2,
     th = Math.min(step, height - top) * 2
   for (let y = 0; y < th; y++) {
@@ -195,7 +201,17 @@ function compose({ rgba, width, height, out, cols, rows, uniform, weights, trans
 /** run receives RGB float32 NCHW [1,3,128,128], returns [1,3,512,512].
  * The caller owns the verified model session and decides CPU/GPU fallback.
  */
-async function upscale({ rgba, width, height, run, signal, onProgress, strength = 100, strengthMap }) {
+async function upscale({
+  rgba,
+  width,
+  height,
+  run,
+  signal,
+  onProgress,
+  strength = 100,
+  strengthMap,
+  model = 'real',
+}) {
   signal?.throwIfAborted()
   if (
     ![width, height].every((n) => Number.isInteger(n) && n > 0 && n <= edgeLimit) ||
@@ -204,7 +220,10 @@ async function upscale({ rgba, width, height, run, signal, onProgress, strength 
     rgba.length !== 4 * width * height
   )
     throw new RangeError('超清输入需要有效 RGBA 图像，长边不超过 5120，像素总数不超过 8388608')
-  const blend = prepareBlend(strengthMap, strength)
+  if (model !== 'real' && model !== 'quick') throw new RangeError('不支持的超清模型')
+  const context = margins[model]
+  const step = side - 2 * context
+  const blend = prepareBlend(strengthMap, strength, step)
   if (blend.uniform !== 0 && typeof run !== 'function') throw new TypeError('缺少超清推理函数')
   let transparent = false
   for (let i = 3; i < rgba.length; i += 4) {
@@ -215,6 +234,8 @@ async function upscale({ rgba, width, height, run, signal, onProgress, strength 
   }
   const out = new Uint8ClampedArray(16 * width * height)
   const params = {
+    context,
+    step,
     rgba,
     width,
     height,
@@ -232,7 +253,7 @@ async function upscale({ rgba, width, height, run, signal, onProgress, strength 
       signal?.throwIfAborted()
       let result
       if (sampleBlend(params, left, top)) {
-        fill(input, rgba, width, height, left, top)
+        fill(input, rgba, width, height, left, top, context)
         result = await run(input)
         signal?.throwIfAborted()
         if (!(result instanceof Float32Array) || result.length !== 3 * plane)

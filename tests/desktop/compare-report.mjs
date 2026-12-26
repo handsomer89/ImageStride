@@ -56,7 +56,7 @@ const config = {
     const count = m?.changedPixels
     if (Number.isSafeInteger(count) && count >= 0 && count <= width * height)
       details.push('改动 ' + count.toLocaleString('zh-CN') + ' px')
-    return { label: i ? clean(m?.label, 12, defaults[i]) : defaults[0], details: details.join(' · ') }
+    return { label: i ? clean(m?.label, 22, defaults[i]) : defaults[0], details: details.join(' · ') }
   }),
 }
 
@@ -439,7 +439,7 @@ const document = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>ImageStride · 人像精修对比</title>
+<title>ImageStride · 本地效果对比</title>
 <style>
   :root { color-scheme:dark; --gold:#ffcf54; --line:#35363b; --muted:#b0b3ba; --panel:#202226;
     font:13px/1.4 'Segoe UI','Microsoft YaHei UI','PingFang SC',sans-serif; font-variant-numeric:tabular-nums; color:#e9eaf0; background:#111214 }
@@ -547,7 +547,7 @@ const document = `<!doctype html>
 <header>
   <div>
     <svg width="26" height="22" viewBox="0 0 30 26" aria-hidden="true"><path fill="#ffcf54" d="M0 24 12 2h7L7 24zM12 24 24 2h6L19 24z"/></svg>
-    <b>ImageStride</b><i></i><h1>人像精修对比</h1><span class="minor" id="dimensions"></span>
+    <b>ImageStride</b><i></i><h1>本地效果对比</h1><span class="minor" id="dimensions"></span>
   </div>
   <p id="note"></p>
 </header>

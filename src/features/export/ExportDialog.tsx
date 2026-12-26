@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, Download, FolderOpen, TriangleAlert, X } from 'lucide-react'
 import { Zip, ZipPassThrough } from 'fflate'
-import { defaultDetail, defaultRegions } from '../../engine/masks/detail'
+import type { NetworkOptions } from '../../engine/develop/neural'
+import { method, preferred } from '../../platform/models'
+import { classicDetail, detailFor, defaultRegions, type DetailSettings } from '../../engine/masks/detail'
 import DetailReview from './DetailReview'
 import { supportsDetail, upscale, type DetailOptions } from '../../engine/detail'
 import { useModels } from '../models/ModelCenter'
@@ -13,9 +15,14 @@ import './export.css'
 type Photo = { id: string; name: string; width: number; height: number; thumb: string; edit: Edit }
 type Props = {
   items: Photo[]
-  render: (id: string, maxEdge: number, detail?: DetailOptions) => Promise<HTMLCanvasElement>
+  render: (
+    id: string,
+    maxEdge: number,
+    detail?: DetailOptions,
+    noise?: NetworkOptions,
+  ) => Promise<HTMLCanvasElement>
   previewSource?: (id: string) => Promise<HTMLCanvasElement>
-  onModels?: (id: 'segment' | 'detail') => void
+  onModels?: (id: 'segment' | 'detail' | 'quick' | 'denoise' | 'drunet') => void
   onClose: () => void
   onExported: (ids: string[]) => void
 }
@@ -109,23 +116,36 @@ function download(blob: Blob, name: string) {
 export default function ExportDialog({ items, render, onClose, onExported, onModels, previewSource }: Props) {
   const { state } = useModels()
   const capable = items.every((item) => supportsDetail(item.width, item.height))
-  const ready = state.detail?.state === 'ready'
+  const target = method('upscale')
+  const model =
+    target === 'quick' ||
+    (target === 'bicubic' && state.quick?.state === 'ready' && state.detail?.state !== 'ready')
+      ? 'quick'
+      : 'detail'
+  const ready = state[model]?.state === 'ready'
   const configured = desktop ? items.filter((p) => !!p.edit.detail) : []
+  const noiseMissing = items.filter(
+    (p) => p.edit.develop?.neural && state[p.edit.develop.model ?? 'denoise']?.state !== 'ready',
+  )
   const zoneReady = state.segment?.state === 'ready'
-  const usable =
-    ready &&
-    configured.every((p) => supportsDetail(p.width, p.height) && (!p.edit.detail?.regions || zoneReady))
+  const usable = configured.every(
+    (p) =>
+      (p.edit.detail?.model === 'bicubic' || state[p.edit.detail?.model ?? 'detail']?.state === 'ready') &&
+      supportsDetail(p.width, p.height) &&
+      (!p.edit.detail?.regions || zoneReady),
+  )
   const [sizeMode, changeSize] = useState(configured.length && usable ? 'saved' : 'full')
   const enhance = sizeMode === 'detail'
   const resize = sizeMode === 'edge'
   const savedSize = sizeMode === 'saved'
-  const initial = configured[0]?.edit.detail ?? defaultDetail
+  const initial = configured.find((p) => p.edit.detail?.model !== 'bicubic')?.edit.detail ?? detailFor(model)
   const [strength, setStrength] = useState(initial.strength)
   const [zoned, setZoned] = useState(!!initial.regions && zoneReady)
   const [areas, setAreas] = useState(initial.regions ?? defaultRegions)
   const regions = zoned ? areas : undefined
   const [review, setReview] = useState<HTMLCanvasElement>()
   const [preparing, setPreparing] = useState(false)
+  const [networkProgress, networkStage] = useState('')
   const [ratio, setRatio] = useState(0)
   const dialog = useRef<HTMLDialogElement>(null)
   const job = useRef<AbortController | null>(null)
@@ -157,7 +177,14 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
   const filename = written.get(photo?.id) ?? names[current]
   const maxEdge = resize ? Number(edge) : 0
   const valid = !resize || (Number.isInteger(maxEdge) && maxEdge >= 1 && maxEdge <= 65535)
-  const settingsFor = (p: Photo) => (enhance ? { strength, regions } : savedSize ? p.edit.detail : undefined)
+  const settingsFor = (p: Photo): DetailSettings | undefined =>
+    enhance
+      ? { model, strength, regions }
+      : sizeMode === 'classic'
+        ? classicDetail
+        : savedSize
+          ? p.edit.detail
+          : undefined
   const setting = settingsFor(photo)
   const scale = setting
     ? 2
@@ -228,7 +255,7 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
     if (preparing || job.current || !valid || picking || (desktop && !folder)) return
     const pending = new Set(failed)
     const batch = items
-      .map((p, i) => ({ id: p.id, name: names[i], detail: settingsFor(p) }))
+      .map((p, i) => ({ id: p.id, name: names[i], detail: settingsFor(p), neural: !!p.edit.develop?.neural }))
       .filter(({ id }) => !pending.size || pending.has(id))
     if (!batch.length) return
     const controller = new AbortController()
@@ -245,9 +272,10 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
       const zip = !desktop && batch.length > 1 ? archive() : null
       let single: Blob | undefined
       if (zip && batch.length >= 65535) throw new Error('照片过多，请分批导出')
-      for (const { id, name, detail } of batch) {
+      for (const { id, name, detail, neural } of batch) {
         if (signal.aborted) break
         setRatio(0)
+        networkStage('')
         setProgress({ done: success.length + skipped.length, total: batch.length, name, detail: !!detail })
         await new Promise((resolve) => setTimeout(resolve, 0))
         if (signal.aborted) break
@@ -256,7 +284,29 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
           const canvas = await render(
             id,
             maxEdge,
-            detail ? { ...detail, signal, progress: (done, total) => setRatio(done / total) } : undefined,
+            detail
+              ? {
+                  ...detail,
+                  signal,
+                  progress: (done, total) => {
+                    networkStage(
+                      (detail.model === 'bicubic' ? '经典放大 ' : '超清 ') +
+                        Math.round((done / total) * 100) +
+                        '% · ',
+                    )
+                    setRatio((neural ? 0.45 : 0) + ((neural ? 0.45 : 0.9) * done) / total)
+                  },
+                }
+              : undefined,
+            {
+              signal,
+              progress: (done, total) => {
+                networkStage(
+                  done === total ? '处理中 · ' : 'AI 降噪 ' + Math.round((done / total) * 100) + '% · ',
+                )
+                setRatio(((detail ? 0.45 : 0.9) * done) / total)
+              },
+            },
           )
           if (signal.aborted) break
           blob = await encode(canvas, format, quality)
@@ -436,6 +486,11 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
                   AI 超清 · 2 倍
                 </option>
               )}
+              {desktop && (
+                <option value="classic" disabled={!capable}>
+                  经典放大 · 2 倍
+                </option>
+              )}
             </select>
           </label>
           {enhance && (
@@ -462,14 +517,16 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
               <small>
                 {!setting
                   ? '保留原尺寸'
-                  : setting.regions
-                    ? '人脸 ' +
-                      setting.regions.face +
-                      ' · 身体 ' +
-                      setting.regions.body +
-                      ' · 背景 ' +
-                      setting.regions.background
-                    : '全图增强 ' + setting.strength + '%'}
+                  : setting.model === 'bicubic'
+                    ? '经典放大 · 2 倍'
+                    : setting.regions
+                      ? '人脸 ' +
+                        setting.regions.face +
+                        ' · 身体 ' +
+                        setting.regions.body +
+                        ' · 背景 ' +
+                        setting.regions.background
+                      : '全图增强 ' + setting.strength + '%'}
               </small>
             </div>
           ) : enhance && zoned ? (
@@ -499,7 +556,7 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
             </div>
           ) : (
             <div className="ex-field">
-              <span>{enhance ? '超清强度' : '长边'}</span>
+              <span>{enhance ? '超清强度' : sizeMode === 'classic' ? '算法' : '长边'}</span>
               {enhance ? (
                 <div className="ex-quality">
                   <input
@@ -526,15 +583,28 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
                   <small>px · 不放大</small>
                 </div>
               ) : (
-                <small>保留裁剪后的像素尺寸</small>
+                <small>{sizeMode === 'classic' ? '双三次插值 · 无需模型' : '保留裁剪后的像素尺寸'}</small>
               )}
             </div>
           )}
           {desktop && !capable && (
             <small>超清支持裁剪后不超过 838 万像素且长边不超过 5120 像素的照片。</small>
           )}
+          {desktop && noiseMissing.length > 0 && onModels && (
+            <button
+              type="button"
+              className="ex-models"
+              onClick={() => onModels(noiseMissing[0].edit.develop?.model ?? 'denoise')}
+            >
+              {noiseMissing.length} 张照片缺少原降噪模型，点击补装
+            </button>
+          )}
           {desktop && capable && !ready && onModels && (
-            <button className="ex-models" type="button" onClick={() => onModels('detail')}>
+            <button
+              className="ex-models"
+              type="button"
+              onClick={() => onModels(preferred('upscale').selected.id === 'quick' ? 'quick' : 'detail')}
+            >
               在模型中心启用 AI 超清
             </button>
           )}
@@ -543,7 +613,7 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
               有照片的超清设置暂不可用，请检查模型与裁剪尺寸。可选择原尺寸导出。
             </small>
           )}
-          {setting && previewSource && (
+          {setting && setting.model !== 'bicubic' && previewSource && (
             <button className="ex-review" onClick={openReview}>
               {preparing ? '正在读取原图…' : '预览细节'}
             </button>
@@ -586,7 +656,7 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
                     ' / ' +
                     progress.total +
                     '　' +
-                    (progress.detail ? '超清 ' + Math.round(ratio * 100) + '% · ' : '') +
+                    (networkProgress || (progress.detail ? '超清 ' + Math.round(ratio * 100) + '% · ' : '')) +
                     progress.name}
               </div>
               <progress value={progress.done + ratio} max={progress.total} />

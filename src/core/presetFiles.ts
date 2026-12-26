@@ -3,6 +3,10 @@ import { channels, type CurvePoint } from '../engine/curves.ts'
 import { portraitKeys, skinKeys, type PortraitKey } from '../engine/portrait/types.ts'
 import { validLut, type LutEdit } from '../engine/lut.ts'
 
+import { validDevelop, developDefaults, adjustRange, type DevelopKey } from '../engine/develop/settings.ts'
+import { validLens } from '../engine/depth/lens.ts'
+import { validLighting } from '../engine/lighting/settings.ts'
+
 export const presetFileLimit = 1024 * 1024
 export type ImportedPreset = { preset: Preset; xmp: boolean; skipped: string[]; notes: string[] }
 const positive: Key[] = ['sharpness', 'vignette', 'grain', 'smooth', 'even', 'brighten']
@@ -68,6 +72,10 @@ function validate(value: unknown): Preset {
     'background',
     'lut',
     'detail',
+    'develop',
+    'guard',
+    'lighting',
+    'lens',
   ])
   requireValue(safeName(p.name, 20), '请使用 1–20 字且不含路径或链接的预设名')
   const values = object(p.values, keys)
@@ -153,13 +161,34 @@ function validate(value: unknown): Preset {
     for (const k of ['softness', 'clean', 'blur']) number(bg[k], 0)
   }
   if (p.detail !== undefined) {
-    const { strength, regions } = object(p.detail, ['strength', 'regions'])
+    const { strength, regions, model } = object(p.detail, ['strength', 'regions', 'model'])
+    requireValue(model === undefined || model === 'detail' || model === 'quick' || model === 'bicubic')
+    if (model === 'bicubic') requireValue(strength === 0 && regions === undefined)
     number(strength, 0)
     if (regions !== undefined) {
       const { face, body, background } = object(regions, ['face', 'body', 'background'])
       for (const n of [face, body, background]) number(n, 0)
     }
   }
+  if (p.develop !== undefined) requireValue(validDevelop(p.develop), '调色细节参数无效')
+  if (p.guard !== undefined) {
+    const { enabled, manual, quality, range, strength } = object(p.guard, [
+      'enabled',
+      'manual',
+      'quality',
+      'range',
+      'strength',
+    ])
+    requireValue(
+      typeof enabled === 'boolean' &&
+        typeof manual === 'boolean' &&
+        (quality === 'matte' || quality === 'semantic'),
+    )
+    if (range !== undefined) number(range, -100)
+    number(strength, 0)
+  }
+  if (p.lens !== undefined) requireValue(validLens(p.lens), '镜头参数无效')
+  if (p.lighting !== undefined) requireValue(validLighting(p.lighting), '灯光参数无效')
   if (p.lut !== undefined) {
     const lut = object(p.lut, ['name', 'data', 'size', 'sourceSize', 'strength', 'enabled'])
     requireValue(
@@ -179,6 +208,10 @@ function validate(value: unknown): Preset {
       p.semantic ||
       p.background ||
       p.detail ||
+      p.develop ||
+      p.guard ||
+      p.lighting ||
+      p.lens ||
       p.lut,
     '预设里没有可用的调整项',
   )
@@ -440,7 +473,7 @@ function parseXmp(text: string, filename: string): ImportedPreset {
     tint: ['Tint', 'IncrementalTint'],
     saturation: ['Saturation'],
     vibrance: ['Vibrance'],
-    sharpness: ['Sharpness'],
+
     grain: ['GrainAmount'],
   }
   for (const key of keys) {
@@ -450,6 +483,34 @@ function parseXmp(text: string, filename: string): ImportedPreset {
     if (n !== undefined)
       preset.values[key] = key === 'exposure' ? fit(n, -5, 5, 100) : fit(n, positive.includes(key) ? 0 : -100)
   }
+  const detailFields: Partial<Record<DevelopKey, string[]>> = {
+    luminance: ['LuminanceSmoothing'],
+    luminanceDetail: ['LuminanceNoiseReductionDetail'],
+    luminanceContrast: ['LuminanceNoiseReductionContrast'],
+    colorNoise: ['ColorNoiseReduction'],
+    colorDetail: ['ColorNoiseReductionDetail'],
+    colorSmoothness: ['ColorNoiseReductionSmoothness'],
+    radius: ['SharpenRadius'],
+    sharpenDetail: ['SharpenDetail'],
+    masking: ['SharpenEdgeMasking'],
+    texture: ['Texture'],
+    clarity: ['Clarity2012', 'Clarity'],
+    dehaze: ['Dehaze'],
+  }
+  const sharpen = numeric('Sharpness')
+  const extraSharp = ['SharpenRadius', 'SharpenDetail', 'SharpenEdgeMasking'].some((name) => fields.has(name))
+  if (extraSharp || (sharpen !== undefined && sharpen > 100)) {
+    if (sharpen !== undefined) preset.develop = { ...developDefaults, amount: fit(sharpen, 0, 150) }
+  } else if (sharpen !== undefined) preset.values.sharpness = fit(sharpen, 0)
+  for (const [k, names] of Object.entries(detailFields)) {
+    const n = numeric(...names)
+    if (n === undefined) continue
+    const key = k as DevelopKey
+    const { min, max, step } = adjustRange(key)
+    preset.develop ??= { ...developDefaults }
+    preset.develop[key] = fit(n, min, max, 1 / step)
+  }
+  if (preset.develop) notes.add('细节、降噪和质感按相应滑杆近似映射，未导入 Adobe 的 AI 处理结果。')
   const temperature = numeric('Temperature', 'IncrementalTemperature')
   if (temperature !== undefined) {
     fields.delete('WhiteBalance')

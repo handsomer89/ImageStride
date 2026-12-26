@@ -1,6 +1,9 @@
 import { defaults, gains, tonalDelta, type Adjustments } from './imaging'
 import { buildTable, type Mixer } from './mixer'
 import type { Edit } from '../core/model'
+import { noiseParams, sharpParams, hasNoise, hasMicro, type DevelopSettings } from './develop/settings'
+import denoiseShader from './shaders/denoise.frag?raw'
+import microShader from './shaders/micro.frag?raw'
 import adjustShader from './shaders/adjust.frag?raw'
 import skinShader from './shaders/skin.frag?raw'
 
@@ -243,7 +246,86 @@ function createRenderer(gl: GL) {
     }
     return result
   }
-  return { gl, render }
+  let clean: ReturnType<typeof program> | undefined, enhance: ReturnType<typeof program> | undefined
+  let intermediate: ReturnType<typeof texture> | undefined
+  let buffer: ReturnType<typeof framebuffer> | undefined
+
+  // Run the detail passes before tonal edits. Read only the tile interior and
+  // keep noise-filtered overlap on the device for the sharpening pass.
+  function develop(input: ImageData, v: DevelopSettings, edges: boolean) {
+    const denoise = hasNoise(v),
+      sharp = hasMicro(v) || edges
+    if (!denoise && !sharp) return input
+    const { width, height } = input
+    if (width * height > 128000000) return null
+    const n = noiseParams(v),
+      s = sharpParams(v)
+    const pad = (denoise ? n.step : 0) + (sharp ? (v.clarity ? 16 : v.texture ? 4 : 3) : 0)
+    const w = Math.min(tile, width),
+      h = Math.min(tile, height)
+    const tw = Math.min(width, w + pad * 2),
+      th = Math.min(height, h + pad * 2)
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0)
+    original.reserve(tw, th)
+    output.reserve(w, h)
+    if (denoise && sharp) {
+      intermediate ??= texture(6, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE)
+      intermediate.reserve(tw, th)
+      buffer ??= framebuffer(intermediate.handle)
+    }
+    if (denoise) {
+      clean ??= program(gl, denoiseShader)
+      clean.use()
+      gl.uniform1i(clean.uniform('pixels'), original.unit)
+      gl.uniform4f(clean.uniform('gains'), n.luma, n.chroma, n.invY, n.invC)
+      gl.uniform3f(clean.uniform('tuning'), n.contrast, n.step, n.smooth)
+    }
+    if (sharp) {
+      enhance ??= program(gl, microShader)
+      enhance.use()
+      gl.uniform1i(enhance.uniform('pixels'), denoise ? intermediate!.unit : original.unit)
+      gl.uniform4f(enhance.uniform('sharpen'), s.gain, s.detail, s.mask, s.radiusScale)
+      gl.uniform2f(enhance.uniform('radius'), s.radius2, s.radius3)
+      gl.uniform3f(enhance.uniform('presence'), s.texture, s.clarity, s.dehaze)
+      gl.uniform1i(enhance.uniform('edges'), edges ? 1 : 0)
+    }
+    const src = new Uint8Array(input.data.buffer, input.data.byteOffset, input.data.byteLength)
+    const result = new ImageData(width, height),
+      dst = new Uint8Array(result.data.buffer)
+    gl.pixelStorei(gl.PACK_ROW_LENGTH, width)
+    for (let y = 0; y < height; y += tile)
+      for (let x = 0; x < width; x += tile) {
+        const cols = Math.min(tile, width - x),
+          rows = Math.min(tile, height - y)
+        const left = Math.max(0, x - pad),
+          top = Math.max(0, y - pad)
+        const sw = Math.min(width, x + cols + pad) - left,
+          sh = Math.min(height, y + rows + pad) - top
+        original.upload(sw, sh, src, width, 4 * (top * width + left))
+        if (denoise) {
+          if (sharp) buffer!()
+          else target()
+          clean!.use()
+          gl.uniform2i(clean!.uniform('extent'), sw, sh)
+          gl.uniform2i(clean!.uniform('inset'), sharp ? 0 : x - left, sharp ? 0 : y - top)
+          gl.viewport(0, 0, sharp ? sw : cols, sharp ? sh : rows)
+          gl.drawArrays(gl.TRIANGLES, 0, 3)
+          check(gl)
+        }
+        if (sharp) {
+          target()
+          enhance!.use()
+          gl.uniform2i(enhance!.uniform('extent'), sw, sh)
+          gl.uniform2i(enhance!.uniform('inset'), x - left, y - top)
+          gl.viewport(0, 0, cols, rows)
+          gl.drawArrays(gl.TRIANGLES, 0, 3)
+        }
+        gl.readPixels(0, 0, cols, rows, gl.RGBA, gl.UNSIGNED_BYTE, dst, 4 * (y * width + x))
+        check(gl)
+      }
+    return result
+  }
+  return { gl, render, develop }
 }
 
 let renderer: ReturnType<typeof createRenderer> | null | undefined
@@ -305,6 +387,22 @@ export function gpuProcess(source: ImageData, edit: Edit): ImageData | null {
   }
 }
 
+export function gpuDevelop(input: ImageData, v: DevelopSettings, edges = false): ImageData | null {
+  if (!edges && !hasNoise(v) && !hasMicro(v)) return input
+  const device = initialize()
+  if (!device) return null
+  try {
+    const result = device.develop(input, v, edges)
+    if (result) {
+      status.frames++
+      status.reason = ''
+    }
+    return result
+  } catch (error) {
+    disable(error)
+    return null
+  }
+}
 export function gpuInfo(): Info {
   initialize()
   return { ...status }

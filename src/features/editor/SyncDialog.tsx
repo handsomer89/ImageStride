@@ -6,7 +6,19 @@ import { regionConfig } from '../../engine/masks/semantic'
 import { backdropConfig } from '../../engine/masks/background'
 import { portraitKeys, pairs, keyNames } from '../../engine/portrait/types'
 import { selectPortrait } from '../../engine/portrait/settings'
+import { hasDevelop } from '../../engine/develop/settings'
+import { lensConfig } from '../../engine/depth/lens'
+import { guardConfig } from '../../engine/guard/mask'
+import { lightingConfig } from '../../engine/lighting/settings'
 import './sync.css'
+
+const extra = [
+  ['develop', '调色细节', '降噪、锐化、纹理、清晰度和去除薄雾，RAW 解码设置仅应用于兼容原片。'],
+  ['guard', '液化背景修复', '在目标照片分离人物，保留目标原有的冻结区。'],
+  ['lighting', '光影重塑', '同步灯光配置，并按需重新计算每张照片的深度和选区。'],
+  ['lens', '镜头虚化', '自动对焦将重新定位主体。手动焦点按相对景深同步，不复制笔刷。'],
+] as const
+type Extra = (typeof extra)[number][0]
 
 type Props = {
   save: boolean
@@ -58,6 +70,11 @@ export default function SyncDialog({
   const [withCurves, setCurves] = useState(!layersOnly && !!current.edit.curves)
   const [withLut, setLut] = useState(!layersOnly && !!current.edit.lut)
   const [withDetail, setDetail] = useState(!layersOnly && !!current.edit.detail)
+  const extras = extra.filter(([key]) => !!current.edit[key])
+  const activeExtras = extras
+    .filter(([key]) => (key === 'develop' ? hasDevelop(current.edit.develop) : current.edit[key]?.enabled))
+    .map(([key]) => key)
+  const [included, setIncluded] = useState<Extra[]>(layersOnly ? [] : activeExtras)
   const [withTone, setTone] = useState(!layersOnly && !!current.edit.complexion?.strength)
   const [withRegions, setRegions] = useState(!layersOnly && !!current.edit.semantic)
   const customBackground = current.edit.background?.mode === 'image'
@@ -79,6 +96,7 @@ export default function SyncDialog({
       (withMixer && photo.edit.manualMixer) ||
       (withCurves && photo.edit.manualCurves) ||
       (photo.edit.repair?.manual && (beauty.includes('acne') || beauty.includes('spots'))) ||
+      included.some((key) => isManual(photo.edit, key)) ||
       (withDetail && isManual(photo.edit, 'detail')) ||
       (withLut && isManual(photo.edit, 'lut')) ||
       (withTone && isManual(photo.edit, 'complexion')) ||
@@ -94,6 +112,7 @@ export default function SyncDialog({
     Number(withCurves) +
     Number(withLocal) +
     Number(withDetail) +
+    included.length +
     Number(withLut) +
     Number(withTone) +
     Number(withRegions) +
@@ -136,6 +155,11 @@ export default function SyncDialog({
       const { strength, texture } = current.edit.complexion
       effects.complexion = { strength, texture }
     }
+    const { lighting, lens, guard, develop } = current.edit
+    if (included.includes('lighting') && lighting) effects.lighting = lightingConfig(lighting)
+    if (included.includes('lens') && lens) effects.lens = lensConfig(lens)
+    if (included.includes('guard') && guard) effects.guard = guardConfig(guard)
+    if (included.includes('develop') && develop) effects.develop = { ...develop }
     if (withDetail) effects.detail = current.edit.detail
     if (withLut) effects.lut = current.edit.lut
     if (withRegions && current.edit.semantic)
@@ -249,6 +273,7 @@ export default function SyncDialog({
           </span>
           <button
             onClick={() => {
+              setIncluded(extras.map(([key]) => key))
               setBeauty(available)
               setFields(keys)
               setLut(!!current.edit.lut)
@@ -266,6 +291,7 @@ export default function SyncDialog({
           </button>
           <button
             onClick={() => {
+              setIncluded(activeExtras)
               setBeauty(active)
               setFields(adjusted)
               setLut(!!current.edit.lut)
@@ -283,6 +309,7 @@ export default function SyncDialog({
           </button>
           <button
             onClick={() => {
+              setIncluded([])
               setBeauty([])
               setFields([])
               setLut(false)
@@ -367,6 +394,21 @@ export default function SyncDialog({
               </div>
             </div>
           )}
+          {extras.map(([key, label, hint]) => (
+            <div key={key} className="sy-group">
+              <label className="sy-title">
+                <input
+                  type="checkbox"
+                  checked={included.includes(key)}
+                  onChange={(e) =>
+                    setIncluded(e.target.checked ? [...included, key] : included.filter((k) => k !== key))
+                  }
+                />
+                {label}
+              </label>
+              <div className="sy-desc">{hint}</div>
+            </div>
+          ))}
           {!!current.edit.complexion?.strength && (
             <div className="sy-group">
               <label className="sy-title">
@@ -414,11 +456,15 @@ export default function SyncDialog({
             <div className="sy-group">
               <label className="sy-title">
                 <input type="checkbox" checked={withDetail} onChange={(e) => setDetail(e.target.checked)} />
-                AI 超清
+                {current.edit.detail.model === 'bicubic' ? '经典放大' : 'AI 超清'}
               </label>
               <div className="sy-desc">
                 导出 2 倍 ·{' '}
-                {current.edit.detail.regions ? '分区增强' : '全图 ' + current.edit.detail.strength + '%'}
+                {current.edit.detail.model === 'bicubic'
+                  ? '经典插值'
+                  : current.edit.detail.regions
+                    ? '分区增强'
+                    : '全图 ' + current.edit.detail.strength + '%'}
               </div>
             </div>
           )}

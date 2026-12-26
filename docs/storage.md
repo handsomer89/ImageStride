@@ -4,15 +4,17 @@
 
 桌面版默认使用 `%APPDATA%\ImageStride\library.sqlite3`。原片保留在原目录，数据库记录文件引用、缩略图、编辑参数及编辑需要的局部数据。项目中可能包含人脸坐标和局部像素信息，请把项目备份视作私人资料。
 
-## 0.4 的存储布局
+## 存储布局
 
 | 位置 | 保存内容 |
 | --- | --- |
 | `photos` | 每个照片 ID 的本地原片路径、缩略图。虚拟副本有独立 ID，可以引用同一原片。 |
 | `catalog` | 项目、照片的轻量编辑参数、预设、当前选择和回收站。仍采用可解析为 Library 的 JSON。 |
-| `edit_assets` | 以内容的 SHA-256 为键，保存滤镜表、智能分区与画笔蒙版、背景遮罩、自定义背景图片及人像修复块。同一内容在多个照片或预设中使用时，只存一份。 |
+| `edit_assets` | 以内容的 SHA-256 为键，保存滤镜表、智能分区与画笔蒙版、背景遮罩、自定义背景图片、人像修复块、深度图和冻结笔刷。同一内容在多个照片或预设中使用时，只存一份。 |
 
-[字段遍历器](../desktop/asset-fields.mjs)仅处理照片的 `lut.data`、`semantic.map.payload`、`semantic.layers[].custom.payload`、`background.matte.payload`、`background.image.payload`、`repair.patches[].map.payload`、`complexion.patches[].map.payload`，以及预设的 `lut.data`。目录中这些位置使用 `@imagestride:edit:1:` 开头的引用。文件名、标题等普通字符串不会被解析为引用。
+[字段遍历器](../desktop/asset-fields.mjs)仅处理照片的 `lut.data`、`semantic.map.payload`、`semantic.layers[].custom.payload`、`background.matte.payload`、`background.image.payload`、`repair.patches[].map.payload`、`complexion.patches[].map.payload`、`lighting` 与 `lens` 的 `depth` 和 `matte`、`lens.paint`、`guard.matte` 与 `guard.freeze` 的 `payload`，以及预设的 `lut.data`。目录中这些位置使用 `@imagestride:edit:1:` 开头的引用。文件名、标题等普通字符串不会被解析为引用。
+
+0.5 继续使用原表。旧照片没有新增字段时按中性参数显示。算法首选项在当前设备保存，图片只记录实际处理参数和必要的局部结果。跨照片相似度、头像列表和 SFace 向量不进入编辑数据。RAW 元数据仅保留相机与镜头曝光的必要数值和拜耳兼容性，不采集 GPS、机身序列号或作者。
 
 ## 保存、撤销及异常恢复
 

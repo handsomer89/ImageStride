@@ -10,7 +10,7 @@ export type Analysis = {
 }
 type Plan = ReturnType<typeof currentPlan> & { boxes?: FaceBox[] }
 type Mask = { width: number; height: number; data: Uint8Array }
-const cache = new WeakMap<HTMLCanvasElement, { key: string; result: Promise<Analysis> }>()
+const cache = new WeakMap<HTMLCanvasElement, Map<string, Promise<Analysis>>>()
 let worker: Worker | undefined
 let workerKey = ''
 let cooldown = 0
@@ -84,15 +84,25 @@ async function withFallback<T>(canvas: HTMLCanvasElement, gpu: boolean, plan?: P
 export async function analyze(
   canvas: HTMLCanvasElement,
   gpu: boolean,
-  flags: { facesOnly?: boolean; refresh?: boolean } = {},
+  flags: { facesOnly?: boolean; refresh?: boolean; plan?: ReturnType<typeof currentPlan> } = {},
 ): Promise<Analysis> {
   await initModels()
-  const plan: Plan = { ...currentPlan(), boxes: [] }
+  // Comparisons use an explicit, private plan. Never write a temporary
+  // preference or let a trial replace the editor's cached landmarks.
+  const plan: Plan = { ...(flags.plan ?? currentPlan()), boxes: [] }
   if (flags.facesOnly) plan.pose = undefined
   if (!plan.face && !plan.pose) return { points: { faces: [], bodies: [] }, engine: '未安装' }
-  const key = JSON.stringify([gpu, plan])
-  const prior = cache.get(canvas)
-  if (!flags.refresh && prior?.key === key) return prior.result
+  if (
+    flags.plan &&
+    ((plan.face && !installed('face')) ||
+      (plan.group && !installed('yunet')) ||
+      (plan.pose && !installed(plan.pose)))
+  )
+    throw Error('所选识别模型未安装')
+  const key = JSON.stringify([!!flags.plan, gpu, plan.face, plan.pose, plan.group])
+  const entries = cache.get(canvas) ?? new Map<string, Promise<Analysis>>()
+  const prior = entries.get(key)
+  if (!flags.refresh && prior) return prior
   const result = enqueue(async () => {
     let groupFailed = false
     if (plan.group)
@@ -105,10 +115,14 @@ export async function analyze(
     const { result: points, engine } = await withFallback<Landmarks>(canvas, gpu, plan)
     return { points, engine, groupFailed }
   })
-  cache.set(canvas, { key, result })
-  result.catch(() => {
-    if (cache.get(canvas)?.result === result) cache.delete(canvas)
-  })
+  cache.set(canvas, entries)
+  entries.set(key, result)
+  const discard = () => {
+    if (entries.get(key) === result) entries.delete(key)
+  }
+  result.then((value) => {
+    if (value.groupFailed) discard()
+  }, discard)
   return result
 }
 export function segment(canvas: HTMLCanvasElement, gpu: boolean) {

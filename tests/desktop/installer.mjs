@@ -26,6 +26,13 @@ const checks = String.raw`
     Push $ISYunetControl
     Call ISModelChanged
     FileWrite $6 "group=$ISModelIds$\r$\n"
+    #{NSD_Uncheck} $ISFaceControl
+    Push $ISFaceControl
+    Call ISModelChanged
+    #{NSD_Check} $ISSfaceControl
+    Push $ISSfaceControl
+    Call ISModelChanged
+    FileWrite $6 "sface=$ISModelIds$\r$\n"
     #{NSD_Check} $ISAbpnControl
     Push $ISAbpnControl
     Call ISModelChanged
@@ -52,6 +59,9 @@ const checks = String.raw`
     FileWrite $6 "repair=$ISModelIds$\r$\n"
     #{NSD_Check} $ISSmoothControl
     #{NSD_Check} $ISYunetControl
+    #{NSD_Check} $ISSfaceControl
+    #{NSD_Check} $ISDenoiseControl
+    #{NSD_Check} $ISDepthControl
     #{NSD_Check} $ISDetailControl
     #{NSD_CB_SetSelectionIndex} $ISPoseControl 2
     Push $ISPoseControl
@@ -114,10 +124,11 @@ for (const mode of ['/S', 'update', 'existing', 'existing-system']) {
   assert.ok(!existsSync(marker), mode)
 }
 run([])
-const expected = 'face,pose-heavy,yunet,segment,matte,abpn,smooth,detail'
+const expected = 'face,pose-heavy,yunet,segment,matte,abpn,smooth,detail,sface,depth-full,drunet'
 assert.deepEqual((await readFile(choices, 'utf8')).trim().split('\r\n'), [
   'empty=',
   'group=face,yunet',
+  'sface=face,sface',
   'clear=',
   'smooth=face,smooth',
   'lite=pose-lite',
@@ -127,7 +138,7 @@ assert.deepEqual((await readFile(choices, 'utf8')).trim().split('\r\n'), [
 const saved = await readFile(marker, 'utf8')
 assert.match(
   saved,
-  /^\[models\]\r\nbatch=\d{18}\r\nids=face,pose-heavy,yunet,segment,matte,abpn,smooth,detail\r\n$/,
+  /^\[models\]\r\nbatch=\d{18}\r\nids=face,pose-heavy,yunet,segment,matte,abpn,smooth,detail,sface,depth-full,drunet\r\n$/,
 )
 run(['/S'])
 assert.ok(!existsSync(marker), '静默升级后不能保留旧选择')

@@ -1,6 +1,6 @@
 {
   "name": "imagestride",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "productName": "ImageStride",
   "author": "handsomer89",
   "description": "ImageStride 摄影后期与本地人像精修",
@@ -19,6 +19,7 @@
     "test:desktop": "node tests/desktop/smoke.mjs",
     "test:win": "node tests/desktop/package.mjs && node tests/desktop/startup.mjs release/%npm_package_version%/win-unpacked/ImageStride.exe && node tests/desktop/smoke.mjs release/%npm_package_version%/win-unpacked/ImageStride.exe && node tests/desktop/features.mjs && node tests/desktop/model-center.mjs release/%npm_package_version%/win-unpacked/ImageStride.exe",
     "test:ai": "node tests/desktop/portrait.mjs release/%npm_package_version%/win-unpacked/ImageStride.exe && node tests/desktop/ai.mjs release/%npm_package_version%/win-unpacked/ImageStride.exe && node tests/desktop/group.mjs release/%npm_package_version%/win-unpacked/ImageStride.exe && node tests/desktop/creative.mjs release/%npm_package_version%/win-unpacked/ImageStride.exe",
+    "test:studio": "node tests/desktop/algorithms.mjs release/%npm_package_version%/win-unpacked/ImageStride.exe && node tests/desktop/camera.mjs release/%npm_package_version%/win-unpacked/ImageStride.exe && node tests/desktop/scene.mjs release/%npm_package_version%/win-unpacked/ImageStride.exe && node tests/desktop/matching.mjs release/%npm_package_version%/win-unpacked/ImageStride.exe",
     "benchmark:portrait": "node tests/desktop/portrait-perf.mjs release/%npm_package_version%/win-unpacked/ImageStride.exe",
     "benchmark:win": "node tests/desktop/benchmark.mjs release/%npm_package_version%/win-unpacked/ImageStride.exe",
     "test": "node --experimental-strip-types --test tests/unit/*.test.ts",

@@ -1,6 +1,6 @@
 # Optional vision models and adapted inference code
 
-ImageStride compiled this notice for the five optional models below.
+ImageStride compiled this notice for the eleven optional model files below.
 The Windows installer includes the attribution and license texts. Users
 obtain the model files separately through the model manager or local import.
 The size and SHA-256 refer to the original file before inference. A mirror,
@@ -70,3 +70,25 @@ The ONNX Runtime, DirectML and MediaPipe runtime licenses are supplied
 separately under `resources/licenses/onnxruntime/` and
 `resources/licenses/mediapipe/`. The four MediaPipe model notices are
 in `resources/licenses/mediapipe-models/`.
+## OpenCV SFace · matching a chosen subject
+
+- [SFace 2021dec ONNX file](https://huggingface.co/opencv/face_recognition_sface/blob/89e1f6f89ab68a12ab974b5b65162abf464a461f/face_recognition_sface_2021dec.onnx), 38,696,353 bytes, SHA-256 `0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79`.
+- The OpenCV Zoo [SFace directory](https://github.com/opencv/opencv_zoo/blob/main/models/face_recognition_sface/LICENSE) provides the [Apache-2.0 license](LICENSE.apache). ImageStride uses its own face alignment, ranking and confirmation workflow. See [upstream discussion about training data and commercial use](https://github.com/opencv/opencv_zoo/issues/313). No expanded rights to training data or personal likenesses are asserted.
+
+## Depth Anything V2 Small · relative scene depth
+
+- [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2) by Lihe Yang, Bingyi Kang, Zilong Huang, Xiaogang Xu, Jiashi Feng and Hengshuang Zhao. [Apache License 2.0](LICENSE.apache) for the **Small** model. This entry covers only Small. Larger variants have separate license terms.
+- [ONNX conversion](https://huggingface.co/onnx-community/depth-anything-v2-small/tree/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx), cached under distinct names for full and reduced precision. The local engine normalizes relative depth and computes surface and defocus effects independently.
+- `depth_anything_v2_small.onnx`, 99,060,839 bytes, SHA-256 `afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c`.
+- `depth_anything_v2_small_fp16.onnx`, 49,642,442 bytes, SHA-256 `2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04`.
+
+## DRUNet and NAFNet · local RGB noise reduction
+
+- `drunet_color.onnx`, 130,589,232 bytes, SHA-256 `2ae3ab5eb15daac2ee79be984d584b908ce7f0f60b27be87d005f728c2aa0087`. [ONNX model by synthscript](https://huggingface.co/synthscript/drunet-color-onnx/tree/a2b9fccfa27b197f44a3876c567f5e48970c44a7) from Kai Zhang's [KAIR](https://github.com/cszn/KAIR/releases/tag/v1.0). [MIT license](LICENSE.drunet). Consult the [training corpus note](https://huggingface.co/synthscript/drunet-color-onnx#a-note-on-the-training-corpora) including DIV2K before deployment.
+- `nafnet-sidd-w32-fp16.onnx`, 58,957,563 bytes, SHA-256 `74bb136d6e78ebab8490c7db29b5bda37c270bd382a03990c66d9cc17271f581`. [ONNX release by tomfl](https://huggingface.co/tomfl/obscura-models/tree/d55684db2a6d43c29bed6223c6bbf0fb11bbcdae) from the [Megvii NAFNet](https://github.com/megvii-research/NAFNet) SIDD checkpoint. [Upstream license including BasicSR notices](LICENSE.nafnet). The [SIDD data](https://abdokamel.github.io/sidd/) are not included.
+- ImageStride implements independent noise sampling, tiling, blending and preview logic. The referenced ONNX files are used unchanged, with no accompanying training images.
+
+## QuickSRNet Large · optional fast enlargement
+
+- [Original float32 checkpoint](https://github.com/quic/aimet-model-zoo/releases/download/phase_2_january_artifacts/quicksrnet_large_4x_checkpoint_float32.pth.tar), 5,259,689 bytes, SHA-256 `c366b9e2f1436cec4d49d4cc18f65af53ee82a8f4a1a8af13a64cf1ef6a9c0fb`.
+- [AIMET Model Zoo](https://github.com/quic/aimet-model-zoo/tree/1bd2bf5b17cdda9251437c444009b29e1a25054b/aimet_zoo_torch/quicksrnet), [license text and attribution](LICENSE.quicksrnet), [link to the original trained model license](https://huggingface.co/qualcomm/QuickSRNetLarge/blob/main/LICENSE). ImageStride independently assembles its inference graph from verified raw tensor ranges. The graph template contains wiring and offsets. Neither the trained weights nor compiled AI Hub assets are distributed.

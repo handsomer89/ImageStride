@@ -1,5 +1,6 @@
 // No model files or network access required. Set IMAGESTRIDE_TEST_DOWNLOAD=1 for a
 // real domestic-first face-model download, cancellation, verification, and restart.
+import { manifest } from '../../desktop/models/manifest.cjs'
 import { session, workspace, expect, root } from './session.mjs'
 import { join } from 'node:path'
 import { readFile, readdir, writeFile, mkdir } from 'node:fs/promises'
@@ -22,7 +23,26 @@ await session(ctx, async ({ page, btn, panel, choose, app, screenshot, digest })
   await screenshot('empty')
   await btn('模型中心', page.locator('.head-right')).click()
   const dialog = page.getByRole('dialog', { name: '模型中心' })
-  await expect(dialog.locator('[data-model]')).toHaveCount(9)
+  await expect(dialog.locator('[data-model]')).toHaveCount(manifest.length)
+  await btn('算法选择', dialog).click()
+  const choices = dialog.locator('.ms-section')
+  await expect(choices).toHaveCount(10)
+  await expect(btn('DRUNet', dialog)).toHaveAttribute('aria-pressed', 'true')
+  await expect(dialog.locator('[data-feature=noise]')).toContainText('当前使用 快速降噪')
+  await expect(dialog.locator('[data-feature=upscale]')).toContainText('当前使用 双三次')
+  await screenshot('strategies')
+  await btn('轻量优先', dialog).click()
+  await expect(btn('轻量姿态', dialog)).toHaveAttribute('aria-pressed', 'true')
+  await btn('画质优先', dialog).click()
+  await btn('NAFNet', dialog).click()
+  await expect(btn('NAFNet', dialog)).toHaveAttribute('aria-pressed', 'true')
+  await dialog
+    .locator('[data-feature=noise]')
+    .getByRole('button', { name: /选择下载/ })
+    .click()
+  await expect(dialog.locator('[data-model=denoise] input')).toBeChecked()
+  await expect(dialog.locator('[data-model=drunet] input')).not.toBeChecked()
+  await expect(dialog.locator('[data-model] input:checked')).toHaveCount(1)
   await btn('人像基础', dialog).click()
   await expect(dialog.getByLabel('面部精修', { exact: true })).toBeChecked()
   await expect(dialog.getByLabel('全身美型 · 轻量', { exact: true })).toBeChecked()
@@ -74,12 +94,17 @@ await session(ctx, async ({ page, btn, panel, choose, app, screenshot, digest })
   } else {
     await btn('关闭', dialog).click()
     await panel('背景')
-    await expect(page.getByText('安装精细抠图', { exact: true })).toBeVisible()
+    await expect(page.getByText('安装人物抠图', { exact: true })).toBeVisible()
     assert.equal((await readdir(dir)).length, 0)
   }
 })
 await session(ctx, async ({ page, btn }) => {
   assert.equal(await page.evaluate(() => window.imageStride.compact), true)
+  await btn('模型中心', page.locator('.head-right')).click()
+  const center = page.locator('.model-center')
+  await btn('算法选择', center).click()
+  await expect(btn('NAFNet', center)).toHaveAttribute('aria-pressed', 'true')
+  await btn('关闭', center).click()
   await btn('硬件加速').click()
   await expect(page.getByLabel('内存模式')).toHaveValue('compact')
   await expect(page.locator('.device-info')).toContainText('2048 像素预览')

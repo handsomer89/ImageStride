@@ -26,11 +26,23 @@ import { supportsDetail } from '../../engine/masks/detail'
 import type { Raster } from '../../engine/masks/raster'
 import { sourceFor } from '../../engine/render'
 import { matteFor, separate } from '../../engine/masks/prepare'
+import { lightEdit, lensEdit } from './scene'
 import { installed } from '../../platform/models'
+import { networkCapable } from '../../../desktop/ai/denoise/preview.mjs'
 
 export type Effects = Pick<
   Preset,
-  'portrait' | 'repair' | 'complexion' | 'semantic' | 'background' | 'lut' | 'detail'
+  | 'portrait'
+  | 'repair'
+  | 'complexion'
+  | 'semantic'
+  | 'background'
+  | 'lut'
+  | 'detail'
+  | 'guard'
+  | 'lighting'
+  | 'lens'
+  | 'develop'
 > & { append?: boolean; backdropImage?: Raster }
 export function withPreset(e: Edit, p: Preset, protect: boolean) {
   const next = patchValues(e, p.values, false)
@@ -56,7 +68,16 @@ export function withPreset(e: Edit, p: Preset, protect: boolean) {
   return result
 }
 export function needsAnalysis(p: Effects) {
-  return !!(p.portrait || p.semantic || p.background || p.complexion)
+  return !!(
+    p.portrait ||
+    p.semantic ||
+    p.background ||
+    p.complexion ||
+    p.guard ||
+    p.lighting ||
+    p.lens ||
+    p.develop
+  )
 }
 
 // Only parameters cross the photo boundary. Masks, repair deltas and landmarks
@@ -74,18 +95,37 @@ export async function prepareEffects(
   const issues = new Set<string>()
   let canvas = original
   async function image() {
-    return (canvas ??= await sourceFor(photo, params.repair ? 2560 : 1600))
+    return (canvas ??= await sourceFor({ ...photo, edit }, params.repair ? 2560 : 1600))
   }
   async function locate(face = true, body = false) {
     const saved = edit.portrait?.landmarks
     if (saved && (!face || saved.faces.length) && (!body || saved.bodies.length)) return saved
     return landmarksFor(await image(), edit, gpu, face, body)
   }
+  if (params.develop && (!protect || !isManual(edit, 'develop'))) {
+    const develop = { ...params.develop }
+    if (develop.fbdd && (!photo.raw || photo.camera?.bayer === false)) {
+      develop.fbdd = 0
+      issues.add('非拜耳 RAW，已跳过解码降噪')
+    }
+    if (
+      develop.neural &&
+      (!installed(develop.model ?? 'denoise') || !networkCapable(photo.width, photo.height))
+    ) {
+      develop.neural = 0
+      issues.add('AI 降噪不可用或尺寸超限')
+    }
+    if ((base.develop?.fbdd ?? 0) !== develop.fbdd) canvas = null
+    syncGroup(edit, 'develop', develop)
+  }
   if (params.lut && (!protect || !isManual(edit, 'lut'))) syncGroup(edit, 'lut', params.lut)
   if (params.detail && (!protect || !isManual(edit, 'detail'))) {
     const { width, height } = sizeOf(photo)
     if (!supportsDetail(width, height)) issues.add('超清尺寸超出上限')
-    else if (!installed('detail') || (params.detail.regions && !installed('segment')))
+    else if (
+      (params.detail.model !== 'bicubic' && !installed(params.detail.model ?? 'detail')) ||
+      (params.detail.regions && !installed('segment'))
+    )
       issues.add('超清所需模型未安装')
     else syncGroup(edit, 'detail', params.detail)
   }
@@ -215,6 +255,38 @@ export async function prepareEffects(
       syncGroup(edit, 'background', backdrop)
     } catch {
       issues.add('抠图不可用')
+    }
+  }
+  if (params.guard && (!protect || !isManual(base, 'guard'))) {
+    try {
+      report('计算液化保护范围')
+      const quality = params.guard.quality
+      const matte =
+        base.guard?.quality === quality
+          ? base.guard.matte
+          : edit.background?.quality === quality
+            ? edit.background.matte
+            : await matteFor(await image(), gpu, quality, edit.semantic?.map)
+      syncGroup(edit, 'guard', { ...params.guard, matte, freeze: base.guard?.freeze })
+    } catch {
+      issues.add('液化保护需要人物分割')
+    }
+  }
+  if (params.lighting && (!protect || !isManual(base, 'lighting'))) {
+    try {
+      const result = await lightEdit(image, edit, params.lighting, gpu, report)
+      edit.portrait = result.portrait
+      syncGroup(edit, 'lighting', result.lighting)
+    } catch {
+      issues.add('光影所需模型或区域不可用')
+    }
+  }
+  if (params.lens && (!protect || !isManual(base, 'lens'))) {
+    try {
+      const result = await lensEdit(image, edit, params.lens, gpu, report)
+      syncGroup(edit, 'lens', result.lens)
+    } catch {
+      issues.add('镜头虚化缺少深度或人物选区')
     }
   }
   return { edit, issues }

@@ -1,14 +1,19 @@
-import { useState, type ComponentProps } from 'react'
+import { useState, useEffect, useCallback, type ComponentProps } from 'react'
 import { Slider } from '../editor/Adjust'
-import { keepLandmarks } from '../../engine/portrait/subjects'
+import { keepLandmarks, initialRepair } from '../../engine/portrait/subjects'
+import { changePortrait } from '../../engine/portrait/settings'
+import type { Landmarks } from '../../engine/portrait/types'
 import {
-  complexionDefaults,
-  updateComplexion,
-  clearComplexion,
-  type ComplexionSettings,
-} from '../../engine/portrait/complexion'
+  hasActiveTone,
+  naturalMethods,
+  naturalResult,
+  resetTone,
+  switchTone,
+  toneFor,
+} from '../../engine/portrait/toneMode'
+import { complexionDefaults, type ComplexionSettings } from '../../engine/portrait/complexion'
 import { Box, Columns2, ScanLine, Sparkles, RotateCcw } from 'lucide-react'
-import { currentPlan, installed } from '../../platform/models'
+import { currentPlan, installed, method, preferred } from '../../platform/models'
 import { ModelNeeded, useModels, type OpenModels } from '../models/ModelCenter'
 import {
   redetect,
@@ -16,6 +21,7 @@ import {
   prepareComplexion,
   landmarksFor,
   type Generate,
+  type Progress,
 } from '../../engine/portrait/learned'
 import { repairFor, setRepair, clearRepair, type RepairMode } from '../../engine/portrait/repair'
 import PortraitPanel from './PortraitPanel'
@@ -27,110 +33,274 @@ type Props = ComponentProps<typeof PortraitPanel> & {
   generate: Generate
   compare: boolean
   onCompare: (active: boolean) => void
+  compareTone: boolean
+  onCompareTone: (active: boolean) => void
+  onMatch: (who: number | null) => void
 }
 
-export default function PortraitWorkspace({ open, generate, compare, onCompare, ...props }: Props) {
+export default function PortraitWorkspace({
+  open,
+  generate,
+  compare,
+  onCompare,
+  compareTone,
+  onCompareTone,
+  ...props
+}: Props) {
   const lib = useModels()
   const { base, original, gpu, onChange } = props
   const saved = base.portrait?.landmarks
   const repair = base.repair
   const [protection, setProtection] = useState<Record<string, boolean>>({})
-  const [who, subject] = useState<number | null>(null)
+  const [{ who, points }, setSubject] = useState<{ who: number | null; points?: Landmarks }>({ who: null })
+  const subject = useCallback((who: number | null, points: Landmarks) => {
+    setSubject({ who, points })
+  }, [])
+  const [notice, warn] = useState('')
   const setting = repairFor(repair, who)
   const protect = repair ? setting.protect : (protection[String(who)] ?? true)
   const skin = props.edit.complexion
-  const tone = skin && (who === null ? skin : (skin.people?.[who] ?? skin))
-  const toneReady = skin && (who === null ? !!skin.patches.length : skin.patches.some((p) => p.face === who))
-  const missingTone = skin && saved && saved.faces.length > skin.patches.length
-  async function createTone(fillOnly = false) {
-    await generate('AI 匀肤', async (report) => {
-      const points = await landmarksFor(original, base, gpu)
-      const settings = skin
-        ? { strength: skin.strength, texture: skin.texture }
-        : who === null
-          ? complexionDefaults
-          : { strength: 0, texture: 40 }
-      const result = await prepareComplexion(original, points, settings, gpu, report, skin, who ?? undefined)
-      if (fillOnly && result.patches.length === skin?.patches.length)
-        throw Error('剩余人脸较小或不够清晰，已保留原来的匀肤')
-      const complexion = fillOnly ? result : updateComplexion(result, complexionDefaults, who)
-      return { ...base, complexion, portrait: keepLandmarks(base, points) }
-    })
+  const tone = toneFor(skin, who)
+  const canCompareTone = tone.neural && tone.settings.strength > 0 && hasActiveTone(props.edit, who)
+  const known = saved ?? points
+  const missingTone = !!(skin && known && known.faces.length > skin.patches.length)
+  const canTone = installed('smooth') && !!(installed('face') || known?.faces.length)
+  const canRepair = installed('abpn') && !!(installed('face') || known?.faces.length)
+  // New, untouched faces start with the user's chosen method. Never change
+  // an older recipe just because more models have been installed since.
+  const initialMode = method('repair')
+  const suggested =
+    who !== -1 &&
+    canRepair &&
+    !repair &&
+    initialRepair(base, who) &&
+    (initialMode === 'neural' || initialMode === 'hybrid')
+      ? initialMode
+      : undefined
+  const visibleMode = suggested ?? setting.mode
+  const explicitBase = known ? { ...base, portrait: keepLandmarks(base, known) } : base
+  // Changes to the active subject must not leave a comparison behind with
+  // no corresponding control in view.
+  useEffect(() => {
+    if (compareTone && !canCompareTone) onCompareTone(false)
+    if (compare && (who === -1 || setting.mode === 'classic')) onCompare(false)
+  }, [who, compareTone, compare, canCompareTone, setting.mode, onCompare, onCompareTone])
+
+  async function createTone(edit: typeof base, report: Progress, fillOnly = false) {
+    const prev = edit.complexion
+    const landmarks = await landmarksFor(original, edit, gpu)
+    const settings = { strength: prev?.strength ?? 0, texture: prev?.texture ?? complexionDefaults.texture }
+    const result = await prepareComplexion(original, landmarks, settings, gpu, report, prev, who ?? undefined)
+    if (fillOnly && result.patches.length === prev?.patches.length)
+      throw Error('剩余人脸较小或不够清晰，已保留原来的匀肤')
+    const complexion = fillOnly ? result : switchTone(result, who, 'neural', toneFor(prev, who).settings)
+    return { ...edit, complexion, portrait: keepLandmarks(edit, landmarks) }
+  }
+  function selectTone(neural: boolean) {
+    warn('')
+    if (!neural) {
+      if (compareTone) onCompareTone(false)
+      if (tone.neural || !tone.explicit || (who !== null && !skin?.people?.[who]))
+        onChange({ ...explicitBase, complexion: switchTone(base.complexion, who, 'classic') }, '经典匀肤')
+      return
+    }
+    if (tone.computed && !(canTone && who === null && missingTone && !tone.neural)) {
+      if (!tone.neural || !tone.explicit || (who !== null && !skin?.people?.[who]))
+        onChange({ ...base, complexion: switchTone(base.complexion, who, 'neural') }, 'AI 匀肤')
+      return
+    }
+    if (!canTone) {
+      open(['face', 'smooth'])
+      return
+    }
+    void generate('AI 匀肤', (report) => createTone(explicitBase, report))
   }
   function adjustTone(k: keyof ComplexionSettings, n: number, done: boolean) {
-    if (!skin || !tone) return
-    const next = { strength: tone.strength, texture: tone.texture, [k]: n }
-    onChange({ ...base, complexion: updateComplexion(skin, next, who) }, done ? 'AI 匀肤' : undefined)
-  }
-  function resetTone() {
     if (!skin) return
-    onChange(
-      { ...base, complexion: clearComplexion(skin, who) },
-      who === null ? '重置 AI 匀肤' : '还原单人匀肤',
-    )
+    const settings = { ...tone.settings, [k]: n }
+    onChange({ ...base, complexion: switchTone(skin, who, 'neural', settings) }, done ? 'AI 匀肤' : undefined)
+  }
+  function clearTone() {
+    if (!skin) return
+    if (compareTone) onCompareTone(false)
+    onChange({ ...base, complexion: resetTone(skin, who) }, who === null ? '重置 AI 匀肤' : '还原单人匀肤')
+  }
+  function natural(edit: typeof base) {
+    warn('')
+    const { mode, neural } = naturalMethods(base, who, {
+      repair: method('repair'),
+      tone: method('tone'),
+      canTone,
+      canRepair,
+    })
+    // Natural skin uses the selected models only when available. Build all
+    // layers before committing so one Undo restores the entire prior edit.
+    if (mode === 'classic' && repair && setting.mode !== 'classic')
+      edit = { ...edit, repair: setRepair(repair, who, { mode, protect }, false) }
+    if (!neural && tone.neural) edit = { ...edit, complexion: switchTone(edit.complexion, who, 'classic') }
+    if (mode === 'classic' && !neural) {
+      onChange(naturalResult(base, edit, who), '自然美肤')
+      return
+    }
+    void generate('自然美肤', async (report) => {
+      let result = edit
+      const skipped: string[] = []
+      if (mode !== 'classic') {
+        try {
+          result = await selectRepair(original, result, { mode, protect }, gpu, report, who)
+        } catch (error) {
+          if (error instanceof Error && error.message === '已取消') throw error
+          skipped.push('AI 祛瑕')
+        }
+      }
+      if (neural) {
+        try {
+          result = await createTone(result, report)
+        } catch (error) {
+          if (error instanceof Error && error.message === '已取消') throw error
+          skipped.push('AI 匀肤')
+        }
+      }
+      if (skipped.length) warn(skipped.join('、') + ' 未能更新，已保留原设置并应用基础美肤。')
+      return naturalResult(base, result, who)
+    })
   }
   function panelChange(edit: typeof base, title?: string) {
+    if (suggested && (title === '祛痘' || title === '祛斑') && edit.portrait) {
+      const local = who === null ? edit.portrait.values : edit.portrait.people[who]
+      if (local?.acne || local?.spots) {
+        void generate(title, async (report) => {
+          try {
+            return await selectRepair(original, edit, { mode: suggested, protect }, gpu, report, who)
+          } catch (error) {
+            if (error instanceof Error && error.message === '已取消') throw error
+            warn('此处无法使用首选模型，已保留滑杆值并采用经典祛瑕。')
+            return edit
+          }
+        })
+        return
+      }
+    }
+    if (title === '自然美肤') {
+      natural(edit)
+      return
+    }
     let next = edit
     if (title === '重置祛除瑕疵' || title === '还原为所有人') {
       next = { ...next, repair: clearRepair(base.repair, who) }
       if (compare) onCompare(false)
     }
     if ((title === '还原为所有人' || title === '重置皮肤调整') && skin) {
-      next = { ...next, complexion: clearComplexion(skin, who) }
+      next = { ...next, complexion: resetTone(skin, who) }
+      if (compareTone) onCompareTone(false)
     }
     if (!next.portrait && saved && (next.complexion || next.repair))
       next = { ...next, portrait: { landmarks: saved, values: {}, people: {}, bodies: {}, manual: [] } }
     onChange(next, title)
   }
   const skinTool =
-    who === -1 ? null : tone && skin && toneReady ? (
+    who === -1 ? null : (
       <div className="tone-tool">
-        <div>
-          <span>AI 匀肤</span>
-          <button title="重置 AI 匀肤" onClick={resetTone}>
-            <RotateCcw size={13} />
+        <div className="repair-modes" role="group" aria-label="匀肤方式">
+          <button
+            aria-label="经典匀肤"
+            aria-pressed={!tone.neural}
+            onClick={() => selectTone(false)}
+            title="保留基础磨皮和肤色调整，关闭当前范围的 AI 匀肤"
+          >
+            经典
+          </button>
+          <button
+            aria-pressed={tone.neural}
+            onClick={() => selectTone(true)}
+            title={canTone || tone.computed ? '在基础调整上校正面部肤色与光影' : '前往模型中心安装 AI 匀肤'}
+          >
+            <Sparkles size={13} /> AI 匀肤
           </button>
         </div>
-        {(
-          [
-            ['strength', '匀肤强度'],
-            ['texture', '肌理保留'],
-          ] as const
-        ).map(([k, name]) => (
-          <Slider
-            key={k}
-            name={name}
-            value={tone[k]}
-            onDrag={(n) => adjustTone(k, n, false)}
-            onCommit={(n) => adjustTone(k, n, true)}
-          />
-        ))}
-        {who === null && missingTone && (
-          <button className="mask-scan" onClick={() => createTone(true)}>
-            补算其他人脸 · 已处理 {skin.patches.length} / {saved?.faces.length}
-          </button>
+        {tone.neural && tone.computed && skin ? (
+          <>
+            <div className="repair-options">
+              <button title="重置 AI 匀肤" aria-label="重置 AI 匀肤" onClick={clearTone}>
+                <RotateCcw size={13} />
+                重置
+              </button>
+              <button
+                aria-pressed={compareTone}
+                disabled={!canCompareTone}
+                aria-label={compareTone ? '退出匀肤对比' : '匀肤与经典对比'}
+                title="左侧沿用经典磨皮与均匀肤色，未调时使用当前脸同强度的经典均匀肤色。"
+                onClick={() => onCompareTone(!compareTone)}
+              >
+                <Columns2 size={13} />
+                {compareTone ? '退出对比' : '与经典对比'}
+              </button>
+            </div>
+            {(
+              [
+                ['strength', '匀肤强度'],
+                ['texture', '肌理保留'],
+              ] as const
+            ).map(([k, name]) => (
+              <Slider
+                key={k}
+                name={name}
+                value={tone.settings[k]}
+                onDrag={(n) => adjustTone(k, n, false)}
+                onCommit={(n) => adjustTone(k, n, true)}
+              />
+            ))}
+            {who === null && missingTone && canTone && (
+              <button
+                className="mask-scan"
+                onClick={() => generate('AI 匀肤', (report) => createTone(base, report, true))}
+              >
+                补算其他人脸 · 已处理 {skin.patches.length} / {known?.faces.length}
+              </button>
+            )}
+          </>
+        ) : !canTone && !tone.computed ? (
+          <ModelNeeded ids={['face', 'smooth']} title="安装 AI 匀肤" small open={open} />
+        ) : (
+          tone.neural && <small>当前人脸未计算，请点击 AI 匀肤重试。</small>
         )}
       </div>
-    ) : installed('smooth') && (installed('face') || saved?.faces.length) ? (
-      <button className="mask-scan" onClick={() => createTone()}>
-        <Sparkles size={14} />
-        AI 匀肤
-      </button>
-    ) : (
-      <ModelNeeded ids={['face', 'smooth']} title="安装 AI 匀肤" small open={open} />
     )
   const plan = currentPlan()
   const key = JSON.stringify(plan)
   const ready = plan.face || saved?.faces.length
   const hasBody = plan.pose || saved?.bodies.length
   function select(mode: RepairMode) {
-    if (mode === 'classic') onCompare(false)
+    warn('')
     if (mode === 'classic') {
-      if (repair) onChange({ ...base, repair: setRepair(repair, who, { mode, protect }) }, '经典祛瑕')
+      if (compare) onCompare(false)
+      onChange({ ...explicitBase, repair: setRepair(repair, who, { mode, protect }) }, '经典祛瑕')
       return
     }
+    if (!canRepair && !repair?.patches.some((p) => who === null || p.face === who)) {
+      open(['face', 'abpn'])
+      return
+    }
+    // An explicit choice of classic, without touching either slider, is
+    // still a first use of AI repair. Never replace a manually selected zero.
+    const blankChoice =
+      setting.mode === 'classic' &&
+      known &&
+      !repair?.patches.some((p) => who === null || p.face === who) &&
+      initialRepair({ ...base, repair: undefined }, who)
+    const start = blankChoice
+      ? {
+          ...explicitBase,
+          portrait: changePortrait(
+            base.portrait,
+            known,
+            { acne: 75, spots: 75 },
+            who === null ? undefined : { face: who },
+          ),
+        }
+      : explicitBase
     void generate('祛瑕方式 · ' + modeNames[mode], (report) =>
-      selectRepair(original, base, { mode, protect }, gpu, report, who),
+      selectRepair(original, start, { mode, protect }, gpu, report, who),
     )
   }
   const tool =
@@ -138,7 +308,7 @@ export default function PortraitWorkspace({ open, generate, compare, onCompare, 
       <div className="ai-repair">
         <div className="repair-modes" role="group" aria-label="祛瑕方式">
           {(Object.keys(modeNames) as RepairMode[]).map((m) => (
-            <button key={m} aria-pressed={setting.mode === m} onClick={() => select(m)}>
+            <button key={m} aria-pressed={visibleMode === m} onClick={() => select(m)}>
               {modeNames[m]}
             </button>
           ))}
@@ -189,9 +359,11 @@ export default function PortraitWorkspace({ open, generate, compare, onCompare, 
     <>
       <div className="portrait-models">
         {!ready && <ModelNeeded ids={['face']} title="启用人脸和五官调整" open={open} />}
-        {!hasBody && <ModelNeeded ids={['pose-lite']} title="启用全身美型" open={open} />}
+        {!hasBody && (
+          <ModelNeeded ids={preferred('pose').selected.requires} title="启用全身美型" open={open} />
+        )}
         <div>
-          <button title="管理本地模型，切换姿态精度与合照识别" onClick={() => open()}>
+          <button title="管理本地模型，切换姿态精度与合照识别" onClick={() => open([], 'faces')}>
             <Box size={14} />
             {lib.loaded
               ? [
@@ -210,6 +382,11 @@ export default function PortraitWorkspace({ open, generate, compare, onCompare, 
           )}
         </div>
       </div>
+      {notice && (
+        <p role="status" className="pt-notice">
+          {notice}
+        </p>
+      )}
       {lib.loaded && (
         <PortraitPanel
           {...props}
@@ -218,6 +395,7 @@ export default function PortraitWorkspace({ open, generate, compare, onCompare, 
           onChange={panelChange}
           blemishTool={tool}
           skinTool={skinTool}
+          smoothing={method('texture')}
         />
       )}
     </>

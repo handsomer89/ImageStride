@@ -75,6 +75,7 @@ function bridge(setProfile) {
     ...models.handlers,
     setMemoryProfile: setProfile,
     load: () => catalog.loadTransfer(),
+    cameraInfo: (id) => catalog.cameraInfo(id),
     save: (lib) => catalog.save(lib),
     pick: async (folder) => {
       const result = await dialog.showOpenDialog(
@@ -174,10 +175,10 @@ async function boot() {
     if (request.url.startsWith(site + 'vision/'))
       return visionAsset(request.url.slice((site + 'vision/').length), models.store)
     if (request.url.startsWith(site + 'photo/')) {
-      const id = request.url.slice((site + 'photo/').length)
-      if (/^[0-9a-f-]{36}$/i.test(id))
+      const route = /^([0-9a-f-]{36})(?:\?fbdd=([012]))?$/i.exec(request.url.slice((site + 'photo/').length))
+      if (route)
         try {
-          return new Response(await catalog.read(id), {
+          return new Response(await catalog.read(route[1], Number(route[2] ?? 0)), {
             headers: { 'Cache-Control': 'no-store', 'Content-Type': 'application/octet-stream' },
           })
         } catch {

@@ -63,13 +63,37 @@
   padding: 3px 0 5px;
   margin-bottom: 4px;
 }
-.tone-tool > div:first-child {
-  display: flex;
-  justify-content: space-between;
-  color: var(--gold);
-  font-size: 12px;
+.tone-tool .repair-modes button,
+.tone-tool .repair-options button {
+  gap: 5px;
 }
-.tone-tool button {
-  color: var(--sub);
-  padding: 2px;
+.tone-tool small,
+.pt-notice {
+  display: block;
+  margin: 7px 0;
+  color: #c6b79f;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.pt-notice {
+  margin: 8px 16px;
+}
+.portrait-head {
+  container-type: inline-size;
+}
+.portrait-head .panel-title .pt-match {
+  width: auto;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--gold);
+  padding: 0 2px;
+  white-space: nowrap;
+}
+.portrait-head .panel-title .pt-match:hover {
+  text-decoration: underline;
+}
+@container (max-width: 275px) {
+  .panel-title .pt-match span {
+    display: none;
+  }
 }

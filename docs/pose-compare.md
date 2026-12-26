@@ -2,7 +2,7 @@
 
 [身形调整说明](portrait-shaping.md) · [离线测试脚本](../tests/desktop/pose-compare.mjs) · [模型清单](../desktop/models/manifest.cjs)
 
-在 ImageStride 0.4.0 的 13 张内置样片中，**Lite 检出 8 张姿态，7 张可调身形。Heavy 检出 10 张，8 张可调**。两种模型在同一张照片上可能开放不同部位。建议先看当前照片需要的部位能否调节，再放大检查衣服、手臂和背景轮廓。缺少需要的控件时，可换一个模型重新识别，先保留现有调整的副本。
+在 ImageStride 0.5.0 的 13 张内置样片中，**Lite 检出 8 张姿态，7 张可调身形。Heavy 检出 10 张，8 张可调**。两种模型在同一张照片上可能开放不同部位。可在「模型与算法 → 算法选择 → 全身美型 → 本图对比」检查骨架和腰腿是否可调，再放大检查衣服、手臂和背景轮廓。缺少需要的控件时，可换一个模型重新识别，先保留现有调整的副本。
 
 ## 先看这几张
 
@@ -46,7 +46,7 @@
 已构建 Windows 桌面包且本地缓存中有 `face`、`pose-lite`、`pose-heavy` 时，在仓库根目录运行以下命令。可按实际版本替换可执行文件路径。
 
 ```powershell
-node tests/desktop/pose-compare.mjs release/0.4.0/win-unpacked/ImageStride.exe
+node tests/desktop/pose-compare.mjs release/0.5.0/win-unpacked/ImageStride.exe
 ```
 
 脚本默认从 `.local/models/` 读取模型，可通过 `IMAGESTRIDE_TEST_MODELS` 指定已有缓存。先校验 SHA-256，再给每个临时图库复制同一人脸模型和一种姿态模型。测试不下载模型，遇到缺失会停止。每次运行生成单独的 `.local/pose-report/run-*/`，不接触日常图库。打开终端输出的 `compare.html` 即可离线查看。方向键换图，按住空格看原片，点击任一画面同步放大。`report.json` 保留设备、模型摘要和统计，两个模型各自的 JSON 保留原始定位结果。

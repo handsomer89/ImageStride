@@ -8,6 +8,12 @@ export type ModelId =
   | 'smooth'
   | 'segment'
   | 'matte'
+  | 'depth'
+  | 'sface'
+  | 'denoise'
+  | 'quick'
+  | 'drunet'
+  | 'depth-full'
 export type ModelInfo = {
   id: ModelId
   name: string
@@ -36,20 +42,32 @@ export type StrengthMap = {
   data: Uint8Array
   area?: { x: number; y: number; w: number; h: number }
 }
-export type VisionTask = 'faces' | 'matte' | 'blemish' | 'tone' | 'detail'
+export type PixelRect = { x: number; y: number; w: number; h: number }
+export type DenoiseWindow = {
+  fullWidth: number
+  fullHeight: number
+  x: number
+  y: number
+  noiseBin?: number
+}
+export type VisionTask = 'denoise' | 'faces' | 'matte' | 'blemish' | 'tone' | 'detail' | 'identity' | 'depth'
 export type InferenceResult<T extends VisionTask> = {
   backend: 'DirectML' | 'CPU'
   ms: number
   fallback: boolean
-} & (T extends 'faces'
-  ? { boxes: FaceBox[] }
-  : T extends 'detail'
-    ? { rgba: Uint8ClampedArray; tiles: number; width: number; height: number }
-    : T extends 'tone'
-      ? { blend: Float32Array }
-      : T extends 'matte'
-        ? { mask: Uint8ClampedArray }
-        : { mask: Uint8Array; rgba: Uint8ClampedArray; tiles: number })
+} & (T extends 'identity'
+  ? { embedding: Float32Array }
+  : T extends 'depth'
+    ? { depth: Uint8Array }
+    : T extends 'faces'
+      ? { boxes: FaceBox[] }
+      : T extends 'detail' | 'denoise'
+        ? { rgba: Uint8ClampedArray; tiles: number; width: number; height: number }
+        : T extends 'tone'
+          ? { blend: Float32Array }
+          : T extends 'matte'
+            ? { mask: Uint8ClampedArray }
+            : { mask: Uint8Array; rgba: Uint8ClampedArray; tiles: number })
 export type ModelBridge = {
   modelList: () => Promise<{ catalog: ModelInfo[]; states: ModelState[]; initial: ModelId[] }>
   modelInstall: (ids: ModelId[], proxy: boolean) => Promise<ModelState[]>
@@ -59,6 +77,7 @@ export type ModelBridge = {
   modelImport: (id: ModelId) => Promise<ModelState | undefined>
   onModelEvent: (fn: (state: ModelState) => void) => () => void
   inference: <T extends VisionTask>(input: {
+    requestId?: string
     task: T
     width: number
     height: number
@@ -66,7 +85,10 @@ export type ModelBridge = {
     gpu: boolean
     strength?: number
     strengthMap?: StrengthMap
+    rect?: PixelRect
+    denoiseWindow?: DenoiseWindow
+    variant?: ModelId
   }) => Promise<InferenceResult<T>>
-  onDetailProgress: (fn: (event: { done: number; total: number }) => void) => () => void
-  inferenceStop: () => Promise<void>
+  onDetailProgress: (fn: (event: { done: number; total: number; requestId?: string }) => void) => () => void
+  inferenceStop: (requestId?: string) => Promise<void>
 }
