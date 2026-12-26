@@ -39,7 +39,7 @@
   right: 4px;
   width: 4px;
   height: 4px;
-  background: #ffcf54;
+  background: var(--accent);
   border-radius: 50%;
 }
 .cv-plot {
@@ -74,7 +74,7 @@
   user-select: none;
 }
 .cv-plot svg:focus-visible {
-  outline: 1px solid #ffcf54;
+  outline: 1px solid var(--focus);
 }
 .cv-plot circle {
   cursor: grab;
@@ -105,14 +105,14 @@
   appearance: none;
 }
 .cv-values input:focus {
-  outline: 1px solid #ffcf54;
+  outline: 1px solid var(--focus);
 }
 .cv-styles {
   grid-template-columns: repeat(4, 1fr);
   margin-top: 15px;
 }
 .cv-styles button:hover {
-  color: #ffcf54;
+  color: var(--accent);
 }
 .cv-body p {
   margin: 13px 0 0;

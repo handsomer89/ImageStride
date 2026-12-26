@@ -1,5 +1,24 @@
 export type Point = { x: number; y: number; visibility?: number }
-export type Skin = {
+export const finishNames = {
+  oilControl: '祛油光',
+  eyeBags: '减淡眼袋',
+  foreheadLines: '抬头纹',
+  browLines: '眉间纹',
+  eyeLines: '眼周纹',
+  smileLines: '法令纹',
+  lipLines: '唇纹修整',
+  sclera: '眼白净化',
+  irisLight: '虹膜提亮',
+  catchlight: '眼神光增强',
+  toothTone: '牙齿祛黄',
+  toothDetail: '牙齿清晰度',
+  browColor: '眉色加深',
+  lipColor: '自然唇色',
+  lipGloss: '唇部光泽',
+} as const
+export type FinishKey = keyof typeof finishNames | 'smileLinesRight'
+export const finishKeys = [...Object.keys(finishNames), 'smileLinesRight'] as FinishKey[]
+export type Skin = Partial<Record<FinishKey, number>> & {
   acne: number
   spots: number
   darkCircles: number
@@ -12,7 +31,7 @@ export type Skin = {
   lowFrequency?: number
   highFrequency?: number
 }
-const skinNames: Record<keyof Skin, string> = {
+const skinNames: Record<Exclude<keyof Skin, 'smileLinesRight'>, string> = {
   acne: '祛痘',
   spots: '祛斑',
   darkCircles: '淡化黑眼圈',
@@ -24,6 +43,7 @@ const skinNames: Record<keyof Skin, string> = {
   frequency: '高低频磨皮',
   lowFrequency: '低频平整',
   highFrequency: '高频增强',
+  ...finishNames,
 }
 const shapeNames = {
   脸型: {
@@ -171,7 +191,7 @@ function groups<T extends Record<string, Record<string, string>>>(source: T) {
 }
 export const shapeGroups = groups(shapeNames)
 export const bodyGroups = groups(bodyNames)
-export const skinKeys = Object.keys(skinNames) as PortraitKey[]
+export const skinKeys = [...Object.keys(skinNames), 'smileLinesRight'] as PortraitKey[]
 export const shapeKeys = shapeGroups.flatMap((g) => g.keys) as (keyof Shape)[]
 export const bodyKeys = bodyGroups.flatMap((g) => g.keys) as (keyof Body)[]
 const labels = {
@@ -187,7 +207,8 @@ const labels = {
   ...bodyNames.腿部,
 }
 export const keyNames = { ...labels } as Record<PortraitKey, string>
-export const pairs: Partial<Record<PortraitKey, PortraitKey>> = {}
+export const pairs: Partial<Record<PortraitKey, PortraitKey>> = { smileLines: 'smileLinesRight' }
+keyNames.smileLinesRight = finishNames.smileLines + ' · 右'
 for (const k of facePairs) {
   const other = `${k}Right` as const
   pairs[k] = other

@@ -11,3 +11,19 @@
   text-align: right;
   color: var(--sub);
 }
+
+.pt-frequency .pt-texture {
+  margin: 0 6px 0 auto;
+  padding: 4px 7px;
+  gap: 4px;
+  border-radius: 4px;
+  font-weight: 400;
+  color: var(--sub);
+  background: #303237;
+}
+
+.pt-frequency .pt-texture:hover,
+.pt-frequency .pt-texture[aria-pressed='true'] {
+  color: var(--gold);
+  background: var(--accent-surface);
+}

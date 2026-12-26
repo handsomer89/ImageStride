@@ -2,6 +2,7 @@
 // Pass a packaged executable as the first argument, or run after npm run build.
 import { prime } from './model-cache.mjs'
 import { _electron, expect as baseExpect } from '@playwright/test'
+import { acceptAgreement } from './accept-agreement.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { join, relative, resolve } from 'node:path'
@@ -117,6 +118,7 @@ async function start() {
   })
   page.setDefaultTimeout(20000)
   await page.setViewportSize({ width: 1440, height: 900 })
+  await acceptAgreement(page, app)
   await expect(target()).toBeVisible()
 }
 // Two identical halves from the supplied sample give a precise boundary check.
@@ -154,7 +156,7 @@ async function verifyGroup() {
   const edited = await halves()
   assert.notEqual(edited[0], original[0])
   assert.equal(edited[1], original[1], '单人精修不得改变另一个人的像素')
-  await button('还原为所有人').click()
+  await button('重置此人').click()
   assert.deepEqual(await halves(), original)
   report.twoFaces = true
 }
@@ -199,7 +201,7 @@ try {
   await expect(numeric('祛斑')).toHaveValue('85')
   await button('人物 1').click()
   await expect(numeric('祛斑')).toHaveValue('15')
-  await button('还原为所有人').click()
+  await button('重置此人').click()
   await expect(numeric('祛斑')).toHaveValue('85')
   await button('所有人').click()
   await button('自然美肤').click()

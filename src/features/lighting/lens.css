@@ -106,8 +106,8 @@
 }
 .lens-forms button[aria-pressed='true'] {
   color: var(--gold);
-  border-color: #a7863b;
-  background: #413628;
+  border-color: var(--accent-border);
+  background: var(--accent-surface);
 }
 .lens-forms button:hover {
   border-color: var(--gold);
@@ -121,7 +121,7 @@
   cursor: pointer;
 }
 .lens-focus-heading input {
-  accent-color: var(--gold);
+  accent-color: var(--focus);
   margin: 0;
 }
 .lens-focus-heading button {
@@ -157,9 +157,9 @@
   gap: 6px;
 }
 .lens-display [aria-pressed='true'] {
-  border-color: #9a7b37;
+  border-color: var(--accent-border);
   color: var(--gold);
-  background: #3d3427;
+  background: var(--accent-surface);
 }
 .lens-depth-key,
 .lens-focus-key {
@@ -241,7 +241,7 @@
 }
 .lens-panel button:focus-visible,
 .lens-plot [data-edge]:focus-visible {
-  outline: 2px solid var(--gold);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 .lens-distance {

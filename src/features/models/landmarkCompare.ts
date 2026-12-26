@@ -2,10 +2,10 @@ import { analyze } from '../../engine/portrait/detect.ts'
 import { supportedBody } from '../../engine/portrait/shape.ts'
 import { midpoint, pixels, type XY } from '../../engine/portrait/shapeGeometry.ts'
 import type { Point } from '../../engine/portrait/types'
+import { guideColor } from '../appearance/theme.ts'
 
 type Feature = 'faces' | 'pose'
 type Context = CanvasRenderingContext2D
-const gold = '#ffcf54'
 const mint = '#61f6d5'
 const outline = 'rgba(12, 17, 24, 0.85)'
 
@@ -63,7 +63,7 @@ function markFace(ctx: Context, row: Point[], unit: number) {
       ctx.lineTo(x, y + dy * arm)
     }
   }
-  trace(ctx, gold, w)
+  trace(ctx, guideColor(), w)
   // Use the same eye centres as the matching pipeline. Avoid covering a
   // tiny face with five overlapping markers in large group portraits.
   if (span < 28 * unit) return
@@ -95,7 +95,8 @@ function markPose(ctx: Context, row: Point[], unit: number) {
     }
   }
   trace(ctx, mint, 1.8 * unit)
-  for (const index of joints) dot(ctx, p[index], gold, 3.4 * unit)
+  const accent = guideColor()
+  for (const index of joints) dot(ctx, p[index], accent, 3.4 * unit)
 }
 
 export async function compareLandmarks(

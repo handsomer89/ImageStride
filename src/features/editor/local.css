@@ -23,8 +23,8 @@
   background: #35363a;
 }
 .local-kinds button[aria-pressed='true'] {
-  border-color: #ae8c3e;
-  background: #ffcf540e;
+  border-color: var(--accent-border);
+  background: var(--accent-quiet);
   color: var(--gold);
 }
 .local-symbol {

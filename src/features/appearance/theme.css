@@ -1,0 +1,53 @@
+/* Loaded by studio.css for every workspace, including dialogs in portals.
+   Keep the legacy token live for panels which still use --gold. */
+:root {
+  --accent: #98d553;
+  --gold: var(--accent);
+  --on-accent: #101314;
+  --accent-hover: color-mix(in srgb, var(--accent) 80%, white);
+  --accent-pressed: color-mix(in srgb, var(--accent) 86%, black);
+  --accent-quiet: color-mix(in srgb, var(--accent) 5%, transparent);
+  --accent-tint: color-mix(in srgb, var(--accent) 9%, transparent);
+  --accent-selected: color-mix(in srgb, var(--accent) 14%, transparent);
+  --accent-surface: color-mix(in srgb, var(--accent) 11%, #222326);
+  --accent-surface-hover: color-mix(in srgb, var(--accent) 19%, #222326);
+  --accent-line: color-mix(in srgb, var(--accent) 28%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent) 48%, transparent);
+  --accent-edge: color-mix(in srgb, var(--accent) 76%, transparent);
+  --focus: var(--accent-hover);
+  --intensive: #cb3e45;
+  --intensive-hover: #d33d43;
+  --intensive-pressed: #ad3037;
+  --on-intensive: #fff;
+  --intensive-focus: #ffadaf;
+  accent-color: var(--accent);
+}
+::selection {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+:root :is(button, [role='button']).is-intensive {
+  background: var(--intensive);
+  border-color: transparent;
+  color: var(--on-intensive);
+  font-weight: 600;
+}
+:root button.is-intensive svg.lucide {
+  color: inherit;
+}
+:root :is(button, [role='button']).is-intensive:enabled:hover {
+  background: var(--intensive-hover);
+  color: var(--on-intensive);
+  filter: none;
+}
+:root :is(button, [role='button']).is-intensive:enabled:active {
+  background: var(--intensive-pressed);
+}
+:root button:is(.primary, .is-intensive, .sy-confirm, .dr-primary, .ex-primary, .isv-apply):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px #151619;
+}
+:root button.is-intensive:focus-visible {
+  outline-color: var(--intensive-focus);
+}

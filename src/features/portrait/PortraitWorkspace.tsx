@@ -1,6 +1,11 @@
 import { useState, useEffect, useCallback, type ComponentProps } from 'react'
 import { Slider } from '../editor/Adjust'
-import { keepLandmarks, initialRepair } from '../../engine/portrait/subjects'
+import {
+  keepLandmarks,
+  initialRepair,
+  pendingProtection,
+  suggestedRepair,
+} from '../../engine/portrait/subjects'
 import { changePortrait } from '../../engine/portrait/settings'
 import type { Landmarks } from '../../engine/portrait/types'
 import {
@@ -16,6 +21,7 @@ import { Box, Columns2, ScanLine, Sparkles, RotateCcw } from 'lucide-react'
 import { currentPlan, installed, method, preferred } from '../../platform/models'
 import { ModelNeeded, useModels, type OpenModels } from '../models/ModelCenter'
 import {
+  detectMissingFaces,
   redetect,
   selectRepair,
   prepareComplexion,
@@ -28,7 +34,7 @@ import PortraitPanel from './PortraitPanel'
 import './tools.css'
 
 export const modeNames = { classic: '经典', neural: 'AI 祛瑕', hybrid: '混合' }
-type Props = ComponentProps<typeof PortraitPanel> & {
+type Props = Omit<ComponentProps<typeof PortraitPanel>, 'plan'> & {
   open: OpenModels
   generate: Generate
   compare: boolean
@@ -51,14 +57,15 @@ export default function PortraitWorkspace({
   const { base, original, gpu, onChange } = props
   const saved = base.portrait?.landmarks
   const repair = base.repair
-  const [protection, setProtection] = useState<Record<string, boolean>>({})
+  const [pending, setPending] = useState<{ points?: Landmarks; values: Record<string, boolean> }>({
+    values: {},
+  })
   const [{ who, points }, setSubject] = useState<{ who: number | null; points?: Landmarks }>({ who: null })
   const subject = useCallback((who: number | null, points: Landmarks) => {
     setSubject({ who, points })
   }, [])
   const [notice, warn] = useState('')
   const setting = repairFor(repair, who)
-  const protect = repair ? setting.protect : (protection[String(who)] ?? true)
   const skin = props.edit.complexion
   const tone = toneFor(skin, who)
   const canCompareTone = tone.neural && tone.settings.strength > 0 && hasActiveTone(props.edit, who)
@@ -68,15 +75,14 @@ export default function PortraitWorkspace({
   const canRepair = installed('abpn') && !!(installed('face') || known?.faces.length)
   // New, untouched faces start with the user's chosen method. Never change
   // an older recipe just because more models have been installed since.
-  const initialMode = method('repair')
-  const suggested =
-    who !== -1 &&
-    canRepair &&
-    !repair &&
-    initialRepair(base, who) &&
-    (initialMode === 'neural' || initialMode === 'hybrid')
-      ? initialMode
-      : undefined
+  const suggested = suggestedRepair(base, who, method('repair'), canRepair)
+  const protection = pendingProtection(
+    pending.values,
+    pending.points,
+    known,
+    original.width / original.height,
+  )
+  const protect = suggested ? (protection[String(who)] ?? setting.protect) : setting.protect
   const visibleMode = suggested ?? setting.mode
   const explicitBase = known ? { ...base, portrait: keepLandmarks(base, known) } : base
   // Changes to the active subject must not leave a comparison behind with
@@ -186,11 +192,19 @@ export default function PortraitWorkspace({
       return
     }
     let next = edit
-    if (title === '重置祛除瑕疵' || title === '还原为所有人') {
+    if (title?.startsWith('重置人物 ')) {
+      if (compare) onCompare(false)
+      if (compareTone) onCompareTone(false)
+      const values = { ...protection }
+      delete values[String(who)]
+      setPending({ points: known, values })
+      warn('')
+    }
+    if (title === '重置祛除瑕疵') {
       next = { ...next, repair: clearRepair(base.repair, who) }
       if (compare) onCompare(false)
     }
-    if ((title === '还原为所有人' || title === '重置皮肤调整') && skin) {
+    if (title === '重置皮肤调整' && skin) {
       next = { ...next, complexion: resetTone(skin, who) }
       if (compareTone) onCompareTone(false)
     }
@@ -198,8 +212,9 @@ export default function PortraitWorkspace({
       next = { ...next, portrait: { landmarks: saved, values: {}, people: {}, bodies: {}, manual: [] } }
     onChange(next, title)
   }
+  const needTone = !canTone && !tone.computed
   const skinTool =
-    who === -1 ? null : (
+    who === -1 || needTone ? null : (
       <div className="tone-tool">
         <div className="repair-modes" role="group" aria-label="匀肤方式">
           <button
@@ -213,7 +228,7 @@ export default function PortraitWorkspace({
           <button
             aria-pressed={tone.neural}
             onClick={() => selectTone(true)}
-            title={canTone || tone.computed ? '在基础调整上校正面部肤色与光影' : '前往模型中心安装 AI 匀肤'}
+            title="在基础调整上校正面部肤色与光影"
           >
             <Sparkles size={13} /> AI 匀肤
           </button>
@@ -259,15 +274,12 @@ export default function PortraitWorkspace({
               </button>
             )}
           </>
-        ) : !canTone && !tone.computed ? (
-          <ModelNeeded ids={['face', 'smooth']} title="安装 AI 匀肤" small open={open} />
         ) : (
           tone.neural && <small>当前人脸未计算，请点击 AI 匀肤重试。</small>
         )}
       </div>
     )
   const plan = currentPlan()
-  const key = JSON.stringify(plan)
   const ready = plan.face || saved?.faces.length
   const hasBody = plan.pose || saved?.bodies.length
   function select(mode: RepairMode) {
@@ -313,15 +325,16 @@ export default function PortraitWorkspace({
             </button>
           ))}
         </div>
-        {(setting.mode !== 'classic' || !repair) && (
+        {visibleMode !== 'classic' && (
           <div className="repair-options">
             <label title="在模型修补区域保留局部特别深的色点，仍建议放大复核">
               <input
                 type="checkbox"
                 checked={protect}
                 onChange={(e) => {
-                  setProtection({ ...protection, [String(who)]: e.target.checked })
-                  if (repair)
+                  if (suggested)
+                    setPending({ points: known, values: { ...protection, [String(who)]: e.target.checked } })
+                  else if (repair)
                     onChange(
                       { ...base, repair: setRepair(repair, who, { ...setting, protect: e.target.checked }) },
                       '保留深色痣',
@@ -330,7 +343,7 @@ export default function PortraitWorkspace({
               />
               保留深色痣
             </label>
-            {repair && (
+            {!suggested && repair?.patches.some((p) => who === null || p.face === who) && (
               <button aria-pressed={compare} onClick={() => onCompare(!compare)}>
                 <Columns2 size={13} />
                 {compare ? '退出对比' : '与经典对比'}
@@ -374,7 +387,7 @@ export default function PortraitWorkspace({
                   .join(' · ') || '模型中心'
               : '正在检查模型'}
           </button>
-          {saved && (plan.face || plan.pose) && (
+          {saved && ((plan.face && saved.faces.length > 0) || plan.pose) && (
             <button onClick={() => generate('重新识别', () => redetect(original, base, gpu))}>
               <ScanLine size={13} />
               重新识别
@@ -390,11 +403,19 @@ export default function PortraitWorkspace({
       {lib.loaded && (
         <PortraitPanel
           {...props}
-          key={key}
+          plan={plan}
+          onLocateFaces={
+            saved && !saved.faces.length && plan.face
+              ? () => void generate('补识别人脸', () => detectMissingFaces(original, base, gpu))
+              : undefined
+          }
           onSubject={subject}
           onChange={panelChange}
           blemishTool={tool}
           skinTool={skinTool}
+          toneInstall={
+            needTone && <ModelNeeded ids={['face', 'smooth']} title="安装 AI 匀肤" small open={open} />
+          }
           smoothing={method('texture')}
         />
       )}

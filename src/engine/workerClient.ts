@@ -4,11 +4,22 @@ import { hardwareEnabled, renderPixels } from './pipeline'
 
 let worker: Worker | undefined
 let coolDown = 0
+let available = Promise.resolve()
 export const exportStats = { gpu: 0, total: 0 }
 
-// The export queue consumes one image at a time. Transfer the backing buffers,
-// not copies. The source canvas remains available for retry on worker failure.
-export async function renderExport(canvas: HTMLCanvasElement, edit: Edit): Promise<ImageData> {
+// Background exports, detail previews and generation share one renderer. Never
+// replace a live response handler or read a second full raster while it is busy.
+export function renderExport(canvas: HTMLCanvasElement, edit: Edit): Promise<ImageData> {
+  const result = available.then(() => renderOne(canvas, edit))
+  // Leave neither a failed promise nor the last full image attached to the tail.
+  available = result.then(
+    () => undefined,
+    () => undefined,
+  )
+  return result
+}
+
+async function renderOne(canvas: HTMLCanvasElement, edit: Edit): Promise<ImageData> {
   const pixels = () => canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height)
   window.clearTimeout(coolDown)
   try {
@@ -34,9 +45,14 @@ export async function renderExport(canvas: HTMLCanvasElement, edit: Edit): Promi
     return renderPixels(pixels(), edit)
   } finally {
     exportStats.total++
-    coolDown = window.setTimeout(() => {
-      worker?.terminate()
-      worker = undefined
-    }, 30000)
+    if (worker) {
+      worker.onmessage = null
+      worker.onerror = null
+      worker.onmessageerror = null
+      coolDown = window.setTimeout(() => {
+        worker?.terminate()
+        worker = undefined
+      }, 30000)
+    }
   }
 }

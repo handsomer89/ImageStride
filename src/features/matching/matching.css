@@ -188,7 +188,7 @@
   padding: 1px;
   border-radius: 0 3px 0 4px;
   background: var(--gold);
-  color: #25231a;
+  color: var(--on-accent);
   stroke-width: 3;
 }
 .mt-tick {
@@ -278,14 +278,14 @@
   color: inherit;
 }
 .mt-start {
-  border: 1px solid #756439;
-  background: #ffcf5409;
+  border: 1px solid var(--accent-line);
+  background: var(--accent-quiet);
   color: var(--gold);
   padding: 0 13px;
   height: 32px;
 }
 .mt-start:hover {
-  background: #ffcf5416;
+  background: var(--accent-tint);
   color: var(--gold);
 }
 .mt-info,
@@ -375,7 +375,7 @@
   background: #ffffff05;
 }
 .mt-row.mt-selected {
-  background: #ffcf540a;
+  background: var(--accent-quiet);
 }
 .mt-thumbnail {
   height: 56px;
@@ -512,7 +512,7 @@
 }
 .mt-full button[aria-pressed='true'] {
   border-color: var(--gold);
-  background: #ffcf5410;
+  background: var(--accent-tint);
 }
 .mt-full b {
   background: #fff;

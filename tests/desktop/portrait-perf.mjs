@@ -8,6 +8,7 @@ import { totalmem } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { prime } from './model-cache.mjs'
 import { _electron, expect as baseExpect } from '@playwright/test'
+import { acceptAgreement } from './accept-agreement.mjs'
 import { createInterface } from 'node:readline'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -37,6 +38,7 @@ function launch(profile, compact = false) {
 const fixture = await launch('fixture')
 try {
   const fixturePage = await fixture.firstWindow()
+  await acceptAgreement(fixturePage, fixture)
   await expect(fixturePage.locator('.isv-photo canvas').first()).toBeVisible()
   const jpeg = await fixture.evaluate(
     ({ nativeImage }, file) =>
@@ -141,6 +143,7 @@ for (const compact of [false, true]) {
     const page = await app.firstWindow()
     page.setDefaultTimeout(60000)
     await page.setViewportSize({ width: 1440, height: 900 })
+    await acceptAgreement(page, app)
     const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
     const preview = page.locator('.isv-photo canvas').first()
     await expect(preview).toBeVisible()

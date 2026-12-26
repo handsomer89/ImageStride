@@ -10,9 +10,9 @@
 .ac-panel .panel-title em {
   font-size: 10px;
   letter-spacing: 0.65px;
-  color: #ebd79b;
-  background: #ffca4610;
-  border: 1px solid #ffcf5442;
+  color: var(--accent-hover);
+  background: var(--accent-tint);
+  border: 1px solid var(--accent-line);
   border-radius: 3px;
   font-style: normal;
   padding: 1px 5px;
@@ -119,6 +119,10 @@
 .ac-short button:first-child {
   color: var(--gold);
 }
+.ac-processing button {
+  flex: 1 0 auto;
+  white-space: nowrap;
+}
 .ac-short button:hover,
 .ac-install:hover {
   background: #3b3d42;
@@ -150,9 +154,31 @@
   width: 26px;
   height: 27px;
 }
+.ac-panel .ac-choice.ac-balance {
+  margin: 0;
+  gap: 2px;
+  font-weight: 400;
+}
+.ac-balance select {
+  width: 78px;
+  min-width: 0;
+  max-width: none;
+  flex: none;
+  padding: 3px 5px;
+}
 .ac-choice button[aria-pressed='true'],
+.ac-panel .ac-exposure[aria-pressed='true'],
 .ac-line button[aria-pressed='true'] {
   color: var(--gold);
+}
+.ac-panel .ac-exposure {
+  height: 25px;
+  gap: 4px;
+  padding: 0 6px;
+  margin-right: 3px;
+  font-size: 12px;
+  font-weight: 400;
+  color: #b9bec7;
 }
 .ac-noise .slide-row {
   grid-template-columns: 75px minmax(0, 1fr) 41px;

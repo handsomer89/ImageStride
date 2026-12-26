@@ -4,6 +4,7 @@ import { access, mkdir, mkdtemp, readFile, readdir, realpath, stat, writeFile } 
 import { basename, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron, expect as baseExpect } from '@playwright/test'
+import { acceptAgreement } from './accept-agreement.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const executablePath = process.argv[2] ? resolve(process.argv[2]) : undefined
@@ -74,6 +75,7 @@ async function session(stage, run) {
     page = await application.firstWindow({ timeout: 35_000 })
     page.setDefaultTimeout(25_000)
     page.on('pageerror', (err) => errors.push(err.message))
+    await acceptAgreement(page, application)
     await expect(page.locator('.isv-photo canvas').first()).toBeVisible()
     await expect(page.locator('.top-tabs .active')).toHaveText('精修')
     await run(page, application)

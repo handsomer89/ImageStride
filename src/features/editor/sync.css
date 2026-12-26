@@ -1,7 +1,6 @@
 .sy-dialog {
   --sy-line: #393a3e;
   --sy-muted: #acafb6;
-  --sy-yellow: #ffcf54;
   margin: auto;
   box-sizing: border-box;
   padding: 0;
@@ -51,12 +50,12 @@
 }
 .sy-dialog button:focus-visible,
 .sy-dialog input:focus-visible {
-  outline: 1px solid var(--sy-yellow);
+  outline: 1px solid var(--focus);
   outline-offset: 2px;
 }
 .sy-dialog input[type='checkbox'] {
   appearance: auto;
-  accent-color: var(--sy-yellow);
+  accent-color: var(--accent);
   width: 14px;
   height: 14px;
   flex-shrink: 0;
@@ -128,7 +127,7 @@
 }
 .sy-row button:enabled:hover,
 .sy-row .sy-count {
-  color: var(--sy-yellow);
+  color: var(--accent);
 }
 .sy-count {
   white-space: nowrap;
@@ -168,14 +167,14 @@
   border-color: #9b9ca0;
 }
 .sy-strip button[aria-pressed='true'] {
-  border-color: var(--sy-yellow);
+  border-color: var(--accent);
 }
 .sy-strip button svg {
   position: absolute;
   top: 0;
   right: 0;
-  background: var(--sy-yellow);
-  color: #231e10;
+  background: var(--accent);
+  color: var(--on-accent);
   border-radius: 0 2px 0 4px;
 }
 .sy-table {
@@ -209,7 +208,7 @@
   margin-left: auto;
 }
 .sy-options label:has(:checked) small {
-  color: var(--sy-yellow);
+  color: var(--accent);
 }
 .sy-dialog .sy-hint {
   display: block;
@@ -237,12 +236,12 @@
   background: #36373b;
 }
 .sy-footer .sy-confirm {
-  background: var(--sy-yellow);
-  color: #201a08;
+  background: var(--accent);
+  color: var(--on-accent);
   font-weight: 600;
 }
 .sy-footer .sy-confirm:enabled:hover {
-  background: #ffda78;
+  background: var(--accent-hover);
 }
 @media (max-width: 620px) {
   .sy-options {

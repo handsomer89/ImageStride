@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { extractFile, listPackage } from '@electron/asar'
 import { manifest } from '../../desktop/models/manifest.cjs'
+import { installerText } from '../../desktop/installer/agreement.cjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
@@ -42,9 +43,30 @@ for (const path of [
   'vision-models/LICENSE.nafnet',
   'vision-models/LICENSE.drunet',
   'vision-models/LICENSE.apache',
+  'qwen-image/NOTICE.md',
+  'qwen-image/Notice',
+  'qwen-image/LICENSE',
 ]) {
   const { size } = await stat(join(resources, 'licenses', path))
   assert.ok(size > 0, path)
 }
+assert.ok(!files.some((path) => /\.(py|pyc|gguf|safetensors)$/i.test(path)))
+assert.deepEqual(
+  await readFile(join(resources, 'generation', 'qwen_worker.py')),
+  await readFile(join(root, 'desktop', 'generation', 'qwen_worker.py')),
+)
+assert.ok(files.includes('desktop/generation/service.cjs'))
+assert.ok(files.includes('desktop/generation/weights/service.cjs'))
+for (const name of ['LICENSE', 'USER_AGREEMENT.txt']) {
+  const original = await readFile(join(root, name))
+  assert.deepEqual(extractFile(asar, name), original)
+  assert.deepEqual(await readFile(join(resources, 'licenses', name)), original)
+}
+for (const name of ['agreement.cjs', 'agreement/index.html', 'agreement/gate.js', 'agreement/style.css'])
+  assert.ok(files.includes('desktop/' + name), name)
+assert.equal(
+  await readFile(join(resources, 'licenses', 'ImageStride-terms.txt'), 'utf8'),
+  installerText(root),
+)
 assert.equal(JSON.parse(extractFile(asar, 'package.json').toString()).version, version)
-console.log('Windows ' + version + ' · 已验证 0 个内置视觉模型、DirectML 与 CPU 运行库、许可和版本')
+console.log('Windows ' + version + ' · 已验证不含模型权重、DirectML 与 CPU 运行库、千问适配脚本、许可和版本')

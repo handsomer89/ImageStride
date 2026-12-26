@@ -441,7 +441,7 @@ const document = `<!doctype html>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>ImageStride · 本地效果对比</title>
 <style>
-  :root { color-scheme:dark; --gold:#ffcf54; --line:#35363b; --muted:#b0b3ba; --panel:#202226;
+  :root { color-scheme:dark; --gold:#98d553; --line:#35363b; --muted:#b0b3ba; --panel:#202226;
     font:13px/1.4 'Segoe UI','Microsoft YaHei UI','PingFang SC',sans-serif; font-variant-numeric:tabular-nums; color:#e9eaf0; background:#111214 }
   * { box-sizing:border-box }
   [hidden] { display:none!important }
@@ -546,7 +546,7 @@ const document = `<!doctype html>
 <div id="sources" hidden>${sources.map((photo) => '<img alt="" src="data:image/png;base64,' + photo.data + '">').join('')}</div>
 <header>
   <div>
-    <svg width="26" height="22" viewBox="0 0 30 26" aria-hidden="true"><path fill="#ffcf54" d="M0 24 12 2h7L7 24zM12 24 24 2h6L19 24z"/></svg>
+    <svg width="26" height="22" viewBox="0 0 30 26" aria-hidden="true"><path fill="#98d553" d="M0 24 12 2h7L7 24zM12 24 24 2h6L19 24z"/></svg>
     <b>ImageStride</b><i></i><h1>本地效果对比</h1><span class="minor" id="dimensions"></span>
   </div>
   <p id="note"></p>

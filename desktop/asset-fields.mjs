@@ -1,5 +1,5 @@
 // Only these fields contain immutable, self-contained edit data. Never walk
-// arbitrary strings (e.g. a photo name, caption or the contents of a layer).
+// arbitrary strings (e.g. a photo name, caption or layer text).
 const prefix = '@imagestride:edit:1:'
 export function assetId(digest) {
   return prefix + digest
@@ -21,6 +21,10 @@ function mapEdit(edit, visit) {
   if (!edit) return edit
   const raster = (map) => replace(map, 'payload', visit)
   const result = { ...edit }
+  if (edit.layers)
+    result.layers = edit.layers.map((layer) =>
+      layer.kind === 'image' ? replace(layer, 'src', visit) : layer,
+    )
   if (edit.lut) result.lut = replace(edit.lut, 'data', visit)
   if (edit.semantic) {
     const area = { ...edit.semantic, map: raster(edit.semantic.map) }

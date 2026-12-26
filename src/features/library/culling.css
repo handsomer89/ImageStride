@@ -76,7 +76,7 @@
 }
 .cull-controls button[aria-pressed='true'] {
   color: var(--gold);
-  background: #ffcf5414;
+  background: var(--accent-tint);
 }
 .cull-controls select {
   background: #1c1d21;
@@ -145,7 +145,7 @@
   height: 18px;
   right: 6px;
   border: 1px solid #fff9;
-  color: #262016;
+  color: var(--on-accent);
   display: grid;
   place-items: center;
   background: #1115;
@@ -232,11 +232,11 @@
 .cull-review .cr-run,
 .cull-review > button:first-of-type {
   color: var(--gold);
-  background: #ffcf5411;
+  background: var(--accent-tint);
 }
 .cull-review .cr-run:hover,
 .cull-review > button:first-of-type:hover {
-  background: #ffcf5421;
+  background: var(--accent-selected);
 }
 .cr-space {
   flex: 1;
@@ -332,7 +332,7 @@
 }
 .cr-detail button[aria-pressed='true'] {
   color: var(--gold);
-  background: #ffcf5415;
+  background: var(--accent-tint);
 }
 .cr-inner {
   display: grid;

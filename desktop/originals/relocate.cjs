@@ -1,0 +1,294 @@
+const fs = require('node:fs/promises')
+const path = require('node:path')
+const { sampleFile, sameFile, unchanged } = require('./sample.cjs')
+
+class Notice extends Error {}
+const cancelled = { status: 'cancelled' }
+const changed = () => new Notice('项目、原片或目录已发生变化，请重新选择')
+const different = () => new Notice('同名文件的大小或抽样内容与原片不符，未更改项目')
+const sameSample = (a, b) => a.size === b.size && a.digest === b.digest
+const samePath = (a, b) => path.relative(a, b) === ''
+
+function plainPath(file) {
+  if (typeof file !== 'string' || !path.isAbsolute(file) || /(?:^|[\\/])\.{1,2}(?:[\\/]|$)/.test(file))
+    return false
+  if (process.platform !== 'win32') return !file.includes('\0')
+  const name = path.normalize(file)
+  if (!/^[a-z]:\\/i.test(name)) return false
+  return name
+    .slice(3)
+    .split('\\')
+    .every(
+      (part) =>
+        part &&
+        !/[\0-\x1f<>:"|?*]|[. ]$/.test(part) &&
+        !/^(con|conin\$|conout\$|aux|nul|prn|clock\$|com[\d¹²³]|lpt[\d¹²³])$/i.test(
+          part.split('.')[0].trim(),
+        ),
+    )
+}
+
+// Use an ordinary directory chosen through the native picker. A junction or
+// symlink at *any* level would silently widen the scope of a folder search.
+async function folderInfo(folder) {
+  let cursor = path.parse(folder).root
+  let info = await fs.lstat(cursor, { bigint: true })
+  for (const part of folder.slice(cursor.length).split(path.sep)) {
+    if (!part) continue
+    cursor = path.join(cursor, part)
+    info = await fs.lstat(cursor, { bigint: true })
+    if (!info.isDirectory() || info.isSymbolicLink()) throw changed()
+  }
+  if (!samePath(await fs.realpath(folder), folder)) throw changed()
+  return info
+}
+
+async function fileInfo(file) {
+  const info = await fs.lstat(file, { bigint: true })
+  if (!info.isFile() || info.nlink !== 1n || !samePath(await fs.realpath(file), file)) throw changed()
+  return info
+}
+
+async function checkOldFolder(folder) {
+  try {
+    await folderInfo(folder)
+  } catch (err) {
+    // A complete drive or parent directory may have been moved. If anything
+    // still exists along the old route, do not follow a replacement junction.
+    if (err.code !== 'ENOENT') throw changed()
+  }
+}
+
+async function missing(file) {
+  try {
+    await fs.lstat(file)
+    return false
+  } catch (err) {
+    // Permission failures and inaccessible files are not proof of a move.
+    return err.code === 'ENOENT'
+  }
+}
+
+async function checkedFile(file, expected) {
+  const info = await fileInfo(file)
+  if (expected && BigInt(expected.size) !== info.size) throw different()
+  const sample = await sampleFile(file, info)
+  if (expected && !sameSample(sample, expected)) throw different()
+  if (!unchanged(info, await fileInfo(file))) throw changed()
+  return { file, info, sample }
+}
+
+// Limit disk requests, yield between files and never read directory contents.
+// Each candidate is derived from an existing, authorized catalog path.
+async function collect(entries, task, active) {
+  const results = []
+  let next = 0
+  async function run() {
+    while (active() && next < entries.length) {
+      const input = entries[next++]
+      try {
+        const result = await task(input)
+        if (result) results.push(result)
+      } catch {
+        // Optional neighbours with missing, changed or unreadable files stay put.
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, entries.length) }, run))
+  return results
+}
+
+function createRelocator(db, detach) {
+  let closed = false
+  let busy = false
+  const manifest = db.prepare('SELECT content FROM catalog WHERE id=1')
+  const lookup = db.prepare(
+    'SELECT p.id,p.original,s.size,s.digest FROM photos p LEFT JOIN original_samples_v1 s ON p.id=s.id WHERE p.id=?',
+  )
+  const replace = db.prepare('UPDATE photos SET original=? WHERE id=? AND original=?')
+  const enroll = db.prepare('INSERT INTO original_samples_v1(id,size,digest) VALUES(?,?,?)')
+
+  function membership() {
+    const row = manifest.get()
+    if (!row) throw changed()
+    const { active, projects } = JSON.parse(row.content)
+    const project = projects.find((p) => p.id === active && !p.trashed)
+    if (!project) throw changed()
+    return { id: active, ids: new Set(project.photos.map((p) => p.id)) }
+  }
+
+  // Use only persisted paths, never copyOf, display names or paths submitted
+  // by the renderer. A legacy row without a sample must be confirmed singly.
+  async function plan(id, active) {
+    const { id: project, ids } = membership()
+    if (typeof id !== 'string' || !ids.has(id)) throw changed()
+    const source = lookup.get(id)
+    if (!source || !plainPath(source.original)) throw new Notice('请选择本机磁盘上的原片')
+    const original = path.normalize(source.original)
+    const folder = path.dirname(original)
+    const linked = [source]
+    const nearby = new Map()
+    const verified = source.digest !== null
+    if (verified) {
+      let count = 0
+      for (const key of ids) {
+        if (++count % 256 === 0) {
+          await new Promise((resolve) => setImmediate(resolve))
+          if (!active()) throw changed()
+        }
+        if (key === id) continue
+        const row = lookup.get(key)
+        if (!row || row.digest === null || !plainPath(row.original)) continue
+        const file = path.normalize(row.original)
+        if (path.dirname(file) !== folder) continue
+        if (file === original) {
+          if (sameSample(row, source)) linked.push(row)
+        } else {
+          if (!nearby.has(file)) nearby.set(file, [])
+          nearby.get(file).push(row)
+        }
+      }
+    }
+    return { project, source, linked, nearby, folder, original, verified }
+  }
+
+  function checkRow(current, row) {
+    const live = lookup.get(row.id)
+    if (!current.ids.has(row.id) || live?.original !== row.original || !sameSample(live, row)) throw changed()
+  }
+
+  function commit(project, files) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const current = membership()
+      if (current.id !== project) throw changed()
+      for (const { file, rows, sample } of files) {
+        for (const row of rows) {
+          checkRow(current, row)
+          if (replace.run(file, row.id, row.original).changes !== 1) throw changed()
+          if (row.digest === null) enroll.run(row.id, sample.size, sample.digest)
+        }
+      }
+      db.exec('COMMIT')
+    } catch (err) {
+      if (db.isTransaction) db.exec('ROLLBACK')
+      throw err
+    }
+    for (const { rows } of files) for (const row of rows) detach(row.id)
+  }
+
+  async function run(id, dialog, win, filters) {
+    if (busy || closed) return { status: 'failed', message: '请先完成当前定位操作' }
+    busy = true
+    const active = () => !closed && !win?.isDestroyed?.()
+    try {
+      const { project, source, original, linked, nearby, verified, folder } = await plan(id, active)
+      if (!active()) return cancelled
+      const name = path.basename(original)
+      const picked = await dialog.showOpenDialog(win, {
+        title: '重新定位 ' + name,
+        properties: ['openFile', 'dontAddToRecent'],
+        filters,
+      })
+      if (!active() || picked.canceled || picked.filePaths?.length !== 1) return cancelled
+      const input = picked.filePaths[0]
+      if (!plainPath(input)) throw new Notice('请选择本机磁盘上的普通照片文件')
+      const selected = path.normalize(input)
+      if (path.basename(selected).toLowerCase() !== name.toLowerCase())
+        throw new Notice('请选择与原片同名的文件')
+      const destination = path.dirname(selected)
+      const directory = await folderInfo(destination)
+      const moved = !samePath(original, selected)
+      if (moved) await checkOldFolder(folder)
+      if (moved && !(await missing(original))) throw new Notice('原位置仍有文件或无法访问，请先核对原片')
+      const first = await checkedFile(selected, verified ? source : undefined)
+      const offer = moved && nearby.size > 0 && !samePath(folder, destination)
+      if (!active()) return cancelled
+      const choice = await dialog.showMessageBox(win, {
+        type: verified ? 'question' : 'warning',
+        message: '将「' + name + '」重新关联到当前项目？',
+        detail:
+          (verified
+            ? '文件大小和抽样内容一致。将更新此原片的 ' + linked.length + ' 条照片记录，包含关联副本。'
+            : '这张旧照片没有识别记录，无法核对原片内容。请自行确认同名文件正确。仅更新当前一张。') +
+          '\n\n新位置  ' +
+          destination +
+          (offer
+            ? '\n可同时检查同一原目录的其他记录，仅关联原位置已丢失且同名、大小与抽样内容一致的照片。'
+            : '') +
+          '\n不会移动、覆盖或删除任何原片。',
+        ...(offer && {
+          checkboxLabel: '一并检查同目录其他 ' + nearby.size + ' 张原片',
+          checkboxChecked: false,
+        }),
+        buttons: ['重新定位', '取消'],
+        defaultId: verified ? 0 : 1,
+        cancelId: 1,
+        noLink: true,
+      })
+      if (!active() || choice.response !== 0) return cancelled
+      const current = membership()
+      if (current.id !== project) throw changed()
+      checkRow(current, source)
+      if (!sameFile(directory, await folderInfo(destination))) throw changed()
+      if (!unchanged(first.info, await fileInfo(selected))) throw changed()
+      if (moved) await checkOldFolder(folder)
+      const batch = offer && choice.checkboxChecked === true
+      const found = batch
+        ? await collect(
+            [...nearby],
+            async ([old, rows]) => {
+              for (const row of rows) checkRow(current, row)
+              if (!(await missing(old))) return
+              const file = path.join(destination, path.basename(old))
+              if (path.dirname(file) !== destination) return
+              const candidate = await checkedFile(file)
+              const matching = rows.filter((row) => sameSample(row, candidate.sample))
+              if (matching.length) return { ...candidate, old, rows: matching }
+            },
+            active,
+          )
+        : []
+      // The picker or a lengthy folder search may outlive a directory, a
+      // removable drive or a project. Revalidate before the short transaction.
+      const others = await collect(
+        found,
+        async (item) => {
+          if (unchanged(item.info, await fileInfo(item.file)) && (await missing(item.old))) return item
+        },
+        active,
+      )
+      if (!active()) return cancelled
+      const final = await checkedFile(selected, first.sample)
+      if (moved) await checkOldFolder(folder)
+      if (!unchanged(first.info, final.info) || (moved && !(await missing(original)))) throw changed()
+      if (!sameFile(directory, await folderInfo(destination))) throw changed()
+      if (!active()) return cancelled
+      const files = [{ ...final, rows: linked }, ...others]
+      commit(project, files)
+      return {
+        status: 'ok',
+        verified,
+        originals: files.length,
+        photos: files.reduce((total, item) => total + item.rows.length, 0),
+        skipped: batch ? nearby.size - others.length : 0,
+      }
+    } catch (err) {
+      return {
+        status: 'failed',
+        message: err instanceof Notice ? err.message : '未能核对或保存原片位置，请检查文件和目录后重试',
+      }
+    } finally {
+      busy = false
+    }
+  }
+
+  return {
+    run,
+    close: () => {
+      closed = true
+    },
+  }
+}
+
+module.exports = { createRelocator }

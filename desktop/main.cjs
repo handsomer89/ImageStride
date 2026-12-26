@@ -15,6 +15,8 @@ const { openLibrary } = require('./library.cjs')
 const { createExporter } = require('./exports.cjs')
 const raw = require('./raw.cjs')
 const { createModelService } = require('./models/service.cjs')
+const { createGeneration } = require('./generation/service.cjs')
+const { createAgreement } = require('./agreement.cjs')
 const { visionAsset } = require('./vision.cjs')
 const profiles = new Set(['auto', 'compact', 'standard'])
 
@@ -37,7 +39,7 @@ app.commandLine.appendSwitch('force_high_performance_gpu')
 app.commandLine.appendSwitch('disable-background-networking')
 const primary = app.requestSingleInstanceLock()
 if (!primary) app.quit()
-let win, catalog, models
+let win, catalog, models, generation
 let ready = false,
   quitting = false,
   waiting = false
@@ -73,9 +75,12 @@ function bridge(setProfile) {
   ]
   const handlers = {
     ...models.handlers,
+    ...generation.handlers,
     setMemoryProfile: setProfile,
+    projectPage: () => shell.openExternal('https://github.com/handsomer89/ImageStride'),
     load: () => catalog.loadTransfer(),
     cameraInfo: (id) => catalog.cameraInfo(id),
+    photoInfo: (id) => catalog.photoInfo(id),
     save: (lib) => catalog.save(lib),
     pick: async (folder) => {
       const result = await dialog.showOpenDialog(
@@ -84,20 +89,15 @@ function bridge(setProfile) {
           ? { title: '导入文件夹中的照片', properties: ['openDirectory'] }
           : { title: '导入照片', properties: ['openFile', 'multiSelections'], filters },
       )
-      return result.canceled ? [] : catalog.scan(result.filePaths)
+      if (result.canceled) return []
+      const sources = await catalog.scan(result.filePaths)
+      if (folder && sources.length) sources[0].folderName = path.basename(result.filePaths[0])
+      return sources
     },
     drop: (files) => catalog.scan(files),
     show: (id) => shell.showItemInFolder(catalog.original(id)),
     copy: (id) => catalog.copy(id),
-    locate: async (id) => {
-      const name = path.basename(catalog.original(id))
-      const result = await dialog.showOpenDialog(win, {
-        title: '重新定位 ' + name,
-        properties: ['openFile'],
-        filters,
-      })
-      return !result.canceled && catalog.locate(id, result.filePaths[0])
-    },
+    locate: (id) => catalog.relocate(id, dialog, win, filters),
     output: () => exporter.pickExportFolder(),
     write: (folder, name, bytes) => exporter.writeExport(folder, name, bytes),
     reveal: (folder) => exporter.revealExport(folder),
@@ -136,7 +136,7 @@ async function boot() {
     process.argv.includes('--compact-memory') ||
     profile === 'compact' ||
     (profile === 'auto' && require('node:os').totalmem() < 20 * 1024 ** 3)
-  catalog = openLibrary(path.join(dir, 'library.sqlite3'), raw, lowMemory)
+  const agreement = createAgreement({ app, dir })
   function saveSettings(width, height, next = profile) {
     const staging = preferences + '.' + require('node:crypto').randomUUID()
     try {
@@ -161,9 +161,11 @@ async function boot() {
     { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
     (_details, cb) => cb({ cancel: true }),
   )
-  const html = fs.readFileSync(path.join(__dirname, '../dist/windows/index.html'))
+  let html
   protocol.handle('stride', async (request) => {
     if (request.method !== 'GET') return new Response(null, { status: 405 })
+    if (request.url === agreement.url) return agreement.page()
+    if (!agreement.accepted || !catalog) return new Response(null, { status: 403 })
     if (request.url === documentURL)
       return new Response(html, {
         headers: {
@@ -218,11 +220,16 @@ async function boot() {
   win.webContents.on('render-process-gone', () => {
     ready = false
     waiting = false
+    void generation?.release()
   })
   win.webContents.on('did-start-loading', () => {
     ready = false
   })
   win.on('close', (e) => {
+    if (!catalog) {
+      quitting = true
+      return
+    }
     if (ready && !quitting && !win.webContents.isCrashed()) {
       e.preventDefault()
       if (waiting) return
@@ -256,7 +263,18 @@ async function boot() {
     if (prefs.maximized !== false) win.maximize()
     win.show()
   })
+  if (!(await agreement.require(win, ipcMain)) || quitting || win.isDestroyed()) return
+  html = fs.readFileSync(path.join(__dirname, '../dist/windows/index.html'))
+  catalog = openLibrary(path.join(dir, 'library.sqlite3'), raw, lowMemory)
   models = createModelService({ app, dialog, utilityProcess, win, compact: lowMemory })
+  generation = createGeneration({
+    app,
+    win,
+    dialog,
+    catalog,
+    compact: lowMemory,
+    beforeRun: () => models.releaseIdle(),
+  })
   bridge((next) => {
     if (!profiles.has(next)) throw Error('无效的内存模式')
     const { width, height } = win.getNormalBounds()
@@ -284,8 +302,25 @@ if (primary) {
       app.exit(1)
     })
   app.on('window-all-closed', () => app.quit())
-  app.on('will-quit', () => {
-    models?.close()
-    catalog?.close()
+  let shuttingDown
+  app.on('will-quit', (event) => {
+    if (shuttingDown === 'done' || !catalog) return
+    event.preventDefault()
+    if (shuttingDown) return
+    shuttingDown = 'closing'
+    const finish = () => {
+      if (shuttingDown === 'done') return
+      shuttingDown = 'done'
+      app.quit()
+    }
+    // Stop our own workers before Electron drops its pipes. A disconnected
+    // renderer or a blocked driver must never strand the exit handshake.
+    const timeout = setTimeout(finish, 5500)
+    Promise.allSettled(
+      [generation, models, catalog].map((owner) => Promise.resolve().then(() => owner?.close())),
+    ).finally(() => {
+      clearTimeout(timeout)
+      finish()
+    })
   })
 }

@@ -1,0 +1,55 @@
+.missing-original {
+  display: grid;
+  justify-items: center;
+  max-width: min(410px, 92%);
+  max-height: 100%;
+  overflow: auto;
+  padding: 16px;
+  gap: 9px;
+  text-align: center;
+}
+.missing-original img {
+  max-width: 182px;
+  max-height: min(130px, 18vh);
+  border-radius: 3px;
+  margin-bottom: 9px;
+  opacity: 0.9;
+}
+.missing-original h2 {
+  margin: 0;
+  font-size: 17px;
+  color: #f2f3f4;
+}
+.missing-original b {
+  font-size: 13px;
+  font-weight: 500;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.missing-original p {
+  margin: 0;
+  text-wrap: balance;
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.missing-original [role='alert'] {
+  color: #ff969d;
+}
+.missing-original div {
+  display: flex;
+  gap: 10px;
+  margin-top: 9px;
+}
+.missing-original button {
+  min-width: 90px;
+  height: 34px;
+  border-radius: 5px;
+}
+.missing-original button:not(.primary) {
+  background: #303136;
+}
+.missing-original button:not(.primary):hover {
+  background: #44464c;
+}

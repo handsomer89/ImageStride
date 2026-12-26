@@ -122,7 +122,7 @@ export async function outputFor(
   const finished = detail ? await upscale(cropped, detail) : cropped
   if (photo.edit.layers?.length) {
     await prepareLayers(photo.edit.layers)
-    renderLayers(finished, photo.edit.layers)
+    renderLayers(finished, photo.edit.layers, photo.edit.crop)
   }
   return maxEdge ? resize(finished, maxEdge) : finished
 }
@@ -147,17 +147,79 @@ export async function samples() {
     }),
   )
 }
+
+// Desktop files may have no MIME type, and imported files can be renamed.
+// Avoid a full pixel scan for JPEG and for plain RGB/grayscale RAW decodes.
+// PNG without an alpha plane may still have a transparent colour (tRNS).
+async function knownOpaque(file: File) {
+  const header = new DataView(await file.slice(0, 1024).arrayBuffer())
+  if (header.byteLength < 3) return false
+  if (header.getUint16(0) === 0xffd8 && header.getUint8(2) === 0xff) return true
+  if (
+    header.byteLength < 41 ||
+    header.getUint32(0) !== 0x89504e47 ||
+    header.getUint32(4) !== 0x0d0a1a0a ||
+    header.getUint32(8) !== 13 ||
+    header.getUint32(12) !== 0x49484452 || // IHDR
+    ![0, 2, 3].includes(header.getUint8(25))
+  )
+    return false
+  for (let offset = 33; offset + 8 <= header.byteLength; ) {
+    const tag = header.getUint32(offset + 4)
+    if (tag === 0x49444154) return true // IDAT
+    if (tag === 0x74524e53 || tag === 0x6163544c) return false // tRNS, acTL
+    offset += header.getUint32(offset) + 12
+  }
+  return false
+}
+
+function hasAlpha(ctx: CanvasRenderingContext2D, w: number, h: number) {
+  const { data } = ctx.getImageData(0, 0, w, h)
+  for (let i = 3; i < data.length; i += 4) if (data[i] !== 255) return true
+  return false
+}
+
+async function transparentPixels(file: File, image: ImageBitmap, thumb: HTMLCanvasElement) {
+  const { width, height } = image
+  if (width === thumb.width && height === thumb.height)
+    return hasAlpha(thumb.getContext('2d')!, width, height)
+  if (await knownOpaque(file)) return false
+
+  // A downsampled thumbnail can lose a single translucent pixel. Read the
+  // original at 1:1, with at most 1 MiB per readback and no full-size canvas.
+  const tile = canvas(Math.min(width, 1024), Math.min(height, 256))
+  const ctx = tile.getContext('2d', { willReadFrequently: true })!
+  ctx.globalCompositeOperation = 'copy'
+  ctx.imageSmoothingEnabled = false
+  let last = performance.now()
+  for (let y = 0; y < height; y += tile.height) {
+    const h = Math.min(tile.height, height - y)
+    for (let x = 0; x < width; x += tile.width) {
+      const w = Math.min(tile.width, width - x)
+      ctx.drawImage(image, x, y, w, h, 0, 0, w, h)
+      if (hasAlpha(ctx, w, h)) return true
+      if (performance.now() - last > 14) {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        last = performance.now()
+      }
+    }
+  }
+  return false
+}
+
 export async function importPhoto(file: File): Promise<Photo> {
   const img = await createImageBitmap(file)
   try {
     const size = fit(img.width, img.height, 340)
-    size.getContext('2d')!.drawImage(img, 0, 0, size.width, size.height)
+    size.getContext('2d', { willReadFrequently: true })!.drawImage(img, 0, 0, size.width, size.height)
+    const transparent = await transparentPixels(file, img, size)
     return {
       id: crypto.randomUUID(),
       name: file.name,
       width: img.width,
       height: img.height,
-      thumb: size.toDataURL('image/jpeg', 0.88),
+      transparent,
+      thumb: transparent ? size.toDataURL('image/png') : size.toDataURL('image/jpeg', 0.88),
       stars: 0,
       flag: false,
       exported: false,

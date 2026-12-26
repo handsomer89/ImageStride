@@ -2,14 +2,29 @@ import { useState, useRef, useCallback, useEffect } from 'react'
 import { keepFile, saveLibrary, removePhotos, loadFile } from '../platform/storage'
 import { desktop, type Source } from '../platform/desktop'
 import { importPhoto } from '../engine/render'
-import { sameEdit } from '../core/equality'
+import { markExported } from '../features/export/exportTask'
+import {
+  activeProject,
+  prepareChange,
+  prepareCopies,
+  rememberExports,
+  replay,
+  type PhotoChange as Change,
+} from '../core/photoHistory'
 import type { Edit, Library, Photo, Project } from '../core/model'
 
-type Change = { title: string; before: Photo[]; after: Photo[] }
 type Undo = { actions: Change[]; position: number }
 const empty: Undo = { actions: [], position: 0 }
 export function useStudio(initial: Library, persistent: boolean) {
-  const [library, setLibrary] = useState(initial)
+  const [library, displayLibrary] = useState(initial)
+  // A background export and an asynchronous edit can finish in the same
+  // React batch. Plan both against the latest queued library, not a render
+  // snapshot, so the synchronous changed count and undo record stay accurate.
+  const latest = useRef(initial)
+  const setLibrary = useCallback((apply: (prev: Library) => Library) => {
+    latest.current = apply(latest.current)
+    displayLibrary(latest.current)
+  }, [])
   const [history, setHistory] = useState(empty)
   const [targets, setTargets] = useState<string[]>([])
   const [importing, setImporting] = useState('')
@@ -54,6 +69,13 @@ export function useStudio(initial: Library, persistent: boolean) {
     }))
   }
   function focus(id: string, others: string[] = []) {
+    const live = activeProject(latest.current, project.id)
+    if (!live) return
+    if (live.photos !== photos) {
+      const ids = new Set(live.photos.map((p) => p.id))
+      if (!ids.has(id)) return
+      others = others.filter((key) => ids.has(key))
+    }
     update({ current: id })
     setTargets(others.filter((i) => i !== id))
   }
@@ -75,14 +97,14 @@ export function useStudio(initial: Library, persistent: boolean) {
     setTargets([])
     setHistory(empty)
   }
-  function create(name: string) {
-    const p = { id: crypto.randomUUID(), name, current: '', photos: [] }
+  function create(name: string, initialPhotos: Photo[] = []) {
+    const p = { id: crypto.randomUUID(), name, current: initialPhotos[0]?.id ?? '', photos: initialPhotos }
     setLibrary((prev) => ({ ...prev, projects: [...prev.projects, p], active: p.id }))
     setTargets([])
     setHistory(empty)
   }
-  async function add(files: (File | Source)[]) {
-    if (!files.length || importing) return
+  async function add(files: (File | Source)[], newProject = false) {
+    if (!files.length || importing) return 0
     const added: Photo[] = []
     for (const [i, file] of files.entries()) {
       setImporting(
@@ -121,9 +143,23 @@ export function useStudio(initial: Library, persistent: boolean) {
         /* A bad file must not abort the rest of the batch. */
       }
     }
-    if (added.length) {
-      update({ photos: [...photos, ...added], current: added[0].id })
-      setTargets([])
+    if (added.length && newProject) {
+      const folder = 'folderName' in files[0] ? files[0].folderName : ''
+      const base = (folder || added[0].name.replace(/\.[^.]+$/, '')).trim().slice(0, 48) || '导入照片'
+      const names = new Set(latest.current.projects.map((p) => p.name.toLowerCase()))
+      let name = base
+      for (let n = 2; names.has(name.toLowerCase()); n++) name = base + ' (' + n + ')'
+      create(name, added)
+    } else if (added.length) {
+      // A background export can finish while a large RAW batch is decoding.
+      // Append to the live project instead of replacing its newer status.
+      setLibrary((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) =>
+          p.id === project.id ? { ...p, photos: [...p.photos, ...added], current: added[0].id } : p,
+        ),
+      }))
+      if (latest.current.active === project.id) setTargets([])
     }
     const invalid = files.length - added.length
     setImporting('')
@@ -134,62 +170,83 @@ export function useStudio(initial: Library, persistent: boolean) {
         (invalid ? '，跳过 ' + invalid + ' 个损坏或不支持的文件' : '') +
         (memory.current ? ' · 仅本次浏览可用' : ''),
     )
+    return added.length
+  }
+  function record(action: Change) {
+    setHistory((prev) => {
+      const actions = [...prev.actions.slice(0, prev.position), action].slice(-60)
+      return { actions, position: actions.length }
+    })
+  }
+  function exported(id: string, completed: Photo[]) {
+    setLibrary((prev) => markExported(prev, id, completed))
+    if (latest.current.active === id)
+      setHistory((prev) => ({ ...prev, actions: rememberExports(prev.actions, completed) }))
   }
   function commit(title: string, patch: (p: Photo) => Photo) {
-    const before: Photo[] = [],
-      after: Photo[] = []
-    const next = photos.map((p) => {
-      const q = patch(p)
-      if (
-        q === p ||
-        (sameEdit(p.edit, q.edit) && p.flag === q.flag && p.stars === q.stars && p.label === q.label)
-      )
-        return p
-      before.push(p)
-      const changed = p.edit === q.edit ? q : { ...q, exported: false }
-      after.push(changed)
-      return changed
+    const result = prepareChange(project, latest.current, title, patch)
+    if (!result) return 0
+    record(result.action)
+    update({ photos: result.photos })
+    return result.action.after.length
+  }
+  function addCopies(sources: string[], copies: Photo[]) {
+    const next = prepareCopies(project, latest.current, sources, copies)
+    if (!next) return false
+    record({
+      title: copies.length === 1 ? '创建虚拟副本' : '创建 ' + copies.length + ' 张虚拟副本',
+      before: [],
+      after: copies,
+      copies: { sources, selection: selected },
     })
-    if (!after.length) return 0
-    const actions = [...history.actions.slice(0, history.position), { title, before, after }].slice(-60)
-    setHistory({ actions, position: actions.length })
-    update({ photos: next })
-    return after.length
+    update({ photos: next, current: copies[0].id })
+    setTargets(copies.slice(1).map((c) => c.id))
+    return true
   }
   function jump(position: number) {
     if (position < 0 || position > history.actions.length || position === history.position) return
-    const map = new Map<string, Photo>()
-    for (let n = history.position; n > position; n--)
-      for (const p of history.actions[n - 1].before) map.set(p.id, p)
-    for (let n = history.position; n < position; n++)
-      for (const p of history.actions[n].after) map.set(p.id, p)
-    update({ photos: photos.map((p) => map.get(p.id) ?? p) })
-    setHistory({ ...history, position })
+    const live = activeProject(latest.current, project.id)
+    if (!live) return
+    const result = replay(live.photos, history.actions, history.position, position)
+    update({ photos: result.photos, ...(result.selection ? { current: result.selection[0] } : {}) })
+    if (result.selection) setTargets(result.selection.slice(1))
+    setHistory((prev) => ({ ...prev, position }))
   }
   function change(edit: Edit, title: string) {
     commit(title, (p) => (p.id === current.id ? { ...p, edit } : p))
   }
-  function mark(id: string, changes: Partial<Pick<Photo, 'flag' | 'stars' | 'label'>>) {
+  function mark(id: string, changes: Partial<Pick<Photo, 'flag' | 'rejected' | 'stars' | 'label'>>) {
     const ids = new Set(selected.includes(id) ? selected : [id])
     commit(
       changes.stars !== undefined ? '星级评分' : changes.label !== undefined ? '设置色标' : '标记照片',
-      (p) => (ids.has(p.id) ? { ...p, ...changes } : p),
+      (p) =>
+        ids.has(p.id)
+          ? {
+              ...p,
+              ...changes,
+              ...(changes.flag ? { rejected: false } : changes.rejected ? { flag: false } : {}),
+            }
+          : p,
     )
   }
   async function remove(ids: string[]) {
-    const left = photos.filter((p) => !ids.includes(p.id))
-    const next = {
-      ...project,
-      photos: left,
-      current: ids.includes(current.id) ? (left[0]?.id ?? '') : current.id,
-    }
-    const lib = { ...library, projects: library.projects.map((p) => (p.id === project.id ? next : p)) }
+    const removed = new Set(ids)
+    const withoutPhotos = (prev: Library) => ({
+      ...prev,
+      projects: prev.projects.map((p) => {
+        if (p.id !== project.id) return p
+        const left = p.photos.filter((photo) => !removed.has(photo.id))
+        return { ...p, photos: left, current: removed.has(p.current) ? (left[0]?.id ?? '') : p.current }
+      }),
+    })
     setImporting('正在移出项目')
     try {
-      await removePhotos(lib, ids, memory.current)
-      setTargets([])
-      setHistory(empty)
-      setLibrary(lib)
+      await removePhotos(withoutPhotos(latest.current), ids, memory.current)
+      if (latest.current.active === project.id) {
+        setTargets([])
+        setHistory(empty)
+      }
+      setLibrary(withoutPhotos)
       say('已移出 ' + ids.length + ' 张照片，磁盘原片未改动')
     } catch {
       say('未能移出照片，请稍后重试')
@@ -215,6 +272,8 @@ export function useStudio(initial: Library, persistent: boolean) {
     activate,
     create,
     add,
+    addCopies,
+    exported,
     commit,
     change,
     mark,

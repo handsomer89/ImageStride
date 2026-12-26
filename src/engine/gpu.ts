@@ -1,4 +1,4 @@
-import { defaults, gains, tonalDelta, type Adjustments } from './imaging'
+import { defaults, colorGains, tonalDelta, type Adjustments } from './imaging'
 import { buildTable, type Mixer } from './mixer'
 import type { Edit } from '../core/model'
 import { noiseParams, sharpParams, hasNoise, hasMicro, type DevelopSettings } from './develop/settings'
@@ -6,6 +6,9 @@ import denoiseShader from './shaders/denoise.frag?raw'
 import microShader from './shaders/micro.frag?raw'
 import adjustShader from './shaders/adjust.frag?raw'
 import skinShader from './shaders/skin.frag?raw'
+import finishShader from './finishing/final.frag?raw'
+import { hasFinish, type FinishSettings } from './finishing/settings'
+import { finishTables, rows as finishRows } from './finishing/tables'
 
 type GL = WebGL2RenderingContext
 type Info = { renderer: string; available: boolean; reason: string; frames: number }
@@ -19,10 +22,8 @@ void main() {
 
 // 复用 CPU 的查表和舍入精度。第一行 RGB 为曝光增益，其后 12 行为 HSL，
 // 16 行的 alpha 通道保存 4096 个调色偏移值。
-function curves(a: Adjustments, mixer?: Mixer) {
-  const red = gains(a.exposure + a.temp * 0.006 + a.tint * 0.003)
-  const green = gains(a.exposure - a.tint * 0.004)
-  const blue = gains(a.exposure - a.temp * 0.008 + a.tint * 0.003)
+function curves(a: Adjustments, mixer?: Mixer, softExposure?: boolean) {
+  const { red, green, blue } = colorGains(a, softExposure)
   const tone = tonalDelta(a)
   const table = new Float32Array(256 * 16 * 4)
   for (let i = 0; i < 256; i++) {
@@ -173,7 +174,7 @@ function createRenderer(gl: GL) {
       weights.reserve(tw, th)
     }
     if (a.grain) noise.reserve(w, h)
-    lookup.upload(256, 16, curves(a, mixer), 256)
+    lookup.upload(256, 16, curves(a, mixer, edit.softExposure), 256)
     adjust.use()
     gl.uniform2i(u('fullSize'), width, height)
     gl.uniform1i(u('radius'), radius)
@@ -325,7 +326,49 @@ function createRenderer(gl: GL) {
       }
     return result
   }
-  return { gl, render, develop }
+  let finalPass: ReturnType<typeof program> | undefined
+  function finish(input: ImageData, v: FinishSettings) {
+    const { width, height } = input
+    if (width * height > 128_000_000) return null
+    finalPass ??= program(gl, finishShader)
+    const { uniform } = finalPass
+    finalPass.use()
+    const cfg = finishTables(v)
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0)
+    lookup.reserve(256, finishRows)
+    lookup.upload(256, finishRows, cfg.data, 256)
+    original.reserve(Math.min(tile, width), Math.min(tile, height))
+    output.reserve(Math.min(tile, width), Math.min(tile, height))
+    gl.uniform1i(uniform('pixels'), original.unit)
+    gl.uniform1i(uniform('tables'), lookup.unit)
+    gl.uniformMatrix3fv(uniform('primaryMatrix'), false, cfg.matrix)
+    gl.uniform3fv(uniform('ink[0]'), cfg.ink)
+    gl.uniform1i(uniform('usePrimary'), +cfg.primary)
+    gl.uniform1i(uniform('useSelective'), +cfg.selective)
+    gl.uniform1i(uniform('useGrade'), +cfg.grade)
+    gl.uniform1i(uniform('useGain'), +cfg.after)
+    gl.uniform1i(uniform('useTone'), +cfg.tone)
+    gl.uniform1i(uniform('relativeMode'), +cfg.relative)
+    gl.uniform3f(uniform('tuning'), cfg.mix, cfg.saturation, cfg.vibrance)
+    target()
+    const src = new Uint8Array(input.data.buffer, input.data.byteOffset, input.data.byteLength)
+    const result = new ImageData(width, height)
+    const dst = new Uint8Array(result.data.buffer)
+    gl.pixelStorei(gl.PACK_ROW_LENGTH, width)
+    for (let y = 0; y < height; y += tile)
+      for (let x = 0; x < width; x += tile) {
+        const cols = Math.min(tile, width - x),
+          lines = Math.min(tile, height - y)
+        const offset = (y * width + x) * 4
+        original.upload(cols, lines, src, width, offset)
+        gl.viewport(0, 0, cols, lines)
+        gl.drawArrays(gl.TRIANGLES, 0, 3)
+        gl.readPixels(0, 0, cols, lines, gl.RGBA, gl.UNSIGNED_BYTE, dst, offset)
+        check(gl)
+      }
+    return result
+  }
+  return { gl, render, develop, finish }
 }
 
 let renderer: ReturnType<typeof createRenderer> | null | undefined
@@ -393,6 +436,22 @@ export function gpuDevelop(input: ImageData, v: DevelopSettings, edges = false):
   if (!device) return null
   try {
     const result = device.develop(input, v, edges)
+    if (result) {
+      status.frames++
+      status.reason = ''
+    }
+    return result
+  } catch (error) {
+    disable(error)
+    return null
+  }
+}
+export function gpuFinish(input: ImageData, v: FinishSettings): ImageData | null {
+  if (!hasFinish(v)) return input
+  const device = initialize()
+  if (!device) return null
+  try {
+    const result = device.finish(input, v)
     if (result) {
       status.frames++
       status.reason = ''

@@ -1,5 +1,6 @@
+@import '../features/appearance/theme.css';
+
 :root {
-  --gold: #ffcf54;
   --line: #37383c;
   --sub: #a8aab1;
   --panel: #222326;
@@ -53,7 +54,7 @@ button:disabled {
 }
 button:focus-visible,
 summary:focus-visible {
-  outline: 1px solid var(--gold);
+  outline: 1px solid var(--focus);
   outline-offset: -1px;
 }
 svg.lucide {
@@ -61,18 +62,18 @@ svg.lucide {
   stroke-width: 1.65;
 }
 .primary {
-  color: #221e12;
+  color: var(--on-accent);
   background: var(--gold);
   padding: 0 17px;
   height: 34px;
   font-weight: 600;
 }
 .primary:hover {
-  background: #ffdb77;
-  color: #12110e;
+  background: var(--accent-hover);
+  color: var(--on-accent);
 }
 .primary:active {
-  background: #e7b842;
+  background: var(--accent-pressed);
 }
 .studio {
   height: 100dvh;
@@ -128,7 +129,7 @@ svg.lucide {
 }
 .brand:hover {
   background: transparent;
-  color: #ffde88;
+  color: var(--accent-hover);
 }
 .project {
   min-width: 0;
@@ -243,7 +244,7 @@ svg.lucide {
 .tools button.active,
 .panel-rail button.active {
   color: var(--gold);
-  background: #ffcf5410;
+  background: var(--accent-tint);
 }
 .tools button:hover,
 .panel-rail button:hover {
@@ -470,7 +471,7 @@ svg.lucide {
 .numeric:focus,
 .name-form input:focus {
   outline: none;
-  border-color: #d6a53f;
+  border-color: var(--focus);
 }
 .sync-bar {
   grid-area: 2/1;
@@ -488,15 +489,15 @@ svg.lucide {
   font-size: 12px;
 }
 .sync-bar button:last-child {
-  border: 1px solid #ad904a;
+  border: 1px solid var(--accent-border);
   color: var(--gold);
-  background: #ffcf5408;
+  background: var(--accent-quiet);
 }
 .sync-bar button:hover {
   background: #4b4d51;
 }
 .sync-bar button:last-child:hover {
-  color: #222;
+  color: var(--on-accent);
   background: var(--gold);
 }
 .faces {
@@ -634,7 +635,7 @@ svg.lucide {
 button.chosen {
   border-color: var(--gold);
   color: var(--gold);
-  background: #ffcf5410;
+  background: var(--accent-tint);
 }
 .look-apply {
   position: sticky;
@@ -724,7 +725,7 @@ dialog.blocker::backdrop {
   border: 1px solid #ffffff21;
   box-shadow: 0 6px 30px #0005;
   border-radius: 7px;
-  z-index: 12;
+  z-index: 22;
   pointer-events: none;
 }
 .popup {
@@ -801,7 +802,8 @@ dialog.blocker::backdrop {
 .projects button:hover {
   background: #ffffff10;
 }
-.projects img {
+.projects img,
+.projects canvas {
   width: 65px;
   height: 48px;
   object-fit: cover;

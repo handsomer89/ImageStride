@@ -1,5 +1,8 @@
-import type { Point, Skin } from './types'
+import { finishKeys, type Point, type Skin } from './types.ts'
 import { separateSkin } from './frequency.ts'
+import { BROW, EYE, LIP, NOSE, SKIN, TEETH, faceContext, type Area as Region } from './skinFinish/area.ts'
+import { softenRelief } from './skinFinish/relief.ts'
+import { refineFeatures } from './skinFinish/features.ts'
 
 // MediaPipe Face Landmarker 的轮廓、眼睑、眉毛及唇缘索引。左右均按画面顺序。
 const oval = [10, 338, 297, 284, 389, 454, 361, 397, 379, 400, 152, 176, 150, 172, 132, 234, 162, 54, 67, 109]
@@ -13,24 +16,15 @@ const brows = [
 ]
 const lips = [61, 40, 37, 0, 267, 270, 291, 321, 314, 17, 84, 91]
 const mouth = [78, 80, 13, 310, 308, 318, 14, 88]
+const lipContour = [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146]
+const mouthContour = [
+  78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95,
+]
 const nostrils = [98, 5, 327, 326, 2, 97]
-const SKIN = 1,
-  EYE = 2,
-  TEETH = 3
 const clamp = (v: number) => Math.min(1, Math.max(0, v))
 const light = (r: number, g: number, b: number) => 0.299 * r + 0.587 * g + 0.114 * b
 const warm = (r: number, g: number, b: number) =>
   r > 40 && g > 21 && r > g - 4 && g > b - 21 && r - b > 4 && r - b < 147 && r - g < 94
-
-type Region = {
-  w: number
-  h: number
-  left: number
-  top: number
-  size: number
-  mask: Uint8Array
-  points: Point[]
-}
 
 // 扫描线只覆盖脸部外接框。五官外侧留出缓冲，避免皮肤修饰擦掉眼线、眉毛或唇线。
 function polygon(region: Region, ids: number[], scale: number, label: number) {
@@ -349,6 +343,37 @@ function tint(input: ImageData, out: Uint8ClampedArray, region: Region, darkCirc
   }
 }
 
+function fineMasks(region: Region, params: Partial<Skin>) {
+  if (params.browColor) for (const brow of brows) polygon(region, brow, 0.99, BROW)
+  if (params.lipColor || params.lipGloss || params.lipLines || params.toothDetail || params.toothTone) {
+    const p = region.points
+    // Prefer the full contour for the tint. A partial older mesh can still
+    // supply the coarser ring used for the original repair exclusions.
+    const contour = (ids: number[], fallback: number[]) =>
+      ids.every((id, i) => {
+        const a = p[id],
+          b = p[ids[(i + 1) % ids.length]]
+        return a && b && Math.hypot(a.x - b.x, a.y - b.y) < 0.14 * region.size
+      })
+        ? ids
+        : fallback
+    const inner = contour(mouthContour, mouth)
+    polygon(region, contour(lipContour, lips), 0.976, LIP)
+    polygon(region, inner, 1.06, 0)
+    polygon(region, inner, 0.91, TEETH)
+  }
+}
+
+function noseMask(region: Region) {
+  // Allow only the central highlight back in, leaving the nostrils
+  // alone. Other skin guides must see the same support at every strength.
+  const p = region.points
+  const tip = p[1]
+  if (tip && Math.hypot(tip.x - p[5].x, tip.y - p[5].y) < 0.2 * region.size) {
+    polygon(region, [5, 45, 48, 1, 278, 275], 0.9, NOSE)
+  }
+}
+
 /** 每张脸只分析自己的局部像素。无参数或没有可定位的人脸时复用原图。 */
 export function enhanceSkin(
   input: ImageData,
@@ -369,7 +394,8 @@ export function enhanceSkin(
       level('lowFrequency') ||
       level('neutralGray') ||
       Math.abs(face.params.highFrequency || 0)
-    if (!(acne || spots || dark || teeth || eyesLight || rosy || frequency)) continue
+    const finish = finishKeys.some((key) => level(key) > 0)
+    if (!(acne || spots || dark || teeth || eyesLight || rosy || frequency || finish)) continue
     const region = faceRegion(input, face.points)
     if (!region) continue
     if (!result) {
@@ -379,10 +405,10 @@ export function enhanceSkin(
     if (acne || spots) blemishes(input, result.data, region, acne, spots, level('textureKeep'))
     if (dark || rosy) tint(input, result.data, region, dark, rosy)
     if (teeth || eyesLight) features(input, result.data, region, teeth, eyesLight)
-    if (frequency) {
-      // Keep the existing retouch masks unchanged. Only this final pass also
-      // protects the nose bridge and overlaps with other, even unedited, faces.
-      polygon(region, [6, 98, 97, 2, 326, 327], 1.08, 0)
+    if (frequency || finish) {
+      // Existing masks stay unchanged for blemish repair and feature lifts.
+      // Preserve overlapping faces even when they have no adjustments.
+      const others: Point[][] = []
       for (const other of faces) {
         if (!other?.points || other.points === face.points || other.points.length < 468) continue
         const points = other.points.map(
@@ -392,9 +418,29 @@ export function enhanceSkin(
               y: p.y * input.height - region.top,
             },
         )
-        polygon({ ...region, points }, oval, 1.02, 0)
+        others.push(points)
       }
-      separateSkin(result.data, input.width, region, face.params)
+      const protect = (area: Region) => {
+        for (const points of others) polygon({ ...area, points }, oval, 1.02, 0)
+      }
+      if (frequency) {
+        // The narrower makeup contours must never change a frequency
+        // average. Otherwise switching a brow slider from 0 to 1 can
+        // change unrelated forehead and eyelid pixels.
+        const texture = finish ? { ...region, mask: region.mask.slice() } : region
+        polygon(texture, [6, 98, 97, 2, 326, 327], 1.08, 0)
+        protect(texture)
+        separateSkin(result.data, input.width, texture, face.params)
+      }
+      if (finish) {
+        const context = faceContext(input, result.data, region, face.params)
+        noseMask(region)
+        protect(region)
+        softenRelief(context)
+        fineMasks(region, face.params)
+        protect(region)
+        refineFeatures(context)
+      }
     }
   }
   return result ?? input

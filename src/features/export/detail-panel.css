@@ -25,14 +25,14 @@
   width: 100%;
   justify-content: center;
   color: var(--gold);
-  border: 1px solid #645333;
+  border: 1px solid var(--accent-line);
   height: 30px;
   border-radius: 4px;
-  background: #ffcf5409;
+  background: var(--accent-quiet);
   margin: 12px 0;
 }
 .inspector .detail-open:hover {
-  background: #ffcf5414;
+  background: var(--accent-tint);
 }
 .detail-enable {
   margin-bottom: 8px;

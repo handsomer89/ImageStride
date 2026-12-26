@@ -1,5 +1,5 @@
 // Check locally generated comparison pages in a fresh offline browser.
-// node tests/desktop/check-reports.mjs release/0.5.0/comparisons 14
+// node tests/desktop/check-reports.mjs release/0.6.0/comparisons 27
 import assert from 'node:assert/strict'
 import { realpath, mkdtemp } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -32,13 +32,68 @@ try {
   const count = await tabs.count()
   assert.ok(count > 0)
   if (process.argv[3]) assert.equal(count, Number(process.argv[3]))
+  const keys = await tabs.evaluateAll((links) => links.map((a) => a.getAttribute('href').slice(1)))
+  for (const key of keys) assert.match(key, /^[a-z]+(?:-[a-z]+)*$/)
+  assert.equal(new Set(keys).size, count)
+  const newGroups = [
+    'exposure',
+    'under',
+    'series',
+    'preserve',
+    'composition',
+    'fringe',
+    'precision',
+    'layers',
+    'wardrobe',
+    'harmonize',
+    'repair',
+    'portrait-finish',
+    'presets',
+  ].filter((key) => keys.includes(key))
+  assert.deepEqual(keys.slice(0, newGroups.length), newGroups)
+  // Legacy offline reports have only the tab strip. For the new navigator
+  // verify the narrow layout and both directions before desktop captures.
+  const jump = page.locator('#jump')
+  const picker = (await jump.count()) === 1
+  if (newGroups.length) assert.ok(picker)
+  if (picker) {
+    assert.deepEqual(await jump.locator('option').evaluateAll((entries) => entries.map((e) => e.value)), keys)
+    const previous = page.locator('#prev')
+    const next = page.locator('#next')
+    const selected = async (index) => {
+      await expect(tabs.nth(index)).toHaveAttribute('aria-current', 'true')
+      await expect(tabs.nth(index)).toBeInViewport({ ratio: 0.98 })
+      await expect(jump).toHaveValue(keys[index])
+      await expect(page.locator('#open')).toHaveAttribute('href', keys[index] + '.html')
+      await expect(page.locator('iframe')).toHaveAttribute('src', keys[index] + '.html')
+      const view = await (await page.locator('iframe').elementHandle()).contentFrame()
+      await view.waitForURL(pathToFileURL(join(dir, keys[index] + '.html')).href, { waitUntil: 'load' })
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
+    }
+    await page.setViewportSize({ width: 390, height: 844 })
+    await selected(0)
+    if (count > 1) {
+      await expect(page.locator('.directory')).toBeVisible()
+      await expect(previous).toBeDisabled()
+      await next.click()
+      await selected(1)
+      await jump.selectOption(keys.at(-1))
+      await selected(count - 1)
+      await expect(next).toBeDisabled()
+      await previous.click()
+      await selected(count - 2)
+      await jump.selectOption(keys[0])
+      await selected(0)
+    }
+    await page.setViewportSize({ width: 1536, height: 924 })
+  }
   for (let i = 0; i < count; i++) {
     const tab = tabs.nth(i)
-    const key = (await tab.getAttribute('href')).slice(1)
-    assert.match(key, /^[a-z]+$/)
+    const key = keys[i]
     await tab.click()
     await expect(tab).toHaveAttribute('aria-current', 'true')
     await expect(page.locator('#open')).toHaveAttribute('href', key + '.html')
+    if (picker) await expect(jump).toHaveValue(key)
     const frame = await (await page.locator('iframe').elementHandle()).contentFrame()
     await frame.waitForURL(pathToFileURL(join(dir, key + '.html')).href, { waitUntil: 'load' })
     await frame.waitForFunction(
@@ -57,6 +112,30 @@ try {
     assert.ok(report.overflow <= 1, key + ' 的内容超过可用宽度')
     assert.equal(report.broken, 0)
     await page.screenshot({ path: join(shots, key + '.png') })
+    if (key === 'layers') {
+      const body = frame.locator('body')
+      await expect(body).toHaveAttribute('data-bg', 'grid')
+      await expect(frame.locator('.preview img:visible')).toHaveCount(3)
+      for (const mode of ['dark', 'light', 'photo', 'grid']) {
+        const button = frame.locator('[data-mode="' + mode + '"]')
+        await button.click()
+        await expect(button).toHaveAttribute('aria-pressed', 'true')
+        await expect(body).toHaveAttribute('data-bg', mode)
+        if (mode === 'photo')
+          assert.match(
+            await frame
+              .locator('.preview')
+              .last()
+              .evaluate((el) => getComputedStyle(el).backgroundImage),
+            /^url\("data:image\/png;base64,/,
+          )
+      }
+      await frame.locator('#input').click()
+      await expect(frame.locator('#shirt')).toBeVisible()
+      await expect(frame.locator('#photo')).toBeHidden()
+      await frame.locator('#input').click()
+      await expect(frame.locator('#photo')).toBeVisible()
+    }
     if ((await frame.locator('#modes').count()) && (await frame.locator('#pick').count())) {
       await frame.getByRole('button', { name: '滑动对比', exact: true }).click()
       const last = frame.locator('#pick button').last()

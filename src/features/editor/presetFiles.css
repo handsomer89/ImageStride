@@ -18,7 +18,7 @@
 }
 .pf-tools .pf-import {
   color: var(--gold);
-  border-color: #615640;
+  border-color: var(--accent-line);
 }
 .preset-files small,
 .pf-notice {

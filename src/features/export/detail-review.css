@@ -1,5 +1,5 @@
 .detail-review {
-  --dr-accent: var(--gold, #ffcf54);
+  --dr-accent: var(--accent);
   --dr-sub: #adb0b7;
   --dr-rule: #3b3c41;
   box-sizing: border-box;
@@ -70,7 +70,7 @@
   background: #ffffff10;
 }
 .detail-review :focus-visible {
-  outline: 1px solid var(--dr-accent);
+  outline: 1px solid var(--focus);
   outline-offset: 2px;
 }
 .detail-review header button {
@@ -244,9 +244,9 @@
   padding: 0 16px;
   height: 32px;
   background: var(--dr-accent);
-  color: #211b08;
+  color: var(--on-accent);
   font-weight: 600;
 }
 .detail-review button.dr-primary:hover {
-  background: #ffda78;
+  background: var(--accent-hover);
 }

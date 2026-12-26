@@ -1,0 +1,122 @@
+.is-preferences {
+  min-height: 222px;
+}
+.is-preferences nav,
+.is-perf-modes,
+.is-cache-row,
+.is-about > div,
+.is-about a,
+.is-perf button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.is-preferences nav {
+  gap: 20px;
+  border-bottom: 1px solid var(--line);
+  margin: -8px 0 18px;
+}
+.is-preferences nav button {
+  height: 38px;
+  color: var(--sub);
+  gap: 6px;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+}
+.is-preferences nav button[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.is-preferences h4 {
+  margin: 0 0 10px;
+}
+.is-machine {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 14px;
+  background: #191a1d;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.is-machine svg,
+.is-about > div > svg {
+  color: var(--accent);
+}
+.is-perf-modes {
+  padding: 4px;
+  gap: 3px;
+  background: #191a1d;
+  border-radius: 6px;
+  margin: 16px 0 10px;
+}
+.is-perf-modes button {
+  flex: 1;
+  min-height: 30px;
+  color: var(--sub);
+}
+.is-perf-modes button[aria-pressed='true'] {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+.is-cache-row {
+  justify-content: space-between;
+  font-size: 12px;
+  background: #ffffff05;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+}
+.is-cache-row button {
+  padding: 4px 8px;
+  background: #ffffff0e;
+}
+.is-perf .is-device-link,
+.is-about a {
+  color: var(--accent);
+  font-size: 12px;
+  padding: 6px 0;
+  width: fit-content;
+}
+.is-about {
+  padding-block: 9px;
+}
+.is-about p {
+  margin: 7px 0;
+}
+.is-about a {
+  user-select: text;
+  word-break: break-all;
+  line-height: 1.5;
+}
+.is-about a:hover {
+  text-decoration: underline;
+}
+.is-about > div strong {
+  font-size: 19px;
+  letter-spacing: -0.45px;
+}
+.is-about > div span {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--sub);
+}
+.is-about details {
+  border-top: 1px solid var(--line);
+  margin-top: 9px;
+  padding-top: 8px;
+}
+.is-about details pre {
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.75;
+}
+@media (max-width: 1190px) {
+  .windows .head-right button.is-settings {
+    width: 26px;
+  }
+  .windows .head-right {
+    gap: 1px;
+  }
+}

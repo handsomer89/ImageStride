@@ -1,23 +1,30 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Cpu,
+  ListFilter,
   Gpu,
   LockKeyhole,
   LockKeyholeOpen,
   RotateCcw,
+  ScanLine,
   UserRound,
   UsersRound,
   WandSparkles,
 } from 'lucide-react'
 import { adjust, activeValues, labels, sameFace, type Edit } from '../../core/model'
-import { Fold, Slider } from '../editor/Adjust'
+import { Slider } from '../editor/Adjust'
+import Fold from './PortraitSection'
+import { FaceBoxToggle, type FaceControls } from './FaceBoxes'
+import { faceMark, orientDetections } from './faceBoxGeometry'
 import { analyze, type Analysis } from '../../engine/portrait/detect'
+import type { currentPlan } from '../../platform/models'
 import { supportedBody, supportedFace } from '../../engine/portrait/shape'
 import { faceStyles, faceStylePatch, type FaceStyle } from '../../engine/portrait/facePresets'
-import { subjectIndex } from '../../engine/portrait/subjects'
-import { subjects, changePortrait, valuesFor, type Person } from '../../engine/portrait/settings'
+import { texturePreservingFrequency } from '../../engine/portrait/frequency'
+import { selectedIndex, type SubjectSelection } from '../../engine/portrait/subjects'
+import { portraitScope, resetPortraitSubject, skincare } from '../../engine/portrait/scope'
+import { subjects, changePortrait, valuesFor } from '../../engine/portrait/settings'
 import {
-  portraitDefaults,
   keyNames,
   pairs,
   skinKeys,
@@ -38,18 +45,38 @@ type Props = {
   edit: Edit
   base: Edit
   gpu: boolean
+  plan: ReturnType<typeof currentPlan>
+  onLocateFaces?: () => void
   onChange: (edit: Edit, title?: string) => void
   onRepair: () => void
   blemishTool?: ReactNode
   skinTool?: ReactNode
+  toneInstall?: ReactNode
   onSubject?: (faceIndex: number | null, points: Landmarks) => void
   onMatch?: (faceIndex: number | null) => void
+  faceControls?: FaceControls
   smoothing?: string
 }
 const empty: Landmarks = { faces: [], bodies: [] }
-const repair: PortraitKey[] = ['acne', 'spots', 'textureKeep', 'darkCircles']
-const skincare = ['smooth', 'even', 'brighten'] as const
-const frequency: PortraitKey[] = ['frequency', 'lowFrequency', 'highFrequency']
+const repair: PortraitKey[] = ['acne', 'spots', 'textureKeep', 'oilControl', 'darkCircles', 'eyeBags']
+const lines: PortraitKey[] = ['foreheadLines', 'browLines', 'eyeLines', 'smileLines', 'lipLines']
+const eyes: PortraitKey[] = ['eyesLight', 'sclera', 'irisLight', 'catchlight']
+const teeth: PortraitKey[] = ['teeth', 'toothTone', 'toothDetail']
+const makeup = ['browColor', 'lipColor', 'lipGloss'] as const
+const softLines: PortraitPatch = {
+  foreheadLines: 28,
+  browLines: 22,
+  eyeLines: 24,
+  smileLines: 34,
+  smileLinesRight: 34,
+  lipLines: 23,
+}
+const tints = [
+  ['淡妆', { browColor: 22, lipColor: 23, lipGloss: 12 }],
+  ['柔亮', { browColor: 14, lipColor: 35, lipGloss: 52 }],
+  ['浓郁', { browColor: 47, lipColor: 65, lipGloss: 20 }],
+] as const
+const frequency = ['frequency', 'lowFrequency', 'highFrequency'] as const
 const skinControls: PortraitKey[] = ['rosy', 'neutralGray', ...frequency]
 const clearSkin = { smooth: 0, even: 0, brighten: 0 }
 const polish: PortraitPatch = { acne: 70, spots: 46, darkCircles: 28, rosy: 10, eyesLight: 15 }
@@ -58,15 +85,31 @@ export default function PortraitPanel({
   edit,
   base,
   gpu,
+  plan,
+  onLocateFaces,
   onChange,
   onRepair,
   blemishTool,
   skinTool,
+  toneInstall,
   onSubject,
   onMatch,
+  faceControls,
   smoothing = 'smooth',
 }: Props) {
   const saved = base.portrait?.landmarks
+  const memory = faceControls?.memory
+  const request = JSON.stringify([gpu, plan.face, plan.pose, plan.group])
+  const [rotated] = useState(() => {
+    const prior = memory?.current
+    if (
+      !prior ||
+      prior.plan !== request ||
+      (prior.rotation === base.rotation && prior.mirror === base.mirror)
+    )
+      return
+    return { ...prior, points: orientDetections(prior.points, prior, base), source: original }
+  })
   const head = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const el = head.current!
@@ -76,16 +119,21 @@ export default function PortraitPanel({
     observer.observe(el)
     return () => observer.disconnect()
   }, [])
-  // This panel is keyed by photo, orientation and model plan. Retain this
-  // photo's points while a fresh detection follows undo or a device change;
-  // otherwise the fold containing the current control would close mid-edit.
-  const [analysis, setAnalysis] = useState<Analysis | undefined>(
-    () => saved && { points: saved, engine: '已保存' },
+  // Only a photo or orientation change remounts the panel. Keep the current
+  // controls and person while a new model or device refreshes unsaved points.
+  const [analysis, setAnalysis] = useState<(Analysis & { plan?: string }) | undefined>(() =>
+    saved ? { points: saved, engine: '已保存' } : rotated,
   )
   const [failed, setFailed] = useState(false)
+  const [detecting, setDetecting] = useState(false)
   const [attempt, retry] = useState(0)
   const [unlocked, unlock] = useState<string[]>([])
-  const [selected, choose] = useState<Person>()
+  const [selected, choose] = useState<SubjectSelection | undefined>(
+    () => rotated?.person && { person: rotated.person, points: rotated.points },
+  )
+  const previous = useRef<SubjectSelection | undefined>(selected)
+  const [filtered, setFiltered] = useState(false)
+  const strip = useRef<HTMLDivElement>(null)
   const [style, setStyle] = useState<{
     choice: FaceStyle
     index: number
@@ -95,26 +143,37 @@ export default function PortraitPanel({
   }>()
   useEffect(() => {
     if (saved) {
+      setDetecting(false)
       setAnalysis((previous) => (previous?.points === saved ? previous : { points: saved, engine: '已保存' }))
       return
     }
+    if (!attempt && rotated?.source === original && rotated.plan === request && rotated.engine !== '已保存') {
+      setDetecting(false)
+      setFailed(false)
+      setAnalysis(rotated)
+      return
+    }
     let live = true
+    setDetecting(true)
     setFailed(false)
     analyze(original, gpu)
       .then((result) => {
-        if (live) setAnalysis(result)
+        if (live) {
+          setAnalysis({ ...result, plan: request })
+          setDetecting(false)
+        }
       })
       .catch((error) => {
         if (live) {
           console.warn(error)
-          setAnalysis(undefined)
+          setDetecting(false)
           setFailed(true)
         }
       })
     return () => {
       live = false
     }
-  }, [original, gpu, saved, attempt])
+  }, [original, gpu, saved, attempt, request, rotated])
   const points = saved ?? analysis?.points ?? empty
   const people = useMemo(
     () =>
@@ -135,21 +194,91 @@ export default function PortraitPanel({
       }),
     [points, original],
   )
-  const index = subjectIndex(
-    people.map((p) => p.person),
-    selected,
+  const locate = (selection?: SubjectSelection) =>
+    selectedIndex(
+      people.map((p) => p.person),
+      selection,
+      points,
+      original.width / original.height,
+    )
+  const index = locate(selected)
+  const select = useCallback(
+    (index: number) => {
+      if (people[index]) previous.current = { person: people[index].person, points }
+      choose(people[index] ? previous.current : undefined)
+    },
+    [people, points],
   )
-  const select = (index: number) => choose(people[index]?.person)
+  const marks = useMemo(
+    () =>
+      people.flatMap(({ person }, i) => {
+        const mark = person.face === undefined ? undefined : faceMark(points.faces[person.face], i)
+        return mark ? [mark] : []
+      }),
+    [people, points],
+  )
   const picked = people[index]
   const person = picked?.person
+  useLayoutEffect(() => {
+    if (!memory || !points.faces.length || (!saved && analysis?.plan !== request)) return
+    memory.current = {
+      points,
+      person,
+      rotation: base.rotation,
+      mirror: base.mirror,
+      plan: request,
+      engine: saved ? '已保存' : analysis!.engine,
+      groupFailed: !saved && analysis?.groupFailed,
+    }
+  }, [memory, points, person, saved, analysis, request, base.rotation, base.mirror])
   const selectedFace = person ? (person.face ?? -1) : selected ? -1 : null
   useLayoutEffect(() => {
     onSubject?.(selectedFace, points)
   }, [selectedFace, points, onSubject])
   const face = picked?.area ?? null
-  const facial = person ? !!face : !!points.faces.length
+  const local = useMemo(() => people.map((p) => portraitScope(base, p.person, p.area)), [base, people])
+  const scope = local[index] ?? portraitScope(base)
+  const hasPersonal = local.some((s) => s.adjusted)
+  const showAvatar = (i: number) => !filtered || !hasPersonal || local[i].adjusted || i === index
+  function single() {
+    const last = locate(previous.current)
+    if (last >= 0 && showAvatar(last)) select(last)
+    else select(people.findIndex((_, i) => showAvatar(i)))
+  }
+  useLayoutEffect(() => {
+    const row = strip.current
+    if (!row) return
+    const active = row.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
+    if (!active) return
+    const left = active.offsetLeft,
+      right = left + active.offsetWidth
+    if (left < row.scrollLeft || right > row.scrollLeft + row.clientWidth)
+      row.scrollLeft = left - (row.clientWidth - active.offsetWidth) / 2
+  }, [filtered, index, people, hasPersonal])
+  function toggleReview() {
+    const area = head.current?.closest('.inspector')
+    const panel = head.current?.parentElement
+    if (area && panel)
+      area.scrollTop += Math.min(0, panel.getBoundingClientRect().top - area.getBoundingClientRect().top)
+    setFiltered(!filtered)
+  }
+  function resetPerson() {
+    if (!person || !scope.adjusted) return
+    const next = resetPortraitSubject(base, person, face)
+    if (next === base) return
+    setStyle(undefined)
+    unlock(unlocked.filter((id) => !id.startsWith(index + ':')))
+    onChange(next, '重置人物 ' + (index + 1))
+  }
+  const facial = selected ? !!face : !!points.faces.length
+  const showTeeth = points.faces.some((row, i) => {
+    if ((person && person.face !== i) || !row[13] || !row[14] || !row[61] || !row[291]) return false
+    const distance = (a: number, b: number) =>
+      Math.hypot((row[a].x - row[b].x) * original.width, (row[a].y - row[b].y) * original.height)
+    return distance(13, 14) > Math.max(1.5, distance(61, 291) * 0.043)
+  })
   const eligible = useMemo(() => {
-    const keys = new Set<PortraitKey>()
+    const keys = new Set<PortraitKey>(skinKeys)
     for (const key of shapeKeys) {
       if (
         points.faces.some(
@@ -173,13 +302,18 @@ export default function PortraitPanel({
   const canShape = shapeKeys.some((k) => eligible.has(k))
   const hasBody = bodyKeys.some((k) => eligible.has(k))
   const values = valuesFor(edit.portrait, person)
+  const textureApplied = frequency.every(
+    (k) => values[k] === texturePreservingFrequency[k] && (!person || scope.fields.has(k)),
+  )
   const skin = activeValues({ ...edit, face })
-  const backend =
-    saved && analysis?.points !== saved
-      ? '已保存'
-      : !saved && analysis?.engine === '已保存'
-        ? '识别中'
-        : analysis?.engine
+  const changed = (k: PortraitKey) =>
+    scope.fields.has(k) || (pairs[k] !== undefined && scope.fields.has(pairs[k]!))
+  const show = (keys: readonly PortraitKey[]) => !filtered || keys.some(changed)
+  const section = (keys: readonly PortraitKey[], extra = false) => ({
+    filtered,
+    adjusted: extra || keys.some(changed),
+  })
+  const backend = saved ? '已保存' : detecting || failed ? undefined : analysis?.engine
   const engine = backend === 'GPU' ? <Gpu size={14} /> : backend === 'CPU' ? <Cpu size={14} /> : null
   const resetIndividual = (e: Edit) =>
     face ? e.individuals.filter((f) => !sameFace(f, face)) : e.individuals
@@ -237,13 +371,16 @@ export default function PortraitPanel({
       />
     )
   }
-  const sliders = (keys: PortraitKey[]) =>
+  const sliders = (keys: readonly PortraitKey[]) =>
     keys.map((k) => {
+      if (filtered && !changed(k)) return null
       const right = pairs[k]
       if (!right) {
-        if (k === 'textureKeep' && !values.acne && !values.spots) return null
+        if (!filtered && k === 'textureKeep' && !values.acne && !values.spots) return null
         return control(k)
       }
+      if (filtered && scope.fields.has(k) !== scope.fields.has(right))
+        return scope.fields.has(k) ? control(k, keyNames[k] + ' · 左') : control(right)
       if (!eligible.has(k)) return control(right)
       if (!eligible.has(right)) return control(k, keyNames[k] + ' · 左')
       const id = index + ':' + k
@@ -276,7 +413,7 @@ export default function PortraitPanel({
         </div>
       )
     })
-  function reset(title: string, keys: PortraitKey[], withSkin = false) {
+  function reset(title: string, keys: readonly PortraitKey[], withSkin = false) {
     return (
       <button
         className="reset"
@@ -313,7 +450,9 @@ export default function PortraitPanel({
     const active = groups
       .map((group) => ({
         title: group.title,
-        keys: group.keys.filter((k) => eligible.has(k) || (pairs[k] && eligible.has(pairs[k]!))),
+        keys: group.keys.filter(
+          (k) => (!filtered || changed(k)) && (eligible.has(k) || (pairs[k] && eligible.has(pairs[k]!))),
+        ),
       }))
       .filter((g) => g.keys.length)
     return (
@@ -356,6 +495,7 @@ export default function PortraitPanel({
           {onMatch && (
             <button
               className="pt-match"
+              disabled={!!selected && !picked}
               title="跨照片人物匹配"
               aria-label="跨照片人物匹配"
               onClick={() => onMatch(selectedFace === -1 ? null : selectedFace)}
@@ -378,11 +518,25 @@ export default function PortraitPanel({
               {count}
             </>
           ) : failed ? (
-            '模型加载失败，仍可调整肤色'
+            people.length ? (
+              '识别失败，已保留上次定位'
+            ) : (
+              '模型加载失败，仍可调整肤色'
+            )
           ) : (
             '正在本机识别人脸和身体…'
           )}
           {failed && !saved && <button onClick={() => retry(attempt + 1)}>重试</button>}
+          <button
+            className="pt-filter"
+            aria-pressed={filtered}
+            title="仅显示本范围已调的项目和有单人调整的头像"
+            disabled={!!selected && !picked && !filtered}
+            onClick={toggleReview}
+          >
+            <ListFilter size={14} />
+            仅看已调
+          </button>
         </div>
         {!!people.length && (
           <div className="pt-scope">
@@ -390,50 +544,54 @@ export default function PortraitPanel({
               <UsersRound size={15} />
               所有人
             </button>
-            <button
-              disabled={!people.length}
-              aria-pressed={!!picked}
-              onClick={() => select(Math.max(0, index))}
-            >
+            <button disabled={!people.length} aria-pressed={!!picked} aria-label="单人" onClick={single}>
               <UserRound size={14} />
-              单人
+              {picked ? '单人 · ' + (index + 1) : '单人'}
             </button>
+            {faceControls && !!marks.length && (
+              <FaceBoxToggle
+                controls={faceControls}
+                source={original}
+                marks={marks}
+                selected={index}
+                pick={select}
+              />
+            )}
           </div>
         )}
         {analysis?.groupFailed && !saved && <p className="pt-fallback">合照增强不可用，已改用基础识别。</p>}
         {!!people.length && (
-          <div className="pt-persons">
-            {people.map(({ person: p, url }, i) => {
-              const custom =
-                (p.face !== undefined &&
-                  (edit.portrait?.people[p.face] ||
-                    edit.complexion?.people?.[p.face] ||
-                    edit.repair?.people?.[p.face])) ||
-                (p.body !== undefined && edit.portrait?.bodies[p.body]) ||
-                (people[i].area && edit.individuals.some((f) => sameFace(f, people[i].area!)))
-              return (
-                <button
-                  key={i}
-                  aria-pressed={index === i}
-                  aria-label={'人物 ' + (i + 1)}
-                  title={'人物 ' + (i + 1) + (custom ? ' · 已单独调整' : '')}
-                  onClick={() => select(i)}
-                >
-                  <img src={url} alt="" />
-                  {custom && <i />}
-                </button>
-              )
-            })}
+          <div className="pt-subjects">
+            <div className="pt-persons" ref={strip}>
+              {people.map(({ url }, i) => {
+                if (!showAvatar(i)) return null
+                const custom = local[i].adjusted
+                return (
+                  <button
+                    key={i}
+                    aria-pressed={index === i}
+                    aria-label={'人物 ' + (i + 1)}
+                    title={'人物 ' + (i + 1) + (custom ? ' · 已单独调整' : '')}
+                    onClick={() => select(i)}
+                  >
+                    <img src={url} alt="" />
+                    {custom && <i />}
+                  </button>
+                )
+              })}
+            </div>
             {picked ? (
               <button
                 className="pt-follow"
-                onClick={() => update(portraitDefaults, '还原为所有人', face ? clearSkin : undefined, true)}
+                disabled={!scope.adjusted}
+                title={'重置人物 ' + (index + 1) + ' 的单独调整，恢复共用参数，其他人不变'}
+                onClick={resetPerson}
               >
-                还原为所有人
+                <RotateCcw size={13} /> 重置此人
               </button>
-            ) : (
+            ) : people.length < 4 ? (
               <small>点头像单独调整</small>
-            )}
+            ) : null}
           </div>
         )}
       </div>
@@ -444,85 +602,193 @@ export default function PortraitPanel({
         </p>
       ) : (
         <>
-          <Fold title="祛除瑕疵" actions={facial && reset('祛除瑕疵', repair)}>
-            {facial && blemishTool}
+          {filtered && !scope.adjusted && (
+            <p className="pt-empty" role="status">
+              {picked
+                ? '此人未单独调整。'
+                : hasPersonal
+                  ? '暂无共用调整，点头像查看单人调整。'
+                  : '暂无人像调整。'}
+              <button onClick={toggleReview}>显示全部</button>
+            </p>
+          )}
+          <Fold
+            title="祛除瑕疵"
+            {...section(repair, scope.blemish)}
+            actions={facial && reset('祛除瑕疵', repair)}
+          >
+            {facial && (!filtered || scope.blemish) && blemishTool}
             {facial ? (
               sliders(repair)
+            ) : onLocateFaces ? (
+              <button
+                className="pt-link"
+                onClick={onLocateFaces}
+                title="只补充人脸，保留已保存的姿态和单人调整"
+              >
+                <ScanLine size={14} /> 补识别人脸
+              </button>
             ) : (
-              <p>{loading ? '正在定位面部区域…' : '未定位到清晰人脸，可手动点修。'}</p>
+              <p>
+                {!plan.face
+                  ? '启用面部定位后可自动祛瑕，当前可手动点修。'
+                  : loading
+                    ? '正在定位面部区域…'
+                    : '未定位到清晰人脸，可手动点修。'}
+              </p>
             )}
-            <button className="pt-link" onClick={onRepair}>
-              手动污点修复 <kbd>J</kbd>
-            </button>
+            {!filtered && (
+              <button className="pt-link" onClick={onRepair}>
+                手动污点修复 <kbd>J</kbd>
+              </button>
+            )}
           </Fold>
+          {facial && (
+            <Fold
+              title="面部祛纹"
+              {...section(lines)}
+              closed
+              actions={reset('面部祛纹', [...lines, 'smileLinesRight'])}
+            >
+              {!filtered && (
+                <div className="pt-finish-action">
+                  <small>保留皮肤纹理与表情</small>
+                  <button onClick={() => update(softLines, '自然淡纹')}>
+                    <WandSparkles size={13} />
+                    自然淡纹
+                  </button>
+                </div>
+              )}
+              {sliders(lines)}
+            </Fold>
+          )}
           {(!person || face) && (
-            <Fold title="皮肤调整" actions={reset('皮肤调整', skinControls, !person || !!face)}>
-              {facial && skinTool}
-              {facial && control('neutralGray')}
-              {skincare.map((k) => (
-                <Slider
-                  key={k}
-                  name={labels[k]}
-                  value={skin[k]}
-                  onDrag={(v) => update({}, undefined, { [k]: v })}
-                  onCommit={(v) => update({}, labels[k], { [k]: v })}
-                />
-              ))}
+            <Fold
+              title="皮肤调整"
+              {...section(skinControls, scope.tone || !!scope.basic.size)}
+              actions={reset('皮肤调整', skinControls, !person || !!face)}
+            >
+              {facial && (!filtered || scope.tone) && skinTool}
+              {facial && sliders(['neutralGray'])}
+              {skincare
+                .filter((k) => !filtered || scope.basic.has(k))
+                .map((k) => (
+                  <Slider
+                    key={k}
+                    name={labels[k]}
+                    value={skin[k]}
+                    onDrag={(v) => update({}, undefined, { [k]: v })}
+                    onCommit={(v) => update({}, labels[k], { [k]: v })}
+                  />
+                ))}
               {facial && sliders(['rosy'])}
-              {facial && (
+              {facial && !filtered && toneInstall}
+              {facial && show(frequency) && (
                 <div className="pt-part pt-frequency">
-                  <h4>频率分离 · 面部{reset('频率分离', frequency)}</h4>
+                  <h4>
+                    频率分离 · 面部
+                    {!filtered && (
+                      <button
+                        className="pt-texture"
+                        aria-pressed={textureApplied}
+                        title="高低频磨皮 30、低频平整 0、高频增强 18，仅调整本组，可一步撤销"
+                        onClick={() => !textureApplied && update(texturePreservingFrequency, '保纹细调')}
+                      >
+                        <WandSparkles size={13} />
+                        保纹细调
+                      </button>
+                    )}
+                    {reset('频率分离', frequency)}
+                  </h4>
                   {sliders(frequency)}
-                  <small>高频向左柔化，向右增强纹理</small>
+                  {!filtered && <small>高频向左柔化，向右增强纹理</small>}
                 </div>
               )}
             </Fold>
           )}
           {canShape && (
-            <Fold title="面部重塑" closed actions={reset('面部重塑', shapeKeys)}>
-              <div className="pt-styles">
-                <h4>脸型预设</h4>
-                <div role="group" aria-label="脸型预设">
-                  <button
-                    disabled={!activeStyle?.intensity}
-                    onClick={() => activeStyle && applyStyle(activeStyle.choice, 0, true)}
-                  >
-                    原始
-                  </button>
-                  {faceStyles.map((choice) => (
+            <Fold title="面部重塑" {...section(shapeKeys)} closed actions={reset('面部重塑', shapeKeys)}>
+              {!filtered && (
+                <div className="pt-styles">
+                  <h4>脸型预设</h4>
+                  <div role="group" aria-label="脸型预设">
                     <button
-                      key={choice.name}
-                      aria-label={'脸型预设 · ' + choice.name}
-                      aria-pressed={activeStyle?.choice === choice && !!activeStyle.intensity}
-                      title={choice.hint}
-                      disabled={!Object.keys(faceStylePatch(choice, 100, values, eligible)).length}
-                      onClick={() => applyStyle(choice, activeStyle?.intensity || 100, true)}
+                      disabled={!activeStyle?.intensity}
+                      onClick={() => activeStyle && applyStyle(activeStyle.choice, 0, true)}
                     >
-                      {choice.name}
+                      原始
                     </button>
-                  ))}
+                    {faceStyles.map((choice) => (
+                      <button
+                        key={choice.name}
+                        aria-label={'脸型预设 · ' + choice.name}
+                        aria-pressed={activeStyle?.choice === choice && !!activeStyle.intensity}
+                        title={choice.hint}
+                        disabled={!Object.keys(faceStylePatch(choice, 100, values, eligible)).length}
+                        onClick={() => applyStyle(choice, activeStyle?.intensity || 100, true)}
+                      >
+                        {choice.name}
+                      </button>
+                    ))}
+                  </div>
+                  {activeStyle && (
+                    <Slider
+                      name="预设程度"
+                      value={activeStyle.intensity}
+                      onDrag={(n) => applyStyle(activeStyle.choice, n, false)}
+                      onCommit={(n) => applyStyle(activeStyle.choice, n, true)}
+                    />
+                  )}
                 </div>
-                {activeStyle && (
-                  <Slider
-                    name="预设程度"
-                    value={activeStyle.intensity}
-                    onDrag={(n) => applyStyle(activeStyle.choice, n, false)}
-                    onCommit={(n) => applyStyle(activeStyle.choice, n, true)}
-                  />
-                )}
-              </div>
+              )}
               {parts(shapeGroups)}
             </Fold>
           )}
           {facial && (
-            <Fold title="眼部与牙齿" closed actions={reset('眼部与牙齿', ['teeth', 'eyesLight'])}>
-              {sliders(['eyesLight', 'teeth'])}
-            </Fold>
+            <>
+              <Fold
+                title="眼部与牙齿"
+                {...section([...eyes, ...teeth])}
+                closed
+                actions={reset('眼部与牙齿', [...eyes, ...teeth])}
+              >
+                {show(eyes) && (
+                  <div className="pt-detail">
+                    <h4>眼睛增强{reset('眼睛增强', eyes)}</h4>
+                    {sliders(eyes)}
+                    {!filtered && <small>眼神光只增强现有反光，闭眼时跳过。</small>}
+                  </div>
+                )}
+                {show(teeth) && (
+                  <div className="pt-detail">
+                    <h4>牙齿美化{reset('牙齿美化', teeth)}</h4>
+                    {sliders(teeth)}
+                    {!filtered && !showTeeth && <small>当前未检测到明显张口，仅处理露出的牙齿。</small>}
+                  </div>
+                )}
+              </Fold>
+              <Fold title="妆容调整" {...section(makeup)} closed actions={reset('妆容调整', makeup)}>
+                {!filtered && (
+                  <div className="pt-tints" role="group" aria-label="眉唇妆效">
+                    {tints.map(([label, patch]) => (
+                      <button
+                        key={label}
+                        aria-pressed={makeup.every((k) => values[k] === patch[k])}
+                        onClick={() => update(patch, '妆容调整 · ' + label)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {sliders(makeup)}
+              </Fold>
+            </>
           )}
           {hasBody && (
-            <Fold title="全身美型" closed actions={reset('全身美型', bodyKeys)}>
+            <Fold title="全身美型" {...section(bodyKeys)} closed actions={reset('全身美型', bodyKeys)}>
               {parts(bodyGroups)}
-              <p>仅显示已定位的部位。长腿需要膝踝清晰、双腿自然伸展。</p>
+              {!filtered && <p>仅显示已定位的部位。长腿需要膝踝清晰、双腿自然伸展。</p>}
             </Fold>
           )}
         </>

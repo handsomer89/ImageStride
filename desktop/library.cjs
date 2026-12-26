@@ -3,6 +3,9 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { randomUUID, createHash } = require('node:crypto')
 const { checkFbdd } = require('./raw/camera.cjs')
+const { inspectPhoto } = require('./photo-info.cjs')
+const { sampleFile, sampleBytes } = require('./originals/sample.cjs')
+const { createRelocator } = require('./originals/relocate.cjs')
 const { assetId, isAssetId, mapAssets, expandTransfer } = require('./asset-fields.mjs')
 
 function reference(payload) {
@@ -19,16 +22,33 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
     PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS catalog (id INTEGER PRIMARY KEY CHECK(id=1), content TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS photos (id TEXT PRIMARY KEY, original TEXT, thumbnail TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS original_samples_v1 (
+      id TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+      size INTEGER NOT NULL,
+      digest TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS edit_assets (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
     CREATE TEMP TABLE live (id TEXT PRIMARY KEY);
     CREATE TEMP TABLE live_edit_assets (id TEXT PRIMARY KEY);
   `)
   const pending = new Map()
+  const samples = new Map()
+  const relocator = createRelocator(db, detach)
+  // Undo can drop a virtual copy from SQLite before the user presses redo.
+  // Remember only the source id created here, never a path from a project.
+  const copies = new Map()
+  function restored(id) {
+    const source = copies.get(id)
+    if (!source) return
+    return existing.get(source) ?? (pending.has(source) ? { original: pending.get(source) } : undefined)
+  }
   const raw = new Set(rawExtensions)
   const extensions = ['jpeg', 'jpg', 'webp', 'png', 'bmp', 'avif', ...rawExtensions]
   const suffix = (file) => path.extname(file).slice(1).toLowerCase()
   const existing = db.prepare('SELECT original FROM photos WHERE id=?')
   const insert = db.prepare('INSERT INTO photos(id,original,thumbnail) VALUES(?,?,?)')
+  const record = db.prepare('INSERT INTO original_samples_v1(id,size,digest) VALUES(?,?,?)')
+  const inherited = db.prepare('SELECT size,digest FROM original_samples_v1 WHERE id=?')
   const keep = db.prepare('INSERT INTO live VALUES(?)')
   const getAsset = db.prepare('SELECT payload FROM edit_assets WHERE id=?')
   const insertAsset = db.prepare('INSERT INTO edit_assets VALUES(?,?) ON CONFLICT(id) DO NOTHING')
@@ -141,9 +161,14 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
         photos: project.photos.map((photo) => {
           const { id, thumb, ...rest } = photo
           if (!existing.get(id)) {
+            const parent = restored(id)
+            if (parent) pending.set(id, parent.original)
             if (!pending.has(id) && !/^summer-\d+$/.test(id)) throw new Error('缺少已授权的原片引用')
             if (typeof thumb !== 'string' || !thumb.startsWith('data:image/')) throw new Error('缩略图无效')
             insert.run(id, pending.get(id) ?? null, thumb)
+            const source = copies.get(id) ?? id
+            const sample = samples.get(source) ?? (parent && inherited.get(source))
+            if (sample) record.run(id, sample.size, sample.digest)
             inserted.push(id)
           }
           keep.run(id)
@@ -164,7 +189,10 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
       if (db.isTransaction) db.exec('ROLLBACK')
       throw error
     }
-    for (const id of inserted) pending.delete(id)
+    for (const id of inserted) {
+      pending.delete(id)
+      samples.delete(id)
+    }
     for (const id of rawLinks.keys()) if (!kept.has(id) && !pending.has(id)) detach(id)
   }
   async function scan(paths) {
@@ -186,20 +214,54 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
     })
   }
   function original(id) {
-    const file = pending.get(id) ?? existing.get(id)?.original
+    const file = pending.get(id) ?? existing.get(id)?.original ?? restored(id)?.original
     if (!file) throw new Error('未找到原片')
     return file
+  }
+  const rawKey = (file, stat) => file + ':' + stat.mtimeMs + ':' + stat.size
+  async function photoInfo(id) {
+    if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id)) return {}
+    // Only current catalogue entries and picker-authorized pending imports.
+    // A deleted virtual copy's redo link does not confer access here.
+    const current = () => pending.get(id) ?? existing.get(id)?.original
+    try {
+      const file = current()
+      if (!file) return {}
+      const cached = raw.has(suffix(file)) ? (stat) => captures.get(rawKey(file, stat))?.camera : undefined
+      const info = await inspectPhoto(file, cached)
+      return current() === file ? info : {}
+    } catch {
+      return {} // Missing files and stale entries never leak paths to the UI.
+    }
   }
   async function read(id, fbdd = 0) {
     checkFbdd(fbdd)
     const file = original(id)
     const stat = await fs.stat(file)
     if (!stat.isFile() || stat.size > 512 * 1024 * 1024) throw new Error('照片过大或不可读')
-    if (!raw.has(suffix(file))) {
-      if (fbdd) throw Error('Bayer 去噪仅适用于 RAW 原片')
-      return fs.readFile(file)
+    const camera = raw.has(suffix(file))
+    if (!camera && fbdd) throw Error('Bayer 去噪仅适用于 RAW 原片')
+    const bytes = camera ? await readRaw(id, file, stat, fbdd) : await fs.readFile(file)
+    // Capture only newly imported originals. Do not silently trust whatever
+    // happens to be at a legacy catalog path when an old project is opened.
+    if (pending.get(id) === file && !copies.has(id) && !samples.has(id)) {
+      const sample = camera ? await sampleFile(file) : sampleBytes(bytes)
+      const after = await fs.stat(file)
+      if (
+        sample.size !== stat.size ||
+        stat.dev !== after.dev ||
+        stat.ino !== after.ino ||
+        stat.mtimeMs !== after.mtimeMs ||
+        stat.ctimeMs !== after.ctimeMs ||
+        stat.size !== after.size
+      )
+        throw Error('原片在导入期间发生了变化，请重新导入')
+      if (pending.get(id) === file) samples.set(id, sample)
     }
-    const source = file + ':' + stat.mtimeMs + ':' + stat.size
+    return bytes
+  }
+  async function readRaw(id, file, stat, fbdd) {
+    const source = rawKey(file, stat)
     attach(id, source)
     const key = source + ':' + fbdd
     const current = raws.get(key)
@@ -231,6 +293,8 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
       throw error
     }
   }
+  // Compatibility method for direct catalog callers. Never bind a caller-
+  // provided path to renderer IPC. The application uses relocate below.
   async function locate(id, selected) {
     const expected = original(id)
     if (path.basename(expected).toLowerCase() !== path.basename(selected).toLowerCase())
@@ -244,6 +308,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
     const file = existing.get(id)
     if (!file && !pending.has(id)) throw new Error('照片不存在')
     const next = randomUUID()
+    copies.set(next, id)
     pending.set(next, file ? file.original : pending.get(id))
     if (rawLinks.has(id)) attach(next, rawLinks.get(id))
     return next
@@ -257,10 +322,15 @@ function openLibrary(filename, { rawExtensions, decodeRaw }, compact = false) {
     copy,
     read,
     cameraInfo,
+    photoInfo,
     locate,
+    relocate: relocator.run,
     extensions,
     close: () => {
+      relocator.close()
+      samples.clear()
       rawLinks.clear()
+      copies.clear()
       captures.clear()
       raws.clear()
       db.close()

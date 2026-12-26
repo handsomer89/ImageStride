@@ -1,0 +1,160 @@
+// All photos, the disposable export and user preferences are test-local.
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { expect, session, workspace } from './session.mjs'
+
+const ctx = await workspace('library-flags')
+const name = (i) => 'IMG_' + (3021 + i) + '.JPG'
+const optionsTitle = '旗标与显示'
+
+await session(ctx, async ({ page, btn, numeric, savePng, screenshot, work }) => {
+  const film = page.locator('.fs-root')
+  const photo = (i) => btn(name(i), film)
+  const card = (i) => film.locator('.fs-item').filter({ has: btn(name(i)) })
+  const filter = (label) => film.getByLabel('筛选', { exact: true }).selectOption(label)
+  const key = (name) => page.keyboard.press(name)
+  const menu = page.locator('.fs-menu')
+  const command = (name) => menu.getByRole('menuitem', { name, exact: true })
+  const badge = (name) => menu.getByRole('menuitemcheckbox', { name, exact: true })
+  const options = () => btn(optionsTitle, film).click()
+  const copies = film.locator('i[title="虚拟副本"]')
+  const selected = film.locator('.fs-item[data-selected=true]')
+  const scope = film.getByLabel('标记范围')
+  const batchLabel = '批量创建副本（2 张）'
+  const assertMenuInside = async () => {
+    const box = await menu.boundingBox()
+    const screen = page.viewportSize()
+    assert.ok(
+      box &&
+        box.x >= 0 &&
+        box.y >= 0 &&
+        box.x + box.width <= screen.width &&
+        box.y + box.height <= screen.height,
+    )
+  }
+
+  await photo(0).click()
+  await numeric('曝光', 0.13)
+  await savePng(join(work, 'proof'), 'sample')
+  await expect(card(0).getByTitle('已编辑')).toBeVisible()
+  await expect(card(0).getByTitle('已导出')).toBeVisible()
+  await options()
+  await assertMenuInside()
+  await key('ArrowDown')
+  await expect(command('留用旗标')).toBeFocused()
+  await key('End')
+  await expect(badge('虚拟副本标识')).toBeFocused()
+  for (const name of ['RAW 标识', '修图状态', '导出状态']) {
+    await expect(badge(name)).toHaveAttribute('aria-checked', 'true')
+    await badge(name).click()
+    await expect(badge(name)).toHaveAttribute('aria-checked', 'false')
+  }
+  await screenshot('display-options')
+  await key('Escape')
+  await expect(menu).toHaveCount(0)
+  await expect(card(0).getByTitle('已编辑')).toHaveCount(0)
+  await expect(card(0).getByTitle('已导出')).toHaveCount(0)
+  await filter('已导出')
+  await expect(film.locator('.fs-item')).toHaveCount(1)
+  await filter('全部照片')
+  await btn('图库').click()
+
+  await key('p')
+  await expect(card(0).getByTitle('取消留用')).toBeVisible()
+  await key('x')
+  await expect(card(0)).toHaveAttribute('data-rejected', 'true')
+  await key('Control+z')
+  await expect(card(0).getByTitle('取消留用')).toBeVisible()
+  await key('Control+y')
+  await expect(card(0).getByTitle('取消排除')).toBeVisible()
+  await key('u')
+  await expect(card(0)).toHaveAttribute('data-rejected', 'false')
+  await expect(card(0).locator('.fs-flag')).toHaveAttribute('aria-pressed', 'false')
+
+  await filter('隐藏已排除')
+  await key('Shift+x')
+  await expect(photo(0)).toHaveCount(0)
+  await expect(card(1)).toHaveAttribute('data-current', 'true')
+  await key('p')
+  await filter('排除旗标')
+  await expect(photo(0)).toBeVisible()
+  await expect(film.locator('.fs-item')).toHaveCount(1)
+  await filter('留用旗标')
+  await expect(photo(1)).toBeVisible()
+  await options()
+  await command('排除旗标').click()
+  await expect(film.locator('.fs-empty')).toBeVisible()
+  await filter('全部照片')
+
+  // Multi-select three, then hide one and leave a third visible red photo
+  // unselected. Batch actions should only touch the two visible selections.
+  for (const i of [0, 2, 3]) {
+    await photo(i).click()
+    await key('6')
+  }
+  await photo(0).click()
+  await photo(1).click({ modifiers: ['Control'] })
+  await photo(2).click({ modifiers: ['Control'] })
+  await filter('红色标')
+  await expect(selected).toHaveCount(2)
+  await scope.selectOption('selected')
+  await key('x')
+  await expect(film.locator('.fs-item[data-rejected=true]')).toHaveCount(2)
+  await options()
+  await expect(menu).toContainText('标记选中可见的 2 张')
+  await command('清除旗标').click()
+  await expect(film.locator('.fs-item[data-rejected=true]')).toHaveCount(0)
+  await key('Control+z')
+  await expect(film.locator('.fs-item[data-rejected=true]')).toHaveCount(2)
+  await key('p')
+  await expect(film.locator('.fs-item[data-rejected=true]')).toHaveCount(0)
+  await expect(film.getByTitle('取消留用', { exact: true })).toHaveCount(2)
+
+  await photo(3).click({ button: 'right' })
+  await expect(command('创建虚拟副本')).toBeVisible()
+  await expect(command(batchLabel)).toHaveCount(0)
+  await key('Escape')
+  await photo(0).click({ button: 'right' })
+  await expect(command(batchLabel)).toBeVisible()
+  await assertMenuInside()
+  await screenshot('copy-menu')
+  await command(batchLabel).click()
+  await expect(copies).toHaveCount(2)
+  await expect(selected).toHaveCount(2)
+  await key('Control+z')
+  await expect(copies).toHaveCount(0)
+  await expect(selected).toHaveCount(2)
+  await key('Control+y')
+  await expect(copies).toHaveCount(2)
+  await key('Control+z')
+  await expect(copies).toHaveCount(0)
+  await key('Control+Shift+Quote')
+  await expect(copies).toHaveCount(2)
+  await filter('排除旗标')
+  await expect(film.locator('.fs-item')).toHaveCount(1)
+  await expect(photo(1)).toBeVisible()
+  await filter('虚拟副本')
+  await expect(film.locator('.fs-item')).toHaveCount(2)
+  await options()
+  await badge('虚拟副本标识').click()
+  await key('Escape')
+  await expect(copies).toHaveCount(0)
+  await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible()
+})
+
+await session(ctx, async ({ page, btn }) => {
+  const film = page.locator('.fs-root')
+  const filter = film.getByLabel('筛选', { exact: true })
+  await expect(filter).toHaveValue('虚拟副本')
+  await expect(film.locator('.fs-item')).toHaveCount(2)
+  await expect(film.getByTitle('虚拟副本', { exact: true })).toHaveCount(0)
+  await btn(optionsTitle, film).click()
+  await expect(page.locator('.fs-menu [aria-checked=false]')).toHaveCount(4)
+  await page.keyboard.press('Escape')
+  await filter.selectOption('排除旗标')
+  await expect(btn(name(1), film)).toBeVisible()
+  await expect(film.locator('.fs-item')).toHaveCount(1)
+  await filter.selectOption('全部照片')
+  await expect(film.locator('.fs-item')).toHaveCount(15)
+  console.log('留用/排除/清除、状态显示、筛选范围、两种副本入口、撤销重做及重启通过')
+})

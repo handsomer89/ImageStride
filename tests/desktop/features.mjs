@@ -6,6 +6,7 @@ import { access, mkdir, mkdtemp, realpath } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron, expect as baseExpect } from '@playwright/test'
+import { acceptAgreement } from './accept-agreement.mjs'
 
 const expect = baseExpect.configure({ timeout: 15_000 })
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -203,6 +204,7 @@ try {
   page.setDefaultTimeout(15_000)
   page.on('pageerror', (error) => errors.push(error.message))
   await page.setViewportSize({ width: 1440, height: 900 })
+  await acceptAgreement(page, app)
   await expect(photo(page)).toBeVisible()
   for (const step of [openHome, curveAndMask, editLayer, galleryAndCopy]) {
     await step(page)

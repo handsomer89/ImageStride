@@ -6,6 +6,15 @@ import GuardPanel from '../features/guard/GuardPanel'
 import LightingPanel from '../features/lighting/LightingPanel'
 import LensPanel from '../features/lighting/LensPanel'
 import MatchDialog from '../features/matching/MatchDialog'
+import FinishPanel from '../features/finishing/FinishPanel'
+import HarmonizeDialog from '../features/harmonize/HarmonizeDialog'
+import HealingDialog from '../features/healing/HealingDialog'
+import type { HealingMode } from '../engine/healing/stroke'
+import { uniquePresetName } from '../core/presetFiles'
+import { cloneName } from '../core/photoHistory'
+import GenerationDialog from '../features/generation/GenerationDialog'
+import Settings from '../features/appearance/Settings'
+import type { FlowMode } from '../engine/generation/workflow'
 import { hasDepth, hasMatte, lightEdit } from '../features/editor/scene'
 import { hasActiveTone } from '../engine/portrait/toneMode'
 import { placeLight } from '../engine/lighting/settings'
@@ -16,13 +25,13 @@ import { preferred, installed } from '../platform/models'
 import {
   ChevronDown,
   PanelsTopLeft,
+  Settings2,
   Wallpaper,
   Sparkles,
   SquarePen,
   Undo2,
   Redo2,
   Keyboard,
-  Download,
   Plus,
   ImagePlus,
   HardDrive,
@@ -32,6 +41,11 @@ import {
   Hand,
   Crop as CropIcon,
   Bandage,
+  Stamp,
+  Eraser,
+  Lasso,
+  Workflow,
+  Contrast,
   RotateCw,
   FlipHorizontal2,
   RotateCcw,
@@ -89,6 +103,7 @@ import ModelCenter, { ModelButton, useModels, type OpenModels } from '../feature
 import { initModels, installModels, inferenceStats } from '../platform/models'
 import type { ModelId } from '../platform/modelTypes'
 import PortraitWorkspace, { modeNames } from '../features/portrait/PortraitWorkspace'
+import { useFaceBoxes } from '../features/portrait/FaceBoxes'
 import type { Generate } from '../engine/portrait/learned'
 import CurvePanel from '../features/editor/CurvePanel.tsx'
 import LutPanel from '../features/editor/LutPanel'
@@ -102,16 +117,18 @@ import Creative from '../features/creative/Creative'
 import Culling from '../features/library/CullingDialog.tsx'
 
 import { ProjectHome, SearchTools } from '../features/library/ProjectHome'
+import { MissingOriginal } from '../features/library/MissingOriginal'
 import './windows.css'
-import Viewer from '../features/editor/Viewer'
-import Filmstrip from '../features/library/Filmstrip'
-import ExportDialog from '../features/export/ExportDialog'
+import Viewer, { type ViewCommand } from '../features/editor/Viewer'
+import Filmstrip, { Thumbnail } from '../features/library/Filmstrip'
+import ExportDialog, { ExportAction, type ExportTask } from '../features/export/ExportDialog'
 import SyncDialog from '../features/editor/SyncDialog'
 import { Adjust, Looks, MixPanel, type Panel } from '../features/editor/Adjust'
 type Mode = 'single' | 'compare' | 'reference'
 type Tool = 'hand' | 'crop' | 'heal' | 'liquify'
 type Dialog =
   | 'sync'
+  | 'paste'
   | 'save'
   | 'projects'
   | 'reference'
@@ -121,7 +138,12 @@ type Dialog =
   | 'analyzing'
   | 'models'
   | 'match'
+  | 'healing'
+  | 'harmonize'
+  | 'generation'
   | 'device'
+  | 'settings'
+  | 'performance'
   | 'cull'
   | 'search'
   | null
@@ -140,6 +162,7 @@ const panels = [
   ['背景', Wallpaper],
   ['光影', SunMedium],
   ['质感', Aperture],
+  ['后调色', Contrast],
   ['预设', Layers],
   ['历史', History],
 ] as const
@@ -177,6 +200,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   }
   const [mode, setMode] = useState<Mode>('single')
   const [modal, show] = useState<Dialog>(null)
+  const [healing, setHealing] = useState<{ image: HTMLCanvasElement; mode: HealingMode }>()
+  const [flowMode, setFlowMode] = useState<FlowMode>('edit')
   const [suggested, suggest] = useState<ModelId[]>([])
   const [modelFeature, setModelFeature] = useState<string>()
   const openModels: OpenModels = (ids = [], feature) => {
@@ -194,7 +219,9 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     })
   }, [])
   const [removing, setRemoving] = useState<string[]>([])
+  const [exportTask, setExportTask] = useState<ExportTask | null>(null)
   const [draft, setDraft] = useState<Edit | null>(null)
+  const [finishPreview, setFinishPreview] = useState<Edit['finish'] | null>(null)
   const [progress, setProgress] = useState('')
   const cancelBatch = useRef(false)
   const busy = useRef(false)
@@ -212,9 +239,15 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     void desktop?.inferenceStop().catch(() => {})
   }
   const [look, setLook] = useState<Preset | null>(null)
+  const [quickLooks, setQuickLooks] = useState(false)
+  function closeLooks() {
+    setLook(null)
+    setQuickLooks(false)
+  }
   const [peek, setPeek] = useState(false)
   const [zen, setZen] = useState(false)
   const [guides, setGuides] = useState(false)
+  const [cropGuides, setCropGuides] = useState(true)
   const [reload, setReload] = useState(0)
   const [comparison, setComparison] = useState<Comparison>(null)
   function compare(which: Comparison, active: boolean) {
@@ -242,18 +275,45 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const [reference, setReference] = useState<HTMLCanvasElement>()
   const file = useRef<HTMLInputElement>(null)
   const visibleIds = useRef<string[]>([])
+  const filmKeys = useRef<((e: KeyboardEvent) => boolean) | null>(null)
+  const zoomCommand = useRef<((key: ViewCommand) => void) | null>(null)
+  // An immutable snapshot within this project, never the OS clipboard.
+  const copySource = useRef<Photo | null>(null)
+  useEffect(() => {
+    copySource.current = null
+  }, [project.id])
+  useEffect(() => {
+    if (copySource.current && !photos.some((p) => p.id === copySource.current?.id)) copySource.current = null
+  }, [photos])
+  const syncFrom = modal === 'paste' && copySource.current ? copySource.current : current
   const gallery = page === '图库',
     creative = page === '创意'
   const edit = draft ?? current?.edit ?? blank()
+  const faceBoxes = useFaceBoxes(
+    current?.id,
+    page === '精修' &&
+      panel === '人像' &&
+      tool === 'hand' &&
+      !brush &&
+      placing === null &&
+      !overlay &&
+      !zen &&
+      !home &&
+      !quickLooks &&
+      !modal &&
+      !s.importing,
+  )
   const [lookResult, setLookResult] = useState<{ source: Edit; preset: Preset; edit: Edit }>()
   const preview = useMemo(
     () =>
-      !look
-        ? edit
-        : lookResult?.source === edit && lookResult.preset === look
-          ? lookResult.edit
-          : withPreset(edit, look, creative),
-    [edit, look, creative, lookResult],
+      finishPreview !== null && panel === '后调色' && page === '精修'
+        ? { ...edit, finish: finishPreview }
+        : !look
+          ? edit
+          : lookResult?.source === edit && lookResult.preset === look
+            ? lookResult.edit
+            : withPreset(edit, look, creative),
+    [edit, look, creative, lookResult, panel, page, finishPreview],
   )
   const comparing: Comparison =
     mode === 'compare' &&
@@ -287,7 +347,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       baseline: ['降噪前', '降噪后'],
       noise: ['经典降噪', preview.develop?.luminance || preview.develop?.colorNoise ? '混合降噪' : 'AI 降噪'],
     }[comparing]
-  const { original, before, processed, error, alternative, notice, retryNoise } = usePhoto(
+  const { original, before, processed, error, alternative, notice, retryNoise, healingInput } = usePhoto(
     current,
     preview,
     !!draft,
@@ -431,7 +491,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     place(null)
     selectBrush(null)
   }, [panel, page, lightTab, current?.id])
-  const onIncoming = useRef((files: Source[]) => s.add(files))
+  const onIncoming = useRef<(files: Source[]) => Promise<unknown>>((files) => s.add(files))
   onIncoming.current = async (files) => {
     if (modal || s.importing) {
       say('请先完成当前操作，再导入照片')
@@ -450,7 +510,15 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     if (!desktop) return
     return desktop.onClose(async () => {
       if (
-        (s.importing || modal === 'export' || modal === 'analyzing' || modal === 'match' || draft) &&
+        (s.importing ||
+          modal === 'export' ||
+          exportTask?.kind === 'running' ||
+          modal === 'analyzing' ||
+          modal === 'match' ||
+          modal === 'generation' ||
+          modal === 'healing' ||
+          modal === 'harmonize' ||
+          draft) &&
         !confirm('仍有未完成的操作，关闭后将停止。确认退出？')
       ) {
         desktop!.finishClose(false)
@@ -463,9 +531,28 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         desktop!.finishClose(confirm('本次项目改动未保存成功。仍要退出吗？'))
       }
     })
-  }, [s.importing, modal, draft])
+  }, [s.importing, modal, draft, exportTask?.kind])
   function close() {
+    if (modal === 'healing') setHealing(undefined)
     show(null)
+  }
+  function openRepair(mode: HealingMode) {
+    if (!current || !processed || notice) return say(notice || '请等照片加载完成')
+    setTool('hand')
+    setOverlay(false)
+    const image = healingInput()
+    if (!image) return
+    setHealing({ image, mode })
+    show('healing')
+  }
+  function openFlow(mode: FlowMode) {
+    if (!desktop) return
+    if (mode !== 'draw' && current && (!processed || notice)) return say(notice || '请等照片加载完成')
+    setTool('hand')
+    setLook(null)
+    setOverlay(false)
+    setFlowMode(current ? mode : 'draw')
+    show('generation')
   }
   function view(next: Mode) {
     setComparison(null)
@@ -479,6 +566,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     close()
   }
   function switchPage(next: Page) {
+    closeLooks()
     setPage(next)
     setTool('hand')
     setZen(false)
@@ -495,37 +583,66 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     }
     close()
   }
-  async function openPhotos(folder = false) {
+  async function importFiles(files: (Source | File)[], newProject: boolean) {
+    if (!files.length || !(await s.add(files, newProject)) || !newProject) return
+    setHome(false)
+    setMode('single')
+    setRef('')
+    switchPage('精修')
+    setPanel('调色')
+  }
+  async function openPhotos(folder = false, newProject = false) {
     if (!desktop) {
       file.current?.click()
       return
     }
     try {
       const files = await desktop.pickSources(folder === true)
-      if (files.length) await s.add(files)
+      await importFiles(files, newProject)
     } catch {
       say('无法读取所选文件或文件夹')
     }
   }
-  async function copyPhoto(id: string) {
-    const source = photos.find((p) => p.id === id)!
-    const copy: Photo = {
-      ...source,
-      id: crypto.randomUUID(),
-      copyOf: source.copyOf ?? source.id,
-      name: source.name.replace(/(\.[^.]+)$/, '_副本$1'),
-      exported: false,
-    }
+  const copyPhoto = (id: string) => copyPhotos([id])
+  async function copyPhotos(ids: string[]) {
+    if (busy.current || !ids.length || s.importing) return
+    const indexed = new Map(photos.map((p) => [p.id, p]))
+    const names = new Set(photos.map((p) => p.name.toLowerCase()))
+    const sources = [...new Set(ids)].map((id) => indexed.get(id)).filter((p): p is Photo => !!p)
+    if (!sources.length) return
+    busy.current = true
+    cancelBatch.current = false
+    const copies: Photo[] = []
+    if (sources.length > 1) show('analyzing')
     try {
-      if (desktop) copy.id = await desktop.copy(id)
-      else if (source.sample === undefined) await keepFile(copy.id, new File([await loadFile(id)], copy.name))
-      const next = [...photos]
-      next.splice(photos.indexOf(source) + 1, 0, copy)
-      s.update({ photos: next, current: copy.id })
-      s.focus(copy.id)
-      say('已创建独立编辑的虚拟副本')
+      for (const source of sources) {
+        if (cancelBatch.current) return
+        if (sources.length > 1) setProgress('创建虚拟副本 ' + (copies.length + 1) + ' / ' + sources.length)
+        const copy: Photo = {
+          ...source,
+          id: desktop ? await desktop.copy(source.id) : crypto.randomUUID(),
+          copyOf: source.copyOf ?? source.id,
+          name: cloneName(source.name, names),
+          exported: false,
+        }
+        if (!desktop && source.sample === undefined)
+          await keepFile(copy.id, new File([await loadFile(source.id)], copy.name))
+        copies.push(copy)
+      }
+      if (cancelBatch.current) return
+      const added = s.addCopies(
+        sources.map((p) => p.id),
+        copies,
+      )
+      if (!added) return say('项目或原照片已改变，未创建副本，请重新选择')
+      say(
+        copies.length === 1 ? '已创建独立编辑的虚拟副本' : '已创建 ' + copies.length + ' 张副本，可整批撤销',
+      )
     } catch {
       say('无法创建副本，请检查原片')
+    } finally {
+      busy.current = false
+      if (sources.length > 1) close()
     }
   }
   function openProjects() {
@@ -579,6 +696,13 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   }
   function revealPanel(next: Panel) {
     if (page !== '精修') switchPage('精修')
+    if (desktop && next === '预设') {
+      setQuickLooks(true)
+      setTool('hand')
+      setOverlay(false)
+      return
+    }
+    closeLooks()
     setPanel(next)
   }
   function step(delta: number) {
@@ -589,10 +713,19 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   }
   useEffect(() => {
     function down(e: KeyboardEvent) {
+      if (e.isComposing || e.defaultPrevented || document.querySelector('.lb-dialog[open], .lb-popover'))
+        return
+      if (e.key === 'Escape' && quickLooks && !modal && !home && !s.importing) {
+        closeLooks()
+        e.preventDefault()
+        return
+      }
       if (
         modal ||
         s.importing ||
         (e.target instanceof HTMLInputElement && e.target.type !== 'range') ||
+        e.target instanceof HTMLTextAreaElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable) ||
         e.target instanceof HTMLSelectElement ||
         e.altKey
       )
@@ -600,6 +733,16 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       if (e.target instanceof HTMLInputElement && e.key.startsWith('Arrow')) return
       const k = e.key.toLowerCase(),
         ctrl = e.ctrlKey || e.metaKey
+      if (desktop && ctrl && e.shiftKey && /^Digit[0-3]$/.test(e.code)) {
+        e.preventDefault()
+        const n = Number(e.code.slice(-1))
+        if (!n) setHome(true)
+        else {
+          setHome(false)
+          switchPage(tabs[n - 1][0])
+        }
+        return
+      }
       if (home) {
         if (k === 'escape') setHome(false)
         return
@@ -614,15 +757,60 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         openPhotos(e.shiftKey)
         return
       }
+      if (desktop && ctrl && k === 's' && !e.shiftKey) {
+        e.preventDefault()
+        if (exportTask) show('export')
+        else say('当前没有导出任务 · Shift + E 打开导出设置')
+        return
+      }
+      if (desktop && ctrl && k === 'n' && !e.shiftKey) {
+        e.preventDefault()
+        openProjects()
+        return
+      }
       if (!current) return
+      if (
+        tool === 'crop' &&
+        !ctrl &&
+        ['x', 'o', 'r', 'enter', 'escape', 'arrowleft', 'arrowright', 'arrowup', 'arrowdown'].includes(k)
+      )
+        return
+      if (ctrl && e.shiftKey && e.code === 'Quote' && filmKeys.current?.(e)) {
+        e.preventDefault()
+        return
+      }
       if (ctrl) {
         if (k === 'a') s.all(visibleIds.current)
-        else if (k === "'") copyPhoto(current.id)
+        else if (k === 'd') s.all([])
+        else if (desktop && k === 'g') switchPage('图库')
+        else if (desktop && k === 't') {
+          switchPage('精修')
+          view('single')
+        } else if (desktop && !gallery && ['+', '=', '-', '0', '1'].includes(k)) {
+          zoomCommand.current?.(k === '0' ? 'fit' : k === '1' ? 'actual' : k === '-' ? 'out' : 'in')
+        } else if (k === "'") copyPhoto(current.id)
         else if (k === 'z' || k === 'y') jump(history.position + (k === 'y' || e.shiftKey ? 1 : -1))
-        else if (k === 'c') show('sync')
+        else if (desktop && k === 'c' && selected.length === 1 && !e.shiftKey) {
+          if (window.getSelection()?.toString()) return
+          copySource.current = current
+          say('已复制修图效果 · 在其他照片上按 Ctrl + V 选择粘贴内容')
+        } else if (desktop && k === 'v') {
+          if (!copySource.current) say('请先在一张样片上按 Ctrl + C 复制效果')
+          else if (!selected.some((id) => id !== copySource.current?.id)) say('请选择其他照片再粘贴效果')
+          else show('paste')
+        } else if (k === 'c' || (k === 's' && e.shiftKey)) show('sync')
         else if (k === 'e') show('export')
         else return
-      } else if (k === 'arrowleft' || k === 'arrowright') step(k === 'arrowleft' ? -1 : 1)
+      } else if (desktop && e.shiftKey && k === 'e') show('export')
+      else if (desktop && e.shiftKey && k === 's') {
+        if (!e.repeat) quickLooks ? closeLooks() : revealPanel('预设')
+      } else if (desktop && gallery && k === 'd') switchPage('精修')
+      else if (
+        k === 'arrowleft' ||
+        k === 'arrowright' ||
+        (desktop && !gallery && (k === 'arrowup' || k === 'arrowdown'))
+      )
+        step(k === 'arrowleft' || k === 'arrowup' ? -1 : 1)
       else if (k === 'escape') {
         if (placing !== null || brush || comparison) {
           setTool('hand')
@@ -633,9 +821,12 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         setTool('hand')
         setZen(false)
         s.focus(current.id)
-      } else if (k === 'tab' && !gallery) setZen((v) => !v)
+      } else if ((k === 'tab' || k === 'f') && !gallery) setZen((v) => !v)
       else if (e.code === 'Backquote' || k === ' ') setPeek(true)
-      else if (k === 'p') s.mark(current.id, { flag: !current.flag })
+      else if (filmKeys.current?.(e)) {
+        e.preventDefault()
+        return
+      } else if (k === 'p') s.mark(current.id, { flag: !current.flag })
       else if (/^[0-5]$/.test(k)) s.mark(current.id, { stars: Number(k) })
       else if (/^[6-9]$/.test(k)) s.mark(current.id, { label: ['红', '黄', '绿', '蓝'][Number(k) - 6] })
       else if (!gallery && ['c', 'j', 'h'].includes(k))
@@ -658,11 +849,10 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       window.removeEventListener('blur', blur)
     }
   })
-  const batch = photos.filter((p) => selected.includes(p.id))
-  const exportItems = useMemo(
-    () => batch.map((p) => ({ id: p.id, name: p.name, thumb: p.thumb, edit: p.edit, ...sizeOf(p) })),
-    [photos, selected.join()],
-  )
+  const batch = useMemo(() => {
+    const ids = new Set(selected)
+    return photos.filter((p) => ids.has(p.id))
+  }, [photos, selected.join()])
   const canEdit = !!current && !!original && !!processed
   const undo = history.position > 0,
     redo = history.position < history.actions.length
@@ -738,6 +928,30 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       }
     />
   )
+  const looks = original && (
+    <Looks
+      onDismiss={quickLooks ? closeLooks : undefined}
+      original={original}
+      presets={library.presets}
+      openModels={openModels}
+      onReplace={(presets) => s.setLibrary((prev) => ({ ...prev, presets }))}
+      onApplySelected={(p) => {
+        setLook(null)
+        void applyBatch(batch, p, true, '批量应用「' + p.name + '」', (q) => withPreset(q.edit, p, true))
+      }}
+      onAdd={(preset) => s.setLibrary((prev) => ({ ...prev, presets: [preset, ...prev.presets] }))}
+      save={() => show('save')}
+      creative={creative}
+      preview={setLook}
+      count={selected.length}
+      apply={(p) => {
+        setLook(null)
+        void applyBatch(creative ? batch : [current], p, creative, '应用「' + p.name + '」', (q) =>
+          withPreset(q.edit, p, creative),
+        )
+      }}
+    />
+  )
   const rail = (
     <>
       <div className="inspector" key={creative ? 'recipe' : panel}>
@@ -767,6 +981,13 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         )}
         {creative && creativeTab === 'ai' ? (
           <>
+            <button className="is-workflow-entry is-intensive" onClick={() => openFlow('edit')}>
+              <Workflow size={20} />
+              <div>
+                <b>生成工作流</b>
+                <small>局部重绘 · 换背景 · 扩图 · 文生图</small>
+              </div>
+            </button>
             {canEdit && (
               <div className="scene-links">
                 <button
@@ -814,23 +1035,19 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             onChange={(layers, title) => setEdit({ ...current.edit, layers }, title)}
           />
         ) : creative || panel === '预设' ? (
-          original && (
-            <Looks
-              original={original}
-              presets={library.presets}
-              onAdd={(preset) => s.setLibrary((prev) => ({ ...prev, presets: [preset, ...prev.presets] }))}
-              save={() => show('save')}
-              creative={creative}
-              preview={setLook}
-              count={selected.length}
-              apply={(p) => {
-                setLook(null)
-                void applyBatch(creative ? batch : [current], p, creative, '应用「' + p.name + '」', (q) =>
-                  withPreset(q.edit, p, creative),
-                )
-              }}
-            />
-          )
+          looks
+        ) : panel === '后调色' && processed ? (
+          <FinishPanel
+            key={current.id}
+            image={processed}
+            value={edit.finish}
+            onPreview={setFinishPreview}
+            onChange={(finish, title) => {
+              const next = { ...current.edit, finish }
+              if (title) setEdit(next, title)
+              else setDraft(next)
+            }}
+          />
         ) : panel === '历史' ? (
           <>
             <div className="panel-title">历史记录</div>
@@ -855,6 +1072,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           <>
             <DevelopPanel
               key={current.id}
+              onMatchColor={() => show('harmonize')}
+              onFinish={() => revealPanel('后调色')}
               {...maskProps}
               showDetails={showDetails}
               onShowDetails={() => setDetails(false)}
@@ -939,6 +1158,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               onCompare={(on) => compare('guard', on)}
             />
             <PortraitWorkspace
+              faceControls={faceBoxes.controls}
               open={openModels}
               generate={generate}
               compare={comparing === 'repair'}
@@ -996,6 +1216,17 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                 original={original}
                 processed={processed}
                 edit={edit}
+                sharpness={
+                  desktop
+                    ? {
+                        legacy: !!current.edit.values.sharpness,
+                        open: () => {
+                          setDetails(true)
+                          revealPanel('调色')
+                        },
+                      }
+                    : undefined
+                }
                 panel={panel}
                 drag={(v) => setDraft(adjust(current.edit, v))}
                 apply={(v, title, reset) => {
@@ -1023,6 +1254,11 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           )
         )}
       </div>
+      {quickLooks && !creative && (
+        <section className="inspector look-shelf" aria-label="快捷预设">
+          {looks}
+        </section>
+      )}
       {creative && creativeTab === 'layers' ? (
         <div className="sync-bar">
           <button onClick={() => show('sync')}>同步图层</button>
@@ -1034,7 +1270,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             <BookImage size={15} />
             保存预设
           </button>
-          <button onClick={() => show('sync')} title="Ctrl + C">
+          <button onClick={() => show('sync')} title="Ctrl + Shift + S">
             <CopyCheck size={15} />
             同步到选中图片
           </button>
@@ -1045,7 +1281,11 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           {panels
             .filter(([name]) => desktop || (name !== '背景' && name !== '光影'))
             .map(([name, Icon]) => (
-              <button key={name} className={panel === name ? 'active' : ''} onClick={() => revealPanel(name)}>
+              <button
+                key={name}
+                className={(quickLooks ? name === '预设' : panel === name) ? 'active' : ''}
+                onClick={() => (name === '预设' && quickLooks ? closeLooks() : revealPanel(name))}
+              >
                 <Icon size={21} />
                 {name}
               </button>
@@ -1063,7 +1303,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       className={'studio' + (desktop ? ' windows' : '') + (zen ? ' zen' : '') + (creative ? ' creative' : '')}
       onDragOver={(e) => {
         e.preventDefault()
-        if (!modal && !home && e.dataTransfer.types.includes('Files')) setDragging(true)
+        if (!modal && !s.importing && e.dataTransfer.types.includes('Files')) setDragging(true)
       }}
       onDragLeave={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false)
@@ -1071,14 +1311,14 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       onDrop={(e) => {
         e.preventDefault()
         setDragging(false)
-        if (!modal && !home) {
+        if (!modal && !s.importing) {
           const files = Array.from(e.dataTransfer.files)
           if (desktop)
             desktop
               .dropped(files)
-              .then(s.add)
+              .then((sources) => importFiles(sources, home))
               .catch(() => say('无法导入拖放的文件'))
-          else s.add(files)
+          else importFiles(files, home)
         }
       }}
     >
@@ -1089,7 +1329,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         type="file"
         accept="image/jpeg,image/png,image/webp,image/bmp,image/avif"
         onChange={(e) => {
-          s.add(Array.from(e.target.files ?? []))
+          void importFiles(Array.from(e.target.files ?? []), home)
           e.target.value = ''
         }}
       />
@@ -1150,6 +1390,16 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             {saved === 'saved' ? <CircleCheck size={14} /> : <HardDrive size={14} />}
             {pageTitle}
           </span>
+          {desktop && (
+            <button
+              className="is-settings"
+              onClick={() => show('settings')}
+              aria-label="设置"
+              title="设置 · 主题、性能和关于"
+            >
+              <Settings2 size={18} />
+            </button>
+          )}
           <button title="快捷键与帮助" onClick={() => show('help')} aria-label="快捷键">
             <Keyboard size={19} />
           </button>
@@ -1170,10 +1420,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           >
             <Redo2 size={18} />
           </button>
-          <button className="primary export-action" onClick={() => show('export')} disabled={!current}>
-            <Download size={16} />
-            导出{selected.length > 1 ? ' (' + selected.length + ')' : ''}
-          </button>
+          <ExportAction count={selected.length} task={exportTask} onClick={() => show('export')} />
         </div>
       </header>
       {!current ? (
@@ -1191,9 +1438,15 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               导入文件夹
             </button>
           )}
+          {desktop && (
+            <button className="is-intensive" onClick={() => openFlow('draw')}>
+              <Workflow size={16} />
+              文字生成图片
+            </button>
+          )}
         </div>
       ) : (
-        <main className={'work' + (gallery ? ' gallery' : '')}>
+        <main className={'work' + (gallery ? ' gallery' : quickLooks && !creative ? ' quick-looks' : '')}>
           {!gallery && (
             <>
               <div className="tools">
@@ -1202,7 +1455,10 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                   导入
                 </button>
                 <i />
-                <button onClick={() => setGuides((v) => !v)} className={guides ? 'active' : ''}>
+                <button
+                  onClick={() => (tool === 'crop' ? setCropGuides : setGuides)((v) => !v)}
+                  className={(tool === 'crop' ? cropGuides : guides) ? 'active' : ''}
+                >
                   <Grid3x3 />
                   参考线
                 </button>
@@ -1230,6 +1486,31 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                   <Bandage />
                   污点修复
                 </button>
+                {desktop && (
+                  <>
+                    <button onClick={() => openRepair('patch')} title="选择样本，融合目标位置的明暗">
+                      <Lasso />
+                      修补
+                    </button>
+                    <button onClick={() => openRepair('clone')} title="按住 Alt 选取来源">
+                      <Stamp />
+                      仿制图章
+                    </button>
+                    <button onClick={() => openRepair('remove')} title="从周围取样修复，不使用扩散模型">
+                      <Eraser />
+                      智能消除
+                    </button>
+                    <button
+                      className="is-gen-tool is-intensive"
+                      aria-label="生成工作流"
+                      onClick={() => openFlow('fill')}
+                      title="涂抹要移除或替换的范围，使用本机模型填充"
+                    >
+                      <Workflow />
+                      生成填充
+                    </button>
+                  </>
+                )}
                 <button
                   onClick={() => {
                     setTool('hand')
@@ -1258,7 +1539,11 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                   <RotateCcw />
                   重置效果
                 </button>
-                <button onClick={() => revealPanel('预设')}>
+                <button
+                  aria-expanded={quickLooks}
+                  className={quickLooks ? 'active' : ''}
+                  onClick={() => (quickLooks ? closeLooks() : revealPanel('预设'))}
+                >
                   <Layers />
                   预设
                 </button>
@@ -1268,9 +1553,16 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                   专注
                 </button>
               </div>
-              <div className={'stage' + (edit.background?.mode === 'transparent' ? ' show-alpha' : '')}>
+              <div
+                className={
+                  'stage' +
+                  (current.transparent || edit.background?.mode === 'transparent' ? ' show-alpha' : '')
+                }
+              >
                 {canEdit ? (
                   <Viewer
+                    faceBoxes={faceBoxes.layer?.source === original ? faceBoxes.layer : undefined}
+                    zoomCommand={zoomCommand}
                     key={current.id}
                     original={before ?? original}
                     edited={processed}
@@ -1278,7 +1570,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     alternativeLabel={labels?.[0]}
                     effectLabel={labels?.[1]}
                     pin={pin}
-                    guides={guides}
+                    guides={tool === 'crop' ? cropGuides : guides}
+                    onCropGuides={setCropGuides}
                     layers={edit.layers}
                     onLayerDrag={
                       creative && creativeTab === 'layers'
@@ -1320,23 +1613,12 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                 ) : (
                   <div className="loading">
                     {error ? (
-                      <>
-                        无法读取原片
-                        {desktop && (
-                          <button
-                            className="primary"
-                            onClick={async () => {
-                              try {
-                                if (await desktop!.locate(current.id)) setReload((v) => v + 1)
-                              } catch {
-                                say('请重新选择同名的原片')
-                              }
-                            }}
-                          >
-                            重新定位
-                          </button>
-                        )}
-                      </>
+                      <MissingOriginal
+                        key={current.id}
+                        photo={current}
+                        refresh={() => setReload((v) => v + 1)}
+                        notify={say}
+                      />
                     ) : (
                       <LoaderCircle />
                     )}
@@ -1362,6 +1644,13 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           )}
           <div className="film">
             <Filmstrip
+              projectId={project.id}
+              sourceRevision={reload}
+              shortcuts={filmKeys}
+              onCommitMarks={(ids, patch, title) => {
+                const chosen = new Set(ids)
+                return s.commit(title, (p) => (chosen.has(p.id) ? { ...p, ...patch } : p))
+              }}
               key={project.id}
               visibleIds={visibleIds}
               photos={photos}
@@ -1374,9 +1663,18 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               }}
               onImport={() => openPhotos()}
               onCopy={copyPhoto}
+              onCopyMany={copyPhotos}
               onCull={() => show('cull')}
               onFolder={() => openPhotos(true)}
               onRemove={(ids) => {
+                if (
+                  exportTask &&
+                  exportTask.kind !== 'done' &&
+                  exportTask.photoIds.some((id) => ids.includes(id))
+                ) {
+                  say('这些照片仍在导出任务中，请先完成或结束任务')
+                  return
+                }
                 setRemoving(ids)
                 show('remove')
               }}
@@ -1393,13 +1691,14 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       {dragging && (
         <div className="blocker">
           <ImagePlus />
-          松开以添加到「{project.name}」
+          {home ? '松开以新建本地项目' : '松开以添加到「' + project.name + '」'}
         </div>
       )}
       {home && (
         <ProjectHome
           library={library}
           open={openProject}
+          onImport={(folder) => void openPhotos(folder, true)}
           create={(name) => {
             s.create(name)
             setHome(false)
@@ -1413,12 +1712,16 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               projects: prev.projects.map((p) => (p.id === id ? { ...p, name } : p)),
             }))
           }
-          trash={(id, trashed) =>
+          trash={(id, trashed) => {
+            if (trashed && exportTask?.projectId === id && exportTask.kind !== 'done') {
+              window.alert('此项目仍有导出任务，请先完成或结束任务')
+              return
+            }
             s.setLibrary((prev) => ({
               ...prev,
               projects: prev.projects.map((p) => (p.id === id ? { ...p, trashed } : p)),
             }))
-          }
+          }}
           onHelp={() => show('help')}
         />
       )}
@@ -1451,18 +1754,21 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           <div className="projects">
             {library.projects
               .filter((p) => !p.trashed)
-              .map((p) => (
-                <button key={p.id} onClick={() => openProject(p.id)}>
-                  {p.photos[0] ? (
-                    <img src={p.photos.find((x) => x.id === p.current)?.thumb ?? p.photos[0].thumb} />
-                  ) : (
-                    <FolderOpen />
-                  )}
-                  <span>{p.name}</span>
-                  <small>{p.photos.length} 张</small>
-                  {project.id === p.id && <Check size={15} />}
-                </button>
-              ))}
+              .map((p) => {
+                const cover = p.photos.find((x) => x.id === p.current) ?? p.photos[0]
+                return (
+                  <button key={p.id} onClick={() => openProject(p.id)}>
+                    {cover ? (
+                      <Thumbnail thumb={cover.thumb} edit={cover.edit} gallery={false} />
+                    ) : (
+                      <FolderOpen />
+                    )}
+                    <span>{p.name}</span>
+                    <small>{p.photos.length} 张</small>
+                    {project.id === p.id && <Check size={15} />}
+                  </button>
+                )
+              })}
           </div>
           <form
             className="name-form"
@@ -1483,6 +1789,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             <input
               type="text"
               maxLength={36}
+              data-initial-focus
               placeholder={rename ? '新的名称' : '新项目名称'}
               value={projectName}
               onChange={(e) => setName(e.target.value)}
@@ -1539,6 +1846,37 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       {modal === 'search' && (
         <Popup title="搜索照片和功能" close={close}>
           <SearchTools
+            shortcuts={
+              desktop
+                ? {
+                    settings: () => show('settings'),
+                    performance: () => show('performance'),
+                    device: () => show('device'),
+                    models: () => openModels([], 'generation'),
+                    draw: () => openFlow('draw'),
+                    ...(current
+                      ? {
+                          export: () => show('export'),
+                          sync: () => show('sync'),
+                          crop: () => {
+                            switchPage('精修')
+                            setTool('crop')
+                            close()
+                          },
+                          edit: () => openFlow('edit'),
+                          insert: () => openFlow('insert'),
+                          fill: () => openFlow('fill'),
+                          extend: () => openFlow('extend'),
+                          background: () => openFlow('background'),
+                          patch: () => openRepair('patch'),
+                          clone: () => openRepair('clone'),
+                          remove: () => openRepair('remove'),
+                          harmonize: () => show('harmonize'),
+                        }
+                      : {}),
+                  }
+                : undefined
+            }
             photos={photos}
             onFocus={(id) => {
               s.focus(id)
@@ -1558,6 +1896,60 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             }}
           />
         </Popup>
+      )}
+      {modal === 'healing' && current && healing && (
+        <HealingDialog
+          image={healing.image}
+          mode={healing.mode}
+          strokes={current.edit.healing ?? []}
+          onClose={close}
+          onApply={(strokes) => {
+            setEdit({ ...current.edit, healing: strokes.length ? strokes : undefined }, '修补与消除')
+            close()
+          }}
+        />
+      )}
+      {modal === 'harmonize' && current && (
+        <HarmonizeDialog
+          current={current}
+          photos={photos}
+          selected={selected}
+          onClose={close}
+          onApply={(items) => {
+            const next = new Map(items.map((x) => [x.id, x.edit]))
+            const count = s.commit('多图色彩统一', (p) =>
+              next.has(p.id) ? { ...p, edit: next.get(p.id)! } : p,
+            )
+            close()
+            say('已统一 ' + count + ' 张照片，可整批撤销')
+          }}
+        />
+      )}
+      {modal === 'generation' && desktop && (
+        <GenerationDialog
+          photo={current}
+          image={processed ?? undefined}
+          mode={flowMode}
+          onLayer={(layer) => {
+            if (!current) return
+            setEdit({ ...current.edit, layers: [...(current.edit.layers ?? []), layer] }, '添加透明图层')
+            selectLayer(layer.id)
+            selectCreativeTab('layers')
+            switchPage('创意')
+            setMode('single')
+            close()
+          }}
+          gpu={accelerated}
+          onClose={close}
+          onAdd={async (source) => {
+            close()
+            setHome(false)
+            setMode('single')
+            switchPage('精修')
+            setPanel('调色')
+            await s.add([source])
+          }}
+        />
       )}
       {modal === 'match' && current && (
         <MatchDialog
@@ -1585,8 +1977,16 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           close={close}
         />
       )}
+      {(modal === 'settings' || modal === 'performance') && desktop && (
+        <Popup title="设置" close={close}>
+          <Settings initial={modal === 'performance' ? '性能' : '外观'} manage={() => show('device')} />
+        </Popup>
+      )}
       {modal === 'device' && (
         <Popup title="硬件加速" close={close}>
+          <button className="device-settings-link" onClick={() => show('performance')}>
+            生成模型性能设置
+          </button>
           <div className="device-info">
             <b>{accelerated ? 'GPU 加速已启用' : 'CPU 处理'}</b>
             <p>{device.renderer || '未检测到可用显卡'}</p>
@@ -1692,17 +2092,22 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           </div>
         </Popup>
       )}
-      {(modal === 'sync' || modal === 'save') && (
+      {(modal === 'sync' || modal === 'save' || modal === 'paste') && (
         <SyncDialog
+          paste={modal === 'paste'}
+          presets={library.presets}
           save={modal === 'save'}
           layersOnly={
             creative && creativeTab === 'layers' && modal === 'sync' && !!current.edit.layers?.length
           }
-          current={current}
+          current={syncFrom}
           photos={photos}
           selected={selected}
           onSave={(preset) => {
-            s.setLibrary((prev) => ({ ...prev, presets: [preset, ...prev.presets] }))
+            s.setLibrary((prev) => ({
+              ...prev,
+              presets: [{ ...preset, name: uniquePresetName(preset.name, prev.presets) }, ...prev.presets],
+            }))
             close()
             say('已保存至「预设 · 我的」')
           }}
@@ -1710,29 +2115,39 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           onSync={(ids, fields, protect, withMixer, withCurves, withLocal, withLayers, effects) => {
             const targets = new Set(ids)
             void applyBatch(
-              photos.filter((p) => targets.has(p.id) && p.id !== current.id),
+              photos.filter((p) => targets.has(p.id) && p.id !== syncFrom.id),
               effects,
               protect,
-              '批量同步 ' + ids.length + ' 张',
+              (modal === 'paste' ? '粘贴效果到 ' : '批量同步 ') + ids.length + ' 张',
               (p) =>
-                syncEdit(current.edit, p.edit, fields, protect, withMixer, withCurves, withLocal, withLayers),
-              () => s.focus(current.id, ids),
+                syncEdit(
+                  syncFrom.edit,
+                  p.edit,
+                  fields,
+                  protect,
+                  withMixer,
+                  withCurves,
+                  withLocal,
+                  withLayers,
+                ),
+              () => s.focus(modal === 'paste' && !targets.has(current.id) ? ids[0] : current.id, ids),
             )
           }}
         />
       )}
-      {modal === 'export' && (
+      {(modal === 'export' || exportTask) && (
         <ExportDialog
-          items={exportItems}
-          render={(id, edge, detail, noise) =>
-            outputFor(photos.find((p) => p.id === id)!, edge, false, detail, noise)
-          }
-          previewSource={(id) => detailSource(photos.find((p) => p.id === id)!)}
+          items={batch}
+          projectId={project.id}
+          projectName={project.name}
+          open={modal === 'export'}
+          onTask={setExportTask}
+          onMinimize={close}
+          render={(p, edge, detail, noise) => outputFor(p, edge, false, detail, noise)}
+          previewSource={detailSource}
           onModels={(id) => openModels([id])}
           onClose={close}
-          onExported={(ids) =>
-            s.update({ photos: photos.map((p) => (ids.includes(p.id) ? { ...p, exported: true } : p)) })
-          }
+          onExported={s.exported}
         />
       )}
     </div>

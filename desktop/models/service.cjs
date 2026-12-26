@@ -6,6 +6,7 @@ const { installSelection } = require('./selection.cjs')
 const { createModelStore } = require('./store.cjs')
 
 function createModelService({ app, dialog, utilityProcess, win, compact }) {
+  let closed = false
   const profile = app.getPath('userData')
   const dir = path.join(profile, 'models')
   fs.mkdirSync(dir, { recursive: true })
@@ -13,7 +14,7 @@ function createModelService({ app, dialog, utilityProcess, win, compact }) {
     dir,
     manifest,
     onEvent(event) {
-      if (!win.isDestroyed()) win.webContents.send('studio:model-event', event)
+      if (!closed && !win.isDestroyed()) win.webContents.send('studio:model-event', event)
     },
   })
   const worker = createInference({
@@ -21,7 +22,7 @@ function createModelService({ app, dialog, utilityProcess, win, compact }) {
     store,
     compact,
     progress(event) {
-      if (!win.isDestroyed()) win.webContents.send('studio:detail-progress', event)
+      if (!closed && !win.isDestroyed()) win.webContents.send('studio:detail-progress', event)
     },
   })
   const catalog = manifest.map(({ sources, ...info }) => ({ ...info, sources: sources.map((s) => s.label) }))
@@ -100,13 +101,13 @@ function createModelService({ app, dialog, utilityProcess, win, compact }) {
     inference: worker.infer,
     inferenceStop: (requestId) => worker.cancel(requestId),
   }
-  return {
-    handlers,
-    store,
-    close() {
-      worker.close()
-      store.close()
-    },
+  function close() {
+    if (closed) return
+    closed = true
+    worker.close()
+    store.close()
   }
+  win.once('closed', close)
+  return { handlers, store, close, releaseIdle: worker.releaseIdle }
 }
 module.exports = { createModelService }

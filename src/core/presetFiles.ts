@@ -6,6 +6,8 @@ import { validLut, type LutEdit } from '../engine/lut.ts'
 import { validDevelop, developDefaults, adjustRange, type DevelopKey } from '../engine/develop/settings.ts'
 import { validLens } from '../engine/depth/lens.ts'
 import { validLighting } from '../engine/lighting/settings.ts'
+import { validFinish } from '../engine/finishing/settings.ts'
+import { readFinishXmp } from '../engine/finishing/xmp.ts'
 
 export const presetFileLimit = 1024 * 1024
 export type ImportedPreset = { preset: Preset; xmp: boolean; skipped: string[]; notes: string[] }
@@ -63,6 +65,7 @@ function validate(value: unknown): Preset {
   const p = object(value, [
     'name',
     'values',
+    'softExposure',
     'mixer',
     'curves',
     'portrait',
@@ -76,9 +79,15 @@ function validate(value: unknown): Preset {
     'guard',
     'lighting',
     'lens',
+    'finish',
   ])
   requireValue(safeName(p.name, 20), '请使用 1–20 字且不含路径或链接的预设名')
   const values = object(p.values, keys)
+  if (p.softExposure !== undefined)
+    requireValue(
+      typeof p.softExposure === 'boolean' && values.exposure !== undefined,
+      '曝光方式需要有效的曝光参数',
+    )
   for (const [k, v] of Object.entries(values)) {
     if (k === 'exposure') number(v, -5, 5, 100)
     else number(v, positive.includes(k as Key) ? 0 : -100)
@@ -188,6 +197,7 @@ function validate(value: unknown): Preset {
     number(strength, 0)
   }
   if (p.lens !== undefined) requireValue(validLens(p.lens), '镜头参数无效')
+  if (p.finish !== undefined) requireValue(validFinish(p.finish), '后调色参数无效')
   if (p.lighting !== undefined) requireValue(validLighting(p.lighting), '灯光参数无效')
   if (p.lut !== undefined) {
     const lut = object(p.lut, ['name', 'data', 'size', 'sourceSize', 'strength', 'enabled'])
@@ -209,6 +219,7 @@ function validate(value: unknown): Preset {
       p.background ||
       p.detail ||
       p.develop ||
+      p.finish ||
       p.guard ||
       p.lighting ||
       p.lens ||
@@ -511,6 +522,11 @@ function parseXmp(text: string, filename: string): ImportedPreset {
     preset.develop[key] = fit(n, min, max, 1 / step)
   }
   if (preset.develop) notes.add('细节、降噪和质感按相应滑杆近似映射，未导入 Adobe 的 AI 处理结果。')
+  const finish = readFinishXmp(numeric, fit)
+  if (finish) {
+    preset.finish = finish
+    notes.add('颜色分级、分离色调或原色校准已近似映射至「后调色」。应用时将替换该组参数。')
+  }
   const temperature = numeric('Temperature', 'IncrementalTemperature')
   if (temperature !== undefined) {
     fields.delete('WhiteBalance')

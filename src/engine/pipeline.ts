@@ -9,7 +9,9 @@ import { blurLens, showFocus } from './depth/bokeh'
 import { developCpu } from './develop/noise'
 import { developDefaults, type DevelopSettings } from './develop/settings'
 import { mixColors } from './mixer'
-import { gpuProcess, gpuDevelop } from './gpu'
+import { gpuProcess, gpuDevelop, gpuFinish } from './gpu'
+import { applyFinish, hasFinish } from './finishing'
+import { applyHealing } from './healing'
 import { applyCurves } from './curves'
 import { applyLut } from './lut'
 import { applySemantic, type Overlay } from './masks/semantic'
@@ -86,7 +88,7 @@ export function renderPixels(raw: ImageData, edit: Edit, overlay: Overlay = fals
   // Keep tiny thumbnails on CPU to avoid readback overhead.
   let result = hardware && raw.width * raw.height >= 100000 ? gpuProcess(source, edit) : null
   if (!result) {
-    result = processImage(source, edit.values, edit.individuals)
+    result = processImage(source, edit.values, edit.individuals, edit.softExposure)
     if (edit.mixer) result = mixColors(result, edit.mixer)
   }
   if (edit.curves) result = applyCurves(result, edit.curves)
@@ -108,8 +110,16 @@ export function renderPixels(raw: ImageData, edit: Edit, overlay: Overlay = fals
       ? undefined
       : edit.background
   const warped = reshape(result, faces ?? [], bodies, edit.warps, edit.guard, plate)
-  const finish = (pixels: ImageData) =>
-    focus === 'clipping' || focus === 'shadows' || focus === 'highlights' ? clipping(pixels, focus) : pixels
+  const finish = (pixels: ImageData) => {
+    const warning = focus === 'clipping' || focus === 'shadows' || focus === 'highlights'
+    if (overlay && !warning) return pixels
+    let adjusted = edit.healing?.length ? applyHealing(pixels, edit.healing) : pixels
+    if (edit.finish && hasFinish(edit.finish))
+      adjusted =
+        (hardware && adjusted.width * adjusted.height >= 16000 ? gpuFinish(adjusted, edit.finish) : null) ??
+        applyFinish(adjusted, edit.finish)
+    return warning ? clipping(adjusted, focus) : adjusted
+  }
   if (!edit.spots.length) return finish(warped)
   const target =
     warped === raw ? new ImageData(new Uint8ClampedArray(raw.data), raw.width, raw.height) : warped

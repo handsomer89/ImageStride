@@ -1,0 +1,155 @@
+.head-right .primary.ex-activity {
+  position: relative;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  padding-inline: 12px;
+  gap: 5px;
+}
+.ex-activity span {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  background: currentColor;
+  opacity: 0.48;
+}
+.ex-header .ex-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ex-header .ex-edit {
+  font-size: 12px;
+  color: var(--gold);
+  padding: 5px 6px;
+}
+.ex-header .ex-edit:hover {
+  text-decoration: underline;
+}
+.ex-source > span {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ex-run {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 18px 20px;
+}
+.ex-run-head,
+.ex-run-pager {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ex-sub);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ex-run-head button,
+.ex-run-pager button {
+  display: flex;
+  align-items: center;
+  padding: 5px 9px;
+  background: #34353a;
+  border-radius: 5px;
+}
+.ex-run-head button[aria-pressed='true'] {
+  color: var(--gold);
+  background: var(--accent-selected);
+}
+.ex-run-head button:enabled:hover,
+.ex-run-pager button:enabled:hover,
+.ex-run-items button:hover {
+  background: #404148;
+}
+.ex-run-head span {
+  margin-left: auto;
+}
+.ex-run-items {
+  display: flex;
+  flex-direction: column;
+  min-height: 130px;
+  max-height: 305px;
+  overflow-y: auto;
+  border-radius: 5px;
+  background: #1a1b1e;
+  padding: 4px;
+  flex: 1 1 245px;
+}
+.ex-run-items button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  flex: none;
+  align-items: center;
+  column-gap: 7px;
+  padding: 7px;
+  text-align: left;
+  color: #dedfe3;
+  font-size: 12px;
+  border-radius: 4px;
+}
+.ex-run-items button[aria-current='true'] {
+  background: var(--accent-tint);
+}
+.ex-run-items span:first-child {
+  min-width: 16px;
+  color: #94969e;
+  text-align: center;
+  font-size: 11px;
+}
+.ex-run-items span:nth-child(2) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ex-run-items b {
+  font-weight: 400;
+  color: var(--ex-sub);
+}
+.ex-run-items .writing b {
+  color: var(--gold);
+}
+.ex-run-items small {
+  grid-column: 2 / -1;
+  color: var(--ex-sub);
+  font-size: 11px;
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.ex-run-items .failed :is(b, small) {
+  color: #ffb497;
+}
+.ex-run-pager {
+  justify-content: center;
+}
+.ex-run > small {
+  font-size: 12px;
+  color: var(--ex-sub);
+}
+@media (max-height: 730px) {
+  .ex-run {
+    gap: 8px;
+    padding: 12px 15px;
+  }
+  .ex-run-items {
+    flex-basis: 180px;
+  }
+}
+@media (max-width: 620px) {
+  .ex-dialog .ex-footer {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .ex-dialog .ex-status {
+    flex-basis: 100%;
+  }
+  .ex-dialog .ex-footer button {
+    padding-inline: 8px;
+  }
+}

@@ -2,7 +2,14 @@ import { encodeBlend, type ComplexionEdit, type ComplexionSettings } from './com
 import type { Edit } from '../../core/model'
 import { infer, installed } from '../../platform/models'
 import { analyze } from './detect'
-import { extendLandmarks, fillPatches, initialRepair, keepLandmarks } from './subjects'
+import {
+  extendLandmarks,
+  fillMissingFaces,
+  fillPatches,
+  initialRepair,
+  keepLandmarks,
+  nearestLandmark,
+} from './subjects'
 import { encodeRepair, setRepair, type RepairEdit, type RepairPatch, type RepairSettings } from './repair'
 import { changePortrait } from './settings'
 import type { Point, Landmarks } from './types'
@@ -150,24 +157,21 @@ export async function selectRepair(
   return { ...edit, portrait, repair }
 }
 
+export async function detectMissingFaces(src: HTMLCanvasElement, edit: Edit, gpu: boolean): Promise<Edit> {
+  const saved = edit.portrait?.landmarks
+  if (!saved || saved.faces.length) return edit
+  const { points } = await analyze(src, gpu, { facesOnly: true, refresh: true, poseHints: saved.bodies })
+  return fillMissingFaces(edit, points)
+}
+
 // Preserve existing indices, including single-person overrides and associated
 // repair patches. Refuse ambiguous or missing matches instead of reassigning.
-function aligned(
-  previous: Point[][],
-  current: Point[][],
-  nose: number,
-  top: number,
-  bottom: number,
-  ratio: number,
-) {
+function aligned(previous: Point[][], current: Point[][], feature: keyof Landmarks, ratio: number) {
   const pool = current.slice()
-  const distance = (a: Point, b: Point) => Math.hypot((a.x - b.x) * ratio, a.y - b.y)
   const retained = previous.map((old) => {
-    const d = distance(old[top], old[bottom])
-    const ranked = pool.map((c, i) => ({ i, d: distance(c[nose], old[nose]) })).sort((a, b) => a.d - b.d)
-    if (!ranked.length || ranked[0].d > Math.max(0.015, d * 0.55) || ranked[1]?.d < ranked[0].d * 1.5)
-      throw Error('人物对应关系不确定，已保留原定位和单人设置')
-    return pool.splice(ranked[0].i, 1)[0]
+    const i = nearestLandmark(old, pool, feature, ratio)
+    if (i < 0) throw Error('人物对应关系不确定，已保留原定位和单人设置')
+    return pool.splice(i, 1)[0]
   })
   return [...retained, ...pool]
 }
@@ -177,11 +181,11 @@ export async function redetect(src: HTMLCanvasElement, edit: Edit, gpu: boolean)
   const { points } = await analyze(src, gpu, { refresh: true })
   const ratio = src.width / src.height
   const faces = installed('face')
-    ? aligned(prev.landmarks.faces, points.faces, 1, 10, 152, ratio)
+    ? aligned(prev.landmarks.faces, points.faces, 'faces', ratio)
     : prev.landmarks.faces
   const bodies =
     installed('pose-lite') || installed('pose-heavy')
-      ? aligned(prev.landmarks.bodies, points.bodies, 0, 11, 12, ratio)
+      ? aligned(prev.landmarks.bodies, points.bodies, 'bodies', ratio)
       : prev.landmarks.bodies
   return { ...edit, portrait: { ...prev, landmarks: { faces, bodies } } }
 }

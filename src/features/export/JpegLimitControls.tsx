@@ -1,0 +1,110 @@
+import { useEffect, useRef } from 'react'
+import type { EncodedPhoto } from './encodeOutput'
+import type { JpegLimit } from './jpegLimit'
+
+export type LimitInput = { enabled: boolean; value: string; unit: JpegLimit['unit'] }
+type Props = {
+  input: LimitInput
+  change: (input: LimitInput) => void
+  invalid: boolean
+  disabled: boolean
+  tested: boolean
+  intensive: boolean
+  preview: () => void
+}
+
+export default function JpegLimitControls({
+  input,
+  change,
+  invalid,
+  disabled,
+  tested,
+  intensive,
+  preview,
+}: Props) {
+  return (
+    <div className="ex-jpeg">
+      <label>
+        <input
+          type="checkbox"
+          checked={input.enabled}
+          onChange={(e) => change({ ...input, enabled: e.target.checked })}
+        />
+        限制文件大小
+      </label>
+      {input.enabled && (
+        <>
+          <div className="ex-field">
+            <span>每张上限</span>
+            <div className="ex-target">
+              <input
+                type="number"
+                aria-label="每张文件上限"
+                aria-invalid={invalid}
+                min={0}
+                step="any"
+                value={input.value}
+                onChange={(e) => change({ ...input, value: e.target.value })}
+              />
+              <select
+                aria-label="文件大小单位"
+                value={input.unit}
+                onChange={(e) => change({ ...input, unit: e.target.value as JpegLimit['unit'] })}
+              >
+                <option value="KiB">KiB</option>
+                <option value="MiB">MiB</option>
+              </select>
+              <button
+                type="button"
+                className={intensive && !tested ? 'is-intensive' : undefined}
+                onClick={preview}
+                disabled={disabled || tested}
+              >
+                {tested ? '已试算' : '试算本张'}
+              </button>
+            </div>
+          </div>
+          <small>按所选尺寸尽量保留画质，超限时跳过并提示。</small>
+        </>
+      )}
+    </div>
+  )
+}
+
+// Decode only a thumbnail of the actual JPEG. The proof replaces the initial
+// catalog thumbnail only after the browser successfully decodes the bytes.
+export function JpegThumbnail({ file }: { file: EncodedPhoto }) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  const scale = Math.min(1, 640 / Math.max(file.width, file.height))
+  const width = Math.max(1, Math.round(file.width * scale))
+  const height = Math.max(1, Math.round(file.height * scale))
+  useEffect(() => {
+    const canvas = ref.current!
+    let live = true
+    canvas.hidden = true
+    createImageBitmap(file.blob, { resizeWidth: width, resizeHeight: height, resizeQuality: 'high' })
+      .then((image) => {
+        try {
+          if (live) {
+            canvas.getContext('2d')!.drawImage(image, 0, 0)
+            canvas.hidden = false
+          }
+        } finally {
+          image.close()
+        }
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [file, width, height])
+  return (
+    <canvas
+      ref={ref}
+      className="ex-jpeg-thumbnail"
+      width={width}
+      height={height}
+      aria-label="JPEG 试算预览"
+    />
+  )
+}

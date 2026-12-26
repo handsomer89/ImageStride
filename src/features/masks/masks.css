@@ -42,8 +42,8 @@
 .mask-targets button[aria-pressed='true'],
 .mask-scan[aria-pressed='true'] {
   color: var(--gold);
-  background: #ffcf540d;
-  border-color: #896e36;
+  background: var(--accent-quiet);
+  border-color: var(--accent-border);
 }
 .bg-modes button[aria-pressed='true'] {
   background: #3b3c40;
@@ -134,7 +134,7 @@
 }
 .bg-swatches button[aria-pressed='true'],
 .bg-swatches button:hover {
-  outline: 2px solid var(--gold);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 .bg-value {
@@ -187,7 +187,7 @@
 }
 .bg-choose:hover {
   border-color: var(--gold);
-  background: #ffcf5407;
+  background: var(--accent-quiet);
 }
 .bg-choose small,
 .bg-photo small {
@@ -248,8 +248,8 @@
 }
 .bg-fit button[aria-pressed='true'] {
   color: var(--gold);
-  border-color: #896e36;
-  background: #ffcf540d;
+  border-color: var(--accent-border);
+  background: var(--accent-quiet);
 }
 .bg-position {
   display: flex;

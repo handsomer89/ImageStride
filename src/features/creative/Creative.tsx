@@ -18,6 +18,7 @@ import {
   duplicateLayer,
   fonts,
   importLayerImage,
+  reuseLayerImage,
   validLayerImage,
   type Layer,
 } from '../../engine/layers'
@@ -162,13 +163,22 @@ function Properties({
         </label>
       </div>
       {slider('opacity', '不透明度', 100)}
-      {slider('size', isText ? '字号 (%)' : '图宽 (%)', isText ? 6.4 : 30, 0.5, isText ? 45 : 100, 0.1)}
+      {slider(
+        'size',
+        isText ? '字号 (%)' : '图宽 (%)',
+        isText ? 6.4 : layer.photoFrame ? 100 : 30,
+        0.5,
+        isText ? 45 : 100,
+        0.1,
+      )}
       <div className="cr-row cr-position">
-        <b>位置与旋转</b>
+        <b>{layer.photoFrame ? '贴合原图 · 跟随裁剪和旋转' : '位置与旋转'}</b>
         <button
           type="button"
-          title="重置位置与旋转"
-          onClick={() => change({ x: 0.5, y: 0.5, rotation: 0 }, '重置图层位置')}
+          title={layer.photoFrame ? '恢复原图贴合' : '重置位置与旋转'}
+          onClick={() =>
+            change({ x: 0.5, y: 0.5, rotation: 0, ...(layer.photoFrame ? { size: 1 } : {}) }, '重置图层位置')
+          }
         >
           <RotateCcw size={14} />
         </button>
@@ -220,7 +230,7 @@ export default function Creative(props: CreativeProps) {
     onChange(next, direction > 0 ? '上移图层' : '下移图层')
   }
   function replace(next: Layer) {
-    return layers.map((item) => (item.id === next.id ? next : item))
+    return layers.map((item) => (item.id === next.id ? reuseLayerImage(item, next) : item))
   }
   return (
     <section className="cr-layers">

@@ -1,5 +1,31 @@
 ﻿; The installer only records explicit choices. The desktop model manager owns
 ; the manifest, destination, download policy and checksum verification.
+
+; electron-builder supplies MUI_PAGE_LICENSE and MUI_PAGE_FINISH. Customize
+; those pages without replacing StartApp, silent setup or update handling.
+!ifndef BUILD_UNINSTALLER
+  !define MUI_DIRECTORYPAGE_TEXT_TOP "请使用默认目录，或选择一个专用空目录。已有安装可原位升级。请将照片、模型、项目和代码保存在安装目录之外。"
+  !define MUI_LICENSEPAGE_CHECKBOX
+  !define MUI_LICENSEPAGE_CHECKBOX_TEXT "我已阅读并同意《用户协议》和《软件许可证》"
+  !define MUI_LICENSEPAGE_TEXT_TOP "请阅读 ImageStride 用户协议和软件许可证。可用滚轮或翻页键查看全文。"
+  !define MUI_LICENSEPAGE_TEXT_BOTTOM "同意条款后方可继续安装。如不同意，请点击「取消」退出。"
+  !define MUI_FINISHPAGE_TEXT "安装完成。首次启动时，请再次确认协议。确认前不会打开项目或下载模型。"
+  !define MUI_FINISHPAGE_LINK "再次阅读用户协议和软件许可证"
+  !define MUI_FINISHPAGE_LINK_LOCATION "$INSTDIR\resources\licenses\ImageStride-terms.txt"
+!endif
+
+; This hook runs before electron-builder's install section. Both the setup
+; and uninstaller embed the layout built from the packaged Windows app.
+!macro customHeader
+  !include "${PROJECT_DIR}\desktop\installer\directory.nsh"
+!macroend
+
+!macro customUnInstall
+  StrCpy $ISCandidate "$INSTDIR"
+  Call un.ISValidate
+  !insertmacro ISRequireSafeDirectory
+!macroend
+
 !macro ISModelCheck Key X Y Width Label
   ${NSD_CreateCheckBox} ${X} ${Y} ${Width} 12u "${Label}"
   Pop $IS${Key}Control
@@ -58,7 +84,7 @@
       ${EndIf}
     !endif
 
-    !insertmacro MUI_HEADER_TEXT "选择本地 AI 模型（可选）" "首次启动下载所选模型。也可稍后在「模型与算法」选择其他版本。"
+    !insertmacro MUI_HEADER_TEXT "选择本地 AI 模型（可选）" "首次启动确认协议后下载所选模型。也可稍后在「模型与算法」选择。"
     nsDialogs::Create 1018
     Pop $0
     ${If} $0 == error

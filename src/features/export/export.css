@@ -1,7 +1,7 @@
 .ex-dialog {
   --ex-line: #393a3e;
   --ex-sub: #acafb6;
-  --ex-accent: #ffcf54;
+  --ex-accent: var(--accent);
   box-sizing: border-box;
   margin: auto;
   border: 1px solid #46474c;
@@ -49,7 +49,7 @@
 .ex-dialog button:focus-visible,
 .ex-dialog input:focus-visible,
 .ex-dialog select:focus-visible {
-  outline: 1px solid var(--ex-accent);
+  outline: 1px solid var(--focus);
   outline-offset: 2px;
 }
 .ex-header,
@@ -267,11 +267,11 @@
 }
 .ex-footer .ex-primary {
   background: var(--ex-accent);
-  color: #201a08;
+  color: var(--on-accent);
   font-weight: 600;
 }
 .ex-footer .ex-primary:enabled:hover {
-  background: #ffda78;
+  background: var(--accent-hover);
 }
 .ex-footer .ex-secondary {
   background: #36373b;
@@ -308,14 +308,14 @@
   text-decoration: underline;
 }
 .ex-dialog .ex-review {
-  border: 1px solid #675735;
+  border: 1px solid var(--accent-line);
   border-radius: 5px;
   height: 30px;
   color: var(--ex-accent);
-  background: #ffcf540a;
+  background: var(--accent-quiet);
 }
 .ex-dialog .ex-review:hover {
-  background: #ffcf5414;
+  background: var(--accent-tint);
 }
 .ex-dialog .ex-areas {
   background: #1f2024;

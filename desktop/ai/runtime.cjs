@@ -7,6 +7,8 @@ const { createHash } = require('node:crypto')
 const { definition } = require('../models/manifest.cjs')
 const { availableParallelism } = require('node:os')
 const backendNames = { cpu: 'CPU', dml: 'DirectML' }
+const isolated = new Set(['denoise', 'drunet', 'depth-full', 'depth'])
+const faces = new Set(['yunet', 'sface'])
 ort.env.logLevel = 'error'
 
 function tensor(input, width, height, channels = 3) {
@@ -30,29 +32,34 @@ function createRuntime() {
   let key
   const sessions = new Map()
   const cpuOnly = new Set()
-  async function clear() {
-    for (const s of sessions.values()) await s.release()
-    sessions.clear()
+  async function clear(keepFaces = false) {
     key = undefined
+    for (const [name, session] of sessions) {
+      if (keepFaces && faces.has(name)) continue
+      sessions.delete(name)
+      await session.release()
+    }
   }
-  async function run(input, backend) {
-    const { id, location, rgba, width, height, task, compact } = input
+  async function run(input, backend, weights) {
+    const { id, rgba, width, height, task, compact } = input
+    // In a portrait batch, face detection and matching precede the same
+    // retouch steps on each frame. Allow only these two sessions to cross
+    // between groups, never a change of backend or a large standalone graph.
+    const repair = backend + '-repair'
+    const vision = backend + '-vision'
     const current =
-      backend +
-      '-' +
-      (compact || id === 'denoise' || id === 'drunet' || id === 'depth-full' || id === 'depth'
-        ? id
-        : id === 'abpn' || id === 'smooth'
-          ? 'repair'
-          : 'vision')
+      compact || isolated.has(id)
+        ? backend + '-' + id
+        : id === 'abpn' || id === 'smooth' || (faces.has(id) && key === repair)
+          ? repair
+          : vision
     if (key !== current) {
-      await clear()
+      await clear((key === repair && current === vision) || (key === vision && current === repair))
       key = current
     }
-    let checkpoint
     async function session(name) {
       if (sessions.has(name)) return sessions.get(name)
-      checkpoint ??= await verified(id, location)
+      const checkpoint = await weights()
       let data = checkpoint
       if (id === 'quick') data = require('./detail/quick.cjs').buildQuick(checkpoint)
       if (id === 'smooth') data = require('./abpn/index.cjs').buildSmoothing(checkpoint)
@@ -172,16 +179,29 @@ function createRuntime() {
   async function infer(input) {
     const start = performance.now()
     let backend = input.gpu && !cpuOnly.has(input.id) ? 'dml' : 'cpu'
+    // Reuse verification only within this request, including a DirectML
+    // retry. Never keep an extra copy of a checkpoint between images.
+    let checkpoint, fileError
+    const weights = () =>
+      (checkpoint ??= verified(input.id, input.location).catch((error) => {
+        fileError = true
+        throw error
+      }))
     let result
     try {
-      result = await run(input, backend)
+      result = await run(input, backend, weights)
     } catch (error) {
       await clear()
-      if (backend === 'cpu' || input.signal?.aborted) throw error
+      if (fileError || backend === 'cpu' || input.signal?.aborted) throw error
       console.warn('DirectML failed, retrying with CPU:', String(error).slice(0, 300))
-      cpuOnly.add(input.id)
       backend = 'cpu'
-      result = await run(input, backend)
+      try {
+        result = await run(input, backend, weights)
+        cpuOnly.add(input.id)
+      } catch (fallbackError) {
+        await clear()
+        throw fallbackError
+      }
     }
     return {
       ...result,

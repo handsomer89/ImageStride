@@ -1,5 +1,9 @@
 import type { Skin } from './types.ts'
 
+// Optional starting point for the three existing controls. Keep stored
+// settings and the response of each individual slider unchanged.
+export const texturePreservingFrequency = { frequency: 30, lowFrequency: 0, highFrequency: 18 } as const
+
 type Area = { w: number; h: number; left: number; top: number; mask: Uint8Array; size: number }
 const unit = (n: number) => Math.max(0, Math.min(1, n))
 const luma = (r: number, g: number, b: number) => 0.299 * r + 0.587 * g + 0.114 * b

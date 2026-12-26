@@ -1,0 +1,53 @@
+.ex-jpeg {
+  display: grid;
+  gap: 6px;
+}
+.ex-jpeg label {
+  display: inline-flex;
+  justify-self: start;
+  align-items: center;
+  gap: 7px;
+  color: #cbccd2;
+  cursor: pointer;
+}
+.ex-jpeg .ex-target {
+  display: grid;
+  grid-template-columns: minmax(60px, 1fr) 70px auto;
+  align-items: center;
+  gap: 5px;
+}
+.ex-jpeg button {
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 5px;
+  color: var(--gold);
+  background: var(--accent-tint);
+}
+.ex-jpeg button:enabled:hover {
+  background: var(--accent-selected);
+}
+.ex-target input[aria-invalid='true'] {
+  border-color: #ee9875;
+}
+.ex-image .ex-jpeg-thumbnail {
+  background: #151618;
+}
+.ex-image .ex-jpeg-thumbnail[hidden] {
+  display: none;
+}
+.ex-proof {
+  margin-top: 5px;
+  color: var(--gold);
+  text-align: center;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.ex-proof[role='alert'] {
+  color: #ffb497;
+}
+@media (max-width: 630px) {
+  .ex-jpeg .ex-field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}

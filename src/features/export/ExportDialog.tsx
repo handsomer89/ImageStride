@@ -1,71 +1,62 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, Download, FolderOpen, TriangleAlert, X } from 'lucide-react'
 import { Zip, ZipPassThrough } from 'fflate'
-import type { NetworkOptions } from '../../engine/develop/neural'
 import { method, preferred } from '../../platform/models'
 import { classicDetail, detailFor, defaultRegions, type DetailSettings } from '../../engine/masks/detail'
 import DetailReview from './DetailReview'
-import { supportsDetail, upscale, type DetailOptions } from '../../engine/detail'
+import ExportPicker from './ExportPicker'
+import {
+  loadExports,
+  writeExports,
+  planFiles,
+  settingsForExport,
+  type ExportLibrary,
+  type ExportSettings,
+  type OutputFormat,
+  type OutputSize,
+  type Naming,
+} from './exportPresets'
+import { supportsDetail, upscale } from '../../engine/detail'
+import {
+  OutputEncoder,
+  outputKey,
+  type EncodedPhoto,
+  type RenderPhoto,
+  type OutputRequest,
+} from './encodeOutput'
+import { fileSize, readLimit } from './jpegLimit'
+import JpegLimitControls, { JpegThumbnail, type LimitInput } from './JpegLimitControls'
 import { useModels } from '../models/ModelCenter'
 import { desktop } from '../../platform/desktop'
 import { Thumbnail } from '../library/Filmstrip'
-import type { Edit } from '../../core/model'
+import { sizeOf, type Photo } from '../../core/model'
+import { captureExport, pendingPhotos, type ExportTask, type Receipt } from './exportTask'
+import ExportTaskView from './ExportTaskView'
 import './export.css'
+import './export-plans.css'
+import './export-task.css'
+import './jpeg-limit.css'
+export { ExportAction } from './ExportTaskView'
+export { markExported, type ExportTask } from './exportTask'
 
-type Photo = { id: string; name: string; width: number; height: number; thumb: string; edit: Edit }
 type Props = {
   items: Photo[]
-  render: (
-    id: string,
-    maxEdge: number,
-    detail?: DetailOptions,
-    noise?: NetworkOptions,
-  ) => Promise<HTMLCanvasElement>
-  previewSource?: (id: string) => Promise<HTMLCanvasElement>
+  open: boolean
+  projectId: string
+  projectName: string
+  onTask: (task: ExportTask | null) => void
+  onMinimize: () => void
+  render: RenderPhoto
+  previewSource?: (photo: Photo) => Promise<HTMLCanvasElement>
   onModels?: (id: 'segment' | 'detail' | 'quick' | 'denoise' | 'drunet') => void
   onClose: () => void
-  onExported: (ids: string[]) => void
+  onExported: (projectId: string, photos: Photo[]) => void
 }
-type Progress = { done: number; total: number; name: string; detail?: boolean }
+type Progress = { id: string; done: number; total: number; name: string; detail?: boolean }
+type Trial = { photo: Photo; key: string; file?: EncodedPhoto; error?: string }
+const noLimit: LimitInput = { enabled: false, unit: 'MiB', value: '2' }
 
-function filenames(items: Photo[], suffix: string, custom: string | null, extension: string) {
-  const used = new Set<string>()
-  return items.map((item, index) => {
-    const number = items.length > 1 ? '_' + String(index + 1).padStart(3, '0') : ''
-    const raw =
-      custom === null ? item.name.replace(/\.[^.]+$/, '') + suffix : (custom.trim() || 'ImageStride') + number
-    // Keep each output a single, portable filename even with pasted path characters.
-    const safe = raw.normalize('NFC').replace(/[\x00-\x1f<>:"/\\|?*]/g, '_')
-    let stem =
-      Array.from(safe)
-        .slice(0, 80)
-        .join('')
-        .trim()
-        .replace(/[. ]+$/, '') || 'ImageStride'
-    if (
-      /^(con|conin\$|conout\$|aux|nul|prn|clock\$|com[\d¹²³]|lpt[\d¹²³])$/i.test(stem.split('.')[0].trim()) ||
-      stem.startsWith('.')
-    )
-      stem = '_' + stem
-    let name = stem + '.' + extension
-    for (let n = 2; used.has(name.toLowerCase()); n++) name = stem + '_' + n + '.' + extension
-    used.add(name.toLowerCase())
-    return name
-  })
-}
-
-function encode(canvas: HTMLCanvasElement, format: string, quality: number) {
-  return new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => {
-        if (blob?.size && blob.type === format) resolve(blob)
-        else reject(new Error('编码失败，请减小输出尺寸后重试'))
-      },
-      format,
-      quality / 100,
-    )
-  })
-}
+const keepsAlpha = (photo: Photo) => photo.transparent || photo.edit.background?.mode === 'transparent'
 
 // JPEG and PNG are already compressed. Stream stored entries into Blob chunks
 // so a large batch doesn't require another contiguous JS buffer for the archive.
@@ -113,7 +104,21 @@ function download(blob: Blob, name: string) {
   }
 }
 
-export default function ExportDialog({ items, render, onClose, onExported, onModels, previewSource }: Props) {
+export default function ExportDialog({
+  items: selection,
+  projectId,
+  projectName,
+  open,
+  onTask,
+  onMinimize,
+  render,
+  onClose,
+  onExported,
+  onModels,
+  previewSource,
+}: Props) {
+  const [source] = useState(() => captureExport(projectId, projectName, selection))
+  const items = useMemo(() => source.photos.map((p) => ({ ...p, ...sizeOf(p) })), [source])
   const { state } = useModels()
   const capable = items.every((item) => supportsDetail(item.width, item.height))
   const target = method('upscale')
@@ -134,7 +139,8 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
       supportsDetail(p.width, p.height) &&
       (!p.edit.detail?.regions || zoneReady),
   )
-  const [sizeMode, changeSize] = useState(configured.length && usable ? 'saved' : 'full')
+  const [library, setLibrary] = useState(loadExports)
+  const [sizeMode, changeSize] = useState<OutputSize>(configured.length && usable ? 'saved' : 'full')
   const enhance = sizeMode === 'detail'
   const resize = sizeMode === 'edge'
   const savedSize = sizeMode === 'saved'
@@ -144,19 +150,31 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
   const [areas, setAreas] = useState(initial.regions ?? defaultRegions)
   const regions = zoned ? areas : undefined
   const [review, setReview] = useState<HTMLCanvasElement>()
-  const [preparing, setPreparing] = useState(false)
+  const [loadingReview, setPreparing] = useState(false)
+  const [encoder] = useState(() => new OutputEncoder())
+  const trial = useRef<AbortController | null>(null)
+  const [trialStage, setTrialStage] = useState('')
+  const [proof, setProof] = useState<Trial>()
+  const preparing = loadingReview || !!trialStage
   const [networkProgress, networkStage] = useState('')
   const [ratio, setRatio] = useState(0)
   const dialog = useRef<HTMLDialogElement>(null)
   const job = useRef<AbortController | null>(null)
   const [index, setIndex] = useState(0)
-  const transparent = items.some((i) => i.edit.background?.mode === 'transparent')
-  const [format, setFormat] = useState(transparent ? 'image/png' : 'image/jpeg')
+  const transparent = items.some(keepsAlpha)
+  const [selectedFormat, setFormat] = useState<OutputFormat>('image/jpeg')
+  const format = transparent ? 'image/png' : selectedFormat
   const [quality, setQuality] = useState(95)
+  const [limit, setLimit] = useState<LimitInput>(noLimit)
+  const limited = format === 'image/jpeg' && limit.enabled
+  const jpegLimit = limited ? readLimit({ value: Number(limit.value), unit: limit.unit }) : undefined
+  const validLimit = !limited || !!jpegLimit
   const [edge, setEdge] = useState('2048')
   const [custom, setCustom] = useState(false)
   const [suffix, setSuffix] = useState('_精修')
   const [base, setBase] = useState('ImageStride')
+  const [first, setFirst] = useState('1')
+  const [digits, setDigits] = useState(3)
   const [progress, setProgress] = useState<Progress | null>(null)
   const [stopping, setStopping] = useState(false)
   const [message, setMessage] = useState('')
@@ -166,17 +184,77 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
   const [folder, setFolder] = useState('')
   const [picking, setPicking] = useState(false)
   const [paused, setPaused] = useState(false)
-  const [written, setWritten] = useState(new Map<string, string>())
-  const names = useMemo(
-    () => filenames(items, suffix, custom ? base : null, format === 'image/png' ? 'png' : 'jpg'),
-    [items, suffix, custom, base, format],
-  )
+  const [written, setWritten] = useState(new Map<string, Receipt>())
+  const [issues, setIssues] = useState(new Map<string, string>())
+  const [adjusting, setAdjusting] = useState(false)
+  const tracking = !!desktop && (!!progress || done || !!failed.length)
+  const listing = tracking && !adjusting
   const count = items.length
+  const sequence = Number(first)
+  const validSequence =
+    !custom || count < 2 || (Number.isInteger(sequence) && sequence >= 1 && sequence <= 999999)
+  const naming = useMemo<Naming>(
+    () =>
+      custom
+        ? { kind: 'base', text: base, start: validSequence ? sequence : 1, digits }
+        : { kind: 'suffix', text: suffix },
+    [custom, base, sequence, digits, suffix, validSequence],
+  )
+  const files = useMemo(() => planFiles(items, naming, format), [items, naming, format])
+  const renamed = useMemo(
+    () => files.filter((f, i) => f.numbered || (written.get(items[i].id)?.name ?? f.name) !== f.name).length,
+    [files, written, items],
+  )
   const current = Math.min(index, count - 1)
+  const pageSize = 4
+  const offset = current - (current % pageSize)
   const photo = items[current]
-  const filename = written.get(photo?.id) ?? names[current]
+  const receipt = written.get(photo?.id)
+  const filename = receipt?.name ?? files[current]?.name
   const maxEdge = resize ? Number(edge) : 0
-  const valid = !resize || (Number.isInteger(maxEdge) && maxEdge >= 1 && maxEdge <= 65535)
+  const validEdge = !resize || (Number.isInteger(maxEdge) && maxEdge >= 1 && maxEdge <= 65535)
+  const settings =
+    validEdge && validSequence && validLimit
+      ? settingsForExport({
+          format,
+          quality,
+          jpegLimit,
+          size: sizeMode,
+          edge: maxEdge,
+          strength,
+          regions,
+          naming,
+        })
+      : undefined
+  const valid = !!settings
+
+  function updateLibrary(next: ExportLibrary) {
+    if (!writeExports(next)) return false
+    setLibrary(next)
+    return true
+  }
+  function applySettings(value: ExportSettings) {
+    setFormat(value.format)
+    setQuality(value.quality)
+    setLimit(
+      value.jpegLimit && !transparent
+        ? { enabled: true, unit: value.jpegLimit.unit, value: String(value.jpegLimit.value) }
+        : noLimit,
+    )
+    changeSize(value.size)
+    if (value.edge) setEdge(String(value.edge))
+    if (value.size === 'detail') {
+      setStrength(value.strength ?? initial.strength)
+      setZoned(!!value.regions)
+      setAreas(value.regions ?? defaultRegions)
+    }
+    setCustom(value.naming.kind === 'base')
+    if (value.naming.kind === 'base') {
+      setBase(value.naming.text)
+      setFirst(String(value.naming.start))
+      setDigits(value.naming.digits)
+    } else setSuffix(value.naming.text)
+  }
   const settingsFor = (p: Photo): DetailSettings | undefined =>
     enhance
       ? { model, strength, regions }
@@ -186,30 +264,73 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
           ? p.edit.detail
           : undefined
   const setting = settingsFor(photo)
+  const usesLargeModel = (p: Photo) => {
+    const detail = settingsFor(p)
+    return Boolean(p.edit.develop?.neural || (detail && detail.model !== 'bicubic'))
+  }
+  const intensive = !done && items.some((p) => !written.has(p.id) && usesLargeModel(p))
+  const intensiveHint = intensive ? '包含 AI 降噪或超清，原尺寸处理可能需要较长时间' : undefined
+  const requestFor = (photo: Photo): OutputRequest => ({
+    photo,
+    detail: settingsFor(photo),
+    maxEdge,
+    format,
+    quality,
+    jpegLimit,
+  })
+  const sample = source.photos[current]
+  const currentProof =
+    valid && limited && sample && proof?.photo === sample && proof.key === outputKey(requestFor(sample))
+      ? proof
+      : undefined
+  const fileBytes = receipt?.bytes ?? currentProof?.file?.blob.size
+  const fileQuality = receipt?.quality ?? currentProof?.file?.quality
   const scale = setting
     ? 2
-    : photo && maxEdge && valid
+    : photo && maxEdge && validEdge
       ? Math.min(1, maxEdge / Math.max(photo.width, photo.height))
       : 1
   const output = (length: number) => Math.max(1, Math.round(length * scale))
 
   useEffect(() => {
     const node = dialog.current
-    node?.showModal()
+    if (open) node?.showModal()
+    return () => node?.close()
+  }, [open])
+  // Hiding the modal keeps the batch alive. Only a real unmount aborts it.
+  useEffect(() => {
     return () => {
-      node?.close()
       job.current?.abort()
       job.current = null
+      trial.current?.abort()
+      trial.current = null
+      encoder.clear()
     }
-  }, [])
+  }, [encoder])
+  useEffect(() => {
+    if (!limited || (!open && !job.current)) {
+      encoder.clear()
+      setProof(undefined)
+    }
+  }, [limited, open, encoder])
 
   function closeOrCancel() {
+    if (trial.current) {
+      trial.current.abort()
+      setTrialStage('正在取消试算…')
+      return
+    }
     if (!job.current) {
+      onTask(null)
       onClose()
       return
     }
     job.current.abort()
     setStopping(true)
+  }
+  function dismiss() {
+    if (tracking && !done && !trial.current) onMinimize()
+    else closeOrCancel()
   }
 
   async function chooseFolder() {
@@ -242,7 +363,7 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
     setPreparing(true)
     setError('')
     try {
-      const image = await previewSource(photo.id)
+      const image = await previewSource(source.photos[current])
       if (dialog.current?.open) setReview(image)
     } catch {
       setError('读取预览失败，请检查原片和编辑设置')
@@ -251,83 +372,148 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
     }
   }
 
-  async function start() {
-    if (preparing || job.current || !valid || picking || (desktop && !folder)) return
-    const pending = new Set(failed)
-    const batch = items
-      .map((p, i) => ({ id: p.id, name: names[i], detail: settingsFor(p), neural: !!p.edit.develop?.neural }))
-      .filter(({ id }) => !pending.size || pending.has(id))
+  async function previewJpeg() {
+    if (preparing || trial.current || job.current || !valid || !jpegLimit || !sample || receipt) return
+    const controller = new AbortController()
+    const { signal } = controller
+    trial.current = controller
+    const request = requestFor(sample)
+    const meta = { photo: sample, key: outputKey(request) }
+    setProof(undefined)
+    setTrialStage('正在渲染本张…')
+    try {
+      const file = await encoder.prepare(
+        request,
+        render,
+        signal,
+        (text) => {
+          if (!signal.aborted) setTrialStage(text)
+        },
+        true,
+      )
+      if (!signal.aborted) setProof({ ...meta, file })
+    } catch (err) {
+      if (!signal.aborted) setProof({ ...meta, error: err instanceof Error ? err.message : '试算失败' })
+    } finally {
+      if (trial.current === controller) {
+        trial.current = null
+        if (signal.aborted) encoder.clear()
+        setTrialStage('')
+      }
+    }
+  }
+
+  async function start(background = false) {
+    if (preparing || trial.current || job.current || !valid || picking || (desktop && !folder)) return
+    const batch = pendingPhotos(source.photos, written, failed).map(({ photo, index }) => ({
+      ...requestFor(photo),
+      name: files[index].name,
+    }))
     if (!batch.length) return
+    encoder.beginBatch(batch)
+    setProof(undefined)
     const controller = new AbortController()
     const { signal } = controller
     job.current = controller
     setError('')
     setMessage('')
     setPaused(false)
-    const success: string[] = []
+    setAdjusting(false)
+    const success: Photo[] = []
     const skipped: string[] = []
     const saved = new Map(written)
-    let firstError = ''
+    const errors = new Map<string, string>()
+    let lastRefresh = 0
+    let lastPercent = -1
+    function publish(kind: ExportTask['kind'], fraction = 0) {
+      if (!desktop || job.current !== controller) return
+      const percent =
+        kind === 'done'
+          ? 100
+          : Math.min(99, Math.floor(((saved.size + errors.size + fraction) * 100) / count))
+      if (kind === 'running' && lastPercent === percent) return
+      lastPercent = percent
+      onTask({
+        projectId: source.projectId,
+        photoIds: source.photoIds,
+        kind,
+        total: count,
+        finished: saved.size,
+        failed: errors.size,
+        percent,
+      })
+    }
+    function advance(fraction: number) {
+      setRatio(fraction)
+      publish('running', fraction)
+    }
+    function refresh(force = false) {
+      if (!desktop || job.current !== controller) return
+      const now = performance.now()
+      if (!force && now - lastRefresh < 180) return
+      lastRefresh = now
+      setWritten(new Map(saved))
+      setIssues(new Map(errors))
+    }
+    setIssues(new Map())
+    publish('running')
+    if (background && desktop) onMinimize()
     try {
       const zip = !desktop && batch.length > 1 ? archive() : null
       let single: Blob | undefined
       if (zip && batch.length >= 65535) throw new Error('照片过多，请分批导出')
-      for (const { id, name, detail, neural } of batch) {
+      for (const request of batch) {
+        const { photo: entry, name, detail } = request
         if (signal.aborted) break
-        setRatio(0)
+        const { id } = entry
+        advance(0)
+        refresh()
         networkStage('')
-        setProgress({ done: success.length + skipped.length, total: batch.length, name, detail: !!detail })
+        setProgress({
+          id,
+          done: written.size + success.length + skipped.length,
+          total: desktop ? count : batch.length,
+          name,
+          detail: !!detail,
+        })
         await new Promise((resolve) => setTimeout(resolve, 0))
         if (signal.aborted) break
         let blob: Blob
         try {
-          const canvas = await render(
-            id,
-            maxEdge,
-            detail
-              ? {
-                  ...detail,
-                  signal,
-                  progress: (done, total) => {
-                    networkStage(
-                      (detail.model === 'bicubic' ? '经典放大 ' : '超清 ') +
-                        Math.round((done / total) * 100) +
-                        '% · ',
-                    )
-                    setRatio((neural ? 0.45 : 0) + ((neural ? 0.45 : 0.9) * done) / total)
-                  },
-                }
-              : undefined,
-            {
-              signal,
-              progress: (done, total) => {
-                networkStage(
-                  done === total ? '处理中 · ' : 'AI 降噪 ' + Math.round((done / total) * 100) + '% · ',
-                )
-                setRatio(((detail ? 0.45 : 0.9) * done) / total)
-              },
-            },
-          )
+          const file = await encoder.prepare(request, render, signal, (stage, ratio) => {
+            advance(ratio)
+            networkStage(stage + ' · ')
+          })
           if (signal.aborted) break
-          blob = await encode(canvas, format, quality)
-          if (signal.aborted) break
+          blob = file.blob
           if (desktop) {
             const bytes = new Uint8Array(await blob.arrayBuffer())
             if (signal.aborted) break
+            networkStage('正在写入 · ')
             // A write already in flight must finish and count towards the saved photos.
-            saved.set(id, await desktop.writeExport(folder, name, bytes))
+            const actual = await desktop.writeExport(folder, name, bytes)
+            saved.set(id, {
+              name: actual,
+              folder,
+              width: file.width,
+              height: file.height,
+              bytes: file.quality ? blob.size : undefined,
+              quality: file.quality,
+            })
           }
         } catch (err) {
           if (signal.aborted) break
           skipped.push(id)
           const reason = err instanceof Error ? err.message : '处理失败'
-          firstError ||= name + ' · ' + reason.replace(/^Error invoking remote method .*?: Error: /, '')
+          errors.set(id, reason.replace(/^Error invoking remote method .*?: Error: /, ''))
           continue
         }
         if (zip) zip.add(name, new Uint8Array(await blob.arrayBuffer()))
         else if (!desktop) single = blob
-        success.push(id)
+        success.push(entry)
       }
+      if (job.current !== controller) return
+      refresh(true)
       if (signal.aborted && !desktop) {
         setMessage('导出已取消')
         return
@@ -335,14 +521,14 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
       if (success.length) {
         if (zip) download(zip.finish(), 'ImageStride_' + success.length + '张.zip')
         else if (single) download(single, batch[0].name)
-        else setWritten(saved)
-        onExported(success)
+        onExported(source.projectId, success)
       }
       if (signal.aborted && success.length < batch.length) {
-        const remaining = batch.filter(({ id }) => !saved.has(id))
-        setFailed(remaining.map(({ id }) => id))
+        const remaining = batch.filter(({ photo }) => !saved.has(photo.id))
+        setFailed(remaining.map(({ photo }) => photo.id))
         setPaused(true)
         setMessage('已取消，已导出 ' + saved.size + ' 张，剩余 ' + remaining.length + ' 张')
+        publish('paused')
         return
       }
       setFailed(skipped)
@@ -352,15 +538,35 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
           : success.length
             ? success.length + ' 张已发起下载，'
             : ''
-        setError(summary + skipped.length + ' 张失败。' + firstError)
+        const first = batch.find(({ photo }) => photo.id === skipped[0])!
+        setError(
+          summary +
+            skipped.length +
+            ' 张失败' +
+            (desktop ? '' : '。' + first.name + ' · ' + errors.get(skipped[0])),
+        )
+        publish('failed')
       } else {
         setDone(true)
-        setMessage(desktop ? '已导出 ' + saved.size + ' 张照片' : '已发起下载，请在浏览器下载列表中查看')
+        const kept = updateLibrary({ ...library, last: settings })
+        const result = desktop ? '已导出 ' + saved.size + ' 张照片' : '已发起下载，请在浏览器下载列表中查看'
+        setMessage(result + (kept ? '' : ' · 本机未能记住此次参数'))
+        publish('done')
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : '无法导出，请重试')
+      const reason = err instanceof Error ? err.message : '无法导出，请重试'
+      setError(reason)
+      if (desktop) {
+        for (const { photo } of batch) {
+          if (!saved.has(photo.id)) errors.set(photo.id, reason)
+        }
+        setFailed([...errors.keys()])
+        refresh(true)
+        publish('failed')
+      }
     } finally {
       if (job.current === controller) {
+        encoder.clear()
         job.current = null
         setProgress(null)
         setStopping(false)
@@ -368,7 +574,8 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
     }
   }
 
-  if (!photo) return null
+  if (!photo || !open) return null
+  const blocked = !valid || preparing || picking || (!!desktop && !folder)
   return (
     <dialog
       ref={dialog}
@@ -378,26 +585,67 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
       onKeyUp={(e) => e.stopPropagation()}
       onCancel={(e) => {
         e.preventDefault()
-        closeOrCancel()
+        dismiss()
       }}
     >
       <header className="ex-header">
-        <strong>导出照片</strong>
-        <span>已选 {count} 张</span>
+        <strong>{tracking ? '导出列表' : '导出照片'}</strong>
+        <span className="ex-summary" title={source.projectName}>
+          {tracking ? source.projectName + ' · ' + count + ' 张' : '已选 ' + count + ' 张'}
+        </span>
+        {tracking && !progress && !done && !trialStage && (
+          <button
+            className="ex-edit"
+            onClick={() => {
+              if (!adjusting)
+                setIndex(
+                  Math.max(
+                    0,
+                    items.findIndex((item) => !written.has(item.id)),
+                  ),
+                )
+              setAdjusting(!adjusting)
+            }}
+          >
+            {adjusting ? '返回列表' : '调整剩余项'}
+          </button>
+        )}
         <button
           type="button"
           className="ex-close"
-          aria-label={progress ? '取消导出' : '关闭'}
-          onClick={closeOrCancel}
+          aria-label={
+            trialStage ? '停止试算' : tracking && !done ? '收起导出列表' : progress ? '取消导出' : '关闭'
+          }
+          onClick={dismiss}
         >
-          <X size={17} />
+          {tracking && !done && !trialStage ? <span>—</span> : <X size={17} />}
         </button>
       </header>
+      {!listing && (
+        <ExportPicker
+          library={library}
+          settings={settings}
+          update={updateLibrary}
+          apply={applySettings}
+          transparent={transparent}
+          blocked={preparing || !!progress || done}
+          options={{
+            configured: configured.length > 0 && usable,
+            capable: !!desktop && capable,
+            ready,
+            zoneReady,
+          }}
+        />
+      )}
       {desktop && (
         <div className="ex-destination">
           <span>导出位置</span>
           <div title={folder}>{folder || '请选择本地文件夹'}</div>
-          <button type="button" onClick={done ? showFolder : chooseFolder} disabled={picking || !!progress}>
+          <button
+            type="button"
+            onClick={done ? showFolder : chooseFolder}
+            disabled={picking || !!progress || preparing}
+          >
             <FolderOpen size={15} />
             {done ? '打开文件夹' : folder ? '更改文件夹' : '选择文件夹'}
           </button>
@@ -405,10 +653,19 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
       )}
       <div className="ex-body">
         <section className="ex-preview" aria-label="导出预览">
-          <div className="ex-image" aria-label={photo.name}>
+          <div
+            className="ex-image"
+            aria-label={photo.name}
+            style={
+              keepsAlpha(photo)
+                ? { background: 'repeating-conic-gradient(#393a3c 0% 25%, #2b2c30 0% 50%) 50% / 16px 16px' }
+                : undefined
+            }
+          >
             <Thumbnail thumb={photo.thumb} edit={photo.edit} gallery />
+            {currentProof?.file && <JpegThumbnail file={currentProof.file} />}
           </div>
-          {count > 1 && (
+          {!listing && count > 1 && (
             <div className="ex-step">
               <button
                 aria-label="上一张"
@@ -431,222 +688,353 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
             {filename}
           </div>
           <span>
-            {output(photo.width)} × {output(photo.height)} px
+            {receipt?.width ?? output(photo.width)} × {receipt?.height ?? output(photo.height)} px
           </span>
-        </section>
-        <fieldset className="ex-controls" disabled={preparing || !!progress || done}>
-          {transparent && <small>透明背景将使用 PNG 格式保留透明度</small>}
-          <div className="ex-field">
-            <span>图片格式</span>
-            <div className="ex-segment">
-              <button
-                disabled={transparent}
-                title={transparent ? '包含透明背景，请使用 PNG' : undefined}
-                aria-pressed={format === 'image/jpeg'}
-                onClick={() => setFormat('image/jpeg')}
-              >
-                JPEG
-              </button>
-              <button aria-pressed={format === 'image/png'} onClick={() => setFormat('image/png')}>
-                PNG
-              </button>
-            </div>
-          </div>
-          <div className="ex-field">
-            <span>图片质量</span>
-            {format === 'image/jpeg' ? (
-              <div className="ex-quality">
-                <input
-                  type="range"
-                  min="1"
-                  max="100"
-                  value={quality}
-                  aria-label="图片质量"
-                  onChange={(e) => setQuality(Number(e.target.value))}
-                />
-                <output>{quality}%</output>
+          {fileBytes !== undefined && fileQuality !== undefined && (
+            <small className="ex-proof" title={fileBytes + ' 字节'} aria-live="polite">
+              {receipt ? '已写入' : '试算'} {fileSize(fileBytes)} · 质量 {fileQuality}%
+            </small>
+          )}
+          {currentProof?.error && (
+            <small role="alert" className="ex-proof">
+              {currentProof.error}
+            </small>
+          )}
+          {listing && (
+            <div className="ex-list ex-source" role="group" aria-label="批量命名预览">
+              <div>
+                <strong>原文件</strong>
+                {renamed > 0 && <small>{renamed} 张同名已编号</small>}
               </div>
-            ) : (
-              <small>无损压缩</small>
-            )}
-          </div>
-          <hr />
-          <label className="ex-field">
-            <span>输出尺寸</span>
-            <select aria-label="输出尺寸" value={sizeMode} onChange={(e) => changeSize(e.target.value)}>
-              {configured.length > 0 && (
-                <option value="saved" disabled={!usable}>
-                  按照片设置 · {configured.length} 张超清
-                </option>
-              )}
-              <option value="full">原尺寸</option>
-              <option value="edge">限制长边</option>
-              {desktop && (
-                <option value="detail" disabled={!capable || !ready}>
-                  AI 超清 · 2 倍
-                </option>
-              )}
-              {desktop && (
-                <option value="classic" disabled={!capable}>
-                  经典放大 · 2 倍
-                </option>
-              )}
-            </select>
-          </label>
-          {enhance && (
-            <div className="ex-field">
-              <span>增强方式</span>
-              <div className="ex-segment">
-                <button type="button" aria-pressed={!zoned} onClick={() => setZoned(false)}>
-                  全图增强
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={zoned}
-                  onClick={() => (zoneReady ? setZoned(true) : onModels?.('segment'))}
-                  title={zoneReady ? '分别调整面部、身体和背景' : '打开模型中心安装智能选区'}
-                >
-                  {zoneReady ? '分区增强' : '安装智能选区'}
-                </button>
-              </div>
+              <span title={photo.name}>{photo.name}</span>
             </div>
           )}
-          {savedSize ? (
-            <div className="ex-field">
-              <span>当前照片</span>
-              <small>
-                {!setting
-                  ? '保留原尺寸'
-                  : setting.model === 'bicubic'
-                    ? '经典放大 · 2 倍'
-                    : setting.regions
-                      ? '人脸 ' +
-                        setting.regions.face +
-                        ' · 身体 ' +
-                        setting.regions.body +
-                        ' · 背景 ' +
-                        setting.regions.background
-                      : '全图增强 ' + setting.strength + '%'}
-              </small>
+          {!listing && count > 1 && (
+            <div className="ex-list" role="group" aria-label="批量命名预览">
+              <div>
+                <strong>{done ? '已导出文件' : '命名预览'}</strong>
+                {renamed > 0 && <small>{renamed} 张同名已编号</small>}
+                {count > pageSize && (
+                  <>
+                    <button
+                      aria-label="上一组文件名"
+                      disabled={preparing || !offset}
+                      onClick={() => setIndex(offset - pageSize)}
+                    >
+                      <ChevronLeft size={15} />
+                    </button>
+                    <button
+                      aria-label="下一组文件名"
+                      disabled={preparing || offset + pageSize >= count}
+                      onClick={() => setIndex(offset + pageSize)}
+                    >
+                      <ChevronRight size={15} />
+                    </button>
+                  </>
+                )}
+              </div>
+              {files.slice(offset, offset + pageSize).map((file, position) => {
+                const i = offset + position
+                const item = items[i]
+                const saved = written.get(item.id)
+                const actual = saved?.name ?? file.name
+                return (
+                  <button
+                    key={item.id}
+                    disabled={preparing}
+                    title={item.name + ' → ' + actual}
+                    aria-current={i === current}
+                    onClick={() => setIndex(i)}
+                  >
+                    <span>{i + 1}</span>
+                    <span>{actual}</span>
+                    {saved && <Check size={13} aria-label="已写入" />}
+                  </button>
+                )
+              })}
             </div>
-          ) : enhance && zoned ? (
-            <div className="ex-areas">
-              {(
-                [
-                  ['face', '面部皮肤'],
-                  ['body', '身体与头发'],
-                  ['background', '背景'],
-                ] as const
-              ).map(([key, label]) => (
-                <label key={key} className="ex-field">
-                  <span>{label}</span>
+          )}
+        </section>
+        {listing && (
+          <ExportTaskView
+            items={items}
+            files={files}
+            written={written}
+            errors={issues}
+            running={progress?.id}
+            current={current}
+            onSelect={setIndex}
+            folder={folder}
+          />
+        )}
+        {!listing && (
+          <fieldset className="ex-controls" disabled={preparing || !!progress || done}>
+            {transparent && (
+              <small>
+                {count > 1
+                  ? '选中照片含透明区域，整批使用 PNG 保留透明度'
+                  : '透明背景将使用 PNG 格式保留透明度'}
+              </small>
+            )}
+            <div className="ex-field">
+              <span>图片格式</span>
+              <div className="ex-segment">
+                <button
+                  disabled={transparent}
+                  title={transparent ? '包含透明背景，请使用 PNG' : undefined}
+                  aria-pressed={format === 'image/jpeg'}
+                  onClick={() => setFormat('image/jpeg')}
+                >
+                  JPEG
+                </button>
+                <button aria-pressed={format === 'image/png'} onClick={() => setFormat('image/png')}>
+                  PNG
+                </button>
+              </div>
+            </div>
+            <div className="ex-field">
+              <span>{limited ? '质量上限' : '图片质量'}</span>
+              {format === 'image/jpeg' ? (
+                <div className="ex-quality">
+                  <input
+                    type="range"
+                    min="1"
+                    max="100"
+                    value={quality}
+                    aria-label={limited ? '质量上限' : '图片质量'}
+                    onChange={(e) => setQuality(Number(e.target.value))}
+                  />
+                  <output>{quality}%</output>
+                </div>
+              ) : (
+                <small>无损压缩 · 不限制文件大小</small>
+              )}
+            </div>
+            {format === 'image/jpeg' && (
+              <JpegLimitControls
+                intensive={usesLargeModel(photo)}
+                input={limit}
+                change={setLimit}
+                invalid={!validLimit}
+                disabled={!valid || !!receipt}
+                tested={!!currentProof?.file}
+                preview={previewJpeg}
+              />
+            )}
+            <hr />
+            <label className="ex-field">
+              <span>输出尺寸</span>
+              <select
+                aria-label="输出尺寸"
+                value={sizeMode}
+                onChange={(e) => changeSize(e.target.value as OutputSize)}
+              >
+                {configured.length > 0 && (
+                  <option value="saved" disabled={!usable}>
+                    按照片设置 · {configured.length} 张超清
+                  </option>
+                )}
+                <option value="full">原尺寸</option>
+                <option value="edge">限制长边</option>
+                {desktop && (
+                  <option value="detail" disabled={!capable || !ready}>
+                    AI 超清 · 2 倍
+                  </option>
+                )}
+                {desktop && (
+                  <option value="classic" disabled={!capable}>
+                    经典放大 · 2 倍
+                  </option>
+                )}
+              </select>
+            </label>
+            {enhance && (
+              <div className="ex-field">
+                <span>增强方式</span>
+                <div className="ex-segment">
+                  <button type="button" aria-pressed={!zoned} onClick={() => setZoned(false)}>
+                    全图增强
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={zoned}
+                    onClick={() => (zoneReady ? setZoned(true) : onModels?.('segment'))}
+                    title={zoneReady ? '分别调整面部、身体和背景' : '打开模型中心安装智能选区'}
+                  >
+                    {zoneReady ? '分区增强' : '安装智能选区'}
+                  </button>
+                </div>
+              </div>
+            )}
+            {savedSize ? (
+              <div className="ex-field">
+                <span>当前照片</span>
+                <small>
+                  {!setting
+                    ? '保留原尺寸'
+                    : setting.model === 'bicubic'
+                      ? '经典放大 · 2 倍'
+                      : setting.regions
+                        ? '人脸 ' +
+                          setting.regions.face +
+                          ' · 身体 ' +
+                          setting.regions.body +
+                          ' · 背景 ' +
+                          setting.regions.background
+                        : '全图增强 ' + setting.strength + '%'}
+                </small>
+              </div>
+            ) : enhance && zoned ? (
+              <div className="ex-areas">
+                {(
+                  [
+                    ['face', '面部皮肤'],
+                    ['body', '身体与头发'],
+                    ['background', '背景'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key} className="ex-field">
+                    <span>{label}</span>
+                    <div className="ex-quality">
+                      <input
+                        aria-label={label + '超清强度'}
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={areas[key]}
+                        onChange={(e) => setAreas({ ...areas, [key]: +e.target.value })}
+                      />
+                      <output>{areas[key]}%</output>
+                    </div>
+                  </label>
+                ))}
+              </div>
+            ) : (
+              <div className="ex-field">
+                <span>{enhance ? '超清强度' : sizeMode === 'classic' ? '算法' : '长边'}</span>
+                {enhance ? (
                   <div className="ex-quality">
                     <input
-                      aria-label={label + '超清强度'}
+                      aria-label="超清强度"
                       type="range"
                       min={0}
                       max={100}
-                      value={areas[key]}
-                      onChange={(e) => setAreas({ ...areas, [key]: +e.target.value })}
+                      value={strength}
+                      onChange={(e) => setStrength(+e.target.value)}
                     />
-                    <output>{areas[key]}%</output>
+                    <output>{strength}%</output>
                   </div>
-                </label>
-              ))}
-            </div>
-          ) : (
-            <div className="ex-field">
-              <span>{enhance ? '超清强度' : sizeMode === 'classic' ? '算法' : '长边'}</span>
-              {enhance ? (
-                <div className="ex-quality">
+                ) : resize ? (
+                  <div className="ex-edge">
+                    <input
+                      aria-label="长边像素"
+                      type="number"
+                      min="1"
+                      max="65535"
+                      value={edge}
+                      aria-invalid={!validEdge}
+                      onChange={(e) => setEdge(e.target.value)}
+                    />
+                    <small>px · 不放大</small>
+                  </div>
+                ) : (
+                  <small>{sizeMode === 'classic' ? '双三次插值 · 无需模型' : '保留裁剪后的像素尺寸'}</small>
+                )}
+              </div>
+            )}
+            {desktop && !capable && (
+              <small>超清支持裁剪后不超过 838 万像素且长边不超过 5120 像素的照片。</small>
+            )}
+            {desktop && noiseMissing.length > 0 && onModels && (
+              <button
+                type="button"
+                className="ex-models"
+                onClick={() => onModels(noiseMissing[0].edit.develop?.model ?? 'denoise')}
+              >
+                {noiseMissing.length} 张照片缺少原降噪模型，点击补装
+              </button>
+            )}
+            {desktop && capable && !ready && onModels && (
+              <button
+                className="ex-models"
+                type="button"
+                onClick={() => onModels(preferred('upscale').selected.id === 'quick' ? 'quick' : 'detail')}
+              >
+                在模型中心启用 AI 超清
+              </button>
+            )}
+            {configured.length > 0 && !usable && (
+              <small className="ex-warning">
+                有照片的超清设置暂不可用，请检查模型与裁剪尺寸。可选择原尺寸导出。
+              </small>
+            )}
+            {setting && setting.model !== 'bicubic' && previewSource && (
+              <button
+                className="ex-review is-intensive"
+                onClick={openReview}
+                title="调用 AI 超清模型预览局部"
+              >
+                {preparing ? '正在读取原图…' : '预览细节'}
+              </button>
+            )}
+            {setting && (
+              <small>
+                {setting.regions ? '身体区域包括头发、衣服与配饰。' : ''}
+                本机放大两倍，随后合成水印。请核对五官与纹理。
+              </small>
+            )}
+            <hr />
+            <label className="ex-field">
+              <span>文件命名</span>
+              <select
+                value={custom ? 'base' : 'suffix'}
+                onChange={(e) => setCustom(e.target.value === 'base')}
+              >
+                <option value="suffix">原文件名 + 后缀</option>
+                <option value="base">{count > 1 ? '自定义名称 + 序号' : '自定义名称'}</option>
+              </select>
+            </label>
+            <label className="ex-field">
+              <span>{custom ? '名称' : '后缀'}</span>
+              <input
+                type="text"
+                maxLength={48}
+                value={custom ? base : suffix}
+                placeholder={custom ? 'ImageStride' : '可留空'}
+                onChange={(e) => (custom ? setBase(e.target.value) : setSuffix(e.target.value))}
+              />
+            </label>
+            {custom && count > 1 && (
+              <div className="ex-field">
+                <span>起始序号</span>
+                <div className="ex-sequence">
                   <input
-                    aria-label="超清强度"
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={strength}
-                    onChange={(e) => setStrength(+e.target.value)}
-                  />
-                  <output>{strength}%</output>
-                </div>
-              ) : resize ? (
-                <div className="ex-edge">
-                  <input
-                    aria-label="长边像素"
                     type="number"
                     min="1"
-                    max="65535"
-                    value={edge}
-                    aria-invalid={!valid}
-                    onChange={(e) => setEdge(e.target.value)}
+                    max="999999"
+                    value={first}
+                    aria-label="起始序号"
+                    aria-invalid={!validSequence}
+                    onChange={(e) => setFirst(e.target.value)}
                   />
-                  <small>px · 不放大</small>
+                  <select aria-label="序号位数" value={digits} onChange={(e) => setDigits(+e.target.value)}>
+                    {[1, 2, 3, 4, 5, 6].map((n) => (
+                      <option key={n} value={n}>
+                        {n === 1 ? '不补零' : n + ' 位数'}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-              ) : (
-                <small>{sizeMode === 'classic' ? '双三次插值 · 无需模型' : '保留裁剪后的像素尺寸'}</small>
-              )}
-            </div>
-          )}
-          {desktop && !capable && (
-            <small>超清支持裁剪后不超过 838 万像素且长边不超过 5120 像素的照片。</small>
-          )}
-          {desktop && noiseMissing.length > 0 && onModels && (
-            <button
-              type="button"
-              className="ex-models"
-              onClick={() => onModels(noiseMissing[0].edit.develop?.model ?? 'denoise')}
-            >
-              {noiseMissing.length} 张照片缺少原降噪模型，点击补装
-            </button>
-          )}
-          {desktop && capable && !ready && onModels && (
-            <button
-              className="ex-models"
-              type="button"
-              onClick={() => onModels(preferred('upscale').selected.id === 'quick' ? 'quick' : 'detail')}
-            >
-              在模型中心启用 AI 超清
-            </button>
-          )}
-          {configured.length > 0 && !usable && (
-            <small className="ex-warning">
-              有照片的超清设置暂不可用，请检查模型与裁剪尺寸。可选择原尺寸导出。
-            </small>
-          )}
-          {setting && setting.model !== 'bicubic' && previewSource && (
-            <button className="ex-review" onClick={openReview}>
-              {preparing ? '正在读取原图…' : '预览细节'}
-            </button>
-          )}
-          {setting && (
-            <small>
-              {setting.regions ? '身体区域包括头发、衣服与配饰。' : ''}
-              本机放大两倍，随后合成水印。请核对五官与纹理。
-            </small>
-          )}
-          <hr />
-          <label className="ex-field">
-            <span>文件命名</span>
-            <select value={custom ? 'base' : 'suffix'} onChange={(e) => setCustom(e.target.value === 'base')}>
-              <option value="suffix">原文件名 + 后缀</option>
-              <option value="base">{count > 1 ? '自定义名称 + 序号' : '自定义名称'}</option>
-            </select>
-          </label>
-          <label className="ex-field">
-            <span>{custom ? '名称' : '后缀'}</span>
-            <input
-              type="text"
-              maxLength={48}
-              value={custom ? base : suffix}
-              placeholder={custom ? 'ImageStride' : '可留空'}
-              onChange={(e) => (custom ? setBase(e.target.value) : setSuffix(e.target.value))}
-            />
-          </label>
-        </fieldset>
+              </div>
+            )}
+          </fieldset>
+        )}
       </div>
       <footer className="ex-footer">
         <div className="ex-status" role="status">
-          {progress ? (
+          {trialStage ? (
+            <span>{trialStage}</span>
+          ) : progress ? (
             <div className="ex-progress">
               <div>
                 {stopping
@@ -664,7 +1052,13 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
           ) : !valid || error ? (
             <span className="ex-warning">
               <TriangleAlert size={15} />
-              {!valid ? '长边须为 1 至 65535 的整数' : error}
+              {!validLimit
+                ? '请填写有效的文件大小，至少为 1 字节'
+                : !validEdge
+                  ? '长边须为 1 至 65535 的整数'
+                  : !validSequence
+                    ? '起始序号须为 1 至 999999 的整数'
+                    : error}
             </span>
           ) : (
             <span>
@@ -680,14 +1074,30 @@ export default function ExportDialog({ items, render, onClose, onExported, onMod
         </div>
         {!done && (
           <button className="ex-secondary" disabled={stopping} onClick={closeOrCancel}>
-            {progress ? '取消导出' : '取消'}
+            {trialStage ? '取消试算' : progress ? '取消导出' : tracking ? '结束任务' : '取消'}
+          </button>
+        )}
+        {desktop && !tracking && (
+          <button
+            className={intensive ? 'ex-secondary is-intensive' : 'ex-secondary'}
+            title={intensiveHint}
+            disabled={blocked}
+            onClick={() => start(true)}
+          >
+            后台导出
+          </button>
+        )}
+        {tracking && !done && !trialStage && (
+          <button className={progress ? 'ex-primary' : 'ex-secondary'} onClick={onMinimize}>
+            继续编辑
           </button>
         )}
         {!progress && (
           <button
-            className="ex-primary"
-            disabled={!valid || preparing || picking || (!!desktop && !folder)}
-            onClick={done ? onClose : start}
+            className={intensive ? 'ex-primary is-intensive' : 'ex-primary'}
+            title={intensiveHint}
+            disabled={!done && blocked}
+            onClick={done ? closeOrCancel : () => start()}
           >
             {done
               ? '完成'

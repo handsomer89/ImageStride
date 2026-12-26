@@ -40,7 +40,7 @@ await session(
     await btn('人物 1').click()
     await numeric('匀肤强度', 0)
     assert.equal(await digest(), baseline)
-    await btn('还原为所有人').click()
+    await btn('重置此人').click()
     assert.equal(await digest(), smooth)
     await btn('所有人').click()
     await btn('AI 祛瑕').click()

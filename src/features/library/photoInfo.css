@@ -1,0 +1,94 @@
+/* Overlay the existing grid area. The canvas, controls and thumbnails keep
+   their current dimensions, even while source metadata is loading. */
+.work > .fs-info {
+  grid-area: 2 / 1;
+  align-self: start;
+  justify-self: end;
+  position: relative;
+  z-index: 6;
+  width: min(304px, calc(100% - 24px));
+  min-width: 0;
+  min-height: 0;
+  max-height: calc(100% - 24px);
+  margin: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border: 1px solid #ffffff20;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 97%, transparent);
+  color: #e3e5e9;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.55;
+  box-shadow: 0 6px 24px #0005;
+}
+.work.gallery > .fs-info {
+  grid-area: 1 / 1 / -1 / -1;
+  margin-top: 58px;
+  max-height: calc(100% - 70px);
+}
+.zen .work > .fs-info,
+.work:has(.isv-crop-controls) > .fs-info {
+  display: none;
+}
+.fs-info header {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px 7px 14px;
+  background: var(--panel);
+  border-bottom: 1px solid #ffffff12;
+}
+.fs-info header > svg {
+  color: var(--gold);
+}
+.fs-info header strong {
+  font-weight: 550;
+  font-size: 13px;
+}
+.fs-info header button {
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+  color: var(--sub);
+}
+.fs-info-name {
+  padding: 12px 14px 0;
+}
+.fs-info-name b {
+  font-size: 13px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.fs-info-name small {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--gold);
+}
+.fs-info dl {
+  margin: 0 14px;
+  padding: 9px 0;
+}
+.fs-info dl + dl {
+  border-top: 1px solid #ffffff14;
+}
+.fs-info dl > div {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+  gap: 8px;
+  padding: 3px 0;
+}
+.fs-info dt {
+  color: var(--sub);
+}
+.fs-info dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+  user-select: text;
+}

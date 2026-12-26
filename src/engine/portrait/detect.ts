@@ -8,7 +8,7 @@ export type Analysis = {
   engine: 'GPU' | 'CPU' | '已保存' | '未安装'
   groupFailed?: boolean
 }
-type Plan = ReturnType<typeof currentPlan> & { boxes?: FaceBox[] }
+type Plan = ReturnType<typeof currentPlan> & { boxes?: FaceBox[]; poseHints?: Landmarks['bodies'] }
 type Mask = { width: number; height: number; data: Uint8Array }
 const cache = new WeakMap<HTMLCanvasElement, Map<string, Promise<Analysis>>>()
 let worker: Worker | undefined
@@ -84,13 +84,21 @@ async function withFallback<T>(canvas: HTMLCanvasElement, gpu: boolean, plan?: P
 export async function analyze(
   canvas: HTMLCanvasElement,
   gpu: boolean,
-  flags: { facesOnly?: boolean; refresh?: boolean; plan?: ReturnType<typeof currentPlan> } = {},
+  flags: {
+    facesOnly?: boolean
+    refresh?: boolean
+    plan?: ReturnType<typeof currentPlan>
+    poseHints?: Landmarks['bodies']
+  } = {},
 ): Promise<Analysis> {
   await initModels()
   // Comparisons use an explicit, private plan. Never write a temporary
   // preference or let a trial replace the editor's cached landmarks.
   const plan: Plan = { ...(flags.plan ?? currentPlan()), boxes: [] }
-  if (flags.facesOnly) plan.pose = undefined
+  if (flags.facesOnly) {
+    plan.pose = undefined
+    if (flags.poseHints?.length) plan.poseHints = flags.poseHints
+  }
   if (!plan.face && !plan.pose) return { points: { faces: [], bodies: [] }, engine: '未安装' }
   if (
     flags.plan &&
@@ -102,7 +110,7 @@ export async function analyze(
   const key = JSON.stringify([!!flags.plan, gpu, plan.face, plan.pose, plan.group])
   const entries = cache.get(canvas) ?? new Map<string, Promise<Analysis>>()
   const prior = entries.get(key)
-  if (!flags.refresh && prior) return prior
+  if (!plan.poseHints && !flags.refresh && prior) return prior
   const result = enqueue(async () => {
     let groupFailed = false
     if (plan.group)
@@ -115,6 +123,9 @@ export async function analyze(
     const { result: points, engine } = await withFallback<Landmarks>(canvas, gpu, plan)
     return { points, engine, groupFailed }
   })
+  // Saved poses are specific to one edit. A retry must not change the
+  // ordinary face-only result reused by other workflows on this canvas.
+  if (plan.poseHints) return result
   cache.set(canvas, entries)
   entries.set(key, result)
   const discard = () => {

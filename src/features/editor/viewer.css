@@ -1,5 +1,5 @@
 .isv-viewer {
-  --isv-accent: #ffcf54;
+  --isv-accent: var(--accent);
   position: relative;
   isolation: isolate;
   container-type: inline-size;
@@ -90,7 +90,7 @@
 }
 .isv-viewer button:focus-visible,
 .isv-viewer select:focus-visible {
-  outline: 1px solid var(--isv-accent);
+  outline: 1px solid var(--focus);
 }
 
 .isv-viewer .isv-tag,
@@ -174,12 +174,12 @@
   font-size: 11px;
 }
 .isv-options .isv-apply {
-  color: #19191b;
+  color: var(--on-accent);
   background: var(--isv-accent);
 }
 .isv-options .isv-apply:hover {
-  color: #19191b;
-  background: #ffdb79;
+  color: var(--on-accent);
+  background: var(--accent-hover);
 }
 
 .isv-brush {
@@ -227,21 +227,6 @@
     0 0 0 100vmax #090a0bb0;
   cursor: move;
 }
-.isv-selection::before,
-.isv-selection::after {
-  content: '';
-  position: absolute;
-  pointer-events: none;
-}
-.isv-selection::before {
-  inset: 0 33.333%;
-  border-inline: 1px solid #ffffff80;
-}
-.isv-selection::after {
-  inset: 33.333% 0;
-  border-block: 1px solid #ffffff80;
-}
-
 .isv-selection i {
   position: absolute;
   display: block;

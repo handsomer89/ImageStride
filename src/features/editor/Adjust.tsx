@@ -1,30 +1,10 @@
-import PresetFiles from './PresetFiles'
+export { default as Looks } from '../presets/LookBook'
 import { useEffect, useRef, useState, useMemo, type ReactNode, type CSSProperties } from 'react'
-import {
-  ChevronDown,
-  ChevronRight,
-  RotateCcw,
-  WandSparkles,
-  Check,
-  Plus,
-  UserRound,
-  UsersRound,
-} from 'lucide-react'
+import { ChevronDown, ChevronRight, RotateCcw, WandSparkles, UserRound, UsersRound } from 'lucide-react'
 import { defaults, type Adjustments } from '../../engine/imaging'
-import {
-  activeValues,
-  sameFace,
-  blank,
-  groups,
-  labels,
-  looks,
-  scaledPreset,
-  type Key,
-  type Preset,
-  type Edit,
-} from '../../core/model'
+import { activeValues, sameFace, groups, labels, type Key, type Edit } from '../../core/model'
 import { colorNames, type Mixer } from '../../engine/mixer'
-import { read, resize, pixelsCanvas, renderPixels } from '../../engine/render'
+import { read, resize } from '../../engine/render'
 import type { Face } from '../../engine/faces'
 import { histogram } from '../../engine/imaging'
 
@@ -289,7 +269,18 @@ export function autoTone(c: HTMLCanvasElement) {
   }
 }
 
-export type Panel = '调色' | '人像' | '混色' | '质感' | '预设' | '历史' | '曲线' | '局部' | '背景' | '光影'
+export type Panel =
+  | '调色'
+  | '人像'
+  | '混色'
+  | '质感'
+  | '预设'
+  | '历史'
+  | '曲线'
+  | '局部'
+  | '背景'
+  | '光影'
+  | '后调色'
 const shades = ['#fa665f', '#ff993c', '#ffdb4a', '#60cd73', '#36ccd5', '#538bff', '#b680f8', '#e670bd']
 export function MixPanel({
   edit,
@@ -383,6 +374,7 @@ export function MixPanel({
 }
 type Props = {
   panel: Panel
+  sharpness?: { legacy: boolean; open: () => void }
   original: HTMLCanvasElement
   processed: HTMLCanvasElement
   edit: Edit
@@ -390,7 +382,7 @@ type Props = {
   apply: (values: Partial<Adjustments>, title: string, reset?: boolean) => void
   selectFace: (face: Face | null) => void
 }
-export function Adjust({ panel, original, processed, edit, drag, apply, selectFace }: Props) {
+export function Adjust({ panel, original, processed, edit, drag, apply, selectFace, sharpness }: Props) {
   const shown = panel === '调色' ? groups.slice(0, 3) : panel === '人像' ? [groups[4]] : [groups[3]]
   function clear(ks: Key[], title: string) {
     apply(Object.fromEntries(ks.map((k) => [k, defaults[k]])), '重置' + title, true)
@@ -399,6 +391,11 @@ export function Adjust({ panel, original, processed, edit, drag, apply, selectFa
     <>
       <div className="panel-title">
         {panel === '调色' ? '色彩调节' : panel === '人像' ? '人像美化' : '细节与质感'}
+        {sharpness && panel === '质感' && (
+          <button className="auto" title="调色 · 细节与降噪" onClick={sharpness.open}>
+            锐化与降噪 <ChevronRight size={14} />
+          </button>
+        )}
         {panel === '调色' && (
           <button className="auto" onClick={() => apply(autoTone(original), '自动调色')}>
             <WandSparkles size={14} />
@@ -432,17 +429,19 @@ export function Adjust({ panel, original, processed, edit, drag, apply, selectFa
             </button>
           }
         >
-          {g.keys.map((k) => (
-            <Slider
-              name={labels[k]}
-              key={k}
-              value={activeValues(edit)[k]}
-              bg={grad[k]}
-              {...range(k)}
-              onDrag={(v) => drag({ [k]: v })}
-              onCommit={(v) => apply({ [k]: v }, labels[k])}
-            />
-          ))}
+          {g.keys
+            .filter((k) => k !== 'sharpness' || !sharpness || sharpness.legacy)
+            .map((k) => (
+              <Slider
+                name={k === 'sharpness' && sharpness ? '原有锐化' : labels[k]}
+                key={k}
+                value={activeValues(edit)[k]}
+                bg={grad[k]}
+                {...range(k)}
+                onDrag={(v) => drag({ [k]: v })}
+                onCommit={(v) => apply({ [k]: v }, labels[k])}
+              />
+            ))}
         </Fold>
       ))}
       {panel === '人像' && (
@@ -451,126 +450,6 @@ export function Adjust({ panel, original, processed, edit, drag, apply, selectFa
             ? '此处只调整当前人物的脸部，单人设置不会同步至其他照片。'
             : '选中头像可分别调整脸部。「全部肤色」会影响画面中的相近颜色，单独调整过的人脸保留自己的设置。'}
         </p>
-      )}
-    </>
-  )
-}
-
-export function Looks({
-  original,
-  presets,
-  onAdd,
-  apply,
-  save,
-  creative,
-  preview,
-  count,
-}: {
-  original: HTMLCanvasElement
-  presets: Preset[]
-  onAdd: (preset: Preset) => void
-  apply: (preset: Preset) => void
-  save: () => void
-  creative: boolean
-  preview: (p: Preset | null) => void
-  count: number
-}) {
-  const [mine, setMine] = useState(false)
-  const [amount, setAmount] = useState(100)
-  const [index, setIndex] = useState(0)
-  const entries = mine ? presets : looks
-  useEffect(() => () => preview(null), [preview])
-  const tiles = useMemo(() => {
-    const raw = read(resize(original, 200))
-    return entries.map((p) =>
-      pixelsCanvas(
-        renderPixels(raw, {
-          ...blank(),
-          mixer: p.mixer,
-          curves: p.curves,
-          lut: p.lut,
-          develop: p.develop,
-          lighting: p.lighting && !p.lighting.useDepth ? p.lighting : undefined,
-          values: { ...defaults, ...p.values },
-        }),
-      ).toDataURL('image/jpeg'),
-    )
-  }, [entries, original])
-  const preset = entries[index]
-  return (
-    <>
-      <div className="panel-title">
-        {creative ? '创意配方' : '预设'}
-        <button onClick={save} title="保存新预设">
-          <Plus size={18} />
-        </button>
-      </div>
-      <div className="look-tab">
-        {['精选', '我的'].map((name, i) => (
-          <button
-            key={i}
-            onClick={() => {
-              setMine(!!i)
-              setIndex(0)
-            }}
-            className={mine === !!i ? 'active' : ''}
-          >
-            {name}
-          </button>
-        ))}
-      </div>
-      {mine && (
-        <PresetFiles
-          presets={presets}
-          active={preset}
-          onAdd={(p) => {
-            preview(null)
-            setIndex(0)
-            setAmount(100)
-            onAdd(p)
-          }}
-        />
-      )}
-      <div className="look-grid" onMouseLeave={() => preview(null)}>
-        {entries.map((p, i) => (
-          <button
-            key={i}
-            className={index === i ? 'chosen' : ''}
-            onMouseEnter={() => preview(amount ? scaledPreset(p, amount) : null)}
-            onClick={() => setIndex(i)}
-            onDoubleClick={() => {
-              preview(null)
-              if (amount) apply(scaledPreset(p, amount))
-            }}
-          >
-            <img src={tiles[i]} alt="" />
-            <span>{p.name}</span>
-            {index === i && <Check size={14} />}
-          </button>
-        ))}
-      </div>
-      {!preset ? (
-        <p className="muted-note">将当前调整保存为预设后，可在这里跨项目使用。</p>
-      ) : (
-        <div className="look-apply">
-          <Slider
-            name="强度"
-            value={amount}
-            reset={100}
-            onDrag={(v) => {
-              setAmount(v)
-              preview(v ? scaledPreset(preset, v) : null)
-            }}
-            onCommit={(v) => {
-              setAmount(v)
-              preview(null)
-            }}
-          />
-          <button className="primary" disabled={!amount} onClick={() => apply(scaledPreset(preset, amount))}>
-            {creative ? '应用配方到所选 ' + count + ' 张' : '应用「' + preset.name + '」'}
-          </button>
-          <p>{creative ? '为所选照片批量套用配方，保留各张手动调整。' : '悬停预览，双击应用到当前照片。'}</p>
-        </div>
       )}
     </>
   )

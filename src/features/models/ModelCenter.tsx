@@ -23,6 +23,7 @@ import { models, observeModels, installed, busy, installModels, manageModel } fr
 import type { ModelId, ModelInfo } from '../../platform/modelTypes'
 import { desktop } from '../../platform/desktop'
 import Strategies from './Strategies'
+import GenerationModels from '../generation/GenerationModels'
 import { preferenceModels } from '../../core/strategies'
 import './models.css'
 
@@ -233,7 +234,8 @@ export default function ModelCenter({
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const lib = useModels()
-  const [methods, setMethods] = useState(!!feature)
+  const [methods, setMethods] = useState(!!feature && feature !== 'generation')
+  const [generation, setGeneration] = useState(feature === 'generation')
   const [requested, select] = useState<ModelId[]>(suggested)
   const [focusId, focusOn] = useState<ModelId | undefined>(suggested[0])
   useEffect(() => {
@@ -307,15 +309,38 @@ export default function ModelCenter({
         </button>
       </header>
       <nav className="mc-tabs" aria-label="模型管理">
-        <button aria-pressed={!methods} onClick={() => setMethods(false)}>
+        <button
+          aria-pressed={!methods && !generation}
+          onClick={() => {
+            setGeneration(false)
+            setMethods(false)
+          }}
+        >
           模型下载
         </button>
-        <button aria-pressed={methods} onClick={() => setMethods(true)}>
+        <button
+          aria-pressed={methods && !generation}
+          onClick={() => {
+            setGeneration(false)
+            setMethods(true)
+          }}
+        >
           算法选择
         </button>
-        <span>{methods ? '优先画质 · 可按功能单独调整' : '模型按需安装 · 照片始终留在本机'}</span>
+        <button aria-pressed={generation} onClick={() => setGeneration(true)}>
+          生成模型
+        </button>
+        <span>
+          {generation
+            ? '独立模型库 · CUDA'
+            : methods
+              ? '优先画质 · 可按功能单独调整'
+              : '模型按需安装 · 照片始终留在本机'}
+        </span>
       </nav>
-      {methods ? (
+      {generation ? (
+        <GenerationModels />
+      ) : methods ? (
         <Strategies
           photo={photo}
           feature={feature}

@@ -32,7 +32,7 @@
 }
 .lut-library .lut-import {
   color: var(--gold);
-  border: 1px solid #585042;
+  border: 1px solid var(--accent-line);
   padding: 0 7px;
 }
 .lut-delete {

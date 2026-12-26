@@ -6,7 +6,7 @@ const root = 'stride://editor/vision/'
 let face: FaceLandmarker | undefined
 let pose: PoseLandmarker | undefined
 let segmenter: ImageSegmenter | undefined
-type Options = { face: boolean; pose?: 'pose-lite' | 'pose-heavy'; boxes: FaceBox[] }
+type Options = { face: boolean; pose?: 'pose-lite' | 'pose-heavy'; boxes: FaceBox[]; poseHints?: Point[][] }
 type Delegate = 'GPU' | 'CPU'
 const round = (n: number) => Math.round(n * 100000) / 100000
 async function options(name: string, delegate: 'GPU' | 'CPU') {
@@ -54,8 +54,8 @@ async function detect(image: ImageBitmap, delegate: Delegate, plan: Options): Pr
       center: { x: b.x + b.w / 2, y: b.y + b.h / 2 },
       edge: Math.max(b.w * w, b.h * h) * 1.85,
     })),
-    ...bodies
-      .filter((b) => b[0].visibility >= 0.6)
+    ...(plan.poseHints ?? bodies)
+      .filter((b) => b.length >= 13 && (b[0].visibility ?? 0) >= 0.6)
       .map((b) => ({
         center: b[0],
         edge: Math.max(distance(b[11], b[12]) * 1.65, distance(b[7], b[8]) * 3),

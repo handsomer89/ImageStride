@@ -78,34 +78,81 @@ function validRequest(input, compact = false) {
   )
 }
 
+function payload(input, id, location, compact) {
+  // Never forward arbitrary renderer properties to the process that loads native graphs.
+  const { task, width, height, rgba, gpu, strength, strengthMap: map } = input
+  const region = input.rect
+  const rect = region && { x: region.x, y: region.y, w: region.w, h: region.h }
+  const source = input.denoiseWindow
+  const denoiseWindow = source && {
+    fullWidth: source.fullWidth,
+    fullHeight: source.fullHeight,
+    x: source.x,
+    y: source.y,
+    ...(id === 'drunet' ? { noiseBin: source.noiseBin } : {}),
+  }
+  const area = map?.area
+  const strengthMap = map && {
+    width: map.width,
+    height: map.height,
+    data: map.data,
+    area: area && { x: area.x, y: area.y, w: area.w, h: area.h },
+  }
+  return { task, width, height, rgba, gpu, strength, strengthMap, rect, denoiseWindow, location, id, compact }
+}
+
 function createInference({ utilityProcess, store, compact, progress }) {
-  let child,
-    pending,
-    timer,
-    closed = false,
-    queue = Promise.resolve(),
-    queued = 0
-  let last
-  const jobs = new Map()
-  // An aborted crop preview may be waiting behind a different preview,
-  // analysis or export. Only terminate the child running this exact request.
-  function cancel(requestId) {
-    if (requestId === undefined) {
-      if (pending && !pending.job.requestId) stop()
-      return
+  let child, active, deadline, idle, last
+  let closed = false
+  // Keep actual waiting jobs, not chained callbacks that retain a cancelled
+  // preview's pixel buffer until every preceding export is complete.
+  const waiting = []
+
+  function retire() {
+    clearTimeout(idle)
+    const proc = child
+    child = undefined
+    proc?.kill()
+  }
+  function releaseIdle() {
+    if (!child || active || waiting.length) return false
+    retire()
+    return true
+  }
+  function finish(job, error, result) {
+    if (active !== job) return
+    clearTimeout(deadline)
+    job.input = undefined
+    active = undefined
+    // Keep this timeout running while the next model's path is checked.
+    // A failed or cancelled lookup must never leave a worker resident forever.
+    if (job.posted && child && !closed) {
+      idle = setTimeout(retire, compact ? 20000 : 60000)
+      idle.unref()
     }
-    const job = jobs.get(requestId)
-    if (!job) return
-    job.cancelled = true
-    if (pending?.job === job) stop()
+    if (error) job.reject(error)
+    else {
+      last = { task: job.task, backend: result.backend, ms: result.ms, fallback: result.fallback }
+      job.resolve(result)
+    }
+    advance()
   }
   function stop() {
-    clearTimeout(timer)
-    const c = child
-    child = undefined
-    c?.kill()
-    pending?.reject(Error('本地推理已停止'))
-    pending = undefined
+    retire()
+    if (active) finish(active, Error('本地推理已停止'))
+  }
+  function cancel(requestId) {
+    if (active && active.requestId === requestId) {
+      if (active.posted) stop()
+      else finish(active, Error('已取消'))
+      return
+    }
+    if (requestId === undefined) return
+    const index = waiting.findIndex((job) => job.requestId === requestId)
+    if (index < 0) return
+    const [job] = waiting.splice(index, 1)
+    job.input = undefined
+    job.reject(Error('已取消'))
   }
   function spawn() {
     const proc = utilityProcess.fork(join(__dirname, 'worker.cjs'), [], {
@@ -113,108 +160,69 @@ function createInference({ utilityProcess, store, compact, progress }) {
       env: { ...process.env, ORT_DISABLE_TELEMETRY: '1' },
     })
     proc.on('message', (msg) => {
-      if (child !== proc || !pending) return
+      if (child !== proc || !active?.posted) return
       if (msg.progress) {
-        timer?.refresh()
-        progress?.({ ...msg.progress, requestId: pending.job.requestId })
+        deadline.refresh()
+        progress?.({ ...msg.progress, requestId: active.requestId })
         return
       }
-      if (msg.error) pending.reject(Error(msg.error))
-      else pending.resolve(msg)
-      pending = undefined
+      finish(active, msg.error ? Error(msg.error) : null, msg)
     })
     proc.once('exit', () => {
       if (child !== proc) return
+      clearTimeout(idle)
       child = undefined
-      pending?.reject(Error('推理进程意外退出'))
-      pending = undefined
+      if (active?.posted) finish(active, Error('推理进程意外退出'))
     })
     return proc
   }
-  async function execute(input, job) {
-    if (closed) throw Error('应用正在关闭')
-    if (job.cancelled) throw Error('已取消')
-    clearTimeout(timer)
-    const id = input.variant ?? ids.get(input.task)
+  async function post(job) {
+    const id = job.input.variant ?? ids.get(job.task)
     const location = await store.path(id)
-    if (closed) throw Error('应用正在关闭')
-    if (job.cancelled) throw Error('已取消')
-    try {
-      // Never forward arbitrary renderer properties to the process that loads native graphs.
-      const { task, width, height, rgba, gpu, strength, strengthMap: map } = input
-      const region = input.rect
-      const rect = region && { x: region.x, y: region.y, w: region.w, h: region.h }
-      const source = input.denoiseWindow
-      const denoiseWindow = source && {
-        fullWidth: source.fullWidth,
-        fullHeight: source.fullHeight,
-        x: source.x,
-        y: source.y,
-        ...(id === 'drunet' ? { noiseBin: source.noiseBin } : {}),
-      }
-      const area = map?.area
-      const strengthMap = map && {
-        width: map.width,
-        height: map.height,
-        data: map.data,
-        area: area && { x: area.x, y: area.y, w: area.w, h: area.h },
-      }
-      const result = await new Promise((resolve, reject) => {
-        const proc = (child ??= spawn())
-        pending = { resolve, reject, job }
-        timer = setTimeout(() => {
-          reject(Error('推理超时'))
-          stop()
-        }, 180000)
-        proc.postMessage({
-          task,
-          width,
-          height,
-          rgba,
-          gpu,
-          strength,
-          strengthMap,
-          rect,
-          denoiseWindow,
-          location,
-          id,
-          compact,
-        })
-      })
-      last = { task, backend: result.backend, ms: result.ms, fallback: result.fallback }
-      return result
-    } finally {
-      clearTimeout(timer)
-      pending = undefined
-      timer = setTimeout(stop, compact ? 20000 : 60000)
-      timer.unref()
-    }
+    if (job !== active) return
+    const message = payload(job.input, id, location, compact)
+    job.input = undefined
+    clearTimeout(idle)
+    const proc = (child ??= spawn())
+    job.posted = true
+    deadline.refresh()
+    proc.postMessage(message)
+  }
+  function advance() {
+    if (active || closed || !waiting.length) return
+    const job = (active = waiting.shift())
+    deadline = setTimeout(() => {
+      if (active !== job) return
+      if (job.posted) retire()
+      finish(job, Error('推理超时'))
+    }, 180000)
+    post(job).catch((error) => {
+      if (active !== job) return
+      if (job.posted) retire()
+      finish(job, error)
+    })
   }
   function infer(input) {
     if (!validRequest(input, compact)) throw Error('无效的本地推理请求')
-    if (queued >= 6) throw Error('请稍后重试，当前有多项任务')
-    const job = { requestId: input.requestId, cancelled: false }
-    if (job.requestId) {
-      if (jobs.has(job.requestId)) throw Error('重复的推理任务')
-      jobs.set(job.requestId, job)
-    }
-    queued++
-    const task = queue
-      .then(() => execute(input, job))
-      .finally(() => {
-        if (job.requestId) jobs.delete(job.requestId)
-        queued--
-      })
-    queue = task.catch(() => {})
-    return task
+    if (closed) return Promise.reject(Error('应用正在关闭'))
+    if (waiting.length + Number(!!active) >= 6) throw Error('请稍后重试，当前有多项任务')
+    const { task, requestId } = input
+    if (requestId && (active?.requestId === requestId || waiting.some((job) => job.requestId === requestId)))
+      throw Error('重复的推理任务')
+    const { promise, resolve, reject } = Promise.withResolvers()
+    waiting.push({ task, requestId, input, resolve, reject })
+    advance()
+    return promise
   }
   return {
     infer,
     cancel,
     last: () => last,
     stop,
+    releaseIdle,
     close() {
       closed = true
+      for (const job of waiting.splice(0)) job.reject(Error('应用正在关闭'))
       stop()
     },
   }

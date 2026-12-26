@@ -7,12 +7,16 @@ import { backdropConfig } from '../../engine/masks/background'
 import { portraitKeys, pairs, keyNames } from '../../engine/portrait/types'
 import { selectPortrait } from '../../engine/portrait/settings'
 import { hasDevelop } from '../../engine/develop/settings'
+import { hasFinish } from '../../engine/finishing/settings'
+import { transferable } from '../../engine/layerGeometry'
 import { lensConfig } from '../../engine/depth/lens'
 import { guardConfig } from '../../engine/guard/mask'
 import { lightingConfig } from '../../engine/lighting/settings'
+import { checkPresetName } from '../presets/save'
 import './sync.css'
 
 const extra = [
+  ['finish', '后调色', '包含独立影调、色阶、颜色分级、可选颜色和校准。保留前面的基础调色。'],
   ['develop', '调色细节', '降噪、锐化、纹理、清晰度和去除薄雾，RAW 解码设置仅应用于兼容原片。'],
   ['guard', '液化背景修复', '在目标照片分离人物，保留目标原有的冻结区。'],
   ['lighting', '光影重塑', '同步灯光配置，并按需重新计算每张照片的深度和选区。'],
@@ -22,6 +26,8 @@ type Extra = (typeof extra)[number][0]
 
 type Props = {
   save: boolean
+  paste?: boolean
+  presets?: Preset[]
   layersOnly?: boolean
   photos: Photo[]
   current: Photo
@@ -42,6 +48,8 @@ type Props = {
 
 export default function SyncDialog({
   save,
+  paste = false,
+  presets,
   layersOnly = false,
   photos,
   current,
@@ -72,7 +80,13 @@ export default function SyncDialog({
   const [withDetail, setDetail] = useState(!layersOnly && !!current.edit.detail)
   const extras = extra.filter(([key]) => !!current.edit[key])
   const activeExtras = extras
-    .filter(([key]) => (key === 'develop' ? hasDevelop(current.edit.develop) : current.edit[key]?.enabled))
+    .filter(([key]) =>
+      key === 'finish'
+        ? hasFinish(current.edit.finish)
+        : key === 'develop'
+          ? hasDevelop(current.edit.develop)
+          : current.edit[key]?.enabled,
+    )
     .map(([key]) => key)
   const [included, setIncluded] = useState<Extra[]>(layersOnly ? [] : activeExtras)
   const [withTone, setTone] = useState(!layersOnly && !!current.edit.complexion?.strength)
@@ -82,11 +96,13 @@ export default function SyncDialog({
   const [withBackground, setBackground] = useState(!layersOnly && shareBackground)
   const [append, setAppend] = useState(false)
   const [withLocal, setLocal] = useState(false)
-  const [withLayers, setLayers] = useState(layersOnly)
+  const hasArtwork = !!current.edit.layers?.some(transferable)
+  const [withLayers, setLayers] = useState(layersOnly && hasArtwork)
   const [targets, setTargets] = useState(() => new Set(selected))
   const [protect, setProtect] = useState(true)
   const [name, setName] = useState('')
-  const title = save ? '保存新预设' : '同步到选中图片'
+  const nameInfo = checkPresetName(name, presets)
+  const title = save ? '保存新预设' : paste ? '粘贴修图效果' : '同步到选中图片'
   const candidates = photos.filter((photo) => photo.id !== current.id)
   const chosen = candidates.filter((photo) => targets.has(photo.id))
   const conflicts = chosen.filter(
@@ -118,7 +134,7 @@ export default function SyncDialog({
     Number(withRegions) +
     Number(withBackground) +
     Number(withLayers)
-  const valid = count > 0 && (save ? !!name.trim() : chosen.length > 0)
+  const valid = count > 0 && (save ? !!nameInfo.name : chosen.length > 0)
 
   useEffect(() => {
     const node = dialog.current
@@ -155,7 +171,8 @@ export default function SyncDialog({
       const { strength, texture } = current.edit.complexion
       effects.complexion = { strength, texture }
     }
-    const { lighting, lens, guard, develop } = current.edit
+    const { lighting, lens, guard, develop, finish } = current.edit
+    if (included.includes('finish') && finish) effects.finish = finish
     if (included.includes('lighting') && lighting) effects.lighting = lightingConfig(lighting)
     if (included.includes('lens') && lens) effects.lens = lensConfig(lens)
     if (included.includes('guard') && guard) effects.guard = guardConfig(guard)
@@ -169,10 +186,11 @@ export default function SyncDialog({
       if (customBackground && !save) effects.backdropImage = current.edit.background.image
     }
     if (save) {
-      const preset: Preset = { name: name.trim(), values: {}, ...effects }
+      const preset: Preset = { name: nameInfo.name, values: {}, ...effects }
       if (withMixer) preset.mixer = current.edit.mixer
       if (withCurves) preset.curves = current.edit.curves
       for (const key of fields) preset.values[key] = values[key]
+      if (fields.includes('exposure') && current.edit.softExposure) preset.softExposure = true
       onSave(preset)
     } else {
       onSync(
@@ -208,26 +226,35 @@ export default function SyncDialog({
       </header>
       <div className="sy-content">
         {save ? (
-          <label className="sy-name">
-            预设名称
-            <input
-              type="text"
-              ref={input}
-              aria-label="预设名称"
-              value={name}
-              maxLength={20}
-              placeholder="输入预设名称"
-              onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) submit()
-              }}
-            />
-          </label>
+          <>
+            <label className="sy-name">
+              预设名称
+              <input
+                type="text"
+                ref={input}
+                aria-label="预设名称"
+                aria-describedby={nameInfo.error || nameInfo.notice ? 'sy-preset-note' : undefined}
+                aria-invalid={!!nameInfo.error}
+                value={name}
+                maxLength={20}
+                placeholder="输入预设名称"
+                onChange={(e) => setName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) submit()
+                }}
+              />
+            </label>
+            {(nameInfo.error || nameInfo.notice) && (
+              <p className="lb-save-note" id="sy-preset-note" role={nameInfo.error ? 'alert' : 'status'}>
+                {nameInfo.error ?? nameInfo.notice}
+              </p>
+            )}
+          </>
         ) : (
           <section aria-label="选择目标照片">
             <div className="sy-row">
               <span className="sy-source" title={current.name}>
-                样片　{current.name}
+                {paste ? '已复制' : '样片'}　{current.name}
               </span>
               <span className="sy-count">
                 目标 {chosen.length} / {candidates.length} 张
@@ -269,7 +296,7 @@ export default function SyncDialog({
         )}
         <div className="sy-row">
           <span>
-            {save ? '预设参数' : '同步参数'} <small>已选 {count} 项</small>
+            {save ? '预设参数' : paste ? '粘贴参数' : '同步参数'} <small>已选 {count} 项</small>
           </span>
           <button
             onClick={() => {
@@ -282,7 +309,7 @@ export default function SyncDialog({
               setBackground(shareBackground)
               setDetail(!!current.edit.detail)
               setLocal(!save && !!current.edit.local)
-              setLayers(!save && !!current.edit.layers?.length)
+              setLayers(!save && hasArtwork)
               setCurves(!!current.edit.curves)
               setMixer(!!current.edit.mixer)
             }}
@@ -300,7 +327,7 @@ export default function SyncDialog({
               setBackground(shareBackground)
               setDetail(!!current.edit.detail)
               setLocal(!save && !!current.edit.local)
-              setLayers(!save && !!current.edit.layers?.length)
+              setLayers(!save && hasArtwork)
               setCurves(!!current.edit.curves)
               setMixer(!!current.edit.mixer)
             }}
@@ -344,7 +371,16 @@ export default function SyncDialog({
                 </label>
                 <div className="sy-options">
                   {group.keys.map((key) => (
-                    <label key={key}>
+                    <label
+                      key={key}
+                      title={
+                        key === 'exposure'
+                          ? current.edit.softExposure
+                            ? '同时使用柔和曝光'
+                            : '同时使用线性曝光'
+                          : undefined
+                      }
+                    >
                       <input
                         type="checkbox"
                         aria-label={labels[key]}
@@ -500,10 +536,19 @@ export default function SyncDialog({
           {!save && !!current.edit.layers?.length && (
             <div className="sy-group">
               <label className="sy-title">
-                <input type="checkbox" checked={withLayers} onChange={(e) => setLayers(e.target.checked)} />
+                <input
+                  type="checkbox"
+                  checked={withLayers}
+                  disabled={!hasArtwork}
+                  onChange={(e) => setLayers(e.target.checked)}
+                />
                 图层
               </label>
-              <div>同步文字和图片图层，取消保护将替换已有图层</div>
+              <div>
+                {hasArtwork
+                  ? '同步文字、水印和独立物件。取消保护只替换这些图层，各张照片的贴合图层保留。'
+                  : '贴合图层只用于当前照片，无法跨照片同步。'}
+              </div>
             </div>
           )}
           {current.edit.curves && (
@@ -551,7 +596,7 @@ export default function SyncDialog({
           取消
         </button>
         <button className="sy-confirm" disabled={!valid} onClick={submit}>
-          {save ? '保存' : '同步至 ' + chosen.length + ' 张'}
+          {save ? '保存' : (paste ? '粘贴至 ' : '同步至 ') + chosen.length + ' 张'}
         </button>
       </footer>
     </dialog>

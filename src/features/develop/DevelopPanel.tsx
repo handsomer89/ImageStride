@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { Aperture, Droplet, Focus, RotateCcw, Triangle, WandSparkles, SunMedium } from 'lucide-react'
-import { patchValues, groups, labels, type Key, type Photo } from '../../core/model'
+import {
+  Aperture,
+  Droplet,
+  Focus,
+  RotateCcw,
+  Square,
+  SquareCheck,
+  Triangle,
+  WandSparkles,
+  SunMedium,
+} from 'lucide-react'
+import { patchValues, setSoftExposure, groups, labels, type Key, type Photo } from '../../core/model'
 import { detailPixels } from '../../engine/pipeline'
 import { applyNetwork, networkCapable } from '../../engine/develop/neural'
 import { autoNoise } from '../../engine/develop/meter'
@@ -28,6 +38,8 @@ type Props = MaskProps & {
   showDetails: boolean
   onShowDetails: () => void
   onLight: (tab: 'lighting' | 'lens') => void
+  onMatchColor: () => void
+  onFinish: () => void
   compareClassic: boolean
   onClassic: (on: boolean) => void
   compare: boolean
@@ -70,6 +82,8 @@ export default function DevelopPanel({
   showDetails,
   onShowDetails,
   onLight,
+  onMatchColor,
+  onFinish,
 }: Props) {
   const [camera, setCamera] = useState<CameraInfo | undefined>(photo.camera)
   const [review, setReview] = useState<DevelopSettings>()
@@ -191,7 +205,12 @@ export default function DevelopPanel({
   const busy = !!(v.luminance || v.colorNoise || v.amount || v.fbdd || v.neural)
   return (
     <div className="ac-panel">
-      <div className="ac-top">
+      <div
+        className="ac-top"
+        ref={(node) => {
+          refs.current[0] = node
+        }}
+      >
         <div className="panel-title">
           <span>调色 {photo.raw && <em>RAW</em>}</span>
           <button
@@ -227,6 +246,24 @@ export default function DevelopPanel({
           </div>
         )}
       </div>
+      <div className="ac-short ac-processing">
+        {photo.raw && (
+          <button
+            onClick={() => {
+              go(1)
+              controls.auto()
+            }}
+          >
+            一键降噪
+          </button>
+        )}
+        <button onClick={onMatchColor} title="选一张照片作参考，检查多张的曝光、白平衡和影调后统一应用">
+          多图色彩统一
+        </button>
+        <button onClick={onFinish} title="色阶与分级、可选颜色、三原色校准，在预设上继续调色">
+          后调色
+        </button>
+      </div>
       <nav className="ac-nav" aria-label="调色分区">
         {sections.map((section, i) => (
           <button key={i} aria-pressed={index === i} onClick={() => go(i)}>
@@ -235,68 +272,75 @@ export default function DevelopPanel({
           </button>
         ))}
       </nav>
-      {photo.raw && (
-        <div className="ac-short">
-          <button
-            onClick={() => {
-              go(1)
-              controls.auto()
-            }}
-          >
-            <WandSparkles size={14} />
-            一键降噪
-          </button>
-          <button onClick={() => setReview(v)}>
-            <Focus size={14} />
-            100% 细节
-          </button>
-        </div>
-      )}
-      <div
-        ref={(node) => {
-          refs.current[0] = node
-        }}
-        className="ac-block"
-      >
-        <Fold title="光线" actions={reset(groups[1].keys, '光线')}>
+      <div className="ac-block">
+        <Fold
+          title="白平衡"
+          actions={
+            <div className="ac-choice ac-balance">
+              <select
+                value={selected}
+                aria-label="白平衡预设"
+                onChange={(e) => {
+                  const i = +e.target.value
+                  if (!wb[i]) return
+                  setPreset(i)
+                  onChange(patchValues(base, { temp: wb[i][1], tint: wb[i][2] }), '白平衡 · ' + wb[i][0])
+                }}
+              >
+                <option value={-1} disabled>
+                  自定义
+                </option>
+                {wb.map(([name], i) => (
+                  <option key={name} value={i}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                aria-label="白平衡吸管"
+                title="在原片上取中性灰"
+                aria-pressed={sampling}
+                onClick={() => sample(!sampling)}
+              >
+                <Droplet size={15} />
+              </button>
+              {reset(groups[0].keys, '白平衡')}
+            </div>
+          }
+        >
+          {groups[0].keys.map(slider)}
+        </Fold>
+        <Fold
+          title="光线"
+          actions={
+            <>
+              <button
+                className="ac-exposure"
+                aria-pressed={!!edit.softExposure}
+                title={
+                  edit.softExposure
+                    ? '提亮时保留更多高光层次，点击切换到线性曝光'
+                    : '当前为线性曝光，点击柔化亮部过渡'
+                }
+                onClick={() =>
+                  onChange(
+                    setSoftExposure(base, !base.softExposure),
+                    base.softExposure ? '线性曝光' : '柔和曝光',
+                  )
+                }
+              >
+                {edit.softExposure ? <SquareCheck size={14} /> : <Square size={14} />}
+                柔和曝光
+              </button>
+              {reset(groups[1].keys, '光线')}
+            </>
+          }
+        >
           {groups[1].keys.map(slider)}
         </Fold>
-        <Fold title="颜色" actions={reset([...groups[0].keys, ...groups[2].keys], '颜色')}>
-          <label className="ac-choice">
-            白平衡
-            <select
-              value={selected}
-              aria-label="白平衡预设"
-              onChange={(e) => {
-                const i = +e.target.value
-                if (!wb[i]) return
-                setPreset(i)
-                onChange(patchValues(base, { temp: wb[i][1], tint: wb[i][2] }), '白平衡 · ' + wb[i][0])
-              }}
-            >
-              <option value={-1} disabled>
-                自定义
-              </option>
-              {wb.map(([name], i) => (
-                <option key={name} value={i}>
-                  {name}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              aria-label="白平衡吸管"
-              title="在原片上取中性灰"
-              aria-pressed={sampling}
-              onClick={(e) => {
-                e.preventDefault()
-                sample(!sampling)
-              }}
-            >
-              <Droplet size={15} />
-            </button>
-          </label>
-          {[...groups[0].keys, ...groups[2].keys].map(slider)}
+        <Fold title="颜色" actions={reset(groups[2].keys, '颜色')}>
+          {groups[2].keys.map(slider)}
         </Fold>
       </div>
       <div

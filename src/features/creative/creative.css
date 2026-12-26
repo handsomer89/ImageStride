@@ -42,7 +42,7 @@
   padding: 0 9px;
 }
 .cr-item[data-active='true'] {
-  background: #ffcf5416;
+  background: var(--accent-tint);
   box-shadow: inset 2px 0 0 var(--gold);
 }
 .cr-item button {
@@ -80,7 +80,7 @@
 }
 .cr-row button[aria-pressed='true'] {
   color: var(--gold);
-  background: #ffcf5416;
+  background: var(--accent-tint);
 }
 .cr-order {
   gap: 2px;

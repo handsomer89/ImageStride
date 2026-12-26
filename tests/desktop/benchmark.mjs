@@ -5,6 +5,7 @@ import { access, mkdir, mkdtemp, open, readdir, realpath, stat, writeFile } from
 import { basename, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron, expect as baseExpect } from '@playwright/test'
+import { acceptAgreement } from './accept-agreement.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const local = join(root, '.local')
@@ -216,6 +217,7 @@ async function run(application) {
     external++
   })
   await page.context().setOffline(true)
+  await acceptAgreement(page, application)
   report.offline = await page.evaluate(() => !navigator.onLine)
   assert.ok(report.offline)
   await expect(page.locator('.isv-photo canvas').first()).toBeVisible()
@@ -252,7 +254,7 @@ async function run(application) {
   await measure(page, { kind: 'export', count: 2 }, () =>
     modal.getByRole('button', { name: '导出 2 张' }).click(),
   )
-  await modal.getByRole('button', { name: '完成' }).click()
+  await modal.getByRole('button', { name: '完成', exact: true }).click()
   await device(page, 'afterExport')
   const entries = files.map((name) => basename(name, extname(name)) + '_精修.jpg')
   assert.deepEqual((await readdir(output)).sort(), [...entries].sort())

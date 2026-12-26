@@ -82,7 +82,14 @@ export function Compass({ light, adjust, cancel }: CompassProps) {
         <circle cx="34" cy="34" r="31" fill="#15161a" stroke="#4b4c52" />
         <circle cx="34" cy="34" r="27" fill={'url(#' + gradient + ')'} />
         <path d="M34 5V63 M5 34H63" stroke="#ffffff42" strokeDasharray="2 3" />
-        <circle cx={34 + x * 28} cy={34 + y * 28} r="4.5" fill="#ffcf54" stroke="#15171b" strokeWidth="1.6" />
+        <circle
+          cx={34 + x * 28}
+          cy={34 + y * 28}
+          r="4.5"
+          fill="var(--accent)"
+          stroke="#15171b"
+          strokeWidth="1.6"
+        />
       </svg>
     </button>
   )

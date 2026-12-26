@@ -1,6 +1,8 @@
 # ImageStride 第三方组件声明
 
-以下组件各自保留原有版权声明和许可条款。Windows 桌面版使用 [Electron](https://github.com/electron/electron)，安装目录随附 Electron 和 Chromium 许可文件。桌面专用的 LibRaw 解码器与绑定见[分发声明及对应源码](desktop/raw/NOTICE.md)。内嵌的轻量人脸检测级联文件见 [pico 声明](third_party/pico/NOTICE)。
+本版自有代码和材料适用[《ImageStride 个人非商业使用许可协议 1.0》](LICENSE)和[《用户协议》](USER_AGREEMENT.txt)。免费许可限自然人个人非商业用途。机构部署或商业使用须另获授权。第三方组件和模型保留各自的版权及许可，使用时须同时满足适用条件。第三方单独授予的权利不因本项目的许可而缩减，也不扩大 ImageStride 的使用范围。
+
+Windows 桌面版使用 [Electron 45.8.2](https://github.com/electron/electron/tree/v45.8.2)，安装目录随附 Electron 和 Chromium 许可文件。桌面专用的 LibRaw 解码器与绑定见[分发声明及对应源码](desktop/raw/NOTICE.md)。离线原型内嵌的轻量人脸检测级联文件见 [pico 声明](third_party/pico/NOTICE)。可在应用帮助中查看「第三方组件许可」和「千问 2.1 生成模型与授权」。安装目录的 `resources/licenses/` 提供本声明、用户协议、软件许可证及各组件的随附文件。
 
 ## Windows 本地推理运行库
 
@@ -27,6 +29,26 @@ Windows 安装包提供运行库、计算图模板和许可声明。下列 15 �
 以上标记依据对应仓库或模型卡。训练数据和肖像等权利需按部署场景另行核对。有关适用范围的未决问题见 [SFace 来源](docs/matching.md)及 [DRUNet 训练数据](docs/neural-denoise.md)。本项目不随安装包分发上述权重。
 
 ImageStride 基于 Alibaba, Inc. and its affiliates 的 [ModelScope 美肤实现](https://github.com/modelscope/modelscope/tree/055496c59786022f8ecaf6b241cb8ea4b3a00d63/modelscope/models/cv/skin_retouching)改写了部分计算图和局部处理逻辑。上游代码采用 [Apache-2.0](third_party/vision-models/LICENSE.apache)。改动、来源和校验值见[视觉模型声明](third_party/vision-models/NOTICE.md)。Windows 安装目录 `resources/licenses/mediapipe-models/` 与 `resources/licenses/vision-models/` 分别提供上述模型的归属和许可原文。
+
+## 可选的千问图像生成模型
+
+「生成模型」单独管理[六份可选权重](docs/qwen-weights.md)，每个方案使用其中三份。权重由用户自行关联或确认下载，Windows 安装包与本仓库均不提供这些权重。
+
+| 组件 | 文件发布者与许可依据 |
+| --- | --- |
+| Qwen-Image 2.1 和 Turbo 的两份 INT8 扩散权重、Qwen3-VL 8B INT8 编码器、BF16 VAE | [Comfy-Org 拆分版](https://huggingface.co/Comfy-Org/Qwen-Image-2.1)，模型卡标注 `qwen-research` |
+| Turbo INT4 扩散权重、Qwen3-VL 8B INT4 编码器（实验） | toxicdog 发布的[主模型](https://huggingface.co/toxicdog/Qwen-Image-2.1-Turbo-INT4-ConvRot)和[编码器所在仓库](https://huggingface.co/toxicdog/Qwen-Image-2.1-INT4ConvRot-ComfyUI)，两处均标注 `qwen-research` |
+
+[标准版](https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE)和 [Turbo](https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo/blob/main/LICENSE) 的公开许可将用途限定为**非商业研究或评估**。个人使用也须满足这一目的限制。量化、使用镜像、离线运行或复用已有文件均不会扩大许可。[Qwen3-VL-8B-Instruct 基础模型](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct)标注的 Apache-2.0 不能单独授权整个图像生成方案。商业使用千问材料须向模型提供方另行取得许可，ImageStride 本身的授权也需单独取得。
+
+安装目录 `resources/licenses/qwen-image/` 随附[许可全文](third_party/qwen-image/LICENSE)、[署名文件](third_party/qwen-image/Notice)及[上游说明](third_party/qwen-image/NOTICE.md)。如另行分发千问材料或衍生物，请核对协议第 3、4 条关于协议副本、修改标记、署名和使用条件的要求。
+
+## 用户自行安装的生成环境
+
+安装包提供本项目的[本机 Python 适配器](desktop/generation/qwen_worker.py)，程序使用所选环境的 Python 在独立进程中调用 ComfyUI 核心。用户自行安装和管理下列组件。实际适用条款以所安装的版本及随附声明为准。
+
+- [ComfyUI 核心](https://github.com/Comfy-Org/ComfyUI/blob/v0.49.3/LICENSE)采用 GNU GPL 第 3 版。[comfy-kitchen](https://github.com/Comfy-Org/comfy-kitchen/blob/main/LICENSE)采用 Apache-2.0。
+- [Python](https://docs.python.org/3/license.html)、[PyTorch](https://github.com/pytorch/pytorch/blob/main/LICENSE)、[psutil](https://github.com/giampaolo/psutil/blob/master/LICENSE) 和 [NVIDIA CUDA 组件](https://docs.nvidia.com/cuda/eula/index.html)分别适用其许可及所含依赖的声明。另行组合、修改或分发运行环境时，须核对相关组件的分发条件。
 
 ## React、React DOM 与 Scheduler
 

@@ -3,7 +3,8 @@ export type Crop = { x: number; y: number; w: number; h: number }
 import type { Face } from '../engine/faces'
 import type { Warp } from '../engine/liquify'
 import type { Mixer } from '../engine/mixer'
-import type { Layer } from '../engine/layers'
+import { reuseLayerImage, type Layer } from '../engine/layers.ts'
+import { transferable, transformImageLayer, transformRectangle } from '../engine/layerGeometry.ts'
 import type { Curves } from '../engine/curves'
 import { scaledCurves } from '../engine/curves.ts'
 import {
@@ -15,6 +16,8 @@ import {
 } from '../engine/lighting/settings.ts'
 import { transformGuard, type GuardEdit, type GuardSettings } from '../engine/guard/mask.ts'
 import { transformLens, type LensEdit, type LensSettings } from '../engine/depth/lens.ts'
+import { hasFinish, scaledFinish, type FinishSettings } from '../engine/finishing/settings.ts'
+import { transformHealing, type HealingStroke } from '../engine/healing/stroke.ts'
 import {
   hasDevelop,
   scaledDevelop,
@@ -82,15 +85,19 @@ const effectGroups = [
   'lighting',
   'lens',
   'develop',
+  'finish',
 ] as const
 export type EffectGroup = (typeof effectGroups)[number]
 export type Edit = {
   syncedEffects?: EffectGroup[]
   values: Adjustments
+  // Older projects have no flag. Only newly created edits opt into the soft response.
+  softExposure?: boolean
   manual: Key[]
   rotation: number
   mirror: boolean
   spots: Spot[]
+  healing?: HealingStroke[]
   crop: Crop | null
   face: Face | null
   individuals: (Face & Skin)[]
@@ -109,6 +116,7 @@ export type Edit = {
   lut?: LutEdit
   detail?: DetailSettings
   develop?: DevelopSettings
+  finish?: FinishSettings
   lighting?: LightingEdit
   lens?: LensEdit
   guard?: GuardEdit
@@ -116,6 +124,7 @@ export type Edit = {
 export function blank(): Edit {
   return {
     values: { ...defaults },
+    softExposure: true,
     manual: [],
     rotation: 0,
     mirror: false,
@@ -133,6 +142,7 @@ export type Photo = {
   height: number
   stars: number
   flag: boolean
+  rejected?: boolean
   label?: string
   edit: Edit
   exported: boolean
@@ -142,10 +152,12 @@ export type Photo = {
   raw?: boolean
   camera?: CameraInfo
   copyOf?: string
+  transparent?: boolean
 }
 export type Preset = {
   name: string
   values: Partial<Adjustments>
+  softExposure?: boolean
   mixer?: Mixer
   curves?: Curves
   portrait?: PortraitPatch
@@ -156,6 +168,7 @@ export type Preset = {
   lut?: LutEdit
   detail?: DetailSettings
   develop?: DevelopSettings
+  finish?: FinishSettings
   lighting?: LightingSettings
   lens?: LensSettings
   guard?: GuardSettings
@@ -214,6 +227,7 @@ export const modified = (edit: Edit) =>
     edit.rotation ||
     edit.mirror ||
     edit.spots.length ||
+    edit.healing?.length ||
     edit.warps.length ||
     edit.individuals.length ||
     (edit.portrait && hasPortrait(edit.portrait)) ||
@@ -223,6 +237,7 @@ export const modified = (edit: Edit) =>
     Object.values(edit.complexion?.people ?? {}).some((v) => v.strength) ||
     edit.background ||
     hasDevelop(edit.develop) ||
+    hasFinish(edit.finish) ||
     hasLighting(edit.lighting) ||
     (edit.lens?.enabled && edit.lens.strength) ||
     (edit.guard?.enabled && edit.guard.strength) ||
@@ -255,11 +270,31 @@ export function patchValues(edit: Edit, values: Partial<Adjustments>, manual = t
   if (manual) overrides.push(...changed.filter((k) => next[k] !== edit.values[k] || edit.manual.includes(k)))
   return { ...edit, values: next, manual: overrides }
 }
+
+// The exposure response and slider form one override, even if the slider is zero.
+export function setSoftExposure(edit: Edit, enabled: boolean): Edit {
+  if (!!edit.softExposure === enabled) return edit
+  return {
+    ...edit,
+    softExposure: enabled,
+    manual: edit.manual.includes('exposure') ? edit.manual : [...edit.manual, 'exposure'],
+  }
+}
+
+// Omitted exposure leaves both settings alone. A recipe containing exposure
+// without the mode flag (legacy preset or XMP) explicitly means linear light.
+export function copyValues(edit: Edit, source: Pick<Preset, 'values' | 'softExposure'>): Edit {
+  const next = patchValues(edit, source.values, false)
+  if (source.values.exposure !== undefined && !!source.softExposure !== !!edit.softExposure)
+    next.softExposure = !!source.softExposure
+  return next
+}
+
 // Existing libraries have no provenance. Treat their existing effects as manual.
 export function isManual(edit: Edit, key: EffectGroup) {
   const has =
     key === 'layers'
-      ? !!edit.layers?.length
+      ? !!edit.layers?.some(transferable)
       : key === 'complexion'
         ? !!(edit.complexion?.manual || edit.complexion?.strength)
         : !!edit[key]
@@ -302,11 +337,18 @@ export function syncEdit(
     if (!protect || !target.manual.includes(k)) patch[k] = source.values[k]
   }
   // Face location, crop, and repair marks are specific to the target frame.
-  const next = patchValues(target, patch, false)
+  const next = copyValues(target, { values: patch, softExposure: source.softExposure })
   if (withLocal && source.local && (!protect || !isManual(target, 'local')))
     syncGroup(next, 'local', source.local)
-  if (withLayers && source.layers?.length && (!protect || !isManual(target, 'layers')))
-    syncGroup(next, 'layers', source.layers)
+  if (withLayers && source.layers?.length && (!protect || !isManual(target, 'layers'))) {
+    // A sky, background or clothing matte belongs only to its photograph.
+    // Even an explicit overwrite replaces just the portable artwork.
+    const shared = source.layers.filter(transferable)
+    if (shared.length) {
+      const local = target.layers?.filter((layer) => !transferable(layer)) ?? []
+      syncGroup(next, 'layers', [...local, ...shared])
+    }
+  }
   if (withCurves && (!protect || !target.manualCurves)) {
     next.curves = source.curves
     next.manualCurves = false
@@ -323,6 +365,7 @@ export function scaledPreset(p: Preset, percent: number): Preset {
     curves: scaledCurves(p.curves, percent),
     lut: scaledLut(p.lut, percent),
     develop: p.develop && scaledDevelop(p.develop, percent),
+    finish: p.finish && scaledFinish(p.finish, percent),
     lighting: p.lighting && scaledLighting(p.lighting, percent),
     lens: p.lens && { ...p.lens, strength: Math.round((p.lens.strength * percent) / 100) },
     guard: p.guard,
@@ -386,6 +429,14 @@ export function transform(photo: Photo, rotate: boolean): Edit {
     ...(e.lighting ? { lighting: transformLighting(e.lighting, rotate) } : {}),
     ...(e.lens ? { lens: transformLens(e.lens, rotate) } : {}),
     ...(e.guard ? { guard: transformGuard(e.guard, rotate) } : {}),
+    ...(e.healing?.length ? { healing: transformHealing(e.healing, rotate) } : {}),
+    ...(e.layers?.some((layer) => layer.photoFrame)
+      ? {
+          layers: e.layers.map((layer) =>
+            layer.photoFrame ? reuseLayerImage(layer, transformImageLayer(layer, rotate)) : layer,
+          ),
+        }
+      : {}),
     ...(e.background ? { background: transformBackdrop(e.background, rotate) } : {}),
     ...(e.repair ? { repair: transformRepair(e.repair, rotate) } : {}),
     ...(e.portrait ? { portrait: transformPortrait(e.portrait, point) } : {}),
@@ -400,6 +451,6 @@ export function transform(photo: Photo, rotate: boolean): Edit {
     })),
     individuals: e.individuals.map((f) => ({ ...f, ...point(f), size: f.size * scale })),
     face: e.face ? { ...point(e.face), size: e.face.size * scale } : null,
-    crop: !c ? null : rotate ? { x: 1 - c.h - c.y, y: c.x, w: c.h, h: c.w } : { ...c, x: 1 - c.w - c.x },
+    crop: c ? transformRectangle(c, rotate) : null,
   }
 }

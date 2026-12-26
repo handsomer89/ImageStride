@@ -1,6 +1,6 @@
 .fs-root,
 .fs-menu {
-  --fs-accent: #ffcf54;
+  --fs-accent: var(--accent);
   color: #c7c8cc;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -53,7 +53,7 @@
 .fs-root button:focus-visible,
 .fs-menu button:focus-visible,
 .fs-picker:focus-within {
-  outline: 1px solid var(--fs-accent);
+  outline: 1px solid var(--focus);
   outline-offset: -1px;
 }
 .fs-root button[aria-pressed='true'],
@@ -211,7 +211,7 @@
   box-shadow: inset 0 0 0 1px #e4e5e7;
 }
 .fs-item[data-selected='true'] .fs-photo::after {
-  box-shadow: inset 0 0 0 1px #ffcf54c7;
+  box-shadow: inset 0 0 0 1px var(--accent-edge);
 }
 .fs-item[data-current='true'] .fs-photo::after {
   box-shadow:
@@ -252,7 +252,7 @@
 }
 .fs-badges .fs-chosen {
   background: var(--fs-accent);
-  color: #202124;
+  color: var(--on-accent);
 }
 .fs-stars {
   bottom: 4px;
@@ -360,7 +360,7 @@
   width: 12px;
 }
 .fs-gallery .fs-item[data-current='true'] .fs-caption {
-  background: #3c3629;
+  background: var(--accent-surface);
   color: var(--fs-accent);
 }
 .fs-gallery .fs-empty {

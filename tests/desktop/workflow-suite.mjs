@@ -1,0 +1,68 @@
+// Run in series so unrelated GPU jobs never contend for the same VRAM.
+import { existsSync, readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+const root = fileURLToPath(new URL('../../', import.meta.url))
+const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+const exe = process.argv[3]
+  ? resolve(process.argv[3])
+  : join(root, 'release', version, 'win-unpacked', 'ImageStride.exe')
+const common = [
+  'agreement',
+  'settings',
+  'home',
+  'shortcuts',
+  'crop',
+  'library-workflow',
+  'library-flags',
+  'photo-info',
+  'relocate',
+  'healing',
+  'finishing',
+  'exposure',
+  'harmonize',
+  'face-boxes',
+  'portrait-finish',
+  'portrait-recovery',
+  'preset-library',
+  'preset-effects',
+  'alpha',
+  'registered-layers',
+  'export-presets',
+  'export-jpeg',
+  'export-task',
+  'generation',
+]
+const cuda = ['generation', 'generation-variants', 'generation-layers']
+if (process.env.IMAGESTRIDE_TEST_PIXCAKE) common.push('pixcake-exposure', 'frequency-compare')
+if (process.env.IMAGESTRIDE_TEST_QWEN_INT4) cuda.push('generation-precision')
+if (process.env.IMAGESTRIDE_TEST_QWEN_INT4 && process.env.IMAGESTRIDE_TEST_ECONOMY === '1')
+  cuda.push('generation-economy')
+const mode = process.argv[2]
+if (!['studio', 'cuda'].includes(mode) || !existsSync(exe)) throw Error('请先构建对应版本的 Windows 桌面版。')
+const tests = mode === 'cuda' ? cuda : common
+const env = { ...process.env, IMAGESTRIDE_TEST_GENERATION: mode === 'cuda' ? '1' : '0' }
+const failures = []
+for (const test of tests) {
+  console.log('\n▶', test)
+  const result = spawnSync(
+    process.execPath,
+    [
+      join(root, 'tests', 'desktop', test + '.mjs'),
+      exe,
+      ...(test === 'export-task' ? ['--with-preview'] : []),
+    ],
+    { cwd: root, env, stdio: 'inherit', windowsHide: true },
+  )
+  if (result.error) throw result.error
+  if (result.status !== 0) failures.push(test)
+}
+console.log(
+  '已通过',
+  tests.length - failures.length,
+  '/',
+  tests.length,
+  failures.length ? '失败项目 ' + failures.join('、') : '',
+)
+if (failures.length) process.exitCode = 1

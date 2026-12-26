@@ -208,9 +208,9 @@ export default function CurvePanel({ curves, onChange }: Props) {
                 cx={px}
                 cy={255 - py}
                 r={active === i ? 5 : 4}
-                stroke={active === i ? '#ffcf54' : colors[channel]}
+                stroke={active === i ? 'var(--accent)' : colors[channel]}
                 strokeWidth="1.6"
-                fill={active === i ? '#ffcf54' : '#1b1c1f'}
+                fill={active === i ? 'var(--accent)' : '#1b1c1f'}
               />
             ))}
           </svg>

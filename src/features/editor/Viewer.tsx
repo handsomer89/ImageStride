@@ -1,17 +1,27 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
-import { Check, Eye, ImagePlus, Maximize, Minus, Plus, RotateCcw, X } from 'lucide-react'
+import { Check, Eye, ImagePlus, Maximize, Minus, Plus, X } from 'lucide-react'
 import './viewer.css'
+import { full } from './canvas/crop'
+import CropControls from './canvas/CropControls'
+import CropFrame from './canvas/CropFrame'
+import FaceBoxes, { type FaceBoxLayer } from '../portrait/FaceBoxes'
+import { useCrop } from './canvas/useCrop'
 import type { MaskPoint } from '../../engine/masks/brush'
 import type { Warp } from '../../engine/liquify'
-import { hitLayer, renderLayers, type Layer } from '../../engine/layers'
+import { hitLayer, paintWhenReady, renderLayers, reuseLayerImage, type Layer } from '../../engine/layers'
+import { layerPoint } from '../../engine/layerGeometry'
 
 import type { Crop } from '../../core/model'
 
+export type ViewCommand = 'in' | 'out' | 'fit' | 'actual'
 type ViewerProps = {
+  faceBoxes?: FaceBoxLayer
+  zoomCommand?: { current: ((command: ViewCommand) => void) | null }
   layers?: Layer[]
   onLayerDrag?: (next: Layer, done: boolean) => void
   guides?: boolean
+  onCropGuides?: (enabled: boolean) => void
   original: HTMLCanvasElement
   edited: HTMLCanvasElement
   alternative?: HTMLCanvasElement
@@ -42,7 +52,6 @@ type ViewerProps = {
 type Size = { w: number; h: number }
 type Point = { x: number; y: number }
 type View = Point & { zoom: number }
-const full = { x: 0, y: 0, w: 1, h: 1 }
 const fit = { x: 0.5, y: 0.5, zoom: 1 }
 const limit = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v))
 const inside = (p: Point) => p.x >= 0 && p.y >= 0 && p.x <= 1 && p.y <= 1
@@ -97,111 +106,18 @@ function Preview({
     const iw = image.width
     const ih = image.height
     if (!iw || !ih) return
-    canvas.width = Math.max(1, Math.round(iw * w))
-    canvas.height = Math.max(1, Math.round(ih * h))
-    canvas
-      .getContext('2d')!
-      .drawImage(image, x * iw, y * ih, w * iw, h * ih, 0, 0, canvas.width, canvas.height)
-    if (layers?.length) renderLayers(canvas, layers)
+    return paintWhenReady(layers, () => {
+      canvas.width = Math.max(1, Math.round(iw * w))
+      canvas.height = Math.max(1, Math.round(ih * h))
+      // A readback can otherwise switch Chromium's resampling backend between
+      // two revisions of the same translucent layer, diverging from PNG export.
+      canvas
+        .getContext('2d', { willReadFrequently: true })!
+        .drawImage(image, x * iw, y * ih, w * iw, h * ih, 0, 0, canvas.width, canvas.height)
+      if (layers?.length) renderLayers(canvas, layers, crop)
+    })
   }, [image, x, y, w, h, revision, layers])
   return <canvas ref={ref} />
-}
-
-const handles = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
-
-// Preserve the opposite corner (edge midpoint for edge handles) when resizing.
-// ratio is already corrected for the source photograph's aspect ratio.
-function moveCrop(start: Crop, edge: string, delta: Point, ratio: number, frame: Size): Crop {
-  if (edge === 'move') {
-    return {
-      ...start,
-      x: limit(start.x + delta.x, 0, 1 - start.w),
-      y: limit(start.y + delta.y, 0, 1 - start.h),
-    }
-  }
-  const sx = edge.includes('e') ? 1 : edge.includes('w') ? -1 : 0
-  const sy = edge.includes('s') ? 1 : edge.includes('n') ? -1 : 0
-  const ax = start.x + ((1 - sx) * start.w) / 2
-  const ay = start.y + ((1 - sy) * start.h) / 2
-  const max = (a: number, sign: number) => (sign > 0 ? 1 - a : sign < 0 ? a : 2 * Math.min(a, 1 - a))
-  const maxW = max(ax, sx)
-  const maxH = max(ay, sy)
-  const minW = Math.min(28 / frame.w, start.w)
-  const minH = Math.min(28 / frame.h, start.h)
-  let w = start.w + sx * delta.x
-  let h = start.h + sy * delta.y
-  if (ratio) {
-    const target = !sx ? h * ratio : !sy ? w : (w + h * ratio) / 2
-    w = limit(target, Math.max(minW, minH * ratio), Math.min(maxW, maxH * ratio))
-    h = w / ratio
-  } else {
-    w = limit(w, minW, maxW)
-    h = limit(h, minH, maxH)
-  }
-  return { x: ax - ((1 - sx) * w) / 2, y: ay - ((1 - sy) * h) / 2, w, h }
-}
-
-function CropFrame({
-  value,
-  frame,
-  ratio,
-  onChange,
-}: {
-  value: Crop
-  frame: Size
-  ratio: number
-  onChange: (crop: Crop) => void
-}) {
-  const drag = useRef<{ id: number; start: Crop; edge: string; point: Point } | null>(null)
-  return (
-    <div
-      className="isv-selection"
-      style={{
-        left: value.x * frame.w,
-        top: value.y * frame.h,
-        width: value.w * frame.w,
-        height: value.h * frame.h,
-      }}
-      onPointerDown={(e) => {
-        if (drag.current || e.button !== 0) return
-        e.stopPropagation()
-        e.currentTarget.setPointerCapture(e.pointerId)
-        drag.current = {
-          id: e.pointerId,
-          point: { x: e.clientX, y: e.clientY },
-          start: value,
-          edge: (e.target as HTMLElement).dataset.edge || 'move',
-        }
-      }}
-      onPointerMove={(e) => {
-        const d = drag.current
-        if (!d || d.id !== e.pointerId) return
-        const delta = { x: (e.clientX - d.point.x) / frame.w, y: (e.clientY - d.point.y) / frame.h }
-        onChange(moveCrop(d.start, d.edge, delta, ratio, frame))
-      }}
-      onLostPointerCapture={() => {
-        drag.current = null
-      }}
-    >
-      {handles.map((edge) => (
-        <i key={edge} data-edge={edge} />
-      ))}
-    </div>
-  )
-}
-
-const ratios: Record<string, number> = {
-  自由比例: 0,
-  原图比例: 1,
-  '1:1': 1,
-  '3:2': 3 / 2,
-  '2:3': 2 / 3,
-  '4:3': 4 / 3,
-  '3:4': 3 / 4,
-  '4:5': 4 / 5,
-  '5:4': 5 / 4,
-  '16:9': 16 / 9,
-  '9:16': 9 / 16,
 }
 
 export default function Viewer(props: ViewerProps) {
@@ -233,9 +149,6 @@ function Workspace(props: ViewerProps) {
   const cropping = tool === 'crop'
   const mode = cropping ? 'single' : props.mode
   const crop = cropping ? full : (props.crop ?? full)
-  const [draft, setDraft] = useState(props.crop ?? full)
-  const [aspect, setAspect] = useState('自由比例')
-  const ratioFor = (key: string) => (key === '原图比例' ? 1 : (ratios[key] * height) / width)
   const [peek, setPeek] = useState(false)
   const [brush, setBrush] = useState(32)
   const [diameter, setDiameter] = useState(130)
@@ -259,7 +172,32 @@ function Workspace(props: ViewerProps) {
   const size = { w: width * crop.w, h: height * crop.h }
   const base = fitScale(pane, size)
   const percent = Math.round(view.zoom * base * 100)
-  const visible = cropping ? draft : crop
+  const session = useCrop({
+    initial: props.crop,
+    photo: { w: width, h: height },
+    guides: props.guides,
+    onCropGuides: props.onCropGuides,
+    onCrop,
+    onCancel,
+    zoom: (reset, box) => {
+      // At actual size show the current crop, including an off-centre
+      // selection. Avoid empty gutters on an axis that already fits.
+      const focus = (center: number, extent: number, pixels: number) => {
+        const inset = Math.min(0.5, extent / pixels / 2)
+        return limit(center, inset, 1 - inset)
+      }
+      setView(
+        reset
+          ? fit
+          : {
+              x: focus(box.x + box.w / 2, pane.w, width),
+              y: focus(box.y + box.h / 2, pane.h, height),
+              zoom: 1 / base,
+            },
+      )
+    },
+  })
+  const visible = cropping ? session.box : crop
   const dimensions = `${Math.max(1, Math.round(visible.w * width))} × ${Math.max(1, Math.round(visible.h * height))}`
   const scaleHint =
     original.width < width || original.height < height
@@ -281,28 +219,23 @@ function Workspace(props: ViewerProps) {
     }
   }, [])
 
-  function applyCrop() {
-    onCrop(draft.w >= 1 - 1e-8 && draft.h >= 1 - 1e-8 ? null : draft)
-  }
-
-  function selectRatio(key: string) {
-    setAspect(key)
-    const r = ratioFor(key)
-    if (!r) return
-    const w = Math.min(1, r)
-    const h = w / r
-    setDraft({
-      x: limit(draft.x + (draft.w - w) / 2, 0, 1 - w),
-      y: limit(draft.y + (draft.h - h) / 2, 0, 1 - h),
-      w,
-      h,
-    })
-  }
-
   function zoom(factor: number, point: Point = view) {
     const next = limit(view.zoom * factor, Math.min(1 / base, 1) / 4, Math.max(8 / base, 2))
     setView(zoomAt(view, next, point))
   }
+  useLayoutEffect(() => {
+    const handle = props.zoomCommand
+    if (!handle) return
+    handle.current = (command) => {
+      if (!Number.isFinite(base) || base <= 0) return
+      if (command === 'fit') setView(fit)
+      else if (command === 'actual') setView(zoomAt(view, 1 / base, view))
+      else zoom(command === 'in' ? 1.25 : 0.8)
+    }
+    return () => {
+      handle.current = null
+    }
+  })
 
   function renderPane(side: 'left' | 'right') {
     const primary = side === 'right'
@@ -343,7 +276,7 @@ function Workspace(props: ViewerProps) {
         aria-label={label}
         data-action={pin ? 'place' : healing ? 'heal' : cropping ? 'crop' : 'pan'}
         onWheel={(e) => {
-          if (cropping || stroke.current) return
+          if (stroke.current || session.dragging.current || pan.current) return
           const point = localPoint(e, frame)
           const delta = limit(e.deltaY * (e.deltaMode ? 18 : 1), -220, 220)
           zoom(Math.exp(-delta * 0.002), inside(point) ? point : view)
@@ -353,7 +286,12 @@ function Workspace(props: ViewerProps) {
           setView(percent === 100 ? fit : zoomAt(view, 1 / base, localPoint(e, frame)))
         }}
         onPointerDown={(e) => {
-          if (cropping || (e.button !== 0 && e.button !== 1) || !image) return
+          if ((e.button !== 0 && e.button !== 1) || !image) return
+          if (cropping) {
+            e.preventDefault()
+            session.focus()
+            if (e.button !== 1) return
+          }
           e.preventDefault()
           const p = localPoint(e, frame)
           if (pin && e.button === 0) {
@@ -367,10 +305,11 @@ function Workspace(props: ViewerProps) {
             return
           }
           if (primary && tool === 'hand' && !useOriginal && props.onLayerDrag && props.layers && inside(p)) {
-            const layer = hitLayer(props.layers, p.x, p.y, size.w, size.h)
+            const layer = hitLayer(props.layers, p.x, p.y, size.w, size.h, crop)
             if (layer) {
               e.currentTarget.setPointerCapture(e.pointerId)
-              layerDrag.current = { id: e.pointerId, offset: { x: p.x - layer.x, y: p.y - layer.y }, layer }
+              const at = layerPoint(layer, p, crop)
+              layerDrag.current = { id: e.pointerId, offset: { x: at.x - layer.x, y: at.y - layer.y }, layer }
               return
             }
           }
@@ -395,7 +334,11 @@ function Workspace(props: ViewerProps) {
             return
           }
           if (view.zoom <= 1 || pan.current) return
-          e.currentTarget.setPointerCapture(e.pointerId)
+          // A click on a face chooses it. Keep capture on that same button
+          // while its drag events bubble to the normal pan handler.
+          const box = e.target instanceof Element ? e.target.closest('.pt-face-box') : null
+          const dragTarget = box ?? e.currentTarget
+          dragTarget.setPointerCapture(e.pointerId)
           pan.current = { pointer: e.pointerId, view, point: { x: e.clientX, y: e.clientY } }
           hideCursor()
         }}
@@ -408,12 +351,12 @@ function Workspace(props: ViewerProps) {
           }
           const move = layerDrag.current
           if (move?.id === e.pointerId) {
-            const p = localPoint(e, frame)
-            move.layer = {
+            const p = layerPoint(move.layer, localPoint(e, frame), crop)
+            move.layer = reuseLayerImage(move.layer, {
               ...move.layer,
               x: limit(p.x - move.offset.x, 0, 1),
               y: limit(p.y - move.offset.y, 0, 1),
-            }
+            })
             props.onLayerDrag?.(move.layer, false)
             return
           }
@@ -506,9 +449,10 @@ function Workspace(props: ViewerProps) {
               />
             )}
             {props.guides && !cropping && <div className="thirds" />}
-            {cropping && (
-              <CropFrame value={draft} ratio={ratioFor(aspect)} frame={frame} onChange={setDraft} />
+            {primary && tool === 'hand' && !useOriginal && !painting && !pin && props.faceBoxes && (
+              <FaceBoxes layer={props.faceBoxes} crop={crop} frame={frame} pane={pane} />
             )}
+            {cropping && <CropFrame session={session} frame={frame} />}
           </div>
         )}
         {isRef ? (
@@ -538,7 +482,7 @@ function Workspace(props: ViewerProps) {
   }
 
   return (
-    <div className="isv-viewer">
+    <div className="isv-viewer" data-cropping={cropping} onKeyDown={cropping ? session.keyDown : undefined}>
       <div className="isv-viewport" ref={viewport} style={{ gap: divider }}>
         {mode !== 'single' && renderPane('left')}
         {renderPane('right')}
@@ -583,84 +527,57 @@ function Workspace(props: ViewerProps) {
           </button>
         </div>
       )}
-      <div className="isv-footer">
-        <div className="isv-meta">
-          <span title={filename}>{filename}</span>
-          <span>{dimensions}</span>
-        </div>
-        <div className="isv-options">
-          {cropping ? (
-            <>
-              <select aria-label="裁剪比例" value={aspect} onChange={(e) => selectRatio(e.target.value)}>
-                {Object.keys(ratios).map((key) => (
-                  <option key={key}>{key}</option>
-                ))}
-              </select>
-              <button
-                type="button"
-                title="重置裁剪"
-                onClick={() => {
-                  setAspect('自由比例')
-                  setDraft(full)
-                }}
-              >
-                <RotateCcw size={14} />
-              </button>
-              <i />
-              <button type="button" onClick={onCancel}>
-                <X size={14} />
-                取消
-              </button>
-              <button type="button" className="isv-apply" onClick={applyCrop}>
-                <Check size={14} />
-                应用
-              </button>
-            </>
-          ) : (
-            <>
-              <button type="button" title="缩小" onClick={() => zoom(0.8)}>
-                <Minus size={15} />
-              </button>
-              <output>{percent}%</output>
-              <button type="button" title="放大" onClick={() => zoom(1.25)}>
-                <Plus size={15} />
-              </button>
-              <i />
-              <button type="button" title="适应窗口" onClick={() => setView(fit)}>
-                <Maximize size={13} />
-                适应
-              </button>
-              <button type="button" title={scaleHint} onClick={() => setView(zoomAt(view, 1 / base, view))}>
-                100%
-              </button>
-              <i />
-              <button
-                type="button"
-                title="按住查看原图"
-                aria-pressed={originalVisible}
-                onPointerDown={(e) => {
-                  if (e.button !== 0) return
-                  e.currentTarget.setPointerCapture(e.pointerId)
+      {cropping ? (
+        <CropControls session={session} filename={filename} dimensions={dimensions} percent={percent} />
+      ) : (
+        <div className="isv-footer">
+          <div className="isv-meta">
+            <span title={filename}>{filename}</span>
+            <span>{dimensions}</span>
+          </div>
+          <div className="isv-options">
+            <button type="button" title="缩小" onClick={() => zoom(0.8)}>
+              <Minus size={15} />
+            </button>
+            <output>{percent}%</output>
+            <button type="button" title="放大" onClick={() => zoom(1.25)}>
+              <Plus size={15} />
+            </button>
+            <i />
+            <button type="button" title="适应窗口" onClick={() => setView(fit)}>
+              <Maximize size={13} />
+              适应
+            </button>
+            <button type="button" title={scaleHint} onClick={() => setView(zoomAt(view, 1 / base, view))}>
+              100%
+            </button>
+            <i />
+            <button
+              type="button"
+              title="按住查看原图"
+              aria-pressed={originalVisible}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return
+                e.currentTarget.setPointerCapture(e.pointerId)
+                setPeek(true)
+              }}
+              onLostPointerCapture={() => setPeek(false)}
+              onKeyDown={(e) => {
+                if (e.key === ' ' || e.key === 'Enter') {
+                  e.preventDefault()
+                  e.stopPropagation()
                   setPeek(true)
-                }}
-                onLostPointerCapture={() => setPeek(false)}
-                onKeyDown={(e) => {
-                  if (e.key === ' ' || e.key === 'Enter') {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    setPeek(true)
-                  }
-                }}
-                onKeyUp={() => setPeek(false)}
-                onBlur={() => setPeek(false)}
-              >
-                <Eye size={15} />
-                原图
-              </button>
-            </>
-          )}
+                }
+              }}
+              onKeyUp={() => setPeek(false)}
+              onBlur={() => setPeek(false)}
+            >
+              <Eye size={15} />
+              原图
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   )
 }

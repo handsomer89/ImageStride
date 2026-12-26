@@ -1,6 +1,6 @@
 import {
   keys,
-  patchValues,
+  copyValues,
   syncEdit,
   sizeOf,
   isManual,
@@ -43,9 +43,10 @@ export type Effects = Pick<
   | 'lighting'
   | 'lens'
   | 'develop'
+  | 'finish'
 > & { append?: boolean; backdropImage?: Raster }
 export function withPreset(e: Edit, p: Preset, protect: boolean) {
-  const next = patchValues(e, p.values, false)
+  const next = copyValues(e, p)
   if (p.mixer) {
     next.mixer = p.mixer
     next.manualMixer = false
@@ -65,6 +66,7 @@ export function withPreset(e: Edit, p: Preset, protect: boolean) {
       )
     : next
   if (p.lut && (!protect || !isManual(e, 'lut'))) syncGroup(result, 'lut', p.lut)
+  if (p.finish && (!protect || !isManual(e, 'finish'))) syncGroup(result, 'finish', p.finish)
   return result
 }
 export function needsAnalysis(p: Effects) {
@@ -93,6 +95,7 @@ export async function prepareEffects(
 ) {
   const edit = { ...base }
   const issues = new Set<string>()
+  if (params.finish && (!protect || !isManual(base, 'finish'))) syncGroup(edit, 'finish', params.finish)
   let canvas = original
   async function image() {
     return (canvas ??= await sourceFor({ ...photo, edit }, params.repair ? 2560 : 1600))

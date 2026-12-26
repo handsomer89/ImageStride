@@ -1,119 +1,29 @@
-MIT + No Capture License (MITNC-1.1)
-SPDX-License-Identifier: LicenseRef-MITNC-1.1
-Source-Available License (Not OSI Open Source)
-
+ImageStride 个人非商业使用许可协议 1.0
+ImageStride Personal Non-Commercial License 1.0
+SPDX-License-Identifier: LicenseRef-ImageStride-Personal-NC-1.0
 Copyright (c) 2026 handsomer89
+项目主页 https://github.com/handsomer89/ImageStride
 
-Subject to the exclusions and conditions below (including Section 2(e)),
-permission is hereby granted, free of charge, to any person or entity
-other than an Excluded Party obtaining a copy of this software, source
-code, research, prose, documentation, benchmarks, datasets, weights,
-configurations, and associated files (the "Work"), to use, copy, modify,
-merge, publish, distribute, sublicense, and/or sell the Work.
+一、许可对象和范围
 
-1. NOTICE, CMI, AND FLOW-DOWN. Every copy or substantial portion of the
-Work must keep the above copyright notice, this entire license (including
-Sections 1 and 2), the SPDX identifier, and any attribution or
-rights-management identifier the author links to this license. Where
-protected as copyright management information (17 U.S.C. § 1202(c)) or
-electronic rights-management information, none of it may be removed or
-altered in copying, scraping, ingestion, or distribution. "Covered
-Artifact" means the Work, any substantial portion or direct modification
-of it, and any dataset, synthetic training corpus, benchmark, or
-fine-tuned weights incorporating or derived from it (not independent
-third-party material or unrelated end-user apps in ordinary commerce).
-Redistributed or sublicensed Covered Artifacts remain subject to this
-license. Grants under this license to Excluded Parties are void.
+本许可仅适用于权利人有权许可且明确采用本许可的 ImageStride 自有源代码、程序和随附文档及资源。本项目公开源代码，许可范围限于个人非商业用途。
 
-2. NO CAPTURE EXCLUSION AND RESERVATION OF RIGHTS. This Section limits the
-grant. All text and data mining rights are expressly reserved (including
-EU Directive 2019/790 Art. 4(3) and equivalent laws worldwide) and
-licensed only to non-Excluded parties, except as non-waivable law
-requires. No copyright, patent, database, or other right is granted to an
-Excluded Party, absent written terms with the copyright holder.
-(a) Excluded Party. Any public or private entity whose Controlled Group
-trains, post-trains, or commissions a general-purpose or foundation AI
-model on publicly available third-party works (directly or via base models
-or synthetic data) and, for that model, its family, or successors:
-(i) Asymmetric Research Restriction: offers a public model that blocks or
-materially degrades lawful scientific, software, defensive security, or
-AI/ML research (including pretraining, architecture, tokenizer, optimizer,
-or scaling) by policy, classifier, or capability cap, while keeping an
-internal or privileged model free of that restriction or cap; or
-(ii) Asymmetric VIP Gating: externally offers or deploys a general-purpose
-frontier model or capability tier to an invitation-only, discretionarily
-vetted, government-selected, or exclusive partner group, but withholds
-substantially equivalent capabilities from the public on practically
-obtainable, non-discriminatory published terms ("Public Terms").
-"Controlled Group" means the entity, its predecessors, assignors,
-successors and assigns, any entity controlling, controlled by, or under
-common control with it (by majority voting ownership or power to direct
-management or policies), and any coordinating joint venture or funded
-proxy. Excluded Parties also include (A) officers, directors, employees,
-contractors, and agents, solely while acting for such a Controlled Group;
-and (B) any third-party cloud distributor, marketplace, or hosting
-intermediary, solely while and to the extent it hosts, fine-tunes,
-evaluates, operates, or commercially distributes a model or service whose
-restriction or gating triggers Section 2(a)(i) or 2(a)(ii) for an Excluded
-Party, or supplies it training or evaluation data (never its unrelated
-products, open-source teams, or non-Excluded customer workloads).
-(b) Safe Harbors. Conduct as to a model does not trigger Section 2(a) if
-the Controlled Group (i) publicly releases unrestricted weights of the
-uncapped or gated model (or a substantially equivalent one) for public use
-and research. Nor is an entity excluded solely for: (ii) narrow safeguards
-strictly against unlawful acts, CSAM, non-consensual intimate imagery,
-CBRN weapons, or unauthorized active cyberattacks or malware, never as a
-pretext for Section 2(a) conduct; (iii) mandatory sanctions, export
-controls, or binding law; (iv) one non-commercial pre-release testing,
-red-teaming, or rollout window of up to 90 consecutive days from earliest
-external access across a model family, not reset by renaming or
-relaunching, after which the model goes generally available, open-weight,
-or is permanently withdrawn; (v) for Section 2(a)(ii) only, strictly
-internal models, non-commercial academic peer-review checkpoints up to 180
-days before publication, bespoke single-client vertical models trained
-predominantly on that client's proprietary data, or narrow single-domain
-defensive cyber or bio vetting programs, while the Controlled Group's
-general-purpose frontier models stay available on Public Terms; or (vi)
-Public Terms pricing, usage quotas, or objective capacity waitlists.
-(c) Excluded Uses. All reservable rights are reserved against any Excluded
-Party, and any crawler, pipeline, harness, model, or service run by or for
-one, to access, copy, scrape, ingest, train, post-train, reinforce,
-distill, evaluate, benchmark, generate synthetic data from, modify,
-distribute, or use any Covered Artifact for any purpose ("Excluded Uses").
-(d) No Pass-Through; Independent Users; Good Faith. No licensee or data
-intermediary may sublicense, transfer, sell, curate, or knowingly supply a
-Covered Artifact for use by an Excluded Party; mere public hosting is not
-a breach. Notwithstanding any other provision of this license, an
-independent non-Excluded licensee may send any Covered Artifact to any
-third-party AI service for its own non-Excluded purposes, and that service
-may only perform ephemeral session-scoped inference, transient prompt
-caching, and legally required security and abuse logging strictly for that
-licensee (transient tokenized caches need not retain notices). No right is
-granted to that service, including via its terms of service, to retain it
-beyond that scope or for any other Excluded Use. Non-Excluded licensees
-are not in breach for good-faith dealings with a party not publicly
-announced as an Excluded Party, absent actual knowledge or written notice.
-(e) Status Flip, Exit Ramp, Termination, Severability. On becoming an
-Excluded Party, an entity's rights end immediately and prospectively: no
-rights in later versions and no new or continuing Excluded Use on any
-copy, though its earlier compliant artifacts do not retroactively
-infringe. It and every member of its Controlled Group, including
-later-formed ones, stay excluded (within any Section 2(a)(A)-(B) limit)
-until 30 consecutive days of publicly verifiable cure of all triggering
-conduct (e.g., satisfying Section 2(b)(i)); a Section 2(a)(B) intermediary
-is cured 30 consecutive days after ceasing the covered activity, or when
-its principal completes its cure; prospective rights then resume
-automatically, without excusing prior infringement or overriding an
-uncured breach termination. Any breach of Section 1 or 2 ends the
-breaching party's rights; a non-Excluded licensee curing an unintentional
-breach within 30 days of written notice is reinstated. Compliant
-downstream recipients are unaffected. If any term is unenforceable, the
-rest survives and no right passes to any Excluded Party, as far as lawful.
+权利人免费授予自然人非独占的使用许可。你可以为个人非商业目的下载、安装、运行、备份、学习、修改和自行构建本软件。你可以为相同目的向其他自然人免费分享原版或修改版，须附本许可全文、原有署名、版权和第三方声明，在修改版中明确标注修改内容，并保留相同的个人非商业限制。不得以修改版冒充作者的官方版本。
 
-3. DISCLAIMER. THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
-NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
-OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE WORK OR THE USE
-OR OTHER DEALINGS IN THE WORK.
+二、禁止商业使用
+
+未经权利人事先单独书面许可，不得以直接或间接获取商业利益为目的使用本软件或其修改版。包括收费修图、影楼或工作室接单、公司业务及内部生产、为客户交付商业照片、电商商品图、广告与营销、付费课程素材制作、商业服务接口，以及销售、出租、付费分发本软件或将其集成到商业产品中。以赠送、免费试用或捆绑方式服务于经营活动，同样属于商业使用。以个人名义接单不属于免费许可范围。
+
+个人学习练习、家庭相册、非营利的个人作品展示等，可在本许可范围内免费使用。机构部署、商业用途及其他超出本许可的使用，须事先另获授权。你可以通过项目主页联系作者。未明确授予的权利由相应权利人保留。
+
+三、用户内容与第三方材料
+
+照片、提示词、预设及合法取得的成果所涉及的权利，依适用法律和相关约定归其权利人。本许可不转让用户内容的权利，也不扩大使用本软件的用途。不得以享有照片权利为由将本软件用于商业生产。
+
+第三方库、模型权重、运行环境、字体及其他独立材料适用各自的许可。请同时遵守相应条件。第三方许可可能更窄，例如仅限非商业研究或评估。本许可不限制第三方独立授予你的权利。
+
+四、责任与终止
+
+请自行保留原片和备份并核验输出结果。软件按现状提供，在适用法律允许范围内不保证始终无误、满足某一特定用途或不间断运行。法律规定不得排除或限制的责任和权利不受影响。
+
+违反本许可时，本许可项下的授权终止。请停止使用及分发相关软件。有关限制不影响合法保有的个人照片及法律允许的行为。此前按其他许可合法取得的版本仍以其随附许可为准。

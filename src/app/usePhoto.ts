@@ -221,6 +221,10 @@ export function usePhoto(
     original,
     before,
     processed,
+    // Manual retouching works on the frame *before* the new strokes and
+    // the independent finishing pass. Keep the existing neural noise result.
+    healingInput: () =>
+      clean ? pixelsCanvas(renderPixels(clean, { ...edit, healing: undefined, finish: undefined })) : null,
     error,
     alternative,
     notice,

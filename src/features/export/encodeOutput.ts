@@ -1,0 +1,140 @@
+import type { Photo } from '../../core/model'
+import type { DetailOptions } from '../../engine/detail'
+import type { NetworkOptions } from '../../engine/develop/neural'
+import type { DetailSettings } from '../../engine/masks/detail'
+import type { OutputFormat } from './exportPresets'
+import { fitJpeg, JpegSizeError, limitBytes, maxAttempts, type JpegLimit } from './jpegLimit.ts'
+
+export type RenderPhoto = (
+  photo: Photo,
+  maxEdge: number,
+  detail?: DetailOptions,
+  noise?: NetworkOptions,
+) => Promise<HTMLCanvasElement>
+export type OutputRequest = {
+  photo: Photo
+  maxEdge: number
+  detail?: DetailSettings
+  format: OutputFormat
+  quality: number
+  jpegLimit?: JpegLimit
+}
+export type EncodedPhoto = { blob: Blob; width: number; height: number; quality?: number }
+type Progress = (stage: string, ratio: number) => void
+type Cached<T> = { photo: Photo; key: string; value: T }
+
+// A dialog holds a fixed snapshot of each source. Path and naming affect only
+// delivery. A crop, enhancement, format, quality or byte change invalidates proof.
+function rasterKey(request: OutputRequest) {
+  return JSON.stringify([request.maxEdge, request.detail])
+}
+export function outputKey(request: OutputRequest) {
+  const { format, quality, jpegLimit } = request
+  return JSON.stringify([rasterKey(request), format, quality, jpegLimit && limitBytes(jpegLimit)])
+}
+
+function encode(canvas: HTMLCanvasElement, format: OutputFormat, quality: number) {
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (blob?.size && blob.type === format) resolve(blob)
+        else reject(new Error('编码失败，请减小输出尺寸后重试'))
+      },
+      format,
+      quality / 100,
+    )
+  })
+}
+
+async function rasterize(
+  { photo, maxEdge, detail }: OutputRequest,
+  render: RenderPhoto,
+  signal: AbortSignal,
+  report: Progress,
+) {
+  const neural = !!photo.edit.develop?.neural
+  return render(
+    photo,
+    maxEdge,
+    detail && {
+      ...detail,
+      signal,
+      progress: (done, total) =>
+        report(
+          (detail.model === 'bicubic' ? '经典放大 ' : '超清 ') + Math.round((done / total) * 100) + '%',
+          (neural ? 0.45 : 0) + ((neural ? 0.45 : 0.9) * done) / total,
+        ),
+    },
+    {
+      signal,
+      progress: (done, total) =>
+        report(
+          done === total ? '处理中' : 'AI 降噪 ' + Math.round((done / total) * 100) + '%',
+          ((detail ? 0.45 : 0.9) * done) / total,
+        ),
+    },
+  )
+}
+
+// Only an explicit trial can retain one full-resolution canvas. Normal batches
+// process one frame at a time and take the exact proof bytes when available.
+export class OutputEncoder {
+  private frame?: Cached<HTMLCanvasElement>
+  private proof?: Cached<EncodedPhoto | JpegSizeError>
+
+  clear() {
+    this.frame = undefined
+    this.proof = undefined
+  }
+
+  beginBatch(requests: OutputRequest[]) {
+    const pending = requests.find((item) => item.photo === this.frame?.photo)
+    if (!pending) this.clear()
+    else if (this.proof?.key === outputKey(pending)) this.frame = undefined
+    else if (this.frame?.key !== rasterKey(pending)) this.clear()
+  }
+
+  async prepare(
+    request: OutputRequest,
+    render: RenderPhoto,
+    signal: AbortSignal,
+    report: Progress,
+    trial = false,
+  ): Promise<EncodedPhoto> {
+    signal.throwIfAborted()
+    const { photo, format, quality, jpegLimit } = request
+    const key = outputKey(request)
+    const frameKey = rasterKey(request)
+    const cached = this.proof?.photo === photo && this.proof.key === key ? this.proof.value : undefined
+    if (cached) {
+      if (!trial) this.clear()
+      if (cached instanceof JpegSizeError) throw cached
+      return cached
+    }
+    const retained = this.frame?.photo === photo && this.frame.key === frameKey ? this.frame.value : undefined
+    if (trial || this.frame?.photo === photo || this.proof?.photo === photo) this.clear()
+    const canvas = retained ?? (await rasterize(request, render, signal, report))
+    signal.throwIfAborted()
+    if (trial) this.frame = { photo, key: frameKey, value: canvas }
+    let value: EncodedPhoto
+    const size = { width: canvas.width, height: canvas.height }
+    if (format === 'image/jpeg' && jpegLimit) {
+      try {
+        const result = await fitJpeg(quality, jpegLimit, signal, (q, attempt) => {
+          report('试算 JPEG · 质量 ' + q + '%', 0.9 + (attempt / maxAttempts) * 0.09)
+          return encode(canvas, format, q)
+        })
+        value = { ...size, ...result }
+      } catch (error) {
+        if (trial && error instanceof JpegSizeError) this.proof = { photo, key, value: error }
+        throw error
+      }
+    } else {
+      report('正在编码', 0.9)
+      value = { ...size, blob: await encode(canvas, format, quality) }
+    }
+    signal.throwIfAborted()
+    if (trial) this.proof = { photo, key, value }
+    return value
+  }
+}

@@ -1,0 +1,320 @@
+import { groups, keys, scaledPreset, type Preset } from '../model.ts'
+import { uniquePresetName } from '../presetFiles.ts'
+import { lookGroups } from './catalog.ts'
+
+export type Part = 'color' | 'portrait'
+export type Kind = Part | 'full'
+export type Page = 'recommended' | 'mine' | 'favorites' | 'recent'
+export const orders = {
+  added: '添加顺序',
+  name: '名称升序',
+  reverse: '名称降序',
+  recent: '最近使用',
+  favorites: '收藏优先',
+} as const
+export type Order = keyof typeof orders
+export type Item = { id: string; preset: Preset; folder: string; index?: number; kind: Kind }
+export type Entry = { preset: Preset; folder?: string }
+export type Shelf = {
+  folders: string[]
+  placement: Record<string, string>
+  favorites: string[]
+  recent: string[]
+  list: boolean
+  order: Order
+}
+
+export const shelfKey = 'ImageStride.PresetShelf.v1'
+export const shelfLimit = 1024 * 1024
+export const mainFolder = '未分类'
+export const folderLimit = 64
+export const kindLabels = { color: '色彩', portrait: '人像', full: '全效果' } as const
+export const emptyShelf = (): Shelf => ({
+  folders: [],
+  placement: {},
+  favorites: [],
+  recent: [],
+  list: false,
+  order: 'added',
+})
+
+export function validLabel(name: unknown): name is string {
+  return (
+    typeof name === 'string' &&
+    !!name.trim() &&
+    name.length <= 20 &&
+    name === name.trim() &&
+    !/[\x00-\x1f\x7f-\x9f<>\\/:|?*"\u202a-\u202e\u2066-\u2069]|\bwww\./i.test(name)
+  )
+}
+
+// Preserve explicit zeroes when stacking. All frame-wide settings (including
+// future optional colour controls) belong to the colour slot. Portrait-only
+// effects never replace a colour setting, even at partial strength.
+export function partOf(preset: Preset, part: Part): Preset | undefined {
+  const { name, values: source, portrait, repair, complexion, guard, ...global } = preset
+  const values: Preset['values'] = {}
+  const skin = part === 'portrait'
+  for (const k of keys)
+    if (groups[4].keys.includes(k) === skin && source[k] !== undefined) values[k] = source[k]
+  const settings = skin ? { portrait, repair, complexion, guard } : global
+  const fields = Object.entries(settings).filter(([, v]) => v !== undefined)
+  if (!Object.keys(values).length && !fields.length) return
+  return { name, values, ...Object.fromEntries(fields) }
+}
+
+export function kindOf(preset: Preset): Kind {
+  const portrait = partOf(preset, 'portrait')
+  if (portrait) return partOf(preset, 'color') ? 'full' : 'portrait'
+  return 'color'
+}
+
+export type Slot = { preset: Preset; strength: number }
+export function stack(color?: Slot, portrait?: Slot): Preset | undefined {
+  function take(slot: Slot | undefined, part: Part) {
+    if (!slot || slot.strength <= 0) return
+    return partOf(scaledPreset(slot.preset, Math.min(slot.strength, 100)), part)
+  }
+  const left = take(color, 'color'),
+    right = take(portrait, 'portrait')
+  if (!left || !right) return left ?? right
+  const trim = (s: string, n: number) =>
+    s
+      .slice(0, n)
+      .replace(/[\ud800-\udbff]$/, '')
+      .trim()
+  const name = left.name === right.name ? left.name : trim(left.name, 10) + '＋' + trim(right.name, 9)
+  return { ...left, ...right, values: { ...left.values, ...right.values }, name }
+}
+
+export const recommended: Item[] = lookGroups.flatMap((group) =>
+  group.presets.map((preset) => ({
+    id: 'r/' + preset.name,
+    preset,
+    folder: group.name,
+    kind: kindOf(preset),
+  })),
+)
+
+export function userItems(presets: Preset[], shelf: Shelf) {
+  const seen = new Map<string, number>()
+  // Version 0.5 allowed duplicate names. Count from the end because the app
+  // prepends new entries, and migrate the affected keys on rename/removal.
+  const items = new Array<Item>(presets.length)
+  for (let index = presets.length - 1; index >= 0; index--) {
+    const preset = presets[index]
+    const serial = seen.get(preset.name) ?? 0
+    seen.set(preset.name, serial + 1)
+    const id = 'm/' + serial + '/' + preset.name
+    const folder = shelf.placement[id] ?? mainFolder
+    items[index] = { id, preset, index, folder, kind: kindOf(preset) }
+  }
+  return items
+}
+
+const byName = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
+
+// Sort a view, never the saved list. The existing serials and indices identify
+// duplicate names in older libraries and must survive all display changes.
+function orderMine(items: Item[], shelf: Shelf) {
+  const rank = (ids: string[]) => {
+    const map = new Map(ids.map((id, index) => [id, index]))
+    return (id: string) => map.get(id) ?? map.size
+  }
+  const group = rank(shelf.folders)
+  const order = shelf.order
+  const priority = order === 'favorites' || order === 'recent' ? rank(shelf[order]) : undefined
+  return items.sort((a, b) => {
+    const diff = group(a.folder) - group(b.folder)
+    if (diff) return diff
+    if (priority) return priority(a.id) - priority(b.id)
+    if (order === 'name' || order === 'reverse')
+      return byName.compare(a.preset.name, b.preset.name) * (order === 'name' ? 1 : -1)
+    return 0
+  })
+}
+
+export function visibleItems(
+  page: Page,
+  mine: Item[],
+  shelf: Shelf,
+  kind: Kind | 'all',
+  query: string,
+  folder = '',
+) {
+  const terms = query.trim().toLowerCase().split(/\s+/)
+  let items = page === 'recommended' ? recommended : mine
+  if (page === 'favorites' || page === 'recent') {
+    const byId = new Map([...recommended, ...mine].map((item) => [item.id, item]))
+    items = shelf[page].flatMap((id) => byId.get(id) ?? [])
+  }
+  const result = items.filter((item) => {
+    if (page === 'mine' && folder && item.folder !== folder) return false
+    if (kind !== 'all' && kind !== item.kind) return false
+    const text = (item.folder + ' ' + item.preset.name + ' ' + kindLabels[item.kind]).toLowerCase()
+    return terms.every((term) => text.includes(term))
+  })
+  return page === 'mine' ? orderMine(result, shelf) : result
+}
+
+export function readShelf(json: string | null, presets: Preset[]): Shelf {
+  const clean = emptyShelf()
+  if (!json || json.length > shelfLimit) return clean
+  try {
+    const saved = JSON.parse(json)
+    if (!saved || typeof saved !== 'object') return clean
+    const mine = userItems(presets, clean)
+    const ids = new Set([...recommended, ...mine].map((p) => p.id))
+    const filtered = (array: unknown, valid: (s: string) => boolean, max: number) =>
+      Array.isArray(array)
+        ? [...new Set(array.filter((x) => typeof x === 'string' && valid(x)))].slice(0, max)
+        : []
+    clean.list = saved.list === true
+    if (typeof saved.order === 'string' && Object.hasOwn(orders, saved.order))
+      clean.order = saved.order as Order
+    clean.folders = filtered(saved.folders, (f) => validLabel(f) && f !== mainFolder, folderLimit)
+    clean.favorites = filtered(saved.favorites, (id) => ids.has(id), 2000)
+    clean.recent = filtered(saved.recent, (id) => ids.has(id), 20)
+    for (const { id } of mine) {
+      const folder = saved.placement?.[id]
+      if (clean.folders.includes(folder)) clean.placement[id] = folder
+    }
+  } catch {
+    return emptyShelf()
+  }
+  return clean
+}
+
+export function recordUsage(shelf: Shelf, ids: string[]) {
+  return { ...shelf, recent: [...new Set([...ids, ...shelf.recent])].slice(0, 20) }
+}
+export function toggleFavorite(shelf: Shelf, id: string) {
+  const favorites = shelf.favorites.includes(id)
+    ? shelf.favorites.filter((key) => key !== id)
+    : [id, ...shelf.favorites].slice(0, 2000)
+  return { ...shelf, favorites }
+}
+
+export function changeFolder(
+  shelf: Shelf,
+  oldName: string | undefined,
+  newName: string | undefined,
+  position?: number,
+): Shelf {
+  const { folders } = shelf
+  if (!oldName && !newName) throw Error('请填写分类名称')
+  if (oldName !== undefined && !folders.includes(oldName)) throw Error('未找到该分类')
+  if (newName !== undefined) {
+    if (!validLabel(newName) || newName === mainFolder)
+      throw Error('请填写 1–20 字的分类名称，避开路径符号和链接。')
+    if (folders.some((f) => f !== oldName && f.toLowerCase() === newName.toLowerCase()))
+      throw Error('分类名称已存在')
+    if (!oldName && folders.length >= folderLimit) throw Error('最多可新建 64 个分类')
+  }
+  const placement = { ...shelf.placement }
+  for (const [id, f] of Object.entries(placement)) {
+    if (f !== oldName) continue
+    if (newName) placement[id] = newName
+    else delete placement[id]
+  }
+  const next = oldName
+    ? folders.flatMap((f) => (f === oldName ? (newName ?? []) : f))
+    : [newName!, ...folders]
+  if (newName && position !== undefined) {
+    if (!Number.isInteger(position) || position < 0 || position >= next.length) throw Error('分类位置无效')
+    next.splice(next.indexOf(newName), 1)
+    next.splice(position, 0, newName)
+  }
+  return { ...shelf, folders: next, placement }
+}
+
+export function moveEntries(presets: Preset[], shelf: Shelf, ids: string[], target: string): Shelf {
+  if (!ids.length) throw Error('请至少选择一款预设。')
+  if (target !== mainFolder && !shelf.folders.includes(target)) throw Error('未找到目标分类。')
+  const available = new Set(userItems(presets, shelf).map(({ id }) => id))
+  if (ids.some((id) => !available.has(id))) throw Error('预设列表已变化，请重新选择。')
+  const placement = { ...shelf.placement }
+  for (const id of ids) {
+    if (target === mainFolder) delete placement[id]
+    else placement[id] = target
+  }
+  return { ...shelf, placement }
+}
+
+export function placeImports(entries: Entry[], folder?: string): Entry[] {
+  // ISPACK keeps its original grouping, even for entries from 未分类.
+  // Individual XMP/ISLOOK files have no source category.
+  return folder ? entries.map((row) => ({ ...row, folder: row.folder ?? folder })) : entries
+}
+
+export function editEntry(
+  presets: Preset[],
+  shelf: Shelf,
+  index: number,
+  next?: { name: string; folder: string },
+) {
+  const entries = userItems(presets, shelf)
+  if (!entries[index]) throw Error('找不到此预设')
+  if (next) {
+    if (!validLabel(next.name)) throw Error('请填写 1–20 字的名称，避开路径符号和链接。')
+    if (next.name !== presets[index].name && uniquePresetName(next.name, presets) !== next.name)
+      throw Error('预设名称已存在')
+    if (next.folder !== mainFolder && !shelf.folders.includes(next.folder)) throw Error('未找到该分类')
+  }
+  const list = presets.slice()
+  if (next) list[index] = { ...list[index], name: next.name }
+  else list.splice(index, 1)
+  const changed = userItems(list, emptyShelf())
+  const placement: Record<string, string> = {}
+  const remap = new Map<string, string>()
+  changed.forEach(({ id }, i) => {
+    const prior = entries[!next && i >= index ? i + 1 : i]
+    remap.set(prior.id, id)
+    const folder = next && i === index ? next.folder : prior.folder
+    if (folder !== mainFolder) placement[id] = folder
+  })
+  const replace = (keys: string[]) => keys.flatMap((id) => (id.startsWith('m/') ? (remap.get(id) ?? []) : id))
+  return {
+    presets: list,
+    shelf: { ...shelf, placement, recent: replace(shelf.recent), favorites: replace(shelf.favorites) },
+    id: changed[index]?.id,
+  }
+}
+
+export function addEntries(presets: Preset[], shelf: Shelf, entries: Entry[]) {
+  const folders = shelf.folders.slice()
+  const placement = { ...shelf.placement }
+  const list = presets.slice()
+  const targets: string[] = []
+  const incoming = entries.map(({ preset, folder }) => {
+    const base = preset.name.replace(/ \(([2-9]|[1-9]\d+)\)$/, '')
+    const duplicate = list.some((p) => p.name.toLowerCase() === preset.name.toLowerCase())
+    const name =
+      duplicate && base && list.some((p) => p.name === base)
+        ? uniquePresetName(base, list)
+        : uniquePresetName(preset.name, list)
+    const item = { ...preset, name }
+    list.push(item)
+    if (!folder || folder === mainFolder) targets.push(mainFolder)
+    else {
+      if (!validLabel(folder)) throw Error('分类名称不可用')
+      const existing = folders.find((f) => f.toLowerCase() === folder.toLowerCase())
+      if (!existing) {
+        if (folders.length >= folderLimit) throw Error('分类数超过 64 个，请先整理我的分类')
+        folders.push(folder)
+      }
+      targets.push(existing ?? folder)
+    }
+    return item
+  })
+  const fresh = userItems(incoming, emptyShelf())
+  fresh.forEach(({ id }, i) => {
+    if (targets[i] !== mainFolder) placement[id] = targets[i]
+  })
+  return {
+    presets: [...incoming, ...presets],
+    shelf: { ...shelf, folders, placement },
+    incoming,
+    id: fresh[0]?.id,
+  }
+}

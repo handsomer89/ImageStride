@@ -48,6 +48,36 @@ export function gains(stops: number) {
   return table
 }
 
+// 在近似线性亮度 x² 上平滑增减明暗比 x²/(1-x²)。黑白端点不动，
+// 中灰附近的变化接近日常调色的曝光步幅，负档是正档的逆变换。
+// 在查表阶段计算，避免每个像素多做开方或提前量化白平衡结果。
+const softScale = 1.6
+export function softResponse(stops: number) {
+  const gain = 2 ** (softScale * stops)
+  return (level: number) => level * Math.sqrt(gain / (1 + (gain - 1) * (level / 255) ** 2))
+}
+
+/** 软曝光在这一坐标中的平移量即曝光档数。测光时只取非剪切的像素。 */
+export function softCoordinate(level: number) {
+  const y = (level / 255) ** 2
+  return Math.log2(y / (1 - y)) / softScale
+}
+
+/** 基础调色的 CPU、WebGL 和导出共享同一组 256 阶浮点查找表。 */
+export function colorGains(a: Adjustments, softExposure = false) {
+  const soft = softExposure && a.exposure !== 0
+  const ev = soft ? 0 : a.exposure
+  const red = gains(ev + a.temp * 0.006 + a.tint * 0.003)
+  const green = gains(ev - a.tint * 0.004)
+  const blue = gains(ev - a.temp * 0.008 + a.tint * 0.003)
+  if (soft) {
+    const apply = softResponse(a.exposure)
+    for (const channel of [red, green, blue])
+      for (let i = 0; i < channel.length; i++) channel[i] = apply(channel[i])
+  }
+  return { red, green, blue }
+}
+
 // 两端使用单调曲线，过渡点处斜率为 1，避免在灰阶渐变中造成断层。
 export function tonalDelta(a: Adjustments) {
   const table = new Float32Array(4096)
@@ -192,7 +222,12 @@ function pixelLuma(pixels: Uint8ClampedArray, i: number) {
 }
 
 /** 所有效果都从原始像素计算。无调整时直接返回原对象，调用方应视为只读。 */
-export function processImage(source: ImageData, adjustments: Adjustments, people: Region[] = []): ImageData {
+export function processImage(
+  source: ImageData,
+  adjustments: Adjustments,
+  people: Region[] = [],
+  softExposure = false,
+): ImageData {
   const a = { ...defaults, ...adjustments }
   const { smooth, even, brighten, ...global } = a
   const withSkin = smooth || even || brighten || people.length
@@ -207,9 +242,7 @@ export function processImage(source: ImageData, adjustments: Adjustments, people
     if (!withGlobal) return result
   }
   const colors = withSkin ? out : data
-  const red = gains(a.exposure + a.temp * 0.006 + a.tint * 0.003)
-  const green = gains(a.exposure - a.tint * 0.004)
-  const blue = gains(a.exposure - a.temp * 0.008 + a.tint * 0.003)
+  const { red, green, blue } = colorGains(a, softExposure)
   const tone = tonalDelta(a)
   const sat = 1 + a.saturation / 100,
     vibrance = a.vibrance / 100

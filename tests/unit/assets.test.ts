@@ -34,6 +34,28 @@ function fixture(count = 3): Library {
 }
 
 type Session = ReturnType<typeof createAssetSession>
+
+test('生成的透明图片只保存一份，图层名称和文字不解析，移动后重开复用引用', async () => {
+  const lib = fixture(4)
+  const src = 'data:image/png;base64,' + 'A'.repeat(102400)
+  for (const p of lib.projects[0].photos)
+    p.edit.layers = [
+      { kind: 'image', id: 'a', name: caption, src },
+      { kind: 'text', id: 'b', text: caption },
+    ] as typeof p.edit.layers
+  const session = createAssetSession()
+  const packet = await encode(session, lib)
+  assert.equal(packet.editAssetsV1?.filter(([, value]) => value === src).length, 1)
+  assert.equal(packet.projects[0].photos[0].edit.layers?.[0].name, caption)
+  assert.equal(packet.projects[0].photos[0].edit.layers?.[1].text, caption)
+  const fresh = createAssetSession()
+  const reopened = fresh.restore(packet)
+  assert.deepEqual(reopened, lib)
+  reopened.projects[0].photos[1].edit.layers![0].x = 0.24
+  const saved = await encode(fresh, reopened)
+  assert.deepEqual(saved.editAssetsV1, [])
+  assert.equal(JSON.stringify(saved).includes(src), false)
+})
 async function encode(session: Session, library: Library) {
   let result!: AssetTransfer
   await session.save(library, async (packet) => {

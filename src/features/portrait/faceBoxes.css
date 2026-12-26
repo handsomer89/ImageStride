@@ -1,0 +1,82 @@
+.pt-scope .pt-frame-toggle {
+  flex: 0 0 auto;
+  gap: 4px;
+  padding: 0 7px;
+  font-size: 12px;
+}
+.pt-scope .pt-frame-toggle[aria-pressed='true'] {
+  background: var(--accent-surface);
+}
+.pt-face-boxes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: clip;
+}
+.isv-viewer .pt-face-boxes .pt-face-box {
+  position: absolute;
+  min-width: 0;
+  padding: 0;
+  border-radius: 0;
+  color: #ffffffe0;
+  background: transparent;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.pt-face-box::before {
+  --mark: linear-gradient(currentColor, currentColor);
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    var(--mark), var(--mark), var(--mark), var(--mark), var(--mark), var(--mark), var(--mark), var(--mark);
+  background-position:
+    left top,
+    right top,
+    left bottom,
+    right bottom,
+    left top,
+    right top,
+    left bottom,
+    right bottom;
+  background-size:
+    min(13px, 30%) 2px,
+    min(13px, 30%) 2px,
+    min(13px, 30%) 2px,
+    min(13px, 30%) 2px,
+    2px min(13px, 30%),
+    2px min(13px, 30%),
+    2px min(13px, 30%),
+    2px min(13px, 30%);
+  background-repeat: no-repeat;
+  filter: drop-shadow(0 1px 1px #0009);
+}
+.pt-face-box span {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  padding: 0 4px;
+  min-width: 16px;
+  border-radius: 3px;
+  background: #131518ba;
+  color: white;
+  font: 600 11px/16px system-ui;
+  pointer-events: none;
+}
+.pt-face-box span[data-above='true'] {
+  top: -18px;
+  left: 0;
+}
+.isv-viewer .pt-face-boxes .pt-face-box:is(:hover, :focus-visible, [aria-pressed='true']) {
+  color: var(--gold);
+  z-index: 1;
+}
+.pt-face-box:is(:hover, :focus-visible, [aria-pressed='true']) span {
+  background: var(--gold);
+  color: #18191a;
+}
+.isv-viewer .pt-face-boxes .pt-face-box:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

@@ -6,6 +6,8 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { verifyAgreementWizard } from './installer-agreement.mjs'
+import { verifyDirectoryGuard } from './installer-directory.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const local = join(root, '.local')
@@ -15,6 +17,7 @@ assert.ok(compiler && existsSync(compiler), '请将 makensis.exe 的路径作为
 await mkdir(local, { recursive: true })
 assert.equal(relative(await realpath(root), await realpath(local)), '.local')
 const work = await mkdtemp(join(local, 'model-wizard-'))
+await verifyDirectoryGuard(root, compiler, work)
 const page = await readFile(join(root, 'desktop/installer/models.nsh'), 'utf8')
 assert.equal(page.match(/nsDialogs::Show/g)?.length, 1)
 // The controls are real Win32 controls. Instead of waiting for a user, exercise
@@ -143,3 +146,4 @@ assert.match(
 run(['/S'])
 assert.ok(!existsSync(marker), '静默升级后不能保留旧选择')
 console.log('模型向导默认值、依赖、姿态切换、首次安装、静默及升级测试全部通过', work)
+await verifyAgreementWizard(root, compiler, work)

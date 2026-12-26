@@ -89,14 +89,14 @@
 }
 .ms-list button[aria-pressed='true'] {
   color: var(--gold);
-  border-color: #8a7135;
-  background: #3a3426;
+  border-color: var(--accent-border);
+  background: var(--accent-surface);
 }
 .ms-list em {
   font-size: 10px;
   font-style: normal;
   opacity: 0.85;
-  color: #ffd777;
+  color: var(--accent-hover);
 }
 .ms-meta {
   gap: 11px;
@@ -112,7 +112,7 @@
 }
 .ms-meta button {
   margin-left: auto;
-  color: #ffd15b;
+  color: var(--accent);
   gap: 5px;
 }
 .ms-hint {
@@ -141,14 +141,14 @@
 }
 .ms-section.is-relevant {
   box-shadow: inset 2px 0 var(--gold);
-  background: #face5610;
+  background: var(--accent-tint);
   padding-inline: 8px;
 }
 .ms-list [role='group'] {
   flex-wrap: wrap;
 }
 .ms-section [role='group'] button:focus-visible {
-  outline: 1px solid var(--gold);
+  outline: 1px solid var(--focus);
 }
 .ms-list button.ms-compare {
   display: flex;

@@ -135,4 +135,4 @@ function createExporter({ dialog, shell, window }) {
   return { pickExportFolder, writeExport, revealExport }
 }
 
-module.exports = { createExporter }
+module.exports = { createExporter, isPng, sameFile }

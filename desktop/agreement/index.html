@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>ImageStride · 用户协议</title>
+    <style nonce="{{nonce}}">{{style}}</style>
+  </head>
+  <body>
+    <header class="caption">
+      <span class="mark" aria-hidden="true"></span>
+      ImageStride
+    </header>
+    <main id="agreement" aria-labelledby="title">
+      <div class="intro">
+        <h1 id="title">{{title}}</h1>
+        <p>{{context}}确认前不会打开项目或下载模型。</p>
+      </div>
+      <div class="reader">
+        <div class="toolbar">
+          <div role="tablist" aria-label="协议文件">
+            <button role="tab" aria-controls="terms" id="tab-terms" aria-selected="true">用户协议</button>
+            <button role="tab" aria-controls="license" id="tab-license" aria-selected="false" tabindex="-1">
+              软件许可证
+            </button>
+          </div>
+          <div class="font" role="group" aria-label="正文字号">
+            <button id="smaller" aria-label="缩小字号" title="缩小字号">A−</button>
+            <button id="larger" aria-label="放大字号" title="放大字号">A+</button>
+          </div>
+        </div>
+        <section id="terms" role="tabpanel" aria-labelledby="tab-terms" tabindex="0">{{agreement}}</section>
+        <section id="license" role="tabpanel" aria-labelledby="tab-license" tabindex="0" hidden>{{license}}</section>
+      </div>
+      <div class="decision">
+        <label><input type="checkbox" id="consent" autocomplete="off" />我已阅读并同意《用户协议》和《软件许可证》</label>
+        <div class="actions">
+          <button id="decline">不同意并退出</button>
+          <button id="accept" disabled>同意并继续</button>
+        </div>
+      </div>
+      <p class="error" role="alert" hidden></p>
+    </main>
+    <script nonce="{{nonce}}">{{script}}</script>
+  </body>
+</html>

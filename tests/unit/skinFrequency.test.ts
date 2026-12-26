@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { enhanceSkin } from '../../src/engine/portrait/skin.ts'
+import { texturePreservingFrequency } from '../../src/engine/portrait/frequency.ts'
 import { changePortrait, selectPortrait, valuesFor } from '../../src/engine/portrait/settings.ts'
 import { portraitDefaults, type Point, type Skin } from '../../src/engine/portrait/types.ts'
 
@@ -116,6 +117,36 @@ test('低频平整和高低频磨皮降低不均匀明暗，保留细纹，并�
   for (const value of [master, low, both]) assert.ok(Math.abs(value.detail - original.detail) < 0.2)
   const colored = pattern(1, true)
   assert.ok(measure(run(colored, { lowFrequency: 100 }), true).uneven < measure(colored, true).uneven * 0.5)
+})
+
+test('保纹细调介于原片和主滑杆 60 的平整度之间，轻提细纹且不改变旧默认值', () => {
+  const raw = pattern()
+  const original = measure(raw)
+  const master = measure(run(raw, { frequency: 60 }))
+  const tuned = measure(run(raw, texturePreservingFrequency))
+  assert.deepEqual(texturePreservingFrequency, { frequency: 30, lowFrequency: 0, highFrequency: 18 })
+  assert.ok(tuned.uneven > master.uneven && tuned.uneven < original.uneven)
+  assert.ok(tuned.detail > original.detail && tuned.detail < original.detail * 1.2)
+  for (const k of ['frequency', 'lowFrequency', 'highFrequency'] as const)
+    assert.equal(portraitDefaults[k], 0)
+})
+
+test('保纹细调只写入当前人三项参数，覆盖零值并保留原有个人肤色、祛瑕和其他人的设置', () => {
+  const points = { faces: [mesh(-52), mesh(52)], bodies: [] }
+  const shared = changePortrait(undefined, points, {
+    frequency: 60,
+    lowFrequency: 50,
+    highFrequency: 10,
+    neutralGray: 16,
+  })
+  const before = changePortrait(shared, points, { acne: 42, rosy: 23, highFrequency: -35 }, { face: 0 })
+  const tuned = changePortrait(before, points, texturePreservingFrequency, { face: 0 })
+  assert.deepEqual(tuned!.people[0], { acne: 42, rosy: 23, ...texturePreservingFrequency })
+  assert.equal(valuesFor(tuned, { face: 0 }).neutralGray, 16)
+  assert.equal(valuesFor(tuned, { face: 0 }).lowFrequency, 0)
+  assert.equal(valuesFor(before, { face: 0 }).highFrequency, -35)
+  assert.deepEqual(tuned!.values, before!.values)
+  assert.deepEqual(valuesFor(tuned, { face: 1 }), valuesFor(before, { face: 1 }))
 })
 
 test('高频向左独立柔化、向右增强，不显著改变低频和皮肤色相', () => {

@@ -17,7 +17,7 @@
   color: var(--sub);
 }
 .il-panel p.il-muted {
-  color: #e7c771;
+  color: var(--accent);
 }
 .il-actions,
 .il-row,
@@ -108,7 +108,7 @@
 }
 .il-templates button:hover img,
 .il-templates [aria-pressed='true'] img {
-  outline: 1.5px solid var(--gold);
+  outline: 1.5px solid var(--focus);
 }
 .il-name {
   padding: 9px 0 2px;
@@ -151,8 +151,8 @@
 }
 .il-row [role='group'] [aria-pressed='true'] {
   color: var(--gold);
-  border-color: #987a38;
-  background: #3c3322;
+  border-color: var(--accent-border);
+  background: var(--accent-surface);
 }
 .il-row [role='group'] button:hover {
   border-color: var(--gold);
@@ -200,7 +200,7 @@
 }
 .il-colors button:hover,
 .il-colors button[aria-pressed='true'] {
-  outline: 1px solid var(--gold);
+  outline: 1px solid var(--focus);
 }
 .il-locator {
   margin-top: 5px;
@@ -238,7 +238,7 @@
 }
 .il-locator button[aria-pressed='true'] {
   background: var(--gold);
-  color: #201c17;
+  color: var(--on-accent);
   border-color: #36373a;
   z-index: 1;
 }

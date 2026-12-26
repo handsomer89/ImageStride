@@ -164,7 +164,8 @@ export default function DetailPanel({ photo, open, onChange, onCrop }: Props) {
                 />
               )}
               <button
-                className="detail-open"
+                className="detail-open is-intensive"
+                title="使用 AI 模型放大局部，计算量较高"
                 disabled={pending || (!!value.regions && !segmented)}
                 onClick={review}
               >

@@ -71,7 +71,7 @@
   color: #e2e3e7;
 }
 .mc-plans button:hover {
-  border-color: #c1a04b;
+  border-color: var(--accent-edge);
   color: var(--gold);
 }
 .mc-plans button:last-child {
@@ -95,7 +95,7 @@
   padding: 10px 6px;
 }
 .mc-row.picked {
-  background: #ffcf5408;
+  background: var(--accent-quiet);
 }
 .mc-main {
   display: grid;
@@ -160,9 +160,11 @@
   color: #8ac9a9;
 }
 .mc-warn,
-.mc-state.error,
-.mc-state.downloading {
+.mc-state.error {
   color: #ffc176;
+}
+.mc-state.downloading {
+  color: var(--accent);
 }
 .mc-actions {
   justify-content: flex-end;
@@ -219,16 +221,16 @@
 }
 .model-needed {
   width: 100%;
-  background: #ffcf540a;
-  border: 1px solid #ffcf5436;
+  background: var(--accent-quiet);
+  border: 1px solid var(--accent-line);
   justify-content: flex-start;
   gap: 6px;
   padding: 9px;
-  color: #e6cc83;
+  color: var(--accent-hover);
   font-size: 12px;
 }
 .model-needed:hover {
-  background: #ffcf5412;
+  background: var(--accent-tint);
 }
 .model-needed.compact {
   padding: 6px;

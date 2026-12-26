@@ -28,7 +28,7 @@ function png(n) {
         }
       const mix = ink / (coverage || 1)
       pixels.set(
-        [26 + mix * 229, 27 + mix * 180, 30 + mix * 54, Math.round((255 * coverage) / 16)],
+        [26 + mix * 126, 27 + mix * 186, 30 + mix * 53, Math.round((255 * coverage) / 16)],
         (4 * n + 1) * j + 4 * i + 1,
       )
     }

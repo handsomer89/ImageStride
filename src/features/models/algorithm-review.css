@@ -178,8 +178,8 @@
 .ar-grip:hover span,
 .ar-grip:focus-visible span {
   color: #18181b;
-  background: var(--gold);
-  border-color: var(--gold);
+  background: var(--focus);
+  border-color: var(--focus);
 }
 .ar-grip:focus-visible {
   outline: none;
@@ -187,11 +187,11 @@
 .ar-grip:focus-visible span {
   box-shadow:
     0 0 0 2px #131417a6,
-    0 0 0 3px var(--gold);
+    0 0 0 3px var(--focus);
 }
 .ar-frame:focus-visible,
 .ar-card select:focus-visible {
-  outline: 1px solid var(--gold);
+  outline: 1px solid var(--focus);
   outline-offset: -1px;
 }
 .ar-badge {
@@ -241,10 +241,10 @@
 .ar-peek button[aria-pressed='true'],
 .ar-peek button:hover {
   color: var(--gold);
-  border-color: #8d753d;
+  border-color: var(--accent-border);
 }
 .ar-peek button:focus-visible {
-  outline: 1px solid var(--gold);
+  outline: 1px solid var(--focus);
 }
 .ar-controls {
   border-left: 1px solid var(--ar-border);
@@ -374,12 +374,12 @@
   color: #ffb68e;
 }
 .ar-card button {
-  background: #39342b;
+  background: var(--accent-surface);
   color: var(--gold);
-  border: 1px solid #6c5937;
+  border: 1px solid var(--accent-line);
 }
 .ar-card button:enabled:hover {
-  background: #4c402a;
+  background: var(--accent-surface-hover);
   border-color: var(--gold);
 }
 .ar-tip {
@@ -399,7 +399,7 @@
 .ar-foot button:hover,
 .ar-wait button:hover {
   color: var(--gold);
-  border-color: #9b8152;
+  border-color: var(--accent-border);
 }
 @media (max-height: 735px) {
   .algorithm-review[open] {

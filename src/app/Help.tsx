@@ -8,11 +8,19 @@ import visionNotice from '../../third_party/vision-models/NOTICE.md?raw'
 import runtimeNotice from '../../third_party/onnxruntime/NOTICE.md?raw'
 import modelNotice from '../../third_party/mediapipe/NOTICE.md?raw'
 import rawNotice from '../../desktop/raw/NOTICE.md?raw'
+import generationNotice from '../../third_party/qwen-image/NOTICE.md?raw'
+import generationLicense from '../../third_party/qwen-image/LICENSE?raw'
+import agreement from '../../USER_AGREEMENT.txt?raw'
+import { About } from '../features/appearance/Settings'
 
 export function Popup({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
-    dialog.current!.showModal()
+    const node = dialog.current!
+    node.showModal()
+    // React's autoFocus runs before showModal and cannot focus a hidden
+    // descendant. Give the input priority over the header's close button.
+    node.querySelector<HTMLElement>('[data-initial-focus]')?.focus()
   }, [])
   return (
     <dialog
@@ -42,19 +50,32 @@ export function Help() {
     <>
       <div className="keys">
         {[
-          ['导入照片', 'Ctrl + O'],
-          ['导出所选', 'Ctrl + E'],
+          [desktop ? '照片 / 文件夹导入' : '导入照片', desktop ? 'Ctrl + O / Ctrl + Shift + O' : 'Ctrl + O'],
+          ['导出所选', desktop ? 'Ctrl + E / Shift + E' : 'Ctrl + E'],
+          ...(desktop
+            ? [
+                ['新建本地项目', 'Ctrl + N'],
+                ['主页 / 图库 / 精修 / 创意', 'Ctrl + Shift + 0 / 1 / 2 / 3'],
+                ['图库 / 单图精修', 'Ctrl + G / Ctrl + T'],
+                ['放大 / 缩小', 'Ctrl + = / -'],
+                ['适应窗口 / 100%', 'Ctrl + 0 / 1'],
+                ['预设列表 / 导出任务', 'Shift + S / Ctrl + S'],
+                ['照片信息 / 定位人脸框', 'I / F6'],
+                ['单张复制 / 粘贴修图效果', 'Ctrl + C / V'],
+              ]
+            : []),
           ['连续选择 / 多选', 'Shift / Ctrl + 单击'],
-          ['同步到选中图片', 'Ctrl + C'],
-          ['选择所有照片', 'Ctrl + A'],
+          ['同步到选中图片', 'Ctrl + Shift + S'],
+          ['全选 / 取消多选', 'Ctrl + A / D'],
           ['上一张 / 下一张', '← / →'],
           ['按住看原图', '~ 或空格'],
-          ['显示或隐藏面板', 'Tab'],
+          ['显示或隐藏面板', 'Tab / F'],
           ['抓手 / 裁剪 / 污点修复', 'H / C / J'],
-          ['星级 / 切换旗标', '0 – 5 / P'],
+          ['星级 / 留用 / 排除 / 清旗', '0 – 5 / P / X / U'],
           ['红、黄、绿、蓝色标', '6 – 9'],
           ['搜索工具与照片', 'Ctrl + F'],
           ['创建虚拟副本', "Ctrl + '"],
+          ['批量创建虚拟副本', "Ctrl + Shift + '"],
           ['撤销 / 重做', 'Ctrl + Z / Y'],
           ['重置单项', '双击滑杆名称'],
         ].map(([name, hotkey]) => (
@@ -64,7 +85,7 @@ export function Help() {
           </div>
         ))}
       </div>
-      <p>ImageStride {desktop ? desktop.version + ' · Windows 桌面版' : '0.2 · 浏览器版'}</p>
+      <About legal={false} />
       <p>
         {desktop
           ? 'Ctrl + Shift + O 导入文件夹，Ctrl + F 查找照片、工具。项目保存在本机 SQLite 数据库，引用原始文件。移动照片后可重新定位同名原片。'
@@ -74,6 +95,21 @@ export function Help() {
       <p>示例照片由 AI 生成。人像工具在本机运行，可能漏检或误选。创意页可编辑图层或批量应用配方。</p>
       {desktop && (
         <>
+          <p>
+            裁剪中按 Enter 应用，Esc 取消，R 重置，X 切换横竖，O 切换构图线。方向键微调，按住 Shift 加速。
+          </p>
+          <p>
+            点击「预设」悬停看效果，双击套用。多选时可指定仅应用当前照片或应用到所选。通过「＋」导入本地模板和口令，按
+            Esc 回到之前的面板。
+          </p>
+          <p>
+            「多图色彩统一」以样片为参考。「后调色」可按住调整前对照单组效果。用「修补」圈选后拖到取样处，「仿制图章」按
+            Alt 取样，「智能消除」自动找相近纹理。
+          </p>
+          <p>
+            「生成填充」涂抹范围后即可生成。B 涂抹，E 擦除，Ctrl + Z 撤回一笔。使用「加入项目」另存新图。千问
+            2.1 需要本机 ComfyUI 环境和独立模型，公开许可仅限非商业研究与评估。
+          </p>
           <p>
             点击顶栏「模型与算法」选择默认方案或按需下载。优先国内直连，支持离线导入，推理留在本机。已保存的修补和蒙版可以离线重用，AI
             降噪和超清在导出时仍需要对应模型。
@@ -99,13 +135,15 @@ export function Help() {
         </>
       )}
       {[
-        ['ImageStride · MITNC-1.1', license],
+        ['用户协议', agreement],
+        ['ImageStride · 个人非商业使用许可 1.0', license],
         ...(!desktop ? [['本地人脸检测 · pico', faceLicense]] : []),
         ['第三方组件许可', thirdParty],
         ...(desktop
           ? [
               ['关键点和分区模型 · MediaPipe', modelNotice],
               ['合照、精修、抠图和超清模型', visionNotice],
+              ['千问 2.1 生成模型与授权', generationNotice + '\n\n' + generationLicense],
               ['推理引擎 · ONNX Runtime', runtimeNotice],
               ['LibRaw 解码器与许可', rawNotice],
             ]

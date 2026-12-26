@@ -6,6 +6,7 @@ import { _electron, expect as baseExpect } from '@playwright/test'
 import { PNG } from 'pngjs'
 import assert from 'node:assert/strict'
 import { prime } from './model-cache.mjs'
+import { acceptAgreement } from './accept-agreement.mjs'
 export const root = fileURLToPath(new URL('../../', import.meta.url))
 export const expect = baseExpect.configure({ timeout: 45000 })
 export async function workspace(prefix, ids = []) {
@@ -48,6 +49,7 @@ export async function session({ work, profile }, run, executable = process.argv[
         console.log(m.text().slice(0, 230))
     })
     await p.setViewportSize({ width: 1440, height: 900 })
+    const agreementShown = await acceptAgreement(p, app)
     const btn = (name, scope = p) => scope.getByRole('button', { name, exact: true })
     const canvas = p.locator('.isv-photo canvas').last()
     await expect(canvas).toBeVisible()
@@ -91,6 +93,7 @@ export async function session({ work, profile }, run, executable = process.argv[
     }
     await run({
       app,
+      agreementShown,
       page: p,
       btn,
       panel,
