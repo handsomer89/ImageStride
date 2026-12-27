@@ -1,0 +1,151 @@
+import VisionWorker from './visionWorker?worker&inline'
+import { desktop } from '../../platform/desktop.ts'
+import { currentPlan, infer, initModels, installed } from '../../platform/models'
+import type { FaceBox } from '../../platform/modelTypes'
+import type { Landmarks } from './types'
+
+export type Analysis = {
+  points: Landmarks
+  engine: 'GPU' | 'CPU' | '已保存' | '未安装'
+  groupFailed?: boolean
+}
+type Plan = ReturnType<typeof currentPlan> & { boxes?: FaceBox[]; poseHints?: Landmarks['bodies'] }
+type Mask = { width: number; height: number; data: Uint8Array }
+const cache = new WeakMap<HTMLCanvasElement, Map<string, Promise<Analysis>>>()
+let worker: Worker | undefined
+let workerGpu: boolean | undefined
+let loadedPose: Plan['pose']
+let cooldown = 0
+let queue: Promise<unknown> = Promise.resolve()
+
+function release() {
+  worker?.terminate()
+  worker = undefined
+  workerGpu = undefined
+  loadedPose = undefined
+}
+function size(canvas: HTMLCanvasElement, edge: number) {
+  const k = Math.min(1, edge / Math.max(canvas.width, canvas.height))
+  return {
+    width: Math.max(1, Math.round(canvas.width * k)),
+    height: Math.max(1, Math.round(canvas.height * k)),
+  }
+}
+async function boxes(canvas: HTMLCanvasElement, gpu: boolean) {
+  const c = document.createElement('canvas')
+  Object.assign(c, size(canvas, 1600))
+  const ctx = c.getContext('2d', { willReadFrequently: true })!
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(canvas, 0, 0, c.width, c.height)
+  return (await infer('faces', ctx.getImageData(0, 0, c.width, c.height), gpu)).boxes
+}
+
+async function run<T>(canvas: HTMLCanvasElement, gpu: boolean, plan?: Plan): Promise<T> {
+  window.clearTimeout(cooldown)
+  // A class mask or face-only request doesn't switch the pose model.
+  // Keep the three compatible tasks warm for the next portrait in a set.
+  // On smaller machines release the pose model before segmenting.
+  const next = plan?.pose
+  const change = loadedPose !== next && (desktop?.compact || (loadedPose && next))
+  if (workerGpu !== gpu || change) release()
+  workerGpu = gpu
+  if (next) loadedPose = next
+  const runner = (worker ??= new VisionWorker())
+  const { width, height } = size(canvas, plan ? (plan.group ? 1600 : 1280) : 512)
+  const image = await createImageBitmap(canvas, {
+    resizeWidth: width,
+    resizeHeight: height,
+    resizeQuality: 'high',
+  })
+  let timeout = 0
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      timeout = window.setTimeout(() => reject(Error('识别超时')), 45000)
+      runner.onerror = (e) => {
+        e.preventDefault()
+        reject(Error(e.message))
+      }
+      runner.onmessageerror = () => reject(Error('识别进程通信中断'))
+      runner.onmessage = ({ data }) => (data.error ? reject(Error(data.error)) : resolve(data))
+      runner.postMessage({ image, delegate: gpu ? 'GPU' : 'CPU', plan }, [image])
+    })
+  } finally {
+    window.clearTimeout(timeout)
+    cooldown = window.setTimeout(release, desktop?.compact ? 20000 : 60000)
+  }
+}
+function enqueue<T>(fn: () => Promise<T>) {
+  const result = queue.then(fn)
+  queue = result.catch(release)
+  return result
+}
+async function withFallback<T>(canvas: HTMLCanvasElement, gpu: boolean, plan?: Plan) {
+  if (gpu) {
+    try {
+      return { result: await run<T>(canvas, true, plan), engine: 'GPU' as const }
+    } catch (error) {
+      release()
+      console.warn('显卡识别失败，正在重试 CPU', error)
+    }
+  }
+  return { result: await run<T>(canvas, false, plan), engine: 'CPU' as const }
+}
+export async function analyze(
+  canvas: HTMLCanvasElement,
+  gpu: boolean,
+  flags: {
+    facesOnly?: boolean
+    refresh?: boolean
+    plan?: ReturnType<typeof currentPlan>
+    poseHints?: Landmarks['bodies']
+  } = {},
+): Promise<Analysis> {
+  await initModels()
+  // Comparisons use an explicit, private plan. Never write a temporary
+  // preference or let a trial replace the editor's cached landmarks.
+  const plan: Plan = { ...(flags.plan ?? currentPlan()), boxes: [] }
+  if (flags.facesOnly) {
+    plan.pose = undefined
+    if (flags.poseHints?.length) plan.poseHints = flags.poseHints
+  }
+  if (!plan.face && !plan.pose) return { points: { faces: [], bodies: [] }, engine: '未安装' }
+  if (
+    flags.plan &&
+    ((plan.face && !installed('face')) ||
+      (plan.group && !installed('yunet')) ||
+      (plan.pose && !installed(plan.pose)))
+  )
+    throw Error('所选识别模型未安装')
+  const key = JSON.stringify([!!flags.plan, gpu, plan.face, plan.pose, plan.group])
+  const entries = cache.get(canvas) ?? new Map<string, Promise<Analysis>>()
+  const prior = entries.get(key)
+  if (!plan.poseHints && !flags.refresh && prior) return prior
+  const result = enqueue(async () => {
+    let groupFailed = false
+    if (plan.group)
+      try {
+        plan.boxes = await boxes(canvas, gpu)
+      } catch (error) {
+        groupFailed = true
+        console.warn('合照增强不可用，使用基础识别', error)
+      }
+    const { result: points, engine } = await withFallback<Landmarks>(canvas, gpu, plan)
+    return { points, engine, groupFailed }
+  })
+  // Saved poses are specific to one edit. A retry must not change the
+  // ordinary face-only result reused by other workflows on this canvas.
+  if (plan.poseHints) return result
+  cache.set(canvas, entries)
+  entries.set(key, result)
+  const discard = () => {
+    if (entries.get(key) === result) entries.delete(key)
+  }
+  result.then((value) => {
+    if (value.groupFailed) discard()
+  }, discard)
+  return result
+}
+export function segment(canvas: HTMLCanvasElement, gpu: boolean) {
+  if (!installed('segment')) throw Error('请先安装智能选区模型')
+  return enqueue(() => withFallback<Mask>(canvas, gpu))
+}

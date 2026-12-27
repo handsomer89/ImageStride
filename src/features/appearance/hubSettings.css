@@ -1,0 +1,108 @@
+.is-hub-settings,
+.is-hub-settings form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+.is-hub-settings .ih-choice,
+.is-hub-settings .ih-actions,
+.is-hub-settings .ih-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.is-hub-settings form {
+  gap: 7px;
+}
+.is-hub-settings label {
+  display: grid;
+  grid-template-columns: 6.5em minmax(0, 1fr);
+  align-items: center;
+  min-width: 0;
+  flex: 1;
+  gap: 4px;
+}
+.is-hub-settings input,
+.is-hub-settings select {
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: 5px;
+  border: 1px solid #42444b;
+  background: var(--bar);
+  text-overflow: ellipsis;
+}
+.is-hub-settings input:read-only {
+  color: var(--sub);
+}
+.is-hub-settings input:focus,
+.is-hub-settings select:focus {
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
+}
+.is-hub-settings button:not(.primary) {
+  font-size: 12px;
+  padding: 7px;
+  color: #c4c6ce;
+}
+.is-hub-settings button:enabled:not(.primary):hover,
+.is-hub-settings .ih-title button {
+  color: var(--accent);
+}
+.is-hub-settings p {
+  margin: 0;
+  line-height: 1.6;
+}
+.is-hub-settings p[role='alert'] {
+  color: #ffb497;
+}
+.is-hub-settings .ih-title {
+  border-top: 1px solid var(--line);
+  padding-top: 9px;
+  justify-content: space-between;
+}
+.ih-description {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 9px;
+}
+.ih-description b {
+  max-width: calc(100% - 84px);
+}
+.ih-description b,
+.ih-description small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ih-description small,
+.ih-description span {
+  font-size: 12px;
+  color: var(--sub);
+}
+.ih-description small {
+  width: 100%;
+  user-select: text;
+}
+.is-hub-settings details label {
+  margin-block: 8px;
+}
+.is-hub-settings .ih-actions {
+  justify-content: end;
+  gap: 14px;
+}
+@media (max-width: 470px) {
+  .is-hub-settings label {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .is-hub-settings .ih-choice {
+    align-items: end;
+  }
+}

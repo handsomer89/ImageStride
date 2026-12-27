@@ -1,0 +1,87 @@
+.appearance-settings {
+  display: grid;
+  gap: 9px;
+  font-size: 12px;
+  color: #e4e6ea;
+  min-width: 0;
+}
+.appearance-heading,
+.appearance-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.appearance-heading strong {
+  font-size: 13px;
+  margin-right: auto;
+}
+.appearance-heading button {
+  font-size: 12px;
+  color: #c4c6ce;
+  height: 24px;
+  padding-inline: 6px;
+}
+.appearance-heading button:enabled:hover {
+  color: var(--accent);
+}
+.appearance-swatches {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+}
+.appearance-settings .appearance-swatches label {
+  display: grid;
+  justify-items: center;
+  position: relative;
+  gap: 6px;
+  padding: 8px 0 6px;
+  border-radius: 6px;
+  color: #c8cbd2;
+  cursor: pointer;
+}
+.appearance-swatches label:hover {
+  background: #ffffff0a;
+}
+.appearance-settings .appearance-swatches label:has(:checked) {
+  background: var(--accent-tint);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+  color: var(--accent);
+}
+.appearance-swatches label:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.appearance-swatches input[type='radio'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.appearance-swatches span {
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  color: var(--on-accent);
+}
+.appearance-swatches span svg {
+  stroke-width: 2.8;
+}
+.appearance-note {
+  color: #b7bac4;
+  font-size: 11.5px;
+}
+.appearance-note i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--intensive);
+  box-shadow: inset 0 0 0 1px #ffffff24;
+}
+.appearance-settings [role='status'] {
+  color: #ffb497;
+}

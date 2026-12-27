@@ -1,0 +1,201 @@
+.guard-panel {
+  --guard-tone: var(--accent);
+  container-type: inline-size;
+  margin: 11px 12px 12px;
+  border: 1px solid var(--accent-line);
+  border-radius: 8px;
+  background: linear-gradient(var(--accent-quiet), var(--accent-quiet)), #1c1e20;
+  padding: 7px 11px;
+  font-size: 12px;
+}
+.guard-panel:is([data-state='paused'], [data-state='zero']) {
+  --guard-tone: var(--sub);
+  border-color: var(--line);
+  background: var(--bar);
+}
+.guard-panel:is([data-state='missing'], [data-state='failed']) {
+  --guard-tone: #e5b578;
+  border-color: color-mix(in srgb, var(--guard-tone) 23%, transparent);
+  background: var(--bar);
+}
+.guard-panel .guard-header,
+.guard-summary,
+.guard-panel fieldset > label,
+.guard-label,
+.guard-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.guard-panel .guard-title {
+  justify-content: flex-start;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  height: 27px;
+  color: #f2f3f4;
+  font-size: 14px;
+  font-weight: 600;
+}
+.guard-panel .guard-title:hover {
+  color: var(--guard-tone);
+  background: transparent;
+}
+.guard-icon {
+  display: grid;
+  place-content: center;
+  color: var(--guard-tone);
+}
+.guard-panel[data-state='pending'] .guard-icon svg {
+  animation: guard-busy 1.2s linear infinite;
+}
+@keyframes guard-busy {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .guard-panel[data-state='pending'] .guard-icon svg {
+    animation: none;
+  }
+}
+.guard-title > svg {
+  color: var(--sub);
+  margin-left: -4px;
+}
+.guard-switch {
+  display: inline-flex;
+  align-items: center;
+  height: 27px;
+  cursor: pointer;
+}
+.guard-switch input[type='checkbox'] {
+  position: relative;
+  appearance: none;
+  cursor: pointer;
+  border: 0;
+  border-radius: 10px;
+  width: 30px;
+  height: 17px;
+  margin: 0;
+  background: #51545b;
+}
+.guard-switch input[type='checkbox']:checked {
+  background: var(--accent);
+}
+.guard-switch input::before {
+  content: '';
+  position: absolute;
+  inset: 3px auto auto 3px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #e7e9ed;
+}
+.guard-switch input:checked::before {
+  left: 16px;
+  background: var(--on-accent);
+}
+.guard-switch input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.guard-summary {
+  min-height: 21px;
+  padding-left: 25px;
+  color: #bdc2c7;
+  justify-content: space-between;
+}
+.guard-panel:is([data-state='missing'], [data-state='failed'], [data-state='ready']) .guard-summary > span {
+  color: var(--guard-tone);
+}
+.guard-summary button,
+.guard-actions button,
+.guard-create {
+  padding: 3px 5px;
+  line-height: 16px;
+  color: var(--accent);
+}
+.guard-summary button[aria-pressed='true'] {
+  background: var(--accent-selected);
+}
+.guard-body {
+  padding-top: 7px;
+  margin-top: 7px;
+  border-top: 1px solid var(--line);
+}
+.guard-panel fieldset {
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  margin: 0;
+}
+.guard-panel fieldset > label {
+  padding: 6px 0;
+  cursor: pointer;
+  color: #c7cbd1;
+}
+.guard-panel fieldset input[type='checkbox'] {
+  margin: 0;
+}
+.guard-panel fieldset:disabled {
+  opacity: 0.5;
+}
+.guard-label {
+  border-top: 1px solid var(--line);
+  padding-top: 9px;
+  margin-top: 8px;
+  color: #dbdce0;
+}
+.guard-label i {
+  background: #27c4ff;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.guard-label.freeze i {
+  background: #ff525e;
+}
+.guard-label button {
+  margin-left: auto;
+  color: var(--sub);
+}
+.guard-label button:disabled {
+  opacity: 0.4;
+}
+.guard-label button:hover {
+  color: var(--accent);
+}
+.guard-panel .mask-tools button {
+  white-space: nowrap;
+}
+.guard-actions {
+  padding-top: 7px;
+  margin-top: 6px;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+}
+.guard-actions button {
+  color: var(--sub);
+  min-height: 26px;
+}
+.guard-actions button:hover {
+  color: #fff;
+}
+.guard-create {
+  padding-block: 6px;
+  margin-top: 4px;
+}
+@container (width < 255px) {
+  .guard-summary {
+    padding-left: 0;
+  }
+  .guard-panel .mask-tools button {
+    padding-inline: 2px;
+    gap: 3px;
+  }
+  .guard-actions button {
+    padding-inline: 2px;
+    gap: 3px;
+  }
+}

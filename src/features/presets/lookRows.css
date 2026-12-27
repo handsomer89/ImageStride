@@ -1,0 +1,17 @@
+/* The delete button always occupies its own column. Keep the existing
+   hover controls to its left, including when the heart is already visible. */
+.lb-cell .lb-remove-preset {
+  flex: 0 0 24px;
+  height: 24px;
+  color: var(--sub);
+}
+.lb-cell .lb-remove-preset:is(:hover, :focus-visible) {
+  background: #ff776b1c;
+  color: #ffaba2;
+}
+.lb-cell:has(.lb-remove-preset) .lb-heart {
+  right: 24px;
+}
+.lb-cell:has(.lb-remove-preset) .lb-info {
+  right: 48px;
+}

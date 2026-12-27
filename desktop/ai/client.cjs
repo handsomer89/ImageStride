@@ -1,0 +1,259 @@
+const { join } = require('node:path')
+const { denoisePlan, validRect, validSize } = require('./denoise/grid.mjs')
+const { validObjectRequest } = require('./sam/request.cjs')
+const ids = new Map([
+  ['faces', 'yunet'],
+  ['matte', 'matte'],
+  ['blemish', 'abpn'],
+  ['tone', 'smooth'],
+  ['detail', 'detail'],
+  ['identity', 'sface'],
+  ['depth', 'depth'],
+  ['denoise', 'denoise'],
+  ['object', 'sam-decoder'],
+])
+
+const alternatives = new Map([
+  ['denoise', ['drunet']],
+  ['depth', ['depth-full']],
+  ['detail', ['quick']],
+  ['matte', ['biref', 'biref-lite']],
+])
+function validMap(map) {
+  if (!map) return false
+  const { width, height, data, area } = map
+  if (
+    ![width, height].every((n) => Number.isInteger(n) && n > 0 && n <= 512) ||
+    !(data instanceof Uint8Array) ||
+    data.length !== width * height ||
+    data.some((x) => x > 100)
+  )
+    return false
+  return (
+    area === undefined ||
+    (!!area &&
+      [area.x, area.y, area.w, area.h].every(Number.isFinite) &&
+      area.x >= 0 &&
+      area.y >= 0 &&
+      area.w > 0 &&
+      area.h > 0 &&
+      area.x + area.w <= 1.000001 &&
+      area.y + area.h <= 1.000001)
+  )
+}
+function validDenoise(input, compact) {
+  const { task, rgba, width, height, rect, variant, strength, denoiseWindow } = input
+  if (task !== 'denoise') return rect === undefined && denoiseWindow === undefined
+  if (!validSize(width, height) || !Number.isInteger(strength) || strength < 0 || strength > 100) return false
+  if (denoiseWindow === undefined) return rect === undefined || validRect(width, height, rect)
+  // The backing buffer of a subarray could contain the whole photograph.
+  // Check the minimal reflected tile extent against the host memory profile.
+  if (!(rgba.buffer instanceof ArrayBuffer) || rgba.byteOffset || rgba.buffer.byteLength !== rgba.byteLength)
+    return false
+  try {
+    denoisePlan({ width, height, rect, model: variant ?? 'denoise', compact, denoiseWindow })
+    return true
+  } catch {
+    return false
+  }
+}
+function validRequest(input, compact = false) {
+  if (!input || typeof input !== 'object') return false
+  const { task, rgba, width, height, gpu, strength, strengthMap, variant } = input
+  if (
+    input.requestId !== undefined &&
+    (typeof input.requestId !== 'string' || !/^[0-9a-f-]{36}$/i.test(input.requestId))
+  )
+    return false
+  if (task === 'object') return validObjectRequest(input)
+  const biref = task === 'matte' && (variant === 'biref' || variant === 'biref-lite')
+  const limit = task === 'denoise' ? 12000 : task === 'detail' ? 5120 : biref ? 2048 : task === 'faces' ? 1600 : 1280
+  return (
+    ids.has(task) &&
+    input.points === undefined &&
+    (variant === undefined || variant === ids.get(task) || !!alternatives.get(task)?.includes(variant)) &&
+    typeof gpu === 'boolean' &&
+    [width, height].every((n) => Number.isInteger(n) && n > 0 && n <= limit) &&
+    (rgba instanceof Uint8ClampedArray || rgba instanceof Uint8Array) &&
+    rgba.byteLength === width * height * 4 &&
+    (strengthMap === undefined || (task === 'detail' && validMap(strengthMap))) &&
+    (task !== 'detail' ||
+      (width * height <= 8388608 && Number.isInteger(strength) && strength >= 0 && strength <= 100)) &&
+    validDenoise(input, compact) &&
+    (task !== 'identity' || (width === 112 && height === 112)) &&
+    (task !== 'depth' || [width, height].every((n) => n >= 56 && n <= 518 && n % 14 === 0)) &&
+    (task !== 'tone' || (width === 512 && height === 512)) &&
+    (task !== 'matte' || biref || (width % 32 === 0 && height % 32 === 0))
+  )
+}
+
+function payload(input, id, location, compact, encoderLocation) {
+  // Never forward arbitrary renderer properties to the process that loads native graphs.
+  const { task, width, height, rgba, gpu, strength, strengthMap: map } = input
+  if (task === 'object')
+    return { task, width, height, rgba, gpu, points: input.points, id, encoderLocation, location, compact }
+  const region = input.rect
+  const rect = region && { x: region.x, y: region.y, w: region.w, h: region.h }
+  const source = input.denoiseWindow
+  const denoiseWindow = source && {
+    fullWidth: source.fullWidth,
+    fullHeight: source.fullHeight,
+    x: source.x,
+    y: source.y,
+    ...(id === 'drunet' ? { noiseBin: source.noiseBin } : {}),
+  }
+  const area = map?.area
+  const strengthMap = map && {
+    width: map.width,
+    height: map.height,
+    data: map.data,
+    area: area && { x: area.x, y: area.y, w: area.w, h: area.h },
+  }
+  return { task, width, height, rgba, gpu, strength, strengthMap, rect, denoiseWindow, location, id, compact }
+}
+
+function createInference({ utilityProcess, store, compact, progress, devices }) {
+  let child, active, deadline, idle, last
+  let closed = false
+  // Keep actual waiting jobs, not chained callbacks that retain a cancelled
+  // preview's pixel buffer until every preceding export is complete.
+  const waiting = []
+
+  function retire() {
+    clearTimeout(idle)
+    const proc = child
+    child = undefined
+    proc?.kill()
+  }
+  function releaseIdle() {
+    if (!child || active || waiting.length) return false
+    retire()
+    return true
+  }
+  function finish(job, error, result) {
+    if (active !== job) return
+    clearTimeout(deadline)
+    job.input = undefined
+    active = undefined
+    // Keep this timeout running while the next model's path is checked.
+    // A failed or cancelled lookup must never leave a worker resident forever.
+    if (job.posted && child && !closed) {
+      idle = setTimeout(retire, job.task === 'object' ? (compact ? 12000 : 30000) : compact ? 20000 : 60000)
+      idle.unref()
+    }
+    if (error) job.reject(error)
+    else {
+      last = { task: job.task, backend: result.backend, ms: result.ms, fallback: result.fallback }
+      job.resolve(result)
+    }
+    advance()
+  }
+  function stop() {
+    retire()
+    if (active) finish(active, Error('本地推理已停止'))
+  }
+  function cancel(requestId) {
+    if (active && active.requestId === requestId) {
+      if (active.posted) stop()
+      else finish(active, Error('已取消'))
+      return
+    }
+    if (requestId === undefined) return
+    const index = waiting.findIndex((job) => job.requestId === requestId)
+    if (index < 0) return
+    const [job] = waiting.splice(index, 1)
+    job.input = undefined
+    job.reject(Error('已取消'))
+  }
+  function spawn() {
+    const proc = utilityProcess.fork(join(__dirname, 'worker.cjs'), [], {
+      serviceName: 'ImageStride · 本地推理',
+      env: { ...process.env, ORT_DISABLE_TELEMETRY: '1' },
+    })
+    proc.on('message', (msg) => {
+      if (child !== proc || !active?.posted) return
+      if (msg.progress) {
+        deadline.refresh()
+        progress?.({ ...msg.progress, requestId: active.requestId })
+        return
+      }
+      finish(active, msg.error ? Error(msg.error) : null, msg)
+    })
+    proc.once('exit', () => {
+      if (child !== proc) return
+      clearTimeout(idle)
+      child = undefined
+      if (active?.posted) finish(active, Error('推理进程意外退出'))
+    })
+    return proc
+  }
+  async function post(job) {
+    const id = job.task === 'object' ? ids.get(job.task) : (job.input.variant ?? ids.get(job.task))
+    // Both components are resolved by the application store. No path or
+    // model variant from an object-selection request reaches this worker.
+    const encoderLocation = job.task === 'object' ? await store.path('sam-encoder') : undefined
+    if (job !== active) return
+    const location = await store.path(id)
+    if (job !== active) return
+    const message = payload(job.input, id, location, compact, encoderLocation)
+    if (message.gpu && devices) {
+      // Resolve an opaque saved preference against the host's DXGI listing.
+      // Never pass an adapter index supplied directly by the renderer.
+      message.deviceIds = await devices(job.preferred)
+      if (job !== active) return
+    }
+    job.input = undefined
+    clearTimeout(idle)
+    const proc = (child ??= spawn())
+    job.posted = true
+    deadline.refresh()
+    proc.postMessage(message)
+  }
+  function advance() {
+    if (active || closed || !waiting.length) return
+    const job = (active = waiting.shift())
+    deadline = setTimeout(() => {
+      if (active !== job) return
+      if (job.posted) retire()
+      finish(job, Error('推理超时'))
+    }, 180000)
+    post(job).catch((error) => {
+      if (active !== job) return
+      if (job.posted) retire()
+      finish(job, error)
+    })
+  }
+  function infer(input, preferred) {
+    if (!validRequest(input, compact)) throw Error('无效的本地推理请求')
+    if (preferred !== undefined && (typeof preferred !== 'string' || preferred.length > 64))
+      throw Error('无效的显卡选择')
+    if (closed) return Promise.reject(Error('应用正在关闭'))
+    if (waiting.length + Number(!!active) >= 6) throw Error('请稍后重试，当前有多项任务')
+    const { task, requestId } = input
+    if (requestId && (active?.requestId === requestId || waiting.some((job) => job.requestId === requestId)))
+      throw Error('重复的推理任务')
+    if (task === 'object') {
+      // Snapshot just the whitelisted click state while it waits in the queue.
+      const { width, height, rgba, gpu } = input
+      const points = input.points.map(({ x, y, positive }) => ({ x, y, positive }))
+      input = { task, width, height, rgba, gpu, points }
+    }
+    const { promise, resolve, reject } = Promise.withResolvers()
+    waiting.push({ task, requestId, input, preferred, resolve, reject })
+    advance()
+    return promise
+  }
+  return {
+    infer,
+    cancel,
+    last: () => last,
+    stop,
+    releaseIdle,
+    close() {
+      closed = true
+      for (const job of waiting.splice(0)) job.reject(Error('应用正在关闭'))
+      stop()
+    },
+  }
+}
+module.exports = { createInference, validRequest }

@@ -1,0 +1,23 @@
+.project-home .home-top .brand {
+  display: flex;
+  align-items: center;
+}
+.project-home .home-top button span {
+  margin-left: 7px;
+  color: var(--gold);
+  max-width: 32vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.project-home .shelf-heading label:focus-within {
+  border-color: var(--gold);
+}
+.project-home .shelf-heading input:focus {
+  outline: none;
+}
+.project-home .project-grid article[data-current='true'] {
+  outline: 1px solid var(--gold);
+}
+.project-home .project-grid article[data-current='true'] .cover span {
+  color: var(--gold);
+}

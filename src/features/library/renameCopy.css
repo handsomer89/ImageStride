@@ -1,0 +1,73 @@
+.fs-copy-name {
+  width: min(384px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  padding: 18px 20px;
+  border: 1px solid #46484e;
+  border-radius: 10px;
+  background: var(--panel);
+  color: #e6e6e9;
+  box-shadow: 0 18px 60px #0009;
+  overflow: auto;
+}
+.fs-copy-name::backdrop {
+  background: #06070999;
+}
+.fs-copy-name header,
+.fs-copy-field,
+.fs-copy-name footer {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.fs-copy-name header {
+  margin-bottom: 16px;
+  font-size: 15px;
+}
+.fs-copy-name header > svg {
+  color: var(--accent);
+}
+.fs-copy-name header button {
+  margin-left: auto;
+  padding: 5px;
+}
+.fs-copy-field {
+  margin-top: 6px;
+  padding: 0 10px;
+  background: #18191c;
+  border: 1px solid #4c4d53;
+  border-radius: 5px;
+}
+.fs-copy-field:focus-within {
+  border-color: var(--accent);
+}
+.fs-copy-field input {
+  min-width: 0;
+  flex: 1;
+  height: 34px;
+  padding: 0;
+  background: transparent;
+  outline: none;
+  border: 0;
+}
+.fs-copy-field span,
+.fs-copy-name p,
+.fs-copy-name small {
+  color: var(--sub);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.fs-copy-name p {
+  margin: 8px 0;
+}
+.fs-copy-name [role='alert'] {
+  color: #ffc176;
+}
+.fs-copy-name footer {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-top: 18px;
+}
+.fs-copy-name footer button {
+  height: 32px;
+  padding: 0 14px;
+}

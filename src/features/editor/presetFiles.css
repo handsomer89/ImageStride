@@ -1,0 +1,96 @@
+.preset-files {
+  position: relative;
+  container: preset-header / inline-size;
+  font-size: 12px;
+  z-index: 2;
+}
+.preset-files .panel-title.pf-title {
+  display: flex;
+  align-items: center;
+  position: relative;
+  height: 42px;
+  gap: 6px;
+  padding: 0;
+}
+.pf-title > strong {
+  margin-right: auto;
+  font-size: 14px;
+  font-weight: 500;
+  color: #f2f2f3;
+}
+.preset-files .panel-title.pf-title > .pf-browse,
+.preset-files .panel-title.pf-title > .lb-disclosure > button {
+  flex: none;
+  width: auto;
+  height: 27px;
+  padding-inline: 11px;
+  background: #313338;
+  font-size: 12px;
+  font-weight: 500;
+  color: #e1e3e9;
+}
+.preset-files .panel-title.pf-title > .pf-browse:hover,
+.preset-files .panel-title.pf-title > .lb-disclosure > button:is(:hover, [aria-expanded='true']) {
+  background: var(--accent-selected);
+  color: var(--accent);
+}
+.preset-files .pf-title > button[aria-label='关闭预设'] {
+  width: 24px;
+  height: 26px;
+  margin-left: 3px;
+  color: var(--sub);
+}
+@container preset-header (max-width: 190px) {
+  .preset-files .panel-title.pf-title {
+    gap: 3px;
+  }
+  .preset-files .panel-title.pf-title > .pf-browse,
+  .preset-files .panel-title.pf-title > .lb-disclosure > button {
+    padding-inline: 7px;
+  }
+}
+.pf-local-import {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+}
+.pf-local-import .pf-from-disk {
+  padding-inline: 9px;
+  color: var(--accent);
+  background: var(--accent-tint);
+  border: 1px solid var(--accent-line);
+}
+.pf-local-import .pf-from-disk:hover:enabled {
+  background: var(--accent-selected);
+  border-color: var(--accent-border);
+}
+.pf-notice {
+  color: #ffbb91;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  background: #191a1d;
+  border-radius: 5px;
+  padding: 7px 9px;
+  margin-bottom: 6px;
+}
+.pf-notice button {
+  float: right;
+  width: 20px;
+  height: 20px;
+}
+.pf-notice summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.hub-dialog > .pf-notice {
+  flex: none;
+  max-height: min(25vh, 150px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 9px var(--hub-pad);
+  background: #382e27;
+  user-select: text;
+}

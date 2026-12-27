@@ -1,0 +1,154 @@
+.popup:has(.is-help) {
+  width: min(760px, 94vw);
+  inset: max(44px, env(titlebar-area-height, 44px)) 0 0;
+  max-height: calc(100dvh - 58px);
+}
+.popup .modal-content:has(> .is-help) {
+  max-height: calc(100dvh - 112px);
+  padding: 15px 20px 18px;
+  overscroll-behavior: contain;
+}
+.is-help a {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--accent);
+  text-decoration: none;
+}
+.is-help a:focus-visible,
+.help-reader:focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
+}
+.is-help .help-manual {
+  display: flex;
+  gap: 10px;
+  padding: 11px 14px;
+  font-weight: 600;
+  border: 1px solid var(--accent-border);
+  border-radius: 6px;
+  background: var(--accent-quiet);
+}
+.help-manual svg:last-child {
+  margin-left: auto;
+}
+.is-help .help-manual:hover {
+  background: var(--accent-tint);
+}
+.is-help p[role='alert'] {
+  color: #ffb692;
+  margin-block: 8px 0;
+}
+.is-about h2 {
+  margin: 18px 0 11px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.help-brand,
+.help-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  user-select: text;
+}
+.help-brand svg {
+  color: var(--accent);
+}
+.help-brand strong {
+  font-size: 19px;
+  letter-spacing: -0.45px;
+}
+.help-brand span,
+.help-links span {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--sub);
+}
+.is-help .is-about p {
+  color: #c7c9cf;
+  margin: 7px 0;
+  user-select: text;
+}
+.help-links a {
+  word-break: break-all;
+  font-size: 12px;
+}
+.help-links a:hover {
+  text-decoration: underline;
+}
+.help-licenses {
+  display: grid;
+  grid-template-columns: minmax(164px, 31%) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: clamp(166px, 100dvh - 357px, 358px);
+  margin-top: 16px;
+  border: 1px solid #414247;
+  border-radius: 7px;
+  overflow: hidden;
+}
+.help-licenses nav,
+.help-reader {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.help-licenses nav {
+  padding: 6px;
+  border-right: 1px solid var(--line);
+}
+.help-licenses button {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 8px 10px;
+  font-size: 12px;
+  white-space: normal;
+  text-align: left;
+  line-height: 1.5;
+}
+.help-licenses button[aria-current] {
+  color: var(--accent);
+  background: var(--accent-tint);
+  font-weight: 600;
+}
+.help-reader {
+  position: relative;
+  background: var(--bar);
+  user-select: text;
+  scrollbar-gutter: stable;
+}
+.help-reader section {
+  padding: 14px 16px 20px;
+  min-height: 100%;
+}
+.help-reader section + section {
+  border-top: 1px solid var(--line);
+}
+.help-reader h3 {
+  font-size: 13px;
+  margin: 0 0 9px;
+}
+.help-reader pre {
+  margin: 0;
+  line-height: 1.75;
+  color: #c7c9cf;
+  font-family: inherit;
+  font-size: 12px;
+}
+@media (max-height: 560px) {
+  .popup .modal-content:has(> .is-help) {
+    padding-block: 10px;
+  }
+  .is-help .help-manual {
+    padding-block: 8px;
+  }
+  .is-about h2,
+  .help-licenses {
+    margin-top: 9px;
+  }
+  .is-about h2 {
+    margin-bottom: 5px;
+  }
+  .is-help .is-about p {
+    margin: 3px 0;
+  }
+}

@@ -1,0 +1,89 @@
+.studio .panel-rail[data-side] {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+.studio .panel-rail[data-side='left'] {
+  border-left: 0;
+  border-right: 1px solid #111215;
+}
+.studio .panel-rail[data-side] button {
+  width: calc(100% - 6px);
+  min-width: 0;
+  min-height: 42px;
+  padding-inline: 1px;
+  touch-action: pan-y;
+}
+.studio .panel-rail[data-side] button.active::before {
+  left: -3px;
+}
+.studio .panel-rail[data-side='left'] button.active::before {
+  left: auto;
+  right: -3px;
+}
+.studio .panel-rail[data-collapsed='true'] button.active {
+  color: var(--accent);
+  background: none;
+}
+.studio .panel-rail[data-collapsed='true'] button.active:hover {
+  background: var(--accent-tint);
+}
+.studio .panel-rail[data-collapsed='true'] button.active::before {
+  height: 14px;
+}
+.panel-rail .rail-position {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.panel-rail .rail-icon {
+  display: inline-flex;
+  position: relative;
+  flex: none;
+  pointer-events: none;
+}
+
+.panel-rail .rail-adjusted {
+  position: absolute;
+  top: -1px;
+  right: -4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--bar);
+}
+
+.panel-rail button[data-moving] {
+  cursor: grabbing;
+  opacity: 0.52;
+}
+.studio .panel-rail button[data-drop] {
+  background: var(--accent-surface);
+}
+.panel-rail button[data-drop]::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+.panel-rail button[data-drop='before']::after {
+  top: -1px;
+}
+.panel-rail button[data-drop='after']::after {
+  bottom: -1px;
+}
+@media (forced-colors: active) {
+  .panel-rail .rail-adjusted,
+  .panel-rail button[data-drop]::after {
+    background: ButtonText;
+    outline: 1px solid ButtonFace;
+    forced-color-adjust: none;
+  }
+}

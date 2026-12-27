@@ -1,0 +1,40 @@
+/* The two crops share a compressed, offline sprite. Referencing it once in
+   CSS avoids duplicating a data URL on every cell and every hover. */
+.example-cleanup {
+  --tool-sheet: url('../../assets/examples/cleanup.webp?inline');
+}
+.example-restoration {
+  --tool-sheet: url('../../assets/examples/restoration.webp?inline');
+}
+.example-lighting {
+  --tool-sheet: url('../../assets/examples/lighting.webp?inline');
+}
+.example-portrait {
+  --tool-sheet: url('../../assets/examples/portrait.webp?inline');
+}
+.tool-example {
+  display: flex;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+.tool-example > span {
+  width: 50%;
+  background: var(--tool-sheet) no-repeat;
+  background-size: auto 418.41%;
+}
+.tool-example[data-monochrome='true'] {
+  filter: grayscale(1);
+}
+.tool-example::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  transform: translateX(-50%);
+  background: #fffe;
+}

@@ -1,0 +1,135 @@
+import { expect, test } from '@playwright/test'
+import { pathToFileURL } from 'node:url'
+
+const manual = pathToFileURL('public/help/index.html').href
+test.use({ offline: true, colorScheme: 'light' })
+
+test('帮助可通过 file:// 独立打开，链接完整且不会访问外部资源', async ({ page }) => {
+  const errors: string[] = []
+  page.on('request', (request) => {
+    if (!request.url().startsWith('file:')) errors.push(request.url())
+  })
+  page.on('requestfailed', (request) => errors.push(request.url()))
+  page.on('pageerror', (error) => errors.push(error.message))
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text())
+  })
+  await page.goto(manual)
+  await expect(page.locator('#quickstart')).toBeVisible()
+  await expect(page.locator('#reader')).not.toContainText('后续版本提供')
+  await expect(page.locator('#contents h1')).toContainText('1.0.0')
+  await expect(page.locator('#license')).toContainText('CC BY-NC-SA 4.0')
+  await expect(page.locator('#requirements')).toContainText('Windows 10')
+  const audit = await page.evaluate(() => {
+    const ids = Array.from(document.querySelectorAll('[id]'), (el) => el.id)
+    const anchors = Array.from(document.links)
+    return {
+      chapters: Array.from(document.querySelectorAll('article'), (el) => el.id),
+      empty: Array.from(document.querySelectorAll('article')).filter((el) => !el.querySelector('h3')).length,
+      duplicates: ids.filter((id, i) => ids.indexOf(id) !== i),
+      invalid: anchors.filter((a) => !document.getElementById(a.hash.slice(1))).map((a) => a.href),
+      missing: Array.from(document.images).filter((image) => !image.naturalWidth).length,
+    }
+  })
+  expect(audit.chapters).toEqual(expect.arrayContaining([
+    'quickstart', 'requirements', 'settings', 'projects', 'workspace', 'raw', 'library', 'culling',
+    'tools', 'portrait', 'garment', 'models', 'generation', 'workflows', 'presets', 'hub', 'sync',
+    'export', 'batch', 'shortcuts', 'troubleshooting', 'storage', 'privacy', 'license',
+  ]))
+  expect(audit.empty).toBe(0)
+  expect(audit.duplicates).toEqual([])
+  expect(audit.invalid).toEqual([])
+  expect(audit.missing).toBe(0)
+  await page.getByRole('button', { name: '放大工作区示例图' }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.locator('#rail a[href="#requirements"]').click()
+  await page.locator('#outline a').last().click()
+  const target = page.url()
+  await page.reload()
+  await expect(page.locator('#requirements')).toBeVisible()
+  expect(page.url()).toBe(target)
+  await page.locator('#reader footer a[href="#privacy"]').click()
+  await page.goBack()
+  await expect(page.locator('#requirements')).toBeVisible()
+  await expect(page.locator('#groups [aria-current]')).toHaveAttribute('href', '#requirements')
+  expect(errors).toEqual([])
+})
+
+test('全文搜索区分快捷键，支持多词、键盘跳转、高亮与清除', async ({ page }) => {
+  await page.goto(manual)
+  const search = page.getByRole('combobox', { name: '搜索帮助文档' })
+  await page.keyboard.press('/')
+  await expect(search).toBeFocused()
+  await search.fill('AI')
+  await expect(page.getByRole('option').first()).not.toContainText('RAW 机型检索')
+  await search.fill('Ctrl + S')
+  await search.press('Enter')
+  await expect(page.locator('article:visible')).toHaveId('shortcuts')
+  await expect(page.locator('#shortcuts mark')).toHaveText(['Ctrl+S'])
+  await page.keyboard.press('Escape')
+  await expect(page.locator('article mark')).toHaveCount(0)
+  await search.fill('降噪 亮度')
+  await search.press('ArrowDown')
+  const label = await page.locator('#matches [aria-selected="true"] strong').textContent()
+  await search.press('Enter')
+  await expect(page.locator('article:visible h2')).toHaveText(label!)
+  await expect(page.locator('article:visible mark').first()).toBeInViewport()
+  await search.fill('<img src=x onerror=alert(1)>')
+  await expect(page.locator('#count')).toContainText('未找到')
+  await expect(page.locator('#results img')).toHaveCount(0)
+  await search.press('Escape')
+  await expect(page.locator('#results')).toBeHidden()
+})
+
+test('机型查询保留 LibRaw 限制，支持中文品牌、别名和不带标点的型号', async ({ page }) => {
+  await page.goto(manual)
+  const search = page.getByRole('combobox')
+  await search.fill('尼康 Z6III')
+  await search.press('Enter')
+  await expect(page).toHaveURL(manual + '#raw-cameras')
+  await expect(page.locator('#raw-cameras')).toBeInViewport()
+  await expect(page.locator('#model-list')).toContainText('HE/HE*')
+  const camera = page.getByRole('searchbox', { name: '查询 RAW 相机型号' })
+  await camera.fill('富士 XT5')
+  await expect(page.locator('#model-list')).toContainText('X-T5')
+  await camera.fill('ilce7rm5')
+  await expect(page.locator('#model-list')).toContainText('A7R V')
+  await camera.fill('NoSuchCameraModel000')
+  await expect(page.locator('#camera-count')).toContainText('未找到')
+  await camera.clear()
+  expect(await page.locator('#model-list li').count()).toBeGreaterThan(1000)
+  await expect(page.locator('#formats')).toContainText('ARQ')
+})
+
+test('窄屏目录与深色阅读可用，章节不撑宽页面，打印时只保留当前正文', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 600 })
+  await page.goto(manual + '#privacy')
+  await page.getByRole('button', { name: '切换到深色' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await page.getByRole('button', { name: '打开目录' }).click()
+  await expect(page.locator('#contents [aria-current]')).toBeInViewport()
+  await page.locator('#groups a[href="#license"]').click()
+  await expect(page.locator('#contents')).toBeHidden()
+  await expect(page.locator('#license')).toBeVisible()
+  const invalid = await page.evaluate(() => {
+    const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('#groups a'))
+    return links.flatMap((link) => {
+      link.click()
+      const active = document.querySelector('article:not([hidden])')
+      if (active?.id !== link.hash.slice(1) || document.documentElement.scrollWidth > innerWidth) return [link.hash]
+      return []
+    })
+  })
+  expect(invalid).toEqual([])
+  await page.goto(manual + '#export')
+  await page.keyboard.press('End')
+  await page.getByRole('button', { name: '返回顶部' }).click()
+  await expect(page.locator('#export h2')).toBeInViewport()
+  await page.emulateMedia({ media: 'print' })
+  await expect(page.locator('article:visible')).toHaveCount(1)
+  await expect(page.locator('article:visible')).toHaveId('export')
+  await expect(page.locator('.mast')).toBeHidden()
+  await expect(page.locator('#contents')).toBeHidden()
+  await expect(page.locator('#turn')).toBeHidden()
+})

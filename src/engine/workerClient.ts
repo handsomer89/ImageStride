@@ -1,0 +1,136 @@
+import WorkerClass from './exportWorker?worker&inline'
+import type { Edit } from '../core/model'
+import { hardwareEnabled, renderPixels } from './pipeline'
+import { desktop } from '../platform/desktop'
+import { loadBackgroundMaster, withBackgroundMaster } from './masks/backgroundMaster'
+
+type Slot = { worker?: Worker; coolDown?: number; available: Promise<void> }
+const output: Slot = { available: Promise.resolve() }
+const looks: Slot = { available: Promise.resolve() }
+export const exportStats = { gpu: 0, total: 0 }
+
+// Background exports, detail previews and generation share one renderer. Never
+// replace a live response handler or read a second full raster while it is busy.
+export function renderExport(
+  canvas: HTMLCanvasElement,
+  edit: Edit,
+  signal?: AbortSignal,
+): Promise<ImageData> {
+  return enqueue(output, canvas, edit, signal)
+}
+
+// Only a preview-sized frame enters this queue. Keeping one short-lived
+// worker separate lets a preset finish (or be cancelled) during a 45 MP export.
+export function renderLook(input: ImageData, edit: Edit, signal: AbortSignal) {
+  return enqueue(looks, input, edit, signal)
+}
+
+function enqueue(
+  slot: Slot,
+  source: HTMLCanvasElement | ImageData,
+  edit: Edit,
+  signal?: AbortSignal,
+): Promise<ImageData> {
+  if (signal?.aborted) return Promise.reject(signal.reason)
+  const result = slot.available.then(() => renderOne(slot, source, edit, signal))
+  // Leave neither a failed promise nor the last full image attached to the tail.
+  slot.available = result.then(
+    () => undefined,
+    () => undefined,
+  )
+  if (!signal) return result
+  // Release a queued source immediately on cancellation. Its turn will skip
+  // before touching the worker, so the job in front is never interrupted.
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    result.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+  })
+}
+
+async function renderOne(
+  slot: Slot,
+  source: HTMLCanvasElement | ImageData,
+  edit: Edit,
+  signal?: AbortSignal,
+): Promise<ImageData> {
+  signal?.throwIfAborted()
+  const preview = 'data' in source
+  const backgroundPng = preview
+    ? undefined
+    : await loadBackgroundMaster(edit.background, desktop?.loadLayerMaster)
+  signal?.throwIfAborted()
+  const pixels = () =>
+    preview ? source : source.getContext('2d')!.getImageData(0, 0, source.width, source.height)
+  window.clearTimeout(slot.coolDown)
+  let abort: (() => void) | undefined
+  let timeout: number | undefined
+  try {
+    const target = (slot.worker ??= new WorkerClass())
+    const input = pixels()
+    const result = await new Promise<ImageData>((resolve, reject) => {
+      signal?.throwIfAborted()
+      abort = () => reject(signal?.reason)
+      signal?.addEventListener('abort', abort, { once: true })
+      timeout = window.setTimeout(
+        () => reject(new DOMException('本机渲染超时，请重试', 'TimeoutError')),
+        300000,
+      )
+      target.onerror = (e) => {
+        e.preventDefault()
+        reject(new Error(e.message))
+      }
+      target.onmessageerror = () => reject(new Error('导出进程通信中断'))
+      target.onmessage = ({ data }) => {
+        if (data.error) return reject(new Error(data.error))
+        if (!preview && data.accelerated) exportStats.gpu++
+        resolve(data.image)
+      }
+      // Scene artwork is rendered after cropping. Don't send every embedded
+      // preview into the pixel pipeline on large multi-layer documents.
+      target.postMessage(
+        {
+          input,
+          edit: edit.layers?.length ? { ...edit, layers: undefined } : edit,
+          preview,
+          backgroundPng,
+          hardware: hardwareEnabled(),
+        },
+        // Structured-clone the preview. Its source still belongs to usePhoto,
+        // including when the next click cancels this worker mid-render.
+        preview ? [] : [input.data.buffer],
+      )
+    })
+    signal?.throwIfAborted()
+    return result
+  } catch (error) {
+    slot.worker?.terminate()
+    slot.worker = undefined
+    // A cancelled inspection must not start a second, synchronous full-frame
+    // pass on the UI thread. Retain the renderer fallback for worker failures.
+    signal?.throwIfAborted()
+    if (error instanceof DOMException && error.name === 'TimeoutError') throw error
+    if (preview) return renderPixels(source, edit)
+    return withBackgroundMaster(edit.background, backgroundPng, () => {
+      signal?.throwIfAborted()
+      return renderPixels(pixels(), edit)
+    })
+  } finally {
+    if (abort) signal?.removeEventListener('abort', abort)
+    window.clearTimeout(timeout)
+    if (!preview) exportStats.total++
+    const worker = slot.worker
+    if (worker) {
+      worker.onmessage = null
+      worker.onerror = null
+      worker.onmessageerror = null
+      slot.coolDown = window.setTimeout(
+        () => {
+          worker.terminate()
+          if (slot.worker === worker) slot.worker = undefined
+        },
+        preview ? 8000 : 30000,
+      )
+    }
+  }
+}

@@ -1,0 +1,349 @@
+/* Each dock is a track or a bounded overlay. The viewer, its canvas and
+   the filmstrip retain the same React identity while the grid reflows. */
+.studio .work.ws-grid {
+  position: relative;
+  min-width: 0;
+  isolation: isolate;
+  overflow: hidden;
+}
+.ws-grid > .ws-toolbox {
+  grid-area: tools;
+}
+.ws-grid > .film {
+  grid-area: film;
+  position: relative;
+}
+.work.ws-grid > .stage,
+.work.ws-grid > .fs-info {
+  grid-area: photo;
+}
+.work.ws-grid > .stage {
+  min-width: 0;
+}
+.studio:not(.zen) .work.ws-grid > aside.ws-panel {
+  grid-area: panel;
+  position: relative;
+  z-index: 3;
+  min-width: 0;
+  background: var(--panel);
+  border: 0;
+  grid-template-columns: minmax(0, 1fr) var(--rail);
+  grid-template-rows: 24px minmax(0, 1fr) auto;
+  grid-template-areas: 'header header' 'body rail' 'sync rail';
+  box-shadow: 0 0 0 1px #101114;
+}
+.studio:not(.zen) .work.ws-grid > aside.ws-panel[data-edge='left'] {
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+  grid-template-areas: 'header header' 'rail body' 'rail sync';
+}
+.studio:not(.zen) .work.ws-grid > aside.ws-panel[data-edge='floating'] {
+  grid-area: unset;
+  position: absolute;
+  z-index: 9;
+  grid-template-rows: 30px minmax(0, 1fr) auto;
+  border-radius: 9px;
+  box-shadow:
+    0 0 0 1px #565960,
+    0 10px 36px #000a;
+}
+.ws-panel[data-edge='floating'] > .ws-dock-bar {
+  border-radius: 9px 9px 0 0;
+}
+.ws-panel[data-edge='floating'] > .panel-rail {
+  border-radius: 0 0 9px;
+}
+.ws-panel[data-edge='floating'] > .sync-bar {
+  border-radius: 0 0 0 9px;
+}
+.ws-panel > .inspector {
+  grid-area: body;
+  min-width: 0;
+}
+.ws-panel > .sync-bar {
+  grid-area: sync;
+}
+.ws-grid .ws-panel > .panel-rail {
+  grid-area: rail;
+  min-height: 0;
+  min-width: 0;
+}
+.studio:not(.zen) .work.ws-grid > aside.ws-panel[data-folded='true']:not([data-edge='floating']) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'header' 'rail' 'rail';
+  grid-template-rows: 24px minmax(0, 1fr) 0;
+}
+.ws-panel[data-folded='true'] > :is(.inspector:not(.look-shelf), .sync-bar),
+.ws-panel[data-folded='true'][data-edge='floating'] > .panel-rail {
+  display: none;
+}
+.studio:not(.zen) .work.ws-grid > aside[data-edge='floating'][data-folded='true'] {
+  grid-template-rows: 34px 0 0;
+}
+.ws-panel[data-edge='floating'][data-folded='true'] > .ws-dock-bar {
+  border-radius: 9px;
+}
+.ws-grid[data-looks='slot'] .ws-panel > .inspector:not(.look-shelf) {
+  display: none;
+}
+.ws-panel > .look-shelf {
+  background: var(--panel);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ws-panel > .look-shelf[data-dual='true'] {
+  position: absolute;
+  grid-area: unset;
+  box-shadow: 0 0 0 1px #111214;
+  z-index: 1;
+}
+.ws-grip,
+.ws-dock-bar button,
+.ws-shelf-bar button {
+  touch-action: none;
+}
+.ws-grip {
+  color: #858891;
+  cursor: grab;
+  border-radius: 3px;
+}
+.ws-grip:hover,
+.ws-grip:focus-visible {
+  color: #ced0d5;
+}
+.ws-grip:active {
+  cursor: grabbing;
+}
+.ws-grip > svg {
+  pointer-events: none;
+}
+.ws-toolbox .tb-handle .ws-grip {
+  width: 100%;
+  height: 100%;
+}
+.ws-dock-bar,
+.ws-shelf-bar {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+  flex: none;
+  padding: 0 4px;
+}
+/* Docked grips share the panel surface without shrinking their hit area. */
+.ws-panel:is([data-edge='floating'], [data-edge='window'], [data-folded='true']) > .ws-dock-bar {
+  background: var(--bar);
+  border-bottom: 1px solid #11121599;
+}
+.ws-dock-bar {
+  grid-area: header;
+}
+.ws-shelf-bar {
+  height: 24px;
+}
+:is(.ws-dock-bar, .ws-shelf-bar) button {
+  height: 100%;
+  color: #a4a7af;
+  min-width: 22px;
+  border-radius: 3px;
+}
+:is(.ws-dock-bar, .ws-shelf-bar) .ws-grip {
+  flex: 1;
+  color: #73767e;
+}
+:is(.ws-dock-bar, .ws-shelf-bar) .ws-grip:hover {
+  color: #c8cbd0;
+}
+:is(.ws-dock-bar, .ws-shelf-bar) button[aria-pressed='true'] {
+  color: var(--accent);
+}
+.ws-panel[data-edge='left'] .ws-dock-bar {
+  flex-direction: row-reverse;
+}
+.ws-panel[data-edge='floating'] .ws-dock-bar .ws-grip {
+  justify-content: flex-start;
+  gap: 8px;
+  padding-left: 6px;
+  color: #bbbfc6;
+  font-size: 12px;
+}
+.ws-panel[data-folded='true']:not([data-edge='floating']) .ws-dock-bar {
+  padding-inline: 1px;
+}
+.ws-panel[data-folded='true'] .ws-fold-panel {
+  color: var(--accent);
+}
+.ws-grid .ws-divider {
+  position: absolute;
+  z-index: 5;
+  touch-action: none;
+  background: none;
+  outline: none;
+}
+.ws-divider::after {
+  content: '';
+  display: block;
+  position: absolute;
+  border-radius: 2px;
+}
+.ws-divider:is([data-edge='left'], [data-edge='right']) {
+  inset-block: 0;
+  width: 6px;
+  cursor: col-resize;
+}
+.ws-divider[data-edge='left'] {
+  left: -3px;
+}
+.ws-divider[data-edge='right'] {
+  right: -3px;
+}
+.ws-divider:is([data-edge='left'], [data-edge='right'])::after {
+  width: 2px;
+  left: 2px;
+  top: 1px;
+  bottom: 1px;
+}
+.ws-divider:is([data-edge='top'], [data-edge='bottom']) {
+  inset-inline: 0;
+  height: 6px;
+  cursor: row-resize;
+}
+.ws-divider[data-edge='top'] {
+  top: -3px;
+}
+.ws-divider[data-edge='bottom'] {
+  bottom: -3px;
+}
+.ws-divider:is([data-edge='top'], [data-edge='bottom'])::after {
+  height: 2px;
+  top: 2px;
+  left: 1px;
+  right: 1px;
+}
+.ws-divider:hover::after,
+.ws-divider:focus-visible::after,
+.ws-divider:active::after {
+  background: var(--accent);
+}
+.ws-grid > .film > .ws-divider {
+  z-index: 4;
+}
+.ws-grid .look-shelf .ws-divider[data-edge='left'] {
+  left: -1px;
+}
+.ws-grid .look-shelf .ws-divider[data-edge='right'] {
+  right: -1px;
+}
+.ws-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  pointer-events: none;
+  overflow: hidden;
+  background: #0b0c0f38;
+}
+.ws-proposed {
+  position: absolute;
+  background: var(--accent-selected);
+  border: 2px solid var(--accent-edge);
+  border-radius: 7px;
+}
+.ws-directions span,
+.ws-target {
+  position: absolute;
+  background: #222428ed;
+  border: 1px solid #565a60;
+  box-shadow: 0 3px 12px #0006;
+  border-radius: 6px;
+  padding: 6px 14px;
+  font-size: 12px;
+}
+.ws-directions [data-at='left'] {
+  top: 50%;
+  left: 12px;
+}
+.ws-directions [data-at='right'] {
+  top: 50%;
+  right: 12px;
+}
+.ws-directions [data-at='top'] {
+  left: 50%;
+  top: 12px;
+  transform: translateX(-50%);
+}
+.ws-directions [data-at='bottom'] {
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+}
+.ws-directions [data-at='floating'] {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+.ws-target {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transform: translate(-50%, -50%);
+  color: var(--on-accent);
+  background: var(--accent);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ws-drop[data-target='cancel'] .ws-target {
+  background: #303237;
+  color: #e4e5e8;
+}
+.head-right .ws-layout-button[aria-expanded='true'] {
+  color: var(--accent);
+  background: var(--accent-tint);
+}
+.studio .head-left > button:not(.project) {
+  flex-shrink: 0;
+}
+.studio .head-left > .project {
+  flex: 0 1 auto;
+}
+.ws-grid .film .ws-grip {
+  max-width: 24px;
+  height: 24px;
+  min-width: 18px;
+  color: #92969e;
+}
+@media (max-width: 1420px) {
+  .windows .head-left {
+    gap: 6px;
+  }
+}
+
+.ws-dock-bar > .ws-shelf-bar {
+  flex: 1;
+  height: 100%;
+  padding: 0;
+}
+.ws-panel[data-folded='true'] .ws-guard-shortcut,
+.ws-guard-shortcut:empty,
+.ws-grid[data-looks='slot'] .ws-guard-shortcut {
+  display: none;
+}
+.ws-dock-bar .ws-guard-shortcut .guard-return {
+  color: var(--sub);
+  padding: 0 6px;
+  gap: 4px;
+  font-size: 11px;
+  height: 21px;
+}
+.ws-guard-shortcut .guard-return:is([data-state='ready'], [data-state='auto']) svg {
+  color: var(--accent);
+}
+.ws-dock-bar
+  .ws-guard-shortcut
+  .guard-return:is([data-state='missing'], [data-state='failed'], [data-state='zero']) {
+  color: #e5b578;
+}
+.ws-dock-bar .ws-guard-shortcut .guard-return:hover {
+  color: #fff;
+}

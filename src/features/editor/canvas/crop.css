@@ -1,0 +1,206 @@
+/* Reserve the entire control strip below the photo even in a narrow window.
+   The ResizeObserver measures only the remaining viewport. */
+.isv-viewer[data-cropping='true'] {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.isv-viewer[data-cropping='true'] .isv-viewport {
+  position: relative;
+  inset: auto;
+  min-height: 0;
+}
+.isv-crop-frame {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+  outline: none;
+}
+.isv-crop-frame:focus-visible .isv-selection {
+  outline: 1px solid var(--accent-border);
+  outline-offset: 1px;
+}
+.isv-crop-lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+  stroke: #ffffffad;
+  stroke-width: 1;
+}
+.isv-crop-lines path {
+  fill: none;
+  stroke: #0003;
+  stroke-width: 2;
+}
+.isv-crop-controls {
+  display: grid;
+  grid-template-areas: 'meta ratio guide buttons';
+  grid-template-columns: minmax(96px, 1fr) auto auto auto;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 7px 14px;
+  background: #1c1d20;
+  border-top: 1px solid #303136;
+}
+.isv-crop-controls .isv-meta {
+  display: flex;
+  grid-area: meta;
+  gap: 10px;
+  min-width: 0;
+}
+.isv-crop-controls .isv-meta output {
+  white-space: nowrap;
+  color: #e2e4e7;
+  flex: none;
+}
+.isv-crop-ratio,
+.isv-crop-guide,
+.isv-crop-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.isv-crop-ratio {
+  grid-area: ratio;
+}
+.isv-crop-guide {
+  grid-area: guide;
+}
+.isv-crop-actions {
+  grid-area: buttons;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+}
+.isv-crop-controls button,
+.isv-crop-controls select,
+.isv-crop-controls input {
+  height: 29px;
+  border-radius: 5px;
+}
+.isv-crop-controls select,
+.isv-crop-controls input {
+  background: #292b2f;
+  border: 1px solid #3e4046;
+  padding: 0 5px;
+  color: #e6e7e9;
+}
+.isv-crop-controls input {
+  width: 55px;
+  min-width: 0;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
+.isv-crop-controls input:focus {
+  outline: 1px solid var(--accent);
+}
+.isv-crop-controls input[aria-invalid='true'] {
+  border-color: #f7a780;
+}
+.isv-crop-error {
+  grid-column: 1 / -1;
+  color: #ffb290;
+  text-align: center;
+}
+.isv-crop-ratio select {
+  width: 143px;
+}
+.isv-crop-controls button {
+  min-width: 29px;
+}
+.isv-crop-controls button[aria-pressed='true'] {
+  background: var(--accent-selected);
+}
+.isv-crop-controls button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.isv-crop-guide select {
+  width: 91px;
+}
+.isv-crop-guide i {
+  width: 1px;
+  height: 13px;
+  background: #414247;
+  margin-inline: 3px;
+}
+.isv-crop-guide button:last-child {
+  min-width: 47px;
+  font-size: 11px;
+}
+.isv-crop-actions button {
+  padding: 0 10px;
+  font-weight: 500;
+}
+.isv-crop-actions .isv-apply {
+  font-weight: 600;
+}
+@container (max-width: 910px) {
+  .isv-crop-controls {
+    gap: 6px 8px;
+    padding-inline: 9px;
+  }
+  .isv-crop-controls .isv-meta {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    overflow: hidden;
+  }
+  .isv-crop-controls .isv-meta span:first-child {
+    display: none;
+  }
+  .isv-crop-controls button {
+    padding-inline: 5px;
+  }
+  .isv-crop-ratio,
+  .isv-crop-guide {
+    gap: 2px;
+  }
+}
+@container (max-width: 810px) {
+  .isv-crop-controls[data-custom='true'] {
+    grid-template-areas: 'ratio meta' 'guide buttons';
+    grid-template-columns: 1fr auto;
+  }
+  .isv-crop-controls[data-custom='true'] .isv-meta {
+    align-items: flex-end;
+  }
+}
+@container (max-width: 680px) {
+  .isv-crop-controls {
+    grid-template-areas: 'ratio meta' 'guide buttons';
+    grid-template-columns: 1fr auto;
+    padding-block: 5px;
+    gap: 4px 6px;
+  }
+  .isv-crop-controls .isv-meta {
+    align-items: flex-end;
+  }
+  .isv-crop-actions {
+    justify-content: flex-end;
+  }
+}
+@container (max-width: 485px) {
+  .isv-crop-controls {
+    grid-template-areas: 'ratio ratio' 'guide buttons' 'meta meta';
+  }
+  .isv-crop-controls .isv-meta {
+    align-items: center;
+  }
+  .isv-crop-controls .isv-meta span:first-child,
+  .isv-crop-guide i,
+  .isv-crop-guide button:last-child {
+    display: none;
+  }
+  .isv-crop-ratio select {
+    width: 126px;
+  }
+  .isv-crop-controls input {
+    width: 44px;
+  }
+}

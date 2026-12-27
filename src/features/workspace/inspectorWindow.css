@@ -1,0 +1,66 @@
+.studio.windows.ws-native,
+.ws-native .work.ws-grid {
+  min-height: 0;
+  min-width: 0;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.ws-native .work.ws-grid {
+  grid-template-areas: 'panel';
+}
+.studio.ws-native .work.ws-grid > aside.ws-panel[data-edge='window'] {
+  grid-template-rows: 34px minmax(0, 1fr) auto;
+}
+.ws-native .ws-dock-bar {
+  padding-inline: 10px 6px;
+  gap: 5px;
+  color: var(--sub);
+  font-size: 12px;
+}
+.ws-native .ws-dock-bar strong {
+  flex: 1;
+  font-weight: 500;
+  color: #dedfe2;
+}
+.ws-native .ws-dock-bar > button {
+  padding: 0 7px;
+  height: 26px;
+  color: #ccd0d6;
+}
+.ws-native .ws-dock-bar > button:last-child {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+.ws-native .ws-native-blocker {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  border-radius: 0;
+  background: #171819dc;
+  color: #ededee;
+}
+.ws-grid > .ws-standalone-shelf {
+  grid-area: presets;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px #111214;
+}
+.ws-external-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: end;
+  padding-top: 5px;
+}
+.ws-external-actions button {
+  padding: 0 8px;
+  color: var(--accent);
+  background: var(--accent-tint);
+}
+.ws-dock-bar .ws-open-inspector {
+  gap: 4px;
+  font-size: 11px;
+  padding-inline: 4px;
+}

@@ -1,0 +1,39 @@
+.preset-regions {
+  padding: 0 8px 6px;
+}
+.sy-dialog .preset-regions label,
+.lb-dialog .lb-contents-list .preset-regions label {
+  display: grid;
+  grid-template-columns: 14px minmax(92px, 27%) minmax(0, 1fr);
+  align-items: start;
+  gap: 3px 8px;
+  padding: 6px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #d9dade;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+.preset-regions label:hover {
+  background: #303135;
+}
+.preset-regions label:not(:has(:checked)) {
+  color: #adb0b8;
+}
+.sy-dialog .preset-regions input {
+  margin-top: 2px;
+}
+.preset-regions label small,
+.lb-dialog .lb-contents-list .preset-regions label small {
+  color: #acafb6;
+  font-size: 12px;
+}
+@media (max-width: 535px) {
+  .sy-dialog .preset-regions label,
+  .lb-dialog .lb-contents-list .preset-regions label {
+    grid-template-columns: 14px minmax(0, 1fr);
+  }
+  .preset-regions small {
+    grid-column: 2;
+  }
+}

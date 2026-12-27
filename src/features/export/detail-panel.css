@@ -1,0 +1,45 @@
+.detail-preset,
+.inspector .detail-open {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+.detail-preset {
+  margin: 6px 0 10px;
+  padding: 3px;
+  background: #1a1b1e;
+  border-radius: 5px;
+}
+.detail-preset button {
+  height: 27px;
+  flex: 1;
+  border-radius: 4px;
+}
+.detail-preset [aria-pressed='true'] {
+  color: var(--gold);
+  background: #36373a;
+}
+.inspector .detail-open {
+  width: 100%;
+  justify-content: center;
+  color: var(--gold);
+  border: 1px solid var(--accent-line);
+  height: 30px;
+  border-radius: 4px;
+  background: var(--accent-quiet);
+  margin: 12px 0;
+}
+.inspector .detail-open:hover {
+  background: var(--accent-tint);
+}
+.detail-note {
+  color: #a3a5ac;
+  line-height: 1.65;
+  margin: 4px 0;
+  font-size: 12px;
+}
+.detail-note button {
+  color: var(--gold);
+  margin-left: 6px;
+}

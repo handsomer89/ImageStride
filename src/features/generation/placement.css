@@ -1,0 +1,94 @@
+.gw-placement-layer {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+}
+.gw-placement-layer[data-peek='true'] {
+  opacity: 0;
+  pointer-events: none;
+}
+.gw-placement {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  cursor: move;
+  color: #ffffffdf;
+}
+.gw-placement::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px dashed currentColor;
+  filter: drop-shadow(0 1px 1px #000b);
+  pointer-events: none;
+}
+.gw-placement[data-generated='true']:not(:hover, :has(:focus-visible), [data-active]) {
+  opacity: 0;
+}
+.gw-placement:has(:focus-visible),
+.gw-placement[data-active] {
+  color: var(--focus);
+}
+.gw-placement-center,
+.gw-placement-handle {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  transform: translate(-50%, -50%);
+  outline: none;
+}
+.gw-placement-center {
+  left: 50%;
+  top: 50%;
+  z-index: 1;
+  border-radius: 50%;
+  background: #12131570;
+}
+.gw-placement-center::before,
+.gw-placement-center::after {
+  content: '';
+  position: absolute;
+  background: currentColor;
+  width: 10px;
+  height: 1px;
+}
+.gw-placement-center::after {
+  transform: rotate(90deg);
+}
+.gw-placement-handle::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  border: 1px solid #151619;
+  border-radius: 2px;
+}
+.gw-placement-center:focus-visible,
+.gw-placement-handle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.gw-placement-handle:hover::before {
+  background: var(--gold);
+}
+.gw-placement-handle[data-corner='nw'],
+.gw-placement-handle[data-corner='se'],
+.gw-placement-layer:has(.gw-placement[data-active='nw'], .gw-placement[data-active='se']) {
+  cursor: nwse-resize;
+}
+.gw-placement-handle[data-corner='ne'],
+.gw-placement-handle[data-corner='sw'],
+.gw-placement-layer:has(.gw-placement[data-active='ne'], .gw-placement[data-active='sw']) {
+  cursor: nesw-resize;
+}
+.gw-placement-layer:has(.gw-placement[data-active='move']) {
+  cursor: move;
+}
+.gw-placement-hint {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

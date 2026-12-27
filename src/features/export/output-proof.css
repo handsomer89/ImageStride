@@ -1,0 +1,190 @@
+.ex-dialog .ex-proof-open {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: 8px;
+  cursor: zoom-in;
+}
+.ex-dialog .ex-proof-open span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #f0f1f4;
+  border: 1px solid #ffffff30;
+  background: #17191de0;
+  border-radius: 5px;
+  padding: 5px 8px;
+}
+.ex-dialog .ex-proof-open:enabled:is(:hover, :focus-visible) span {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.ep-dialog {
+  box-sizing: border-box;
+  width: min(1440px, 96vw);
+  height: min(1000px, 94vh);
+  max-width: 96vw;
+  max-height: 94vh;
+  padding: 0;
+  margin: auto;
+  background: #25262a;
+  color: #eceef1;
+  border: 1px solid #46474c;
+  border-radius: 11px;
+  box-shadow: 0 20px 80px #0009;
+  font:
+    13px/1.45 'Microsoft YaHei UI',
+    'PingFang SC',
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+}
+.ep-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.ep-dialog::backdrop {
+  background: #060609c2;
+}
+.ep-dialog header,
+.ep-dialog footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  flex: none;
+  white-space: nowrap;
+}
+.ep-dialog header > svg {
+  color: var(--accent);
+}
+.ep-dialog header strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+.ep-file,
+.ep-look,
+.ep-spec,
+.ep-help {
+  color: #b7bac2;
+  font-size: 12px;
+}
+.ep-file,
+.ep-look {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ep-file {
+  flex: 1;
+}
+.ep-look {
+  margin-left: auto;
+}
+.ep-dialog button {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  height: 30px;
+  padding: 0 12px;
+}
+.ep-dialog header button {
+  width: 30px;
+  padding: 0;
+}
+.ep-dialog button:enabled:hover {
+  background: #424348;
+}
+.ep-dialog button:focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: 1px;
+}
+.ep-dialog button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.ep-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: #151618;
+  color: #b7bac2;
+  user-select: none;
+  touch-action: none;
+  outline: 0;
+}
+.ep-viewport canvas {
+  position: absolute;
+  max-width: none;
+  cursor: zoom-in;
+}
+.ep-viewport canvas[hidden] {
+  display: none;
+}
+.ep-viewport canvas.is-png {
+  background: repeating-conic-gradient(#393a3c 0% 25%, #2b2c30 0% 50%) 50% / 16px 16px;
+}
+.ep-viewport canvas[data-actual='true'] {
+  image-rendering: pixelated;
+  cursor: zoom-out;
+}
+.ep-viewport canvas[data-pan='true'] {
+  cursor: grab;
+}
+.ep-viewport canvas[data-pan='true']:active {
+  cursor: grabbing;
+}
+.ep-zoom {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: #1a1b1e;
+  border: 1px solid #424348;
+  border-radius: 6px;
+}
+.ep-zoom button[aria-pressed='true'] {
+  color: var(--accent);
+  background: #37383d;
+}
+.ep-dialog .ep-back {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+.ep-dialog .ep-back:enabled:hover {
+  background: var(--accent-hover);
+}
+@media (max-width: 730px) {
+  .ep-help {
+    display: none;
+  }
+  .ep-dialog header,
+  .ep-dialog footer {
+    padding: 7px 10px;
+    gap: 6px;
+  }
+}
+@media (max-width: 540px) {
+  .ep-dialog header {
+    flex-wrap: wrap;
+  }
+  .ep-spec {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .ep-dialog footer button {
+    padding: 0 8px;
+  }
+}

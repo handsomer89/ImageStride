@@ -1,0 +1,2167 @@
+import { useEffect, useState, useRef, useMemo, useLayoutEffect } from 'react'
+import { useLookApplication } from './useLookApplication'
+import PanelRail from '../features/editor/PanelRail'
+import { Help, Popup } from './Help'
+import { usePhoto, type Comparison } from './usePhoto'
+import DevelopFolds from '../features/develop/DevelopFolds'
+import DevelopPanel from '../features/develop/DevelopPanel'
+import GuardPanel from '../features/guard/GuardPanel'
+import LightingPanel from '../features/lighting/LightingPanel'
+import LensPanel from '../features/lighting/LensPanel'
+import MatchDialog from '../features/matching/MatchDialog'
+import FinishPanel from '../features/finishing/FinishPanel'
+import HarmonizeDialog from '../features/harmonize/HarmonizeDialog'
+import HealingDialog from '../features/healing/HealingDialog'
+import type { HealingMode } from '../engine/healing/stroke'
+import { uniquePresetName } from '../core/presetFiles'
+import { cloneName } from '../core/photoHistory'
+import GenerationDialog from '../features/generation/GenerationDialog'
+import Settings, { type SettingsPage } from '../features/appearance/Settings'
+import type { FlowMode, FlowEntry } from '../engine/generation/workflow'
+import GarmentPanel from '../features/garment/GarmentPanel'
+import { paintGarment } from '../engine/garment/settings'
+import { hasDepth, hasMatte, lightEdit } from '../features/editor/scene'
+import { hasActiveTone } from '../engine/portrait/toneMode'
+import { placeLight } from '../engine/lighting/settings'
+import { paintGuard } from '../engine/guard'
+import { paintFocus, pickFocus } from '../engine/depth/lens'
+import { sampleBalance } from '../engine/develop/meter'
+import { preferred, installed } from '../platform/models'
+import {
+  ChevronDown,
+  Settings2,
+  Wallpaper,
+  Undo2,
+  Redo2,
+  CircleHelp,
+  Plus,
+  ImagePlus,
+  HardDrive,
+  FolderOpen,
+  Pencil,
+  Check,
+  Workflow,
+  Shirt,
+  Contrast,
+  Minimize,
+  SlidersHorizontal,
+  ScanFace,
+  Aperture,
+  History,
+  Layers,
+  Images,
+  CopyCheck,
+  LoaderCircle,
+  CircleCheck,
+  BookImage,
+  Palette,
+  ChartSpline,
+  Blend,
+  Search,
+  Home,
+  SunMedium,
+} from 'lucide-react'
+import './studio.css'
+import { useAutoGuard } from '../features/guard/useAutoGuard'
+import Toolbox, { type ToolboxAction } from '../features/workspace/Toolbox'
+import PanelDock from '../features/workspace/PanelDock'
+import { Grip, Divider, DropPreview } from '../features/workspace/Dock'
+import { LayoutButton, LayoutMenu } from '../features/workspace/LayoutMenu'
+import { useWorkspace } from '../features/workspace/useWorkspace'
+import { isSide } from '../features/workspace/layout'
+import { useStudio } from './useStudio'
+import {
+  adjust,
+  patchValues,
+  markManualChanges,
+  transform,
+  syncEdit,
+  sizeOf,
+  blank,
+  sameFace,
+  type Edit,
+  type Library,
+  type Photo,
+} from '../core/model'
+import { prepareEffects, needsAnalysis, type Effects } from '../features/editor/recipe'
+import { recipeSummary } from '../core/presets/feedback'
+import { detailSource } from '../features/export/DetailPanel'
+import { outputFor, read, resize, setHardware } from '../engine/render'
+import { exposureRepair } from '../engine/develop/exposureRepair'
+import { flush, loadFile, keepFile } from '../platform/storage'
+import { desktop, type Source, type MemoryProfile } from '../platform/desktop'
+import { gpuInfo } from '../engine/gpu'
+import { exportStats } from '../engine/workerClient'
+import ModelCenter, { useModels, type OpenModels } from '../features/models/ModelCenter'
+import { initModels, installModels } from '../platform/models'
+import VisionDevice from '../features/appearance/VisionDevice'
+import type { ModelId } from '../platform/modelTypes'
+import PortraitWorkspace, { modeNames } from '../features/portrait/PortraitWorkspace'
+import { useFaceBoxes } from '../features/portrait/FaceBoxes'
+import type { Generate } from '../engine/portrait/learned'
+import CurvePanel from '../features/editor/CurvePanel.tsx'
+import LutPanel from '../features/editor/LutPanel'
+import SemanticPanel from '../features/masks/SemanticPanel'
+import BackgroundPanel from '../features/masks/BackgroundPanel'
+import { paintRegion, type Overlay } from '../engine/masks/semantic'
+import { paintMatte } from '../engine/masks/background'
+import type { BrushTarget, MaskPoint } from '../engine/masks/brush'
+import LocalPanel from '../features/editor/LocalPanel'
+import LayerPanel from '../features/layers/LayerPanel'
+import { applyMark, kept, setFavorite } from '../features/library/selection'
+import { generationActions } from '../features/generation/shortcuts'
+import Culling from '../features/library/CullingDialog.tsx'
+
+import { ProjectHome, SearchTools } from '../features/library/ProjectHome'
+import { MissingOriginal } from '../features/library/MissingOriginal'
+import './windows.css'
+import Viewer, { type ViewCommand } from '../features/editor/Viewer'
+import Filmstrip from '../features/library/Filmstrip'
+import { Thumbnail } from '../features/library/Thumbnail'
+import ExportDialog, { ExportAction, type ExportTask } from '../features/export/ExportDialog'
+import SyncDialog from '../features/editor/SyncDialog'
+import { Adjust, Looks, MixPanel, type Panel } from '../features/editor/Adjust'
+import '../features/workspace/workspace.css'
+type Mode = 'single' | 'compare' | 'reference'
+type Tool = 'hand' | 'crop' | 'heal' | 'liquify'
+type Dialog =
+  | 'sync'
+  | 'paste'
+  | 'save'
+  | 'projects'
+  | 'reference'
+  | 'export'
+  | 'help'
+  | 'remove'
+  | 'analyzing'
+  | 'models'
+  | 'match'
+  | 'healing'
+  | 'harmonize'
+  | 'generation'
+  | 'device'
+  | 'settings'
+  | 'cull'
+  | 'search'
+  | null
+const panels = [
+  ['调色', SlidersHorizontal],
+  ['人像', ScanFace],
+  ['衣物', Shirt],
+  ['混色', Palette],
+  ['曲线', ChartSpline],
+  ['局部', Blend],
+  ['背景', Wallpaper],
+  ['光影', SunMedium],
+  ['后调色', Contrast],
+  ['图层', Layers],
+  ['历史', History],
+] as const
+
+export function Studio({ initial, persistent }: { initial: Library; persistent: boolean }) {
+  const s = useStudio(initial, persistent)
+  const { project, library, current, photos, selected, saved, history, say } = s
+  const [gallery, setGallery] = useState(false)
+  const [presetScopeEmpty, setPresetScopeEmpty] = useState(false)
+  const [resetFilter, resetFilmFilter] = useState(0)
+  const [panel, setPanel] = useState<Panel>('调色')
+  useModels()
+  const [showGuard, requestGuard] = useState(false)
+  const [revealTerm, setRevealTerm] = useState<string>()
+  const [lightTab, setLightTab] = useState<'lighting' | 'lens'>('lighting')
+  const [matchFace, choosePerson] = useState<number | null>(null)
+  const [placing, place] = useState<number | 'white' | 'focus' | null>(null)
+  function activatePoint(next: typeof placing) {
+    if (next !== null) {
+      setTool('hand')
+      setOverlay(false)
+    }
+    place(next)
+  }
+  const [tool, activateTool] = useState<Tool>('hand')
+  const [brush, selectBrush] = useState<BrushTarget | null>(null)
+  function setTool(value: Tool) {
+    if (brush) setOverlay(false)
+    if (placing !== null) setDraft(null)
+    place(null)
+    selectBrush(null)
+    activateTool(value)
+  }
+  function setBrush(value: BrushTarget | null) {
+    activateTool('hand')
+    place(null)
+    selectBrush(value)
+  }
+  const [mode, setMode] = useState<Mode>('single')
+  const [modal, show] = useState<Dialog>(null)
+  // A tool can open these dialogs directly. Only offer a way back to settings
+  // when the user came from there, and preserve the selected page.
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>()
+  function openSettings(page: SettingsPage = '外观') {
+    setSettingsPage(page)
+    show('settings')
+  }
+  const backToSettings = settingsPage ? () => show('settings') : undefined
+  const [healing, setHealing] = useState<{ image: HTMLCanvasElement; mode: HealingMode }>()
+  const [flowEntry, setFlowEntry] = useState<FlowEntry>({ mode: 'edit' })
+  const [suggested, suggest] = useState<ModelId[]>([])
+  const [modelFeature, setModelFeature] = useState<string>()
+  const openModels: OpenModels = (ids = [], feature) => {
+    setModelFeature(feature)
+    suggest(ids)
+    show('models')
+  }
+  useEffect(() => {
+    if (!desktop) return
+    void initModels().then((ids) => {
+      if (ids.length) {
+        openModels(ids)
+        void installModels(ids)
+      }
+    })
+  }, [])
+  const [removing, setRemoving] = useState<string[]>([])
+  const [exportTask, setExportTask] = useState<ExportTask | null>(null)
+  const [draft, setDraft] = useState<Edit | null>(null)
+  const [finishPreview, setFinishPreview] = useState<Edit['finish'] | null>(null)
+  const [progress, setProgress] = useState('')
+  const cancelBatch = useRef(false)
+  const busy = useRef(false)
+  const blocker = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const node = blocker.current
+    if (!node) return
+    node.showModal()
+    return () => node.close()
+  }, [modal, !!s.importing])
+  function cancelProcessing() {
+    if (cancelBatch.current) return
+    cancelBatch.current = true
+    setProgress('正在取消…')
+    void desktop?.inferenceStop().catch(() => {})
+  }
+  function closeLooks() {
+    looksJob.cancel()
+    ws.toggleShelf(false)
+  }
+  const [peek, setPeek] = useState(false)
+  const [zen, setZen] = useState(false)
+  const [guides, setGuides] = useState(false)
+  const [cropGuides, setCropGuides] = useState(true)
+  const [reload, setReload] = useState(0)
+  const [comparison, setComparison] = useState<Comparison>(null)
+  function compare(which: Comparison, active: boolean) {
+    setMode(active ? 'compare' : 'single')
+    setOverlay(false)
+    setComparison(active ? which : null)
+  }
+  function match(who: number | null) {
+    choosePerson(who)
+    show('match')
+  }
+  const [overlay, setOverlay] = useState<Overlay>(false)
+  const [memory, setMemory] = useState<MemoryProfile>(desktop?.memoryProfile ?? 'auto')
+  const [memoryError, setMemoryError] = useState(false)
+  const [hardware, switchHardware] = useState(() => localStorage.getItem('compute') !== 'cpu')
+  const [activeLayer, selectLayer] = useState('')
+  const [home, setHome] = useState(false)
+  const device = gpuInfo()
+  // DirectML runs in the native worker independently of the preview's WebGL context.
+  const accelerated = hardware && (!!desktop || device.available)
+  const [projectName, setName] = useState('')
+  const [rename, setRename] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  const [referenceId, setRef] = useState('')
+  const [reference, setReference] = useState<HTMLCanvasElement>()
+  const file = useRef<HTMLInputElement>(null)
+  const visibleIds = useRef<string[]>([])
+  const filmKeys = useRef<((e: KeyboardEvent) => boolean) | null>(null)
+  const zoomCommand = useRef<((key: ViewCommand) => void) | null>(null)
+  // An immutable snapshot within this project, never the OS clipboard.
+  const copySource = useRef<Photo | null>(null)
+  useEffect(() => {
+    copySource.current = null
+  }, [project.id])
+  useEffect(() => {
+    if (copySource.current && !photos.some((p) => p.id === copySource.current?.id)) copySource.current = null
+  }, [photos])
+  const syncFrom = modal === 'paste' && copySource.current ? copySource.current : current
+  const docked = !gallery && !zen
+  const ws = useWorkspace(!!current && docked && !home, say)
+  const { layout, grid } = ws
+  const quickLooks = ws.looks && !gallery
+  const applyToSelection = !presetScopeEmpty && selected.length > 1
+  const pinned = grid.dual && layout.presets !== 'auto'
+  const layersOpen = panel === '图层' && (!quickLooks || grid.dual) && !grid.panelCollapsed && docked
+  useLayoutEffect(() => {
+    if (grid.panelCollapsed && !gallery && !zen) {
+      if (brush || placing !== null) setTool('hand')
+      if (overlay) setOverlay(false)
+    }
+  }, [grid.panelCollapsed, gallery, zen])
+  const edit = draft ?? current?.edit ?? blank()
+  const faceBoxes = useFaceBoxes(
+    current?.id,
+    !gallery &&
+      panel === '人像' &&
+      tool === 'hand' &&
+      !brush &&
+      placing === null &&
+      !overlay &&
+      !zen &&
+      !home &&
+      (!quickLooks || grid.dual) &&
+      !grid.panelCollapsed &&
+      !modal &&
+      !s.importing,
+  )
+  const preview = useMemo(
+    () =>
+      finishPreview !== null && panel === '后调色' && !gallery ? { ...edit, finish: finishPreview } : edit,
+    [edit, panel, gallery, finishPreview],
+  )
+  const comparing: Comparison =
+    mode === 'compare' &&
+    !gallery &&
+    comparison &&
+    {
+      repair:
+        panel === '人像' &&
+        preview.repair &&
+        (preview.repair.mode !== 'classic' ||
+          Object.values(preview.repair.people ?? {}).some((p) => p.mode !== 'classic')),
+      tone: panel === '人像' && hasActiveTone(preview),
+      guard: panel === '人像' && preview.guard?.enabled,
+      light:
+        panel === '光影' && lightTab === 'lighting' && preview.lighting?.enabled && preview.lighting.useDepth,
+      baseline: panel === '调色',
+      noise: panel === '调色' && preview.develop?.neural,
+    }[comparison]
+      ? comparison
+      : null
+  const labels =
+    comparing &&
+    {
+      repair: [
+        '经典祛瑕',
+        preview.repair?.mode === 'classic' || !preview.repair ? '单人祛瑕' : modeNames[preview.repair.mode],
+      ],
+      tone: ['经典匀肤', 'AI 匀肤'],
+      guard: ['未保护', '背景保护'],
+      light: ['经典打光', 'AI 深度重建'],
+      baseline: ['降噪前', '降噪后'],
+      noise: [
+        '经典降噪',
+        preview.develop?.luminance || preview.develop?.colorNoise || preview.develop?.blotches
+          ? '混合降噪'
+          : 'AI 降噪',
+      ],
+    }[comparing]
+  const {
+    original,
+    before,
+    processed,
+    prepareFrame,
+    previewSource,
+    error,
+    alternative,
+    notice,
+    retryNoise,
+    healingInput,
+  } = usePhoto(
+    current,
+    preview,
+    !!draft,
+    accelerated,
+    !gallery ? overlay : false,
+    reload,
+    comparing,
+    s.onCameraReady,
+    !gallery && !home,
+  )
+  useEffect(() => {
+    if (comparison && !comparing) {
+      setComparison(null)
+      if (mode === 'compare') setMode('single')
+    }
+  }, [comparison, comparing, mode])
+  const canUseLooks = docked && !home && !modal && !s.importing && !draft
+  const looksJob = useLookApplication({
+    studio: s,
+    gpu: accelerated,
+    previewSource,
+    prepareFrame,
+    editing: canUseLooks && !presetScopeEmpty,
+    clearOverlay: () => setOverlay(false),
+  })
+  const presetPasteEnabled = quickLooks && !!original && canUseLooks && !ws.menu && !looksJob.pending
+  function pasteEffects() {
+    if (!desktop || !copySource.current) return false
+    if (!selected.some((id) => id !== copySource.current?.id)) say('请选择其他照片再粘贴效果')
+    else show('paste')
+    return true
+  }
+  const generate: Generate = async (title, task) => {
+    if (busy.current) return
+    busy.current = true
+    cancelBatch.current = false
+    setProgress(title + ' · 正在本机处理')
+    show('analyzing')
+    try {
+      const result = await task((label) => {
+        if (cancelBatch.current) throw Error('已取消')
+        setProgress(label)
+      })
+      if (!cancelBatch.current) setEdit(result, title)
+      else say('已取消，保留上次设置')
+    } catch (error) {
+      say(
+        cancelBatch.current
+          ? '已取消，保留上次设置'
+          : error instanceof Error
+            ? error.message
+            : '本机处理失败',
+      )
+    } finally {
+      busy.current = false
+      setDraft(null)
+      close()
+    }
+  }
+  async function applyBatch(
+    items: Photo[],
+    effects: Effects,
+    protect: boolean,
+    title: string,
+    editFor: (photo: Photo) => Edit,
+    after?: () => void,
+  ) {
+    if (busy.current) return
+    busy.current = true
+    setProgress(title + ' · 正在本机处理')
+    const prepared = new Map<string, Edit>()
+    const notices: Set<string>[] = []
+    cancelBatch.current = false
+    if (needsAnalysis(effects)) show('analyzing')
+    else close()
+    try {
+      for (const [i, p] of items.entries()) {
+        const result = await prepareEffects(
+          p,
+          editFor(p),
+          effects,
+          protect,
+          accelerated,
+          (label) => {
+            if (cancelBatch.current) throw Error('已取消')
+            setProgress(label + ' · ' + (i + 1) + ' / ' + items.length + ' · ' + p.name)
+          },
+          null,
+          p.id === current.id ? previewSource : undefined,
+        )
+        if (cancelBatch.current) {
+          say('已取消，本次参数未应用')
+          return
+        }
+        notices.push(result.issues)
+        prepared.set(p.id, result.edit)
+      }
+      const n = s.commit(title, (p) => (prepared.has(p.id) ? { ...p, edit: prepared.get(p.id)! } : p))
+      after?.()
+      say(recipeSummary(n, notices))
+    } finally {
+      busy.current = false
+      close()
+    }
+  }
+  const referencePhoto = photos.find((p) => p.id === referenceId)
+  useEffect(() => {
+    let live = true
+    setReference(undefined)
+    if (referencePhoto && mode === 'reference')
+      outputFor(referencePhoto, 1440, true)
+        .then((c) => {
+          if (live) setReference(c)
+        })
+        .catch(() => say('无法读取参考图'))
+    return () => {
+      live = false
+    }
+  }, [referencePhoto, mode, say])
+  useEffect(() => {
+    setDraft(null)
+    setTool('hand')
+    setOverlay(false)
+    selectLayer('')
+  }, [current?.id])
+  useEffect(() => {
+    setOverlay(false)
+    if (comparison) setMode('single')
+    setComparison(null)
+    place(null)
+    selectBrush(null)
+  }, [panel, gallery, lightTab, current?.id])
+  const onIncoming = useRef<(files: Source[]) => Promise<unknown>>((files) => s.add(files))
+  onIncoming.current = async (files) => {
+    if (modal || s.importing || s.backgroundImport) {
+      say('请先完成当前操作，再导入照片')
+      return
+    }
+    setHome(false)
+    await s.add(files)
+  }
+  useEffect(() => {
+    if (!desktop) return
+    const unsubscribe = desktop.onOpen((files) => onIncoming.current(files))
+    desktop.ready()
+    return unsubscribe
+  }, [])
+  useEffect(() => {
+    if (!desktop) return
+    return desktop.onClose(async () => {
+      if (
+        (s.importing ||
+          s.backgroundImport ||
+          modal === 'export' ||
+          exportTask?.kind === 'running' ||
+          modal === 'analyzing' ||
+          looksJob.pending ||
+          modal === 'match' ||
+          modal === 'generation' ||
+          modal === 'healing' ||
+          modal === 'harmonize' ||
+          draft) &&
+        !confirm('仍有未完成的操作，关闭后将停止。确认退出？')
+      ) {
+        desktop!.finishClose(false)
+        return
+      }
+      try {
+        await flush()
+        desktop!.finishClose(true)
+      } catch {
+        desktop!.finishClose(confirm('本次项目改动未保存成功。仍要退出吗？'))
+      }
+    })
+  }, [s.importing, !!s.backgroundImport, modal, draft, exportTask?.kind, !!looksJob.pending])
+  function close() {
+    if (modal === 'healing') setHealing(undefined)
+    setSettingsPage(undefined)
+    show(null)
+  }
+  function openRepair(mode: HealingMode) {
+    if (!current || !processed || notice) return say(notice || '请等照片加载完成')
+    setTool('hand')
+    setOverlay(false)
+    const image = healingInput()
+    if (!image) return
+    setHealing({ image, mode })
+    show('healing')
+  }
+  function openFlow(mode: FlowMode, options: Omit<FlowEntry, 'mode'> = {}) {
+    if (!desktop) return
+    if (s.backgroundImport) return say('请先完成或停止导入')
+    if (mode !== 'draw' && current && (!processed || notice)) return say(notice || '请等照片加载完成')
+    setTool('hand')
+    looksJob.cancel()
+    setOverlay(false)
+    setBrush(null)
+    setFlowEntry(current ? { mode, ...options } : { mode: 'draw' })
+    show('generation')
+  }
+  function view(next: Mode) {
+    setComparison(null)
+    setMode(next)
+    if (next === 'reference' && !referencePhoto) show('reference')
+  }
+  function pickReference(id: string) {
+    setRef(id)
+    setMode('reference')
+    setGallery(false)
+    close()
+  }
+  function switchGallery(open: boolean) {
+    if (quickLooks && layout.presets === 'auto') closeLooks()
+    else looksJob.cancel()
+    setGallery(open)
+    setTool('hand')
+    setZen(false)
+  }
+  function openProject(id: string) {
+    setHome(false)
+    if (id !== project.id || home) {
+      setRef('')
+      setMode('single')
+      if (id !== project.id) s.activate(id)
+      switchGallery(false)
+      setPanel('调色')
+    }
+    close()
+  }
+  async function importFiles(files: (Source | File)[], newProject: boolean) {
+    await s.add(files, newProject, () => {
+      if (!newProject) return
+      setHome(false)
+      setMode('single')
+      setRef('')
+      switchGallery(false)
+      setPanel('调色')
+    })
+  }
+  async function openPhotos(folder = false, newProject = false) {
+    if (s.backgroundImport) return say('请先完成或停止导入')
+    if (!desktop) {
+      file.current?.click()
+      return
+    }
+    try {
+      const files = await desktop.pickSources(folder === true)
+      await importFiles(files, newProject)
+    } catch {
+      say('无法读取所选文件或文件夹')
+    }
+  }
+  const copyPhoto = (id: string) => copyPhotos([id])
+  async function copyPhotos(ids: string[]) {
+    if (busy.current || !ids.length || s.importing) return
+    const indexed = new Map(photos.map((p) => [p.id, p]))
+    const names = new Set(photos.map((p) => p.name.toLowerCase()))
+    const sources = [...new Set(ids)].map((id) => indexed.get(id)).filter((p): p is Photo => !!p)
+    if (!sources.length) return
+    busy.current = true
+    cancelBatch.current = false
+    const copies: Photo[] = []
+    if (sources.length > 1) show('analyzing')
+    try {
+      for (const source of sources) {
+        if (cancelBatch.current) return
+        if (sources.length > 1) setProgress('创建虚拟副本 ' + (copies.length + 1) + ' / ' + sources.length)
+        const copy: Photo = {
+          ...source,
+          id: desktop ? await desktop.copy(source.id) : crypto.randomUUID(),
+          copyOf: source.copyOf ?? source.id,
+          sourceName: source.sourceName ?? indexed.get(source.copyOf ?? source.id)?.name,
+          name: cloneName(source.name, names),
+          exported: false,
+        }
+        if (!desktop && source.sample === undefined)
+          await keepFile(copy.id, new File([await loadFile(source.id)], copy.name))
+        copies.push(copy)
+      }
+      if (cancelBatch.current) return
+      const added = s.addCopies(
+        sources.map((p) => p.id),
+        copies,
+      )
+      if (!added) return say('项目或原照片已改变，未创建副本，请重新选择')
+      say(
+        copies.length === 1 ? '已创建独立编辑的虚拟副本' : '已创建 ' + copies.length + ' 张副本，可整批撤销',
+      )
+    } catch {
+      say('无法创建副本，请检查原片')
+    } finally {
+      busy.current = false
+      if (sources.length > 1) close()
+    }
+  }
+  function openProjects() {
+    setRename(false)
+    setName('')
+    show('projects')
+  }
+  function jump(position: number) {
+    if (busy.current) return
+    setDraft(null)
+    setOverlay(false)
+    selectBrush(null)
+    looksJob.cancel()
+    if (comparison) setMode('single')
+    setComparison(null)
+    place(null)
+    s.jump(position)
+  }
+  function setEdit(e: Edit, title: string) {
+    setDraft(null)
+    s.change(markManualChanges(current.edit, e), title)
+  }
+  function paintMask(points: MaskPoint[], done: boolean) {
+    if (!brush) return
+    const prev = current.edit
+    const stroke = { points, mode: brush.mode }
+    const e = { ...prev }
+    if (brush.layer === 'background' && prev.background) e.background = paintMatte(prev.background, stroke)
+    else if (brush.layer === 'garment' && prev.garment) e.garment = paintGarment(prev.garment, stroke)
+    else if (typeof brush.layer === 'number' && prev.semantic)
+      e.semantic = paintRegion(prev.semantic, brush.layer, stroke)
+    else if ((brush.layer === 'guard' || brush.layer === 'freeze') && prev.guard)
+      e.guard = paintGuard(prev.guard, stroke, brush.layer === 'freeze')
+    else if (brush.layer === 'focus' && prev.lens) e.lens = paintFocus(prev.lens, stroke)
+    else return
+    const title =
+      brush.layer === 'focus'
+        ? '修正景深'
+        : brush.layer === 'freeze'
+          ? brush.mode === 'add'
+            ? '冻结区域'
+            : '解冻区域'
+          : brush.mode === 'add'
+            ? '添加选区'
+            : '擦除选区'
+    if (done) setEdit(e, title)
+    else setDraft(e)
+  }
+  function selectTool(next: Tool) {
+    if (next === 'liquify' && tool !== next && desktop) revealPanel('人像')
+    setTool(tool === next ? 'hand' : next)
+  }
+  function showLooks() {
+    if (gallery) switchGallery(false)
+    setZen(false)
+    ws.dock('presets', layout.presets)
+    setTool('hand')
+    setOverlay(false)
+  }
+  function toggleLooks() {
+    if (quickLooks) closeLooks()
+    else showLooks()
+  }
+  function revealPanel(next: Panel) {
+    if (next === '预设') return showLooks()
+    if (gallery) switchGallery(false)
+    ws.expandPanel()
+    // A shared slot or a narrow workspace can only show one panel. Revealing
+    // the controls here is navigation, so keep the canvas job running.
+    if (layout.showPresets && !pinned && !ws.external) ws.toggleShelf(false)
+    if (next === '图层') setTool('hand')
+    setPanel(next)
+  }
+  function toolAction(action: ToolboxAction) {
+    switch (action) {
+      case 'import':
+        return void openPhotos()
+      case 'guides':
+        return (tool === 'crop' ? setCropGuides : setGuides)((v) => !v)
+      case 'hand':
+        return setTool('hand')
+      case 'crop':
+      case 'heal':
+      case 'liquify':
+        return selectTool(action)
+      case 'patch':
+      case 'clone':
+      case 'remove':
+        return void openRepair(action)
+      case 'fill':
+        return openFlow('fill')
+      case 'rotate':
+      case 'flip': {
+        setTool('hand')
+        const turn = action === 'rotate'
+        return setEdit(transform(current, turn), turn ? '顺时针旋转' : '水平翻转')
+      }
+      case 'reset':
+        setTool('hand')
+        return setEdit(blank(), '重置效果')
+      case 'presets':
+        return toggleLooks()
+      case 'zen':
+        return setZen(true)
+    }
+  }
+  function step(delta: number) {
+    const visible = visibleIds.current
+    if (!visible.length) return
+    const index = visible.indexOf(current.id)
+    s.focus(visible[index === -1 ? 0 : (index + delta + visible.length) % visible.length])
+  }
+  useEffect(() => {
+    function down(e: KeyboardEvent) {
+      if (ws.menu || ws.interacting()) return
+      const layoutKey =
+        e.target instanceof Element &&
+        e.target.closest(
+          '.ws-grip, .ws-divider, .ws-dock-bar, .ws-shelf-bar, .ws-layout-button, .tb-toggle, .fs-fold, .fs-actions, .fs-heart, .fs-favorite, .fs-modes, .fs-dock-heading',
+        )
+      if (layoutKey && e.key === ' ' && e.target instanceof HTMLButtonElement) return
+      if (layoutKey && e.key === 'Tab' && document.activeElement?.matches(':focus-visible')) return
+      if (e.isComposing || e.defaultPrevented || document.querySelector('.lb-dialog[open], .lb-popover'))
+        return
+      if (e.key === 'Escape' && looksJob.pending) {
+        looksJob.cancel()
+        e.preventDefault()
+        return
+      }
+      if (
+        e.key === 'Escape' &&
+        quickLooks &&
+        !zen &&
+        !modal &&
+        !home &&
+        !s.importing &&
+        tool === 'hand' &&
+        !brush &&
+        placing === null &&
+        !comparison
+      ) {
+        closeLooks()
+        e.preventDefault()
+        return
+      }
+      const undoChoice =
+        (e.ctrlKey || e.metaKey) &&
+        /^[zy]$/i.test(e.key) &&
+        !(e.target instanceof Element && e.target.closest('dialog'))
+      if (
+        modal ||
+        s.importing ||
+        (e.target instanceof HTMLInputElement &&
+          e.target.type !== 'range' &&
+          !(undoChoice && ['checkbox', 'radio'].includes(e.target.type))) ||
+        e.target instanceof HTMLTextAreaElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable) ||
+        (e.target instanceof HTMLSelectElement && !undoChoice) ||
+        e.altKey
+      )
+        return
+      if (e.target instanceof HTMLInputElement && e.key.startsWith('Arrow')) return
+      const k = e.key.toLowerCase(),
+        ctrl = e.ctrlKey || e.metaKey
+      if (desktop && ctrl && e.shiftKey && /^Digit[0-3]$/.test(e.code)) {
+        e.preventDefault()
+        const n = Number(e.code.slice(-1))
+        if (!n) setHome(true)
+        else {
+          setHome(false)
+          if (n === 3 && current) showLooks()
+          else {
+            if (n === 2 && quickLooks) closeLooks()
+            switchGallery(n === 1)
+          }
+        }
+        return
+      }
+      if (home) {
+        if (k === 'escape') setHome(false)
+        return
+      }
+      if (
+        ctrl &&
+        current &&
+        docked &&
+        ((!e.shiftKey && (k === 'b' || k === 'j')) || (e.shiftKey && k === 'l'))
+      ) {
+        e.preventDefault()
+        if (e.repeat) return
+        if (k === 'b') ws.togglePanel()
+        else if (k === 'j') ws.toggleFilm()
+        else if (ws.trigger.current) ws.show('layout', ws.trigger.current)
+        return
+      }
+      if (ctrl && k === 'f') {
+        e.preventDefault()
+        show('search')
+        return
+      }
+      if (ctrl && k === 'o') {
+        e.preventDefault()
+        openPhotos(e.shiftKey)
+        return
+      }
+      if (desktop && ctrl && k === 's' && !e.shiftKey) {
+        e.preventDefault()
+        if (exportTask) show('export')
+        else say('当前没有导出任务 · Shift + E 打开导出设置')
+        return
+      }
+      if (desktop && ctrl && k === 'n' && !e.shiftKey) {
+        e.preventDefault()
+        openProjects()
+        return
+      }
+      if (!current) return
+      if (
+        tool === 'crop' &&
+        !ctrl &&
+        ['x', 'o', 'r', 'enter', 'escape', 'arrowleft', 'arrowright', 'arrowup', 'arrowdown'].includes(k)
+      )
+        return
+      if (ctrl && e.shiftKey && e.code === 'Quote' && filmKeys.current?.(e)) {
+        e.preventDefault()
+        return
+      }
+      if (ctrl) {
+        if (k === 'a') s.all(visibleIds.current)
+        else if (k === 'd') s.all([])
+        else if (desktop && k === 'g') switchGallery(true)
+        else if (desktop && k === 't') {
+          switchGallery(false)
+          view('single')
+        } else if (desktop && !gallery && ['+', '=', '-', '0', '1'].includes(k)) {
+          zoomCommand.current?.(k === '0' ? 'fit' : k === '1' ? 'actual' : k === '-' ? 'out' : 'in')
+        } else if (k === "'") copyPhoto(current.id)
+        else if (k === 'z' || k === 'y') jump(history.position + (k === 'y' || e.shiftKey ? 1 : -1))
+        else if (desktop && k === 'c' && selected.length === 1 && !e.shiftKey) {
+          if (window.getSelection()?.toString()) return
+          copySource.current = current
+          say('已复制修图效果 · 在其他照片上按 Ctrl + V 选择粘贴内容')
+        } else if (k === 'v' && (desktop || presetPasteEnabled)) {
+          // The native paste event, unlike keydown, carries the user's text.
+          // Do not open the effects dialog before the preset panel can inspect it.
+          if (e.repeat || looksJob.pending) return e.preventDefault()
+          if (presetPasteEnabled) return
+          if (!pasteEffects()) say('请先在一张样片上按 Ctrl + C 复制效果')
+        } else if (k === 'c' || (k === 's' && e.shiftKey)) show('sync')
+        else if (k === 'e') show('export')
+        else return
+      } else if (desktop && e.shiftKey && k === 'e') show('export')
+      else if (e.shiftKey && k === 's') {
+        if (!e.repeat) toggleLooks()
+      } else if (desktop && gallery && k === 'd') switchGallery(false)
+      else if (
+        k === 'arrowleft' ||
+        k === 'arrowright' ||
+        (desktop && !gallery && (k === 'arrowup' || k === 'arrowdown'))
+      )
+        step(k === 'arrowleft' || k === 'arrowup' ? -1 : 1)
+      else if (k === 'escape') {
+        if (placing !== null || brush || comparison) {
+          setTool('hand')
+          if (comparison) view('single')
+          e.preventDefault()
+          return
+        }
+        setTool('hand')
+        setZen(false)
+        s.focus(current.id)
+      } else if ((k === 'tab' || k === 'f') && !gallery) setZen((v) => !v)
+      else if (e.code === 'Backquote' || k === ' ') setPeek(true)
+      else if (filmKeys.current?.(e)) {
+        e.preventDefault()
+        return
+      } else if (k === 'p') s.mark(current.id, { favorite: !kept(current) })
+      else if (/^[6-9]$/.test(k)) s.mark(current.id, { label: ['红', '黄', '绿', '蓝'][Number(k) - 6] })
+      else if (!gallery && ['c', 'j', 'h'].includes(k))
+        setTool(k === 'c' ? 'crop' : k === 'j' ? 'heal' : 'hand')
+      else return
+      e.preventDefault()
+    }
+    function up(e: KeyboardEvent) {
+      if (e.code === 'Backquote' || e.key === ' ') setPeek(false)
+    }
+    function blur() {
+      setPeek(false)
+    }
+    // Inputs in the native inspector belong to another DOM realm. Let
+    // their native edit keys work, routing only workspace commands here.
+    const popup = ws.external
+    function inspectorKey(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null
+      const field = target?.closest?.(
+        'textarea, select, input:not([type=range]):not([type=checkbox]):not([type=radio]), [contenteditable=true]',
+      )
+      if (field || e.defaultPrevented || document.querySelector('dialog:modal') || e.key === 'Tab') return
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        ['z', 'y', 's', 'b', 'j', 'l', 'e', 'f', 'g', 't'].includes(e.key.toLowerCase())
+      )
+        down(e)
+      else if (e.key === 'Escape') down(e)
+    }
+    popup?.addEventListener('keydown', inspectorKey)
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    window.addEventListener('blur', blur)
+    return () => {
+      popup?.removeEventListener('keydown', inspectorKey)
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+      window.removeEventListener('blur', blur)
+    }
+  })
+  const batch = useMemo(() => {
+    const ids = new Set(selected)
+    return photos.filter((p) => ids.has(p.id))
+  }, [photos, selected.join()])
+  const canEdit = !!current && !!original && !!processed
+  const undo = history.position > 0,
+    redo = history.position < history.actions.length
+  const pageTitle = saved === 'saved' ? '已保存到本机' : saved === 'saving' ? '正在保存' : '仅当前页面'
+  const maskProps = canEdit
+    ? {
+        edit,
+        base: current.edit,
+        original,
+        gpu: accelerated,
+        generate,
+        open: openModels,
+        brush,
+        setBrush,
+        overlay,
+        onOverlay: setOverlay,
+        onChange: (e: Edit, title?: string) => (title ? setEdit(e, title) : setDraft(e)),
+      }
+    : null
+  const autoGuard = useAutoGuard(maskProps, say)
+  function position(x: number, y: number, done: boolean) {
+    if (!current || !original) return
+    const base = current.edit
+    if (placing === 'white') {
+      try {
+        const ctx = original.getContext('2d', { willReadFrequently: true })!
+        const sample = ctx.getImageData(
+          Math.max(0, Math.floor(x * original.width) - 2),
+          Math.max(0, Math.floor(y * original.height) - 2),
+          5,
+          5,
+        )
+        setEdit(patchValues(base, sampleBalance(sample)), '白平衡取样')
+        place(null)
+      } catch (error) {
+        say(error instanceof Error ? error.message : '请重新取样')
+      }
+    } else if (placing === 'focus' && base.lens) {
+      setEdit({ ...base, lens: pickFocus(base.lens, x, y) }, '点选对焦')
+      place(null)
+    } else if (typeof placing === 'number' && base.lighting) {
+      const next = { ...base, lighting: placeLight(base.lighting, placing, x, y) }
+      if (done) setEdit(next, '移动光源')
+      else setDraft(next)
+    }
+  }
+  const pin =
+    placing === null
+      ? undefined
+      : {
+          kind: typeof placing === 'number' ? ('light' as const) : placing,
+          position:
+            typeof placing === 'number'
+              ? edit.lighting?.lights[placing]
+              : placing === 'focus'
+                ? edit.lens?.point
+                : undefined,
+          move: position,
+        }
+  const looks = original && (
+    <Looks
+      frames={current && preview === current.edit && !draft && !overlay && !comparing && !looksJob.pending && !notice && before && processed ? {before,after:processed} : undefined}
+      onDismiss={quickLooks ? closeLooks : undefined}
+      onOtherPaste={presetPasteEnabled ? pasteEffects : undefined}
+      photo={current}
+      activeKey={looksJob.activeKey}
+      activeStrength={looksJob.activeStrength}
+      onClearLook={applyToSelection ? looksJob.clearSelection(batch) : looksJob.onClearLook}
+      presets={library.presets}
+      openModels={openModels}
+      onReplace={(presets) => s.setLibrary((prev) => ({ ...prev, presets }))}
+      onApplySelected={(p, key, strength) => void looksJob.run(batch, true, p, key, strength)}
+      onAdd={(preset) => s.setLibrary((prev) => ({ ...prev, presets: [preset, ...prev.presets] }))}
+      save={() => show('save')}
+      batchMode={applyToSelection}
+      onSelectAll={() => s.all(visibleIds.current)}
+      onSingle={() => s.all([])}
+      count={presetScopeEmpty ? 0 : selected.length}
+      apply={(p, key, strength) => void looksJob.run([current], false, p, key, strength)}
+    />
+  )
+  const timeline = panel === '历史' && (
+    <>
+      <div className="panel-title">历史记录</div>
+      <div className="log">
+        {['打开项目', ...history.actions.map((a) => a.title)]
+          .map((title, i) => (
+            <button
+              key={i}
+              onClick={() => jump(i)}
+              className={history.position === i ? 'active' : i > history.position ? 'future' : ''}
+            >
+              <span>{String(i).padStart(2, '0')}</span>
+              {title}
+              {history.position === i && <Check size={15} />}
+            </button>
+          ))
+          .reverse()}
+      </div>
+    </>
+  )
+  const rail = (
+    <>
+      <div className="inspector" key={panel}>
+        {panel === '图层' ? (
+          <LayerPanel
+            key={current?.id}
+            layers={edit.layers ?? []}
+            activeId={activeLayer}
+            onSelect={selectLayer}
+            onPreview={(layers) => setDraft({ ...current.edit, layers })}
+            onChange={(layers, title) => setEdit({ ...current.edit, layers }, title)}
+          />
+        ) : panel === '后调色' && processed ? (
+          <FinishPanel
+            key={current.id}
+            image={processed}
+            value={edit.finish}
+            onPreview={setFinishPreview}
+            onChange={(finish, title) => {
+              const next = { ...current.edit, finish }
+              if (title) setEdit(next, title)
+              else setDraft(next)
+            }}
+          />
+        ) : panel === '历史' ? (
+          timeline
+        ) : desktop && maskProps && panel === '调色' && processed ? (
+          <>
+            <DevelopPanel
+              key={current.id}
+              onMatchColor={photos.length > 1 ? () => show('harmonize') : undefined}
+              {...maskProps}
+              onCrop={() => setTool('crop')}
+              revealTerm={revealTerm && !/lut|滤镜|cube/i.test(revealTerm) ? revealTerm : undefined}
+              onRevealTerm={() => setRevealTerm(undefined)}
+              photo={current}
+              processed={processed}
+              sampling={placing === 'white'}
+              onLight={(tab) => {
+                setLightTab(tab)
+                revealPanel('光影')
+              }}
+              sample={(on) => activatePoint(on ? 'white' : null)}
+              compare={comparing === 'baseline'}
+              compareClassic={comparing === 'noise'}
+              onClassic={(on) => compare('noise', on)}
+              onCompare={(on) => compare('baseline', on)}
+            />
+            <LutPanel
+              key={'lut-' + current.id}
+              reveal={!!revealTerm && /lut|滤镜|cube/i.test(revealTerm)}
+              onReveal={() => setRevealTerm(undefined)}
+              value={edit.lut}
+              onChange={(lut, commit) =>
+                maskProps.onChange({ ...current.edit, lut }, commit ? '滤镜 · LUT' : undefined)
+              }
+            />
+          </>
+        ) : desktop && maskProps && panel === '光影' ? (
+          <>
+            <nav className="scene-tabs" aria-label="光影工具">
+              <button aria-pressed={lightTab === 'lighting'} onClick={() => setLightTab('lighting')}>
+                <SunMedium size={15} />
+                光影重塑
+              </button>
+              <button aria-pressed={lightTab === 'lens'} onClick={() => setLightTab('lens')}>
+                <Aperture size={15} />
+                镜头虚化
+              </button>
+            </nav>
+            {lightTab === 'lighting' ? (
+              <LightingPanel
+                key={current.id}
+                {...maskProps}
+                prepare={(settings, report, refresh) =>
+                  lightEdit(
+                    async () => maskProps.original,
+                    current.edit,
+                    settings,
+                    accelerated,
+                    report,
+                    refresh,
+                  )
+                }
+                depthAvailable={hasDepth(edit)}
+                matteAvailable={hasMatte(edit)}
+                facesAvailable={installed('face') || !!edit.portrait?.landmarks.faces.length}
+                placing={typeof placing === 'number' ? placing : null}
+                onPlace={activatePoint}
+                compare={comparing === 'light'}
+                onCompare={(on) => compare('light', on)}
+                settings={() => openModels([], 'depth')}
+                openModels={(kind) =>
+                  openModels(
+                    kind === 'faces'
+                      ? ['face']
+                      : preferred(kind === 'matte' ? 'cutout' : 'depth').selected.requires,
+                  )
+                }
+              />
+            ) : (
+              <LensPanel
+                key={current.id}
+                {...maskProps}
+                picking={placing === 'focus'}
+                onPick={(on) => activatePoint(on ? 'focus' : null)}
+              />
+            )}
+          </>
+        ) : desktop && panel === '人像' && canEdit && maskProps ? (
+          <>
+            <GuardPanel
+              key={current.id}
+              auto={autoGuard}
+              liquify={tool === 'liquify'}
+              reveal={showGuard}
+              onRevealed={() => requestGuard(false)}
+              {...maskProps}
+              compare={comparing === 'guard'}
+              onCompare={(on) => compare('guard', on)}
+            />
+            <PortraitWorkspace
+              faceControls={faceBoxes.controls}
+              open={openModels}
+              generate={generate}
+              compare={comparing === 'repair'}
+              onCompare={(on) => compare('repair', on)}
+              compareTone={comparing === 'tone'}
+              onCompareTone={(on) => compare('tone', on)}
+              onMatch={match}
+              key={current.id + ':' + edit.rotation + ':' + edit.mirror + ':' + reload}
+              gpu={accelerated}
+              original={original}
+              edit={edit}
+              base={current.edit}
+              onChange={autoGuard.apply}
+              onRepair={() => setTool('heal')}
+            />
+          </>
+        ) : panel === '衣物' && desktop && maskProps ? (
+          <GarmentPanel
+            key={current.id}
+            {...maskProps}
+            onGenerate={() => openFlow('edit', { initialTemplate: '服装换色' })}
+          />
+        ) : panel === '曲线' ? (
+          <CurvePanel
+            curves={edit.curves}
+            onChange={(curves, commit) => {
+              const e = { ...current.edit, curves, manualCurves: !!curves }
+              if (commit) setEdit(e, '曲线')
+              else setDraft(e)
+            }}
+          />
+        ) : panel === '背景' && desktop && maskProps ? (
+          <BackgroundPanel key={current.id} {...maskProps} onGenerate={() => openFlow('background')} />
+        ) : panel === '局部' ? (
+          <>
+            {desktop && maskProps && <SemanticPanel key={current.id} {...maskProps} />}
+            <LocalPanel
+              value={edit.local}
+              overlay={overlay === true}
+              onOverlay={(on) => {
+                selectBrush(null)
+                setOverlay(on)
+              }}
+              onChange={(local, commit) => {
+                const e = { ...current.edit, local }
+                if (commit) setEdit(e, '局部调色')
+                else setDraft(e)
+              }}
+            />
+          </>
+        ) : canEdit && panel === '混色' ? (
+          <MixPanel
+            edit={edit}
+            processed={processed}
+            onChange={(e, done) => (done ? setEdit(e, 'HSL 混色') : setDraft(e))}
+          />
+        ) : (
+          canEdit && (
+            <>
+              <Adjust
+                original={original}
+                processed={processed}
+                edit={edit}
+                panel={panel}
+                drag={(v) => setDraft(adjust(current.edit, v))}
+                apply={(v, title, reset) => {
+                  const e = current.edit
+                  if (!reset) setEdit(adjust(e, v), title)
+                  else if (e.face && panel === '人像')
+                    setEdit({ ...e, individuals: e.individuals.filter((f) => !sameFace(e.face!, f)) }, title)
+                  else setEdit(patchValues(e, v, false), title)
+                }}
+                selectFace={(face) => setEdit({ ...current.edit, face }, '选择人物')}
+              />
+              {panel === '调色' && (
+                <LutPanel
+                  key={current.id}
+                  value={edit.lut}
+                  onChange={(lut, commit) => {
+                    const e = { ...current.edit, lut }
+                    if (commit) setEdit(e, '滤镜 · LUT')
+                    else setDraft(e)
+                  }}
+                />
+              )}
+            </>
+          )
+        )}
+      </div>
+      <div className="sync-bar">
+        {!(quickLooks && looks) && (
+          <button onClick={() => show('save')}>
+            <BookImage size={15} />
+            保存预设
+          </button>
+        )}
+        <button onClick={() => show('sync')} title="Ctrl + Shift + S">
+          <CopyCheck size={15} />
+          {layersOpen && edit.layers?.length ? '同步图层' : '批量同步设置'}
+        </button>
+      </div>
+      <PanelRail
+        panels={panels}
+        desktop={!!desktop}
+        photo={current}
+        edit={edit}
+        active={quickLooks && !grid.dual ? '预设' : panel}
+        side={grid.panelEdge}
+        collapsed={grid.panelCollapsed}
+        order={layout.order}
+        onOrder={(order) => ws.set({ order })}
+        onSelect={revealPanel}
+      />
+    </>
+  )
+  const Brand = desktop ? 'div' : 'button'
+  return (
+    <div
+      className={'studio' + (desktop ? ' windows' : '') + (zen ? ' zen' : '')}
+      onDragOver={(e) => {
+        e.preventDefault()
+        if (!modal && !s.importing && !s.backgroundImport && e.dataTransfer.types.includes('Files')) setDragging(true)
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false)
+      }}
+      onDrop={(e) => {
+        e.preventDefault()
+        setDragging(false)
+        if (!modal && !s.importing && !s.backgroundImport) {
+          const files = Array.from(e.dataTransfer.files)
+          if (desktop)
+            desktop
+              .dropped(files)
+              .then((sources) => importFiles(sources, home))
+              .catch(() => say('无法导入拖放的文件'))
+          else importFiles(files, home)
+        }
+      }}
+    >
+      <input
+        ref={file}
+        hidden
+        multiple
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/bmp,image/avif"
+        onChange={(e) => {
+          void importFiles(Array.from(e.target.files ?? []), home)
+          e.target.value = ''
+        }}
+      />
+      <header className="topbar">
+        <div className="head-left">
+          <Brand
+            className="brand"
+            title={desktop ? undefined : '本地项目'}
+            onClick={desktop ? undefined : openProjects}
+          >
+            <svg viewBox="0 0 32 28" width="29" height="26" aria-hidden="true">
+              <path fill="currentColor" d="M1 24 13 4h8L9 24zm12 0L25 4h7L20 24z" />
+            </svg>
+            <strong>ImageStride</strong>
+          </Brand>
+          <i />
+          {desktop && (
+            <button className="home-button" title="返回主页" aria-label="返回主页" onClick={() => setHome(true)}>
+              <Home size={17} />
+            </button>
+          )}
+          <button className="project" onClick={openProjects}>
+            <span>{project.name}</span>
+            <ChevronDown size={14} />
+          </button>
+          <button
+            className="search-button"
+            aria-label="搜索照片和功能"
+            title="搜索照片和功能 Ctrl + F"
+            onClick={() => show('search')}
+          >
+            <Search size={16} />
+          </button>
+        </div>
+        <div className="head-right">
+          <span className="local" title="照片与处理数据均留在当前设备">
+            {saved === 'saved' ? <CircleCheck size={14} /> : <HardDrive size={14} />}
+            {pageTitle}
+          </span>
+          <i />
+          {current && !gallery && <LayoutButton ws={ws} />}
+          {desktop && (
+            <button
+              className="is-settings"
+              onClick={() => openSettings()}
+              aria-label="设置"
+              aria-haspopup="dialog"
+              title="设置"
+            >
+              <Settings2 size={18} />
+            </button>
+          )}
+          <button title="帮助" onClick={() => show('help')} aria-label="帮助">
+            <CircleHelp size={17} />
+          </button>
+          <i />
+          <button
+            onClick={() => jump(history.position - 1)}
+            title="撤销 Ctrl + Z"
+            aria-label="撤销"
+            disabled={!undo}
+          >
+            <Undo2 size={18} />
+          </button>
+          <button
+            onClick={() => jump(history.position + 1)}
+            title="重做 Ctrl + Y"
+            aria-label="重做"
+            disabled={!redo}
+          >
+            <Redo2 size={18} />
+          </button>
+          <ExportAction count={selected.length} task={exportTask} onClick={() => show('export')} />
+        </div>
+      </header>
+      {!current ? (
+        <div className="empty">
+          <Images size={50} />
+          <h2>{project.name}</h2>
+          <span>将本地照片拖到此处，或选择文件开始精修</span>
+          <button className="primary" onClick={() => openPhotos()}>
+            <ImagePlus size={17} />
+            导入照片
+          </button>
+          {desktop && (
+            <button onClick={() => openPhotos(true)}>
+              <FolderOpen size={16} />
+              导入文件夹
+            </button>
+          )}
+          {desktop && (
+            <button className="is-intensive" onClick={() => openFlow('draw')}>
+              <Workflow size={16} />
+              文字生成图片
+            </button>
+          )}
+        </div>
+      ) : (
+        <main
+          ref={ws.container}
+          className={'work' + (gallery ? ' gallery' : docked ? ' ws-grid' : '')}
+          style={docked ? grid.grid : undefined}
+          data-film={docked ? layout.film : undefined}
+          data-film-collapsed={layout.filmCollapsed}
+          data-looks={quickLooks ? (grid.dual ? 'dual' : 'slot') : undefined}
+          data-dragging={ws.drop?.part}
+          data-resizing={!!ws.preview}
+        >
+          {!gallery && (
+            <>
+              {!layout.hideTools && (
+                <Toolbox
+                  side={layout.tools}
+                  labels={layout.toolNames}
+                  desktop={!!desktop}
+                  tool={tool}
+                  guides={tool === 'crop' ? cropGuides : guides}
+                  quickLooks={quickLooks}
+                  onAction={toolAction}
+                  onLabels={(toolNames) => ws.set({ toolNames })}
+                  grip={<Grip ws={ws} part="tools" vertical={layout.tools === 'top'} />}
+                />
+              )}
+              <div
+                className={
+                  'stage' +
+                  (current.transparent || edit.background?.mode === 'transparent' ? ' show-alpha' : '')
+                }
+              >
+                {canEdit ? (
+                  <Viewer
+                    photo={
+                      preview === current.edit &&
+                      !draft &&
+                      !overlay &&
+                      !comparing &&
+                      !looksJob.pending &&
+                      !notice &&
+                      !modal &&
+                      !home &&
+                      !s.importing &&
+                      exportTask?.kind !== 'running'
+                        ? current
+                        : undefined
+                    }
+                    faceBoxes={faceBoxes.layer?.source === original ? faceBoxes.layer : undefined}
+                    zoomCommand={zoomCommand}
+                    key={current.id}
+                    original={before ?? original}
+                    edited={processed}
+                    alternative={alternative}
+                    alternativeLabel={labels?.[0]}
+                    effectLabel={labels?.[1]}
+                    pin={pin}
+                    guides={tool === 'crop' ? cropGuides : guides}
+                    onCropGuides={setCropGuides}
+                    layers={edit.layers}
+                    onLayerDrag={
+                      layersOpen
+                        ? (layer, done) => {
+                            selectLayer(layer.id)
+                            const e = {
+                              ...current.edit,
+                              layers: current.edit.layers?.map((l) => (l.id === layer.id ? layer : l)),
+                            }
+                            if (done) setEdit(e, '移动图层')
+                            else setDraft(e)
+                          }
+                        : undefined
+                    }
+                    reference={reference}
+                    {...sizeOf(current, false)}
+                    filename={current.name}
+                    crop={tool === 'crop' ? edit.crop : preview.crop}
+                    revision={0}
+                    mode={mode}
+                    tool={tool}
+                    showOriginal={peek}
+                    onCrop={(crop) => {
+                      setEdit({ ...edit, crop }, '裁剪')
+                      setTool('hand')
+                    }}
+                    onCancel={() => setTool('hand')}
+                    onPaint={brush ? paintMask : undefined}
+                    onWarp={(path, done) => {
+                      const e = { ...current.edit, warps: [...current.edit.warps, ...path] }
+                      autoGuard.apply(e, done ? '手动液化' : undefined)
+                    }}
+                    onHeal={(x, y, r) =>
+                      setEdit({ ...edit, spots: [...edit.spots, { x, y, r }] }, '污点修复')
+                    }
+                    onPickReference={() => show('reference')}
+                  />
+                ) : current.raw && !error && current.thumb ? (
+                  <div className="raw-placeholder">
+                    <img
+                      key={current.id}
+                      src={current.thumb}
+                      alt="原片缩略图"
+                      data-turned={!!(current.edit.rotation % 2)}
+                      style={{ transform: `scaleX(${current.edit.mirror ? -1 : 1}) rotate(${current.edit.rotation * 90}deg)` }}
+                    />
+                  </div>
+                ) : (
+                  <div className="loading">
+                    {error ? (
+                      <MissingOriginal
+                        key={current.id}
+                        photo={current}
+                        refresh={() => setReload((v) => v + 1)}
+                        notify={say}
+                      />
+                    ) : (
+                      <LoaderCircle />
+                    )}
+                  </div>
+                )}
+                {!looksJob.pending && notice && !error && (
+                  <div className="stage-progress" role="status">
+                    {notice.startsWith('正在') && <LoaderCircle size={14} />}
+                    {notice}
+                    {retryNoise && <button onClick={retryNoise}>重试</button>}
+                  </div>
+                )}
+                {looksJob.pending && (
+                  <div className="stage-progress look-progress" data-look-pending="" role="status">
+                    <LoaderCircle size={14} />
+                    <span>
+                      {looksJob.pending.name} · {looksJob.pending.label}
+                    </span>
+                    <button onClick={looksJob.cancel} aria-label="取消应用预设">
+                      取消
+                    </button>
+                  </div>
+                )}
+                {zen && (
+                  <button className="exit-zen" title="退出专注 Tab" onClick={() => setZen(false)}>
+                    <Minimize size={17} />
+                    退出专注
+                  </button>
+                )}
+              </div>
+              <PanelDock
+                ws={ws}
+                active={panel}
+                shelf={quickLooks ? looks : undefined}
+                blocked={!!modal || !!s.importing || !!ws.menu}
+              >
+                <DevelopFolds projectId={project.id}>{rail}</DevelopFolds>
+              </PanelDock>
+              {docked && ws.drop && <DropPreview ws={ws} />}
+            </>
+          )}
+          <div className="film">
+            <Filmstrip
+              onGallery={() => switchGallery(!gallery)}
+              onPresetScopeEmpty={quickLooks ? setPresetScopeEmpty : undefined}
+              resetFilter={resetFilter}
+              side={layout.film}
+              collapsed={layout.filmCollapsed}
+              onToggleCollapsed={ws.toggleFilm}
+              grip={<Grip ws={ws} part="film" vertical={!isSide(layout.film)} />}
+              projectId={project.id}
+              sourceRevision={reload}
+              shortcuts={filmKeys}
+              onCommitMarks={(ids, patch, title) => {
+                const chosen = new Set(ids)
+                return s.commit(title, (p) => (chosen.has(p.id) ? applyMark(p, patch) : p))
+              }}
+              key={project.id}
+              visibleIds={visibleIds}
+              photos={photos}
+              current={current}
+              selected={selected}
+              onSelect={s.select}
+              onOpen={(id) => {
+                s.focus(id)
+                switchGallery(false)
+              }}
+              onImport={gallery || layout.hideTools ? () => openPhotos() : undefined}
+              onCopy={copyPhoto}
+              onRenameCopy={s.renameCopy}
+              onCopyMany={copyPhotos}
+              onCull={() => show('cull')}
+              onFolder={() => openPhotos(true)}
+              onRemove={(ids) => {
+                if (
+                  exportTask &&
+                  exportTask.kind !== 'done' &&
+                  exportTask.photoIds.some((id) => ids.includes(id))
+                ) {
+                  say('这些照片仍在导出任务中，请先完成或结束任务')
+                  return
+                }
+                setRemoving(ids)
+                show('remove')
+              }}
+              onMark={s.mark}
+              mode={mode}
+              onMode={view}
+              gallery={gallery}
+              onAll={s.all}
+              onRef={pickReference}
+            />
+            {docked && !layout.filmCollapsed && (
+              <Divider ws={ws} part="film" axis={isSide(layout.film) ? 'width' : 'height'} />
+            )}
+          </div>
+        </main>
+      )}
+      {ws.menu && <LayoutMenu ws={ws} desktop={!!desktop} />}
+      {dragging && (
+        <div className="blocker">
+          <ImagePlus />
+          {home ? '松开以新建本地项目' : '松开以添加到「' + project.name + '」'}
+        </div>
+      )}
+      {home && (
+        <ProjectHome
+          library={library}
+          open={openProject}
+          onImport={(folder) => void openPhotos(folder, true)}
+          create={(name) => {
+            s.create(name)
+            setHome(false)
+            switchGallery(false)
+            setMode('single')
+            setPanel('调色')
+          }}
+          rename={(id, name) =>
+            s.setLibrary((prev) => ({
+              ...prev,
+              projects: prev.projects.map((p) => (p.id === id ? { ...p, name } : p)),
+            }))
+          }
+          trash={(id, trashed) => {
+            if (trashed && exportTask?.projectId === id && exportTask.kind !== 'done') {
+              window.alert('此项目仍有导出任务，请先完成或结束任务')
+              return
+            }
+            s.setLibrary((prev) => ({
+              ...prev,
+              projects: prev.projects.map((p) => (p.id === id ? { ...p, trashed } : p)),
+            }))
+          }}
+          onHelp={() => show('help')}
+        />
+      )}
+      {s.backgroundImport && !modal && !s.importing && (
+        <div className="raw-import-progress">
+          <LoaderCircle size={15} />
+          <span role="status">{s.backgroundImport}</span>
+          <button onClick={s.stopImport}>停止后续导入</button>
+        </div>
+      )}
+      {(modal === 'analyzing' || !!s.importing) && (
+        <dialog
+          className="blocker"
+          ref={blocker}
+          aria-label="正在本机处理"
+          onCancel={(e) => {
+            e.preventDefault()
+            if (modal === 'analyzing') cancelProcessing()
+          }}
+        >
+          <LoaderCircle />
+          <span aria-live="polite">{s.importing || progress}</span>
+          {modal === 'analyzing' && (
+            <button className="primary" onClick={cancelProcessing} disabled={cancelBatch.current}>
+              取消
+            </button>
+          )}
+        </dialog>
+      )}
+      {s.notice && !modal && (
+        <div role="status" className="notice">
+          {s.notice}
+        </div>
+      )}
+      {modal === 'projects' && (
+        <Popup title="本地项目" close={close}>
+          <div className="projects">
+            {library.projects
+              .filter((p) => !p.trashed)
+              .map((p) => {
+                const cover = p.photos.find((x) => x.id === p.current) ?? p.photos[0]
+                return (
+                  <button key={p.id} onClick={() => openProject(p.id)}>
+                    {cover ? (
+                      <Thumbnail thumb={cover.thumb} edit={cover.edit} gallery={false} />
+                    ) : (
+                      <FolderOpen />
+                    )}
+                    <span>{p.name}</span>
+                    <small>{p.photos.length} 张</small>
+                    {project.id === p.id && <Check size={15} />}
+                  </button>
+                )
+              })}
+          </div>
+          <form
+            className="name-form"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!projectName.trim()) return
+              if (rename) s.update({ name: projectName.trim() })
+              else {
+                s.create(projectName.trim())
+                setRef('')
+                setMode('single')
+                switchGallery(false)
+                setPanel('调色')
+              }
+              close()
+            }}
+          >
+            <input
+              type="text"
+              maxLength={36}
+              data-initial-focus
+              placeholder={rename ? '新的名称' : '新项目名称'}
+              value={projectName}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <button className="primary" disabled={!projectName.trim()}>
+              {!rename && <Plus size={16} />}
+              {rename ? '确认重命名' : '新建项目'}
+            </button>
+          </form>
+          <button
+            className="rename"
+            onClick={() => {
+              setName(rename ? '' : project.name)
+              setRename(!rename)
+            }}
+          >
+            <Pencil size={13} />
+            {rename ? '取消重命名' : '重命名当前项目'}
+          </button>
+        </Popup>
+      )}
+      {modal === 'reference' && (
+        <Popup title="选择参考图" close={close}>
+          <div className="references">
+            {photos.map((p) => (
+              <button onClick={() => pickReference(p.id)} key={p.id}>
+                <img src={p.thumb} alt="" loading="lazy" />
+                <span>{p.name}</span>
+              </button>
+            ))}
+          </div>
+        </Popup>
+      )}
+      {modal === 'help' && (
+        <Popup title="帮助" close={close}>
+          <Help />
+        </Popup>
+      )}
+      {modal === 'cull' && (
+        <Culling
+          onModels={() => openModels(['face', 'yunet'])}
+          photos={photos}
+          onClose={close}
+          onApply={(ids) => {
+            const picks = new Set(ids)
+            s.commit('收藏挑选结果', (p) => (picks.has(p.id) ? setFavorite(p, true) : p))
+            s.all(ids)
+            resetFilmFilter((version) => version + 1)
+            close()
+            switchGallery(true)
+            say('已收藏 ' + ids.length + ' 张照片')
+          }}
+        />
+      )}
+      {modal === 'search' && (
+        <Popup title="搜索照片和功能" close={close}>
+          <SearchTools
+            shortcuts={
+              desktop
+                ? {
+                    help: () => show('help'),
+                    settings: () => openSettings(),
+                    performance: () => openSettings('性能'),
+                    device: () => show('device'),
+                    models: () => openModels([], 'generation'),
+                    objectPicker: () => openModels(['sam-encoder', 'sam-decoder']),
+                    draw: () => openFlow('draw'),
+                    ...(current
+                      ? {
+                          export: () => show('export'),
+                          gallery: () => {
+                            switchGallery(true)
+                            close()
+                          },
+                          exposure: () => {
+                            if (!original) return say('请等照片加载完成')
+                            const next = patchValues(
+                              current.edit,
+                              exposureRepair(read(resize(original, 300)).data),
+                            )
+                            setEdit({ ...next, softExposure: true }, '曝光修复')
+                            setRevealTerm('曝光')
+                            revealPanel('调色')
+                            close()
+                          },
+                          ...(docked && {
+                            layout: () => {
+                              close()
+                              if (ws.trigger.current) ws.show('layout', ws.trigger.current)
+                            },
+                          }),
+                          liquify: () => {
+                            revealPanel('人像')
+                            setTool('liquify')
+                            close()
+                          },
+                          guard: () => {
+                            revealPanel('人像')
+                            requestGuard(true)
+                            close()
+                          },
+                          sync: () => show('sync'),
+                          crop: () => {
+                            switchGallery(false)
+                            setTool('crop')
+                            close()
+                          },
+                          edit: () => openFlow('edit'),
+                          insert: () => openFlow('insert'),
+                          fill: () => openFlow('fill'),
+                          ...generationActions(({ mode, ...options }) => openFlow(mode, options)),
+                          extend: () => openFlow('extend'),
+                          background: () => openFlow('background'),
+                          patch: () => openRepair('patch'),
+                          clone: () => openRepair('clone'),
+                          remove: () => openRepair('remove'),
+                          harmonize: photos.length > 1 ? () => show('harmonize') : undefined,
+                        }
+                      : {}),
+                  }
+                : undefined
+            }
+            photos={photos}
+            onFocus={(id) => {
+              s.focus(id)
+              switchGallery(false)
+              close()
+            }}
+            onAlgorithms={(feature) => openModels([], feature)}
+            onPanel={(p, term) => {
+              if (p === '调色' && desktop) setRevealTerm(term || undefined)
+              if (p === '光影') setLightTab(/镜头|虚化|景深|光斑/.test(term) ? 'lens' : 'lighting')
+              if (p === '人像' && /匹配|同一人|跨照/.test(term) && current) {
+                match(null)
+                return
+              }
+              revealPanel(p)
+              close()
+            }}
+          />
+        </Popup>
+      )}
+      {modal === 'healing' && current && healing && (
+        <HealingDialog
+          image={healing.image}
+          mode={healing.mode}
+          strokes={current.edit.healing ?? []}
+          onClose={close}
+          onApply={(strokes) => {
+            setEdit({ ...current.edit, healing: strokes.length ? strokes : undefined }, '修补与消除')
+            close()
+          }}
+        />
+      )}
+      {modal === 'harmonize' && current && (
+        <HarmonizeDialog
+          current={current}
+          photos={photos}
+          selected={selected}
+          onClose={close}
+          onApply={(items) => {
+            const next = new Map(items.map((x) => [x.id, x.edit]))
+            const count = s.commit('多图色彩统一', (p) =>
+              next.has(p.id) ? { ...p, edit: next.get(p.id)! } : p,
+            )
+            close()
+            say('已统一 ' + count + ' 张照片，可整批撤销')
+          }}
+        />
+      )}
+      {modal === 'generation' && desktop && (
+        <GenerationDialog
+          photo={current}
+          image={processed ?? undefined}
+          {...flowEntry}
+          onLayer={(layer) => {
+            if (!current) return
+            setEdit({ ...current.edit, layers: [...(current.edit.layers ?? []), layer] }, '添加透明图层')
+            selectLayer(layer.id)
+            if (gallery) switchGallery(false)
+            revealPanel('图层')
+            setMode('single')
+            close()
+          }}
+          gpu={accelerated}
+          onClose={close}
+          onAdd={async (source) => {
+            close()
+            setHome(false)
+            setMode('single')
+            switchGallery(false)
+            setPanel('调色')
+            await s.add([source])
+          }}
+        />
+      )}
+      {modal === 'match' && current && (
+        <MatchDialog
+          photos={photos}
+          current={current}
+          selected={selected}
+          sourceFace={matchFace}
+          gpu={accelerated}
+          openModels={openModels}
+          onClose={close}
+          onSelect={(ids) => s.focus(current.id, ids)}
+          onApply={(edits, message) => {
+            s.commit('按人物同步', (p) => (edits.has(p.id) ? { ...p, edit: edits.get(p.id)! } : p))
+            say(message)
+          }}
+        />
+      )}
+      {modal === 'models' && (
+        <ModelCenter
+          photo={current}
+          original={before ?? original ?? undefined}
+          gpu={accelerated}
+          feature={modelFeature}
+          suggested={suggested}
+          close={close}
+          back={backToSettings}
+        />
+      )}
+      {modal === 'settings' && settingsPage && desktop && (
+        <Popup title="设置" close={close}>
+          <Settings
+            page={settingsPage}
+            onPage={setSettingsPage}
+            openModels={openModels}
+            openDevice={() => show('device')}
+            accelerated={hardware && device.available}
+            renderer={device.renderer || device.reason}
+          />
+        </Popup>
+      )}
+      {modal === 'device' && (
+        <Popup title="硬件加速" close={close} back={backToSettings}>
+          <button className="device-settings-link" onClick={() => openSettings('性能')}>
+            生成模型性能设置
+          </button>
+          <div className="device-info">
+            <b>{hardware && device.available ? '调色预览 · WebGL 2' : '调色预览 · CPU'}</b>
+            <p>{device.renderer || 'WebGL 预览设备不可用'}</p>
+            <button className="primary" style={{ padding: '6px 12px' }} onClick={() => openModels()}>
+              管理本地模型
+            </button>
+            <p>
+              当前会话已完成 {device.frames} 次 GPU 预览渲染，后台导出使用 GPU {exportStats.gpu} /{' '}
+              {exportStats.total} 张。无调色的照片无需经过着色器。{device.reason}
+            </p>
+            <label>
+              <input
+                type="checkbox"
+                checked={hardware}
+                onChange={(e) => {
+                  const state = e.target.checked
+                  setHardware(state)
+                  switchHardware(state)
+                  localStorage.setItem('compute', state ? 'gpu' : 'cpu')
+                }}
+              />
+              优先使用高性能显卡
+            </label>
+            {desktop && <VisionDevice enabled={hardware} />}
+            <p>
+              调色、人脸定位、姿态和智能选区由系统选择 WebGL 设备。常规 AI 设备用于通过 DirectML 运行的
+              祛瑕、匀肤、合照增强、人物匹配、抠图、点选物体、深度、降噪和超清。生成模型单独选择设备。
+            </p>
+            <p>
+              当前使用
+              {desktop?.compact
+                ? '节省内存 · 2048 像素预览 · 48 MiB 预览缓存'
+                : '标准模式 · 3072 像素预览 · 112 MiB 预览缓存'}
+              。识别按需启动，导出逐张处理。
+            </p>
+            {desktop && (
+              <>
+                <label>
+                  内存模式
+                  <select
+                    aria-label="内存模式"
+                    value={memory}
+                    onChange={(e) => {
+                      const value = e.target.value as MemoryProfile
+                      setMemoryError(false)
+                      desktop
+                        ?.setMemoryProfile(value)
+                        .then(setMemory)
+                        .catch(() => setMemoryError(true))
+                    }}
+                  >
+                    <option value="auto">自动 · 根据物理内存</option>
+                    <option value="compact">节省显存与内存</option>
+                    <option value="standard">标准模式</option>
+                  </select>
+                </label>
+                <small role="status">
+                  {memoryError
+                    ? '无法保存设置，请检查本机目录权限。'
+                    : memory !== desktop.memoryProfile
+                      ? '已保存，重新打开软件后生效。'
+                      : '节省模式缩小预览并及时释放不用的模型，不降低导出尺寸。'}
+                </small>
+              </>
+            )}
+          </div>
+        </Popup>
+      )}
+      {modal === 'remove' && (
+        <Popup title="移出项目" close={close}>
+          <b>
+            从「{project.name}」移出 {removing.length} 张照片？
+          </b>
+          <p>将移除所选照片的项目记录，清空本次项目的撤销历史。磁盘原片保持不变。此操作无法撤销。</p>
+          <div className="name-form" style={{ justifyContent: 'flex-end', gap: 24 }}>
+            <button onClick={close}>取消</button>
+            <button
+              className="primary"
+              onClick={() => {
+                close()
+                s.remove(removing)
+              }}
+            >
+              确认移出
+            </button>
+          </div>
+        </Popup>
+      )}
+      {(modal === 'sync' || modal === 'save' || modal === 'paste') && (
+        <SyncDialog
+          selectedPerson={modal === 'save' ? faceBoxes.controls.memory.current?.person : undefined}
+          original={modal === 'save' ? (original ?? undefined) : undefined}
+          paste={modal === 'paste'}
+          presets={library.presets}
+          save={modal === 'save'}
+          layersOnly={layersOpen && modal === 'sync' && !!current.edit.layers?.length}
+          current={syncFrom}
+          photos={photos}
+          selected={selected}
+          onSave={(preset) => {
+            s.setLibrary((prev) => ({
+              ...prev,
+              presets: [{ ...preset, name: uniquePresetName(preset.name, prev.presets) }, ...prev.presets],
+            }))
+            close()
+            say('已保存至「预设 · 全部」')
+          }}
+          onClose={close}
+          onSync={(ids, fields, protect, withMixer, withCurves, withLocal, withLayers, effects) => {
+            const targets = new Set(ids)
+            void applyBatch(
+              photos.filter((p) => targets.has(p.id) && p.id !== syncFrom.id),
+              effects,
+              protect,
+              (modal === 'paste' ? '粘贴效果到 ' : '批量同步 ') + ids.length + ' 张',
+              (p) =>
+                syncEdit(
+                  syncFrom.edit,
+                  p.edit,
+                  fields,
+                  protect,
+                  withMixer,
+                  withCurves,
+                  withLocal,
+                  withLayers,
+                ),
+              () => s.focus(modal === 'paste' && !targets.has(current.id) ? ids[0] : current.id, ids),
+            )
+          }}
+        />
+      )}
+      {(modal === 'export' || exportTask) && (
+        <ExportDialog
+          items={batch}
+          presets={library.presets}
+          accelerated={accelerated}
+          projectId={project.id}
+          projectName={project.name}
+          open={modal === 'export'}
+          onTask={setExportTask}
+          onMinimize={close}
+          render={(p, edge, detail, noise, source) => outputFor(p, edge, false, detail, noise, source)}
+          previewSource={detailSource}
+          onModels={(id) => openModels([id])}
+          onClose={close}
+          onExported={s.exported}
+        />
+      )}
+    </div>
+  )
+}

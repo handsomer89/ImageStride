@@ -1,0 +1,144 @@
+.lb-keywords {
+  min-width: 0;
+  margin-top: 12px;
+}
+.lb-preview-export .lb-keywords {
+  margin-top: 0;
+}
+.lb-keywords-heading,
+.lb-keyword-box,
+.lb-keyword-matches {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.lb-keywords-heading small {
+  color: var(--sub);
+  font-size: 11px;
+  margin-right: auto;
+}
+.lb-keywords-heading button,
+.lb-keyword-matches button {
+  height: 22px;
+  padding: 0 5px;
+  color: var(--accent);
+  font-size: 12px;
+}
+.lb-keywords-heading button:last-child {
+  color: #c1c4cc;
+}
+.lb-keyword-box {
+  margin-top: 5px;
+  padding: 5px;
+  border-radius: 6px;
+  border: 1px solid #454850;
+  background: #191a1e;
+  flex-wrap: wrap;
+  max-height: 94px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.lb-keyword-box:focus-within {
+  border-color: var(--focus);
+}
+.lb-keyword-box button {
+  max-width: 100%;
+  padding: 2px 5px 2px 8px;
+  height: 23px;
+  gap: 3px;
+  background: var(--accent-surface);
+  color: #dfe5db;
+  font-size: 12px;
+}
+.lb-keyword-box button svg {
+  color: var(--sub);
+}
+.lb-keyword-box button:hover {
+  color: #fff;
+  background: var(--accent-selected);
+}
+.lb-dialog .lb-keyword-box input {
+  flex: 1 0 108px;
+  width: 108px;
+  min-width: 0;
+  height: 23px;
+  background: none;
+  border: 0;
+  padding: 0 3px;
+  color: #f2f3f6;
+  font-size: 12px;
+  outline: none;
+  user-select: text;
+}
+.lb-keyword-box input::placeholder {
+  color: var(--sub);
+}
+.lb-keyword-matches {
+  margin-top: 4px;
+  color: var(--sub);
+  font-size: 11px;
+}
+.lb-keyword-matches span {
+  flex: none;
+}
+.lb-keyword-matches button {
+  display: block;
+  min-width: 0;
+  color: #d2d4dc;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.lb-keyword-matches button:hover {
+  color: var(--accent);
+}
+.lb-pack-entries {
+  max-height: min(33vh, 245px);
+  margin-top: 6px;
+  padding: 5px;
+  background: #1b1c20;
+  border-radius: 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.lb-pack-entries button > div {
+  text-align: left;
+  min-width: 0;
+}
+.lb-pack-entries button > span {
+  flex: none;
+}
+.lb-pack-entries strong,
+.lb-pack-entries small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+}
+.lb-pack-entries small {
+  font-size: 11px;
+  color: var(--sub);
+  margin-top: 2px;
+}
+.lb-dialog:has(.lb-pack-entries, .lb-keywords) > footer {
+  position: sticky;
+  z-index: 4;
+  bottom: 0;
+  background: #242529;
+}
+@media (max-height: 620px) {
+  .lb-dialog > .lb-preview-export:has(.lb-keywords) {
+    --lb-preview-height: clamp(96px, 100vh - 412px, 182px);
+    gap: 6px;
+  }
+  .lb-keyword-box {
+    max-height: 67px;
+  }
+  .lb-dialog:has(.lb-pack-entries) .lb-pack-groups {
+    max-height: 18vh;
+  }
+  .lb-pack-entries {
+    max-height: 21vh;
+  }
+}

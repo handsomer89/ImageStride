@@ -1,0 +1,521 @@
+.hm-dialog {
+  --hm-side: 270px;
+  width: min(1200px, calc(100vw - 30px));
+  height: min(806px, calc(100dvh - 30px));
+  max-height: 98vh;
+  max-width: 98vw;
+  overflow: hidden;
+  border: 1px solid #46474d;
+  border-radius: 10px;
+  background: #222326;
+  box-shadow: 0 24px 76px #08090cc7;
+  padding: 0;
+  margin: auto;
+  color: #e7e8eb;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.hm-dialog[open] {
+  display: grid;
+  grid-template-rows: 54px minmax(0, 1fr) 56px;
+}
+.hm-dialog::backdrop {
+  background: #07080bb8;
+}
+.hm-dialog strong {
+  font-weight: 600;
+}
+.hm-dialog button {
+  font-size: 12px;
+}
+.hm-header,
+.hm-foot,
+.hm-tools,
+.hm-pager,
+.hm-toolbar,
+.hm-tabs,
+.hm-caption,
+.hm-picture figcaption,
+.hm-heading,
+.hm-foot > div,
+.hm-dialog label,
+.hm-options p,
+.hm-caption span,
+.hm-wait,
+.hm-error,
+.hm-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hm-header,
+.hm-foot {
+  padding: 0 18px;
+  background: #25262a;
+  flex-wrap: nowrap;
+}
+.hm-header {
+  border-bottom: 1px solid var(--line);
+}
+.hm-header > svg,
+.hm-dialog .hm-caption button,
+.hm-heading button:hover,
+.hm-toolbar button {
+  color: var(--gold);
+}
+.hm-header strong {
+  font-size: 15px;
+  white-space: nowrap;
+}
+.hm-header > span,
+.hm-caption span,
+.hm-foot > div {
+  color: #abadb6;
+  font-size: 12px;
+}
+.hm-header > span {
+  margin-left: 12px;
+}
+.hm-header .hm-tabs {
+  margin-left: auto;
+}
+.hm-close {
+  width: 27px;
+  height: 27px;
+  margin-left: 8px;
+}
+.hm-tabs {
+  width: max-content;
+  padding: 3px;
+  gap: 3px;
+  background: #16171a;
+  border-radius: 6px;
+}
+.hm-tabs button {
+  height: 26px;
+  padding-inline: 13px;
+  color: #bcbfc7;
+}
+.hm-tabs button[aria-pressed='true'] {
+  color: var(--gold);
+  background: #383a40;
+}
+.hm-work {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--hm-side);
+}
+.hm-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+  min-width: 0;
+  background: #18191c;
+  grid-template-rows: 50px minmax(0, 1fr) 40px 145px;
+}
+.hm-tools,
+.hm-toolbar,
+.hm-caption {
+  padding: 0 15px;
+}
+.hm-tools,
+.hm-caption {
+  justify-content: space-between;
+}
+.hm-tools {
+  background: #1b1c20;
+}
+.hm-pager {
+  color: #c9cbd3;
+  font-size: 12px;
+  gap: 3px;
+}
+.hm-pager span {
+  min-width: 55px;
+  text-align: center;
+}
+.hm-tools .hm-pager button {
+  width: 27px;
+  height: 27px;
+}
+.hm-tools .hm-peek,
+.hm-caption button,
+.hm-toolbar button {
+  height: 26px;
+  padding-inline: 7px;
+}
+.hm-peek {
+  touch-action: none;
+}
+.hm-peek[aria-pressed='true'] {
+  background: #383a40;
+  color: var(--gold);
+}
+.hm-gallery {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-height: 0;
+  gap: 1px;
+  background: #303136;
+}
+.hm-picture {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  grid-template-rows: 30px minmax(0, 1fr);
+  min-height: 0;
+  min-width: 0;
+  background: #121316;
+}
+.hm-picture figcaption {
+  justify-content: space-between;
+  font-size: 12px;
+  color: #b5b7c1;
+  padding: 0 13px;
+  background: #191a1e;
+}
+.hm-picture strong {
+  color: #e3e4e8;
+  white-space: nowrap;
+}
+.hm-picture:last-child strong {
+  color: var(--gold);
+}
+.hm-picture figcaption span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.hm-picture > div {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+}
+.hm-picture canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
+.hm-wait,
+.hm-empty,
+.hm-error {
+  justify-content: center;
+  font-size: 12px;
+  color: var(--sub);
+  padding: 12px;
+}
+.hm-wait svg {
+  animation: hm-spin 1s linear infinite;
+  color: var(--gold);
+}
+@keyframes hm-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.hm-error,
+.hm-warn {
+  color: #ffb587;
+}
+.hm-empty {
+  flex-direction: column;
+}
+.hm-caption {
+  gap: 0;
+  border-top: 1px solid #ffffff08;
+}
+.hm-caption .hm-watch {
+  display: flex;
+  color: #ffcb89;
+  margin-right: auto;
+}
+.hm-targets {
+  min-width: 0;
+  min-height: 0;
+  border-top: 1px solid var(--line);
+  background: #202125;
+}
+.hm-toolbar {
+  height: 40px;
+  font-size: 12px;
+  gap: 10px;
+}
+.hm-toolbar span {
+  color: var(--sub);
+  white-space: nowrap;
+}
+.hm-toolbar span[role='status'] {
+  margin-left: auto;
+}
+.hm-toolbar .hm-inspect {
+  color: var(--accent-hover);
+  background: var(--accent-surface);
+}
+.hm-toolbar progress {
+  margin-left: auto;
+  accent-color: var(--gold);
+  width: min(105px, 9vw);
+  height: 6px;
+}
+.hm-toolbar progress + span[role='status'] {
+  margin-left: 0;
+}
+.hm-film,
+.hm-reel {
+  display: flex;
+  min-width: 0;
+  gap: 6px;
+}
+.hm-film {
+  height: 99px;
+  padding: 0 14px;
+  gap: 10px;
+}
+.hm-reel {
+  overflow-x: auto;
+  overflow-y: hidden;
+  flex: 1;
+  position: relative;
+}
+.hm-item,
+.hm-pinned {
+  position: relative;
+  flex: none;
+  height: 85px;
+  width: 100px;
+  border-radius: 5px;
+  background: #141518;
+}
+.hm-pinned {
+  margin-right: 6px;
+  border: 2px solid var(--accent);
+}
+.hm-pinned::after {
+  position: absolute;
+  content: '';
+  height: 90%;
+  width: 1px;
+  right: -11px;
+  top: 5%;
+  background: #44454c;
+}
+.hm-pinned span,
+.hm-item span {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 3px;
+  padding: 2px 5px;
+  background: #111216bf;
+  font-size: 11px;
+}
+.hm-pinned span {
+  color: var(--gold);
+}
+.hm-reel button {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border: 2px solid transparent;
+  overflow: hidden;
+}
+.hm-reel button:hover {
+  border-color: #838690;
+}
+.hm-reel button[aria-pressed='true'] {
+  border-color: var(--gold);
+}
+.hm-film img,
+.hm-pinned canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  border-radius: 3px;
+}
+.hm-off img {
+  opacity: 0.43;
+}
+.hm-dialog label {
+  cursor: pointer;
+}
+.hm-dialog input[type='checkbox'] {
+  cursor: pointer;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin: 0;
+  accent-color: var(--gold);
+}
+.hm-item > input {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+}
+.hm-options {
+  overflow: auto;
+  border-left: 1px solid var(--line);
+  min-height: 0;
+  min-width: 0;
+  overscroll-behavior: contain;
+  font-size: 12px;
+}
+.hm-options section {
+  padding: 14px 17px;
+  border-bottom: 1px solid var(--line);
+}
+.hm-options section:last-child {
+  border-bottom: none;
+}
+.hm-heading {
+  min-height: 26px;
+  margin-bottom: 7px;
+  justify-content: space-between;
+}
+.hm-heading strong {
+  font-size: 13px;
+}
+.hm-heading button {
+  width: 26px;
+  height: 26px;
+  color: var(--sub);
+}
+.hm-options .slide-row {
+  grid-template-columns: 32px minmax(0, 1fr) 35px;
+  margin-bottom: 9px;
+}
+.hm-options label {
+  padding-block: 5px;
+}
+.hm-options label.hm-field {
+  padding: 7px 0;
+  gap: 10px;
+}
+.hm-options small {
+  display: block;
+  font-size: 11px;
+  color: #a7aab3;
+  margin-top: 2px;
+}
+.hm-options .hm-values {
+  margin: 0;
+  padding: 3px 2px;
+}
+.hm-options .hm-basis {
+  color: #a5d9c4;
+  margin: 4px 0 6px;
+}
+.hm-values div {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr 41px 24px 42px;
+  min-height: 23px;
+}
+.hm-values dd {
+  margin: 0;
+  color: var(--sub);
+  text-align: right;
+}
+.hm-values dd:nth-child(3) {
+  text-align: center;
+  color: #888b93;
+}
+.hm-values dd:last-child {
+  color: var(--gold);
+}
+.hm-options .hm-kept {
+  color: #9cd8b7;
+  margin: 8px 0;
+  font-size: 11px;
+}
+.hm-options small.hm-tip {
+  color: #dab885;
+  margin-top: 6px;
+}
+.hm-foot {
+  border-top: 1px solid var(--line);
+  gap: 10px;
+}
+.hm-foot > div {
+  min-width: 0;
+  margin-right: auto;
+  flex-wrap: wrap;
+  gap: 3px 13px;
+}
+.hm-foot > button {
+  height: 32px;
+  min-width: 74px;
+}
+.hm-foot > button:not(.primary) {
+  background: #36383e;
+}
+.hm-foot > button:not(.primary):hover {
+  background: #41434a;
+}
+@media (max-height: 725px) {
+  .hm-dialog[open] {
+    grid-template-rows: 44px minmax(0, 1fr) 49px;
+  }
+  .hm-main {
+    grid-template-rows: 42px minmax(0, 1fr) 34px 118px;
+  }
+  .hm-toolbar {
+    height: 34px;
+  }
+  .hm-item,
+  .hm-pinned {
+    height: 68px;
+    width: 86px;
+  }
+  .hm-film {
+    height: 82px;
+  }
+  .hm-options section {
+    padding: 9px 14px;
+  }
+  .hm-options label.hm-field {
+    padding-block: 4px;
+  }
+  .hm-options .slide-row {
+    margin-bottom: 2px;
+  }
+}
+@media (max-width: 1000px) {
+  .hm-header > span,
+  .hm-caption span,
+  .hm-toolbar progress,
+  .hm-foot > div > span:first-child {
+    display: none;
+  }
+  .hm-caption {
+    justify-content: flex-end;
+  }
+  .hm-toolbar progress + span[role='status'] {
+    margin-left: auto;
+  }
+  .hm-dialog {
+    --hm-side: 241px;
+  }
+  .hm-tools,
+  .hm-toolbar,
+  .hm-caption,
+  .hm-header,
+  .hm-foot {
+    padding-inline: 10px;
+    gap: 5px;
+  }
+  .hm-tabs button {
+    padding-inline: 9px;
+  }
+  .hm-options section {
+    padding-inline: 12px;
+  }
+}

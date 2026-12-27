@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+    <meta name="color-scheme" content="light dark">
+    <title>ImageStride 1.0.0 帮助中心</title>
+    <link rel="stylesheet" href="manual.css">
+    <script defer src="guide.js"></script>
+    <script defer src="tools.js"></script>
+    <script defer src="generation.js"></script>
+    <script defer src="reference.js"></script>
+    <script defer src="cameras.js"></script>
+    <script defer src="manual.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#reader">跳到正文</a>
+    <header class="mast">
+      <div class="wrap toolbar">
+        <button class="symbol" id="menu" aria-expanded="false" aria-controls="contents" aria-label="打开目录">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18"/></svg>
+        </button>
+        <a class="brand" href="#quickstart">
+          <svg viewBox="0 0 32 28" aria-hidden="true">
+            <path d="M1 24 13 4h8L9 24zm12 0L25 4h7L20 24z"/>
+          </svg>
+          <strong>ImageStride</strong><span>帮助中心</span>
+        </a>
+        <div role="search" class="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+          <input id="query" type="search" role="combobox" aria-label="搜索帮助文档" aria-expanded="false"
+            aria-autocomplete="list" aria-controls="matches" aria-keyshortcuts="/ Control+K"
+            placeholder="搜索功能、机型或快捷键" maxlength="100" autocomplete="off" spellcheck="false">
+          <kbd>/</kbd>
+          <div id="results" hidden>
+            <p role="status" id="count"></p>
+            <div id="matches" role="listbox" aria-label="匹配的章节"></div>
+          </div>
+        </div>
+        <div class="actions">
+          <button id="print" title="打印本章" aria-label="打印本章">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8V3h12v5M6 17H3V8h18v9h-3M6 13h12v8H6zM17 10.5h1"/></svg>
+            <span>打印本章</span>
+          </button>
+          <button class="symbol" id="theme" aria-label="切换阅读主题">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"/>
+              <path fill="currentColor" d="M12 3a9 9 0 0 1 0 18Z"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+    <div class="wrap layout">
+      <div id="shade" hidden></div>
+      <nav id="contents" aria-label="手册目录">
+        <h1>使用手册 <span>1.0.0</span></h1>
+        <div id="groups"></div>
+        <div class="references">
+          <a href="#privacy">联网与隐私</a>
+          <a href="#license">协议与许可</a>
+        </div>
+      </nav>
+      <main id="reader" tabindex="-1">
+        <noscript>请在浏览器中允许本地 JavaScript 后重新打开本页。帮助文档可离线使用，请保留完整的 help 文件夹。</noscript>
+        <div id="chapters"></div>
+        <nav id="turn" aria-label="相邻章节"></nav>
+        <footer>ImageStride 1.0.0 · Windows x64 <a href="#privacy">隐私</a><a href="#license">许可</a></footer>
+      </main>
+      <nav id="rail" aria-label="本章目录">
+        <div id="outline"></div>
+        <div class="useful">
+          <h2>常用查阅</h2>
+          <a href="#requirements">最低与推荐配置</a>
+          <a href="#raw-cameras">RAW 机型检索</a>
+          <a href="#models">本地模型安装</a>
+          <a href="#shortcuts">快捷键速查</a>
+          <a href="#troubleshooting">常见问题</a>
+        </div>
+      </nav>
+    </div>
+    <button class="symbol" id="top" aria-label="返回顶部" title="返回顶部" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11 12 4 19 11M12 4v16"/></svg>
+    </button>
+    <dialog id="zoom" aria-label="工作区大图">
+      <button aria-label="关闭大图" autofocus>关闭 ×</button>
+      <img alt="展开白平衡和光线的标准修图工作区" src="workspace.png" width="2560" height="1440">
+    </dialog>
+  </body>
+</html>

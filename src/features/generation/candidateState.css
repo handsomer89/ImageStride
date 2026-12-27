@@ -1,0 +1,30 @@
+.gw-actions .gw-candidate-note,
+.gw-light-fallback {
+  align-items: flex-start;
+  border-left: 2px solid #ffbd77;
+  padding: 5px 9px;
+  background: #f4a34712;
+  color: #f1dacc;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.gw-light-fallback {
+  margin-block: 8px;
+}
+.gw-light-fallback strong {
+  display: block;
+  margin-bottom: 2px;
+}
+.gw-candidate-note strong,
+.gw-light-fallback strong {
+  color: #ffce96;
+  font-weight: 600;
+}
+.gw-actions button .gw-prior,
+.gw-layer-preview button .gw-prior {
+  font: inherit;
+  font-size: 11px;
+  padding-left: 5px;
+  border-left: 1px solid currentColor;
+  line-height: 1;
+}

@@ -1,0 +1,53 @@
+import type { CameraInfo } from '../engine/develop/settings'
+import type { ModelBridge } from './modelTypes'
+import type { GenerationBridge } from './generation'
+import type { Library } from '../core/model'
+
+export type Source = { id: string; name: string; raw: boolean; camera?: CameraInfo; folderName?: string }
+export type PhotoInfo = { bytes?: number; camera?: CameraInfo; lens?: string; taken?: string }
+export type MemoryProfile = 'auto' | 'compact' | 'standard'
+export type LocateResult =
+  | { status: 'cancelled' }
+  | { status: 'failed'; message: string }
+  | { status: 'ok'; originals: number; photos: number; skipped: number; verified: boolean }
+export type DesktopBridge = ModelBridge & {
+  moveInspector: () => Promise<boolean>
+  projectPage: () => Promise<void>
+  openHelp: () => Promise<void>
+  hubPage: () => Promise<void>
+  hubRead: (request: import('../core/hub').HubRequest) => Promise<import('../core/hub').HubResult>
+  hubSources: (change?: import('../core/hubSources').HubChange) => Promise<import('../core/hubSources').HubSources>
+  hubStats: (request: import('../core/hubSources').HubStatsRequest) => Promise<import('../core/hubSources').HubStats>
+  generation: GenerationBridge
+  version: string
+  cameraInfo: (id: string) => Promise<CameraInfo | undefined>
+  rawCache: (enabled?: boolean) => Promise<{ enabled: boolean; limitMiB: number }>
+  rawIndex: (id: string) => Promise<{
+    width: number
+    height: number
+    png: ArrayBuffer
+    camera?: CameraInfo
+  } | undefined>
+  photoInfo: (id: string) => Promise<PhotoInfo>
+  compact: boolean
+  memoryProfile: MemoryProfile
+  setMemoryProfile: (profile: MemoryProfile) => Promise<MemoryProfile>
+  load: (view?: 'workspace') => Promise<Library | undefined>
+  storeLayerMaster: (png: Uint8Array) => Promise<{ id: string; width: number; height: number }>
+  loadLayerMaster: (id: string) => Promise<Uint8Array>
+  save: (library: Library) => Promise<void>
+  pickSources: (folder: boolean) => Promise<Source[]>
+  dropped: (files: File[]) => Promise<Source[]>
+  revealPhoto: (id: string) => Promise<void>
+  locate: (id: string) => Promise<LocateResult>
+  copy: (id: string) => Promise<string>
+  pickExportFolder: () => Promise<string | null>
+  writeExport: (folder: string, name: string, bytes: Uint8Array) => Promise<string>
+  revealExport: (folder: string) => Promise<void>
+  onOpen: (handler: (photos: Source[]) => void) => () => void
+  onClose: (handler: () => void) => () => void
+  ready: () => void
+  finishClose: (accept: boolean) => void
+}
+
+export const desktop = (window as Window & { imageStride?: DesktopBridge }).imageStride

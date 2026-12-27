@@ -1,0 +1,13 @@
+node_modules/
+dist/
+release/
+/宣传片/
+.cache/
+.local/
+.codex-attachments/
+third_party/mediapipe/*.task
+test-results/
+playwright-report/
+*.log
+.env*
+!.env.example

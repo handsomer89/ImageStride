@@ -1,0 +1,225 @@
+.ws-menu {
+  position: fixed;
+  margin: 0;
+  inset: auto;
+  padding: 0;
+  width: min(370px, calc(100vw - 16px));
+  max-width: none;
+  max-height: calc(100dvh - 56px);
+  border-radius: 11px;
+  color: #e5e6ea;
+  background: #232427;
+  border: 1px solid #45474c;
+  box-shadow:
+    0 10px 40px #0009,
+    0 1px 6px #0007;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-app-region: no-drag;
+}
+.ws-menu::backdrop {
+  background: transparent;
+}
+.ws-menu section {
+  padding: 0 15px;
+}
+.ws-menu .ws-title,
+.ws-menu .ws-subhead,
+.ws-menu footer,
+.ws-menu .ws-saved,
+.ws-menu form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ws-title {
+  height: 48px;
+}
+.ws-title strong {
+  font-size: 14px;
+}
+.ws-title small {
+  color: var(--sub);
+  font-size: 11px;
+  padding: 1px 6px;
+  background: #ffffff0d;
+  border-radius: 4px;
+}
+.ws-title .ws-icon {
+  margin-left: auto;
+}
+.ws-menu .ws-icon {
+  width: 25px;
+  height: 25px;
+  flex: none;
+  color: #acafb6;
+}
+.ws-menu .ws-icon:hover {
+  color: white;
+}
+.ws-menu button {
+  min-height: 26px;
+  font-size: 12px;
+}
+.ws-menu button:focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: 0;
+}
+.ws-starters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+.ws-starters button {
+  gap: 6px;
+  flex-direction: column;
+  background: #1c1d20;
+  border-radius: 7px;
+  border: 1px solid #393b40;
+  padding: 9px 8px 7px;
+  color: #c3c6cc;
+}
+.ws-starters button .ws-mini {
+  display: block;
+  width: 100%;
+  max-width: 51px;
+}
+.ws-starters button:hover {
+  color: #ebedf0;
+  border-color: #6a6c70;
+}
+.ws-starters button[aria-pressed='true'] {
+  border-color: var(--accent-border);
+  color: var(--accent);
+  background: var(--accent-tint);
+}
+.ws-arrange {
+  padding: 13px 0;
+}
+.ws-row {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 62px minmax(0, 1fr) 25px;
+  gap: 10px;
+  min-height: 39px;
+  font-size: 12px;
+}
+.ws-row > span {
+  color: #cacdd2;
+}
+.ws-options {
+  display: flex;
+  background: #18191c;
+  border-radius: 6px;
+  padding: 3px;
+  gap: 2px;
+}
+.ws-options button {
+  flex: 1;
+  min-height: 24px;
+  color: #b7bac3;
+  border-radius: 4px;
+}
+.ws-options button[aria-pressed='true'] {
+  background: #3b3d42;
+  color: var(--accent);
+}
+.ws-names {
+  display: flex;
+  font-size: 12px;
+  color: #c8cad1;
+  align-items: center;
+  gap: 7px;
+  margin-top: 9px;
+  cursor: pointer;
+}
+.ws-names input {
+  margin: 0;
+  width: 14px;
+  height: 14px;
+}
+.ws-menu p {
+  font-size: 12px;
+  color: var(--sub);
+  line-height: 1.6;
+  margin: 8px 0 1px;
+}
+.ws-menu[data-quick='true'] .ws-arrange {
+  padding-top: 0;
+}
+.ws-menu[data-quick='true'] {
+  width: 344px;
+}
+.ws-personal {
+  border-top: 1px solid var(--line);
+  padding-block: 10px;
+}
+.ws-subhead {
+  justify-content: space-between;
+}
+.ws-subhead strong {
+  font-size: 12px;
+  font-weight: 550;
+}
+.ws-subhead button {
+  color: var(--accent);
+  padding: 0 6px;
+}
+.ws-personal form {
+  padding-top: 7px;
+}
+.ws-personal input {
+  min-width: 0;
+  flex: 1;
+  height: 30px;
+  background: #17181b;
+  border: 1px solid #46474b;
+  padding: 0 9px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+.ws-personal input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+.ws-personal .primary {
+  height: 29px;
+  padding: 0 12px;
+}
+.ws-custom-list {
+  max-height: 122px;
+  overflow-y: auto;
+  margin-top: 5px;
+}
+.ws-saved {
+  padding: 2px 2px 2px 0;
+}
+.ws-saved button:first-child {
+  flex: 1;
+  color: #d5d7dc;
+  justify-content: space-between;
+  padding: 0 7px;
+  min-width: 0;
+}
+.ws-saved button[aria-pressed='true'] {
+  color: var(--accent);
+}
+.ws-saved button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ws-confirm {
+  color: #ffa3a8;
+}
+.ws-menu footer {
+  border-top: 1px solid var(--line);
+  justify-content: space-between;
+  padding: 10px 0;
+  color: var(--sub);
+  font-size: 11px;
+}
+.ws-menu footer button {
+  margin-left: auto;
+  padding: 0 5px;
+  color: #e2e4e8;
+}

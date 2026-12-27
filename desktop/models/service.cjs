@@ -1,0 +1,118 @@
+const path = require('node:path')
+const fs = require('node:fs')
+const { createInference } = require('../ai/client.cjs')
+const { graphicsAdapters, deviceOrder } = require('../ai/adapters.cjs')
+const { definition, manifest, resolveIds } = require('./manifest.cjs')
+const { installSelection } = require('./selection.cjs')
+const { createModelStore } = require('./store.cjs')
+
+function createModelService({ app, dialog, utilityProcess, win, compact }) {
+  let closed = false
+  const profile = app.getPath('userData')
+  const dir = path.join(profile, 'models')
+  fs.mkdirSync(dir, { recursive: true })
+  const store = createModelStore({
+    dir,
+    manifest,
+    onEvent(event) {
+      if (!closed && !win.isDestroyed()) win.webContents.send('studio:model-event', event)
+    },
+  })
+  const worker = createInference({
+    utilityProcess,
+    store,
+    compact,
+    devices: async (preferred) => deviceOrder(await graphicsAdapters(), preferred),
+    progress(event) {
+      if (!closed && !win.isDestroyed()) win.webContents.send('studio:detail-progress', event)
+    },
+  })
+  const catalog = manifest.map(({ sources, ...info }) => ({ ...info, sources: sources.map((s) => s.label) }))
+  let first = app.isPackaged
+  const handlers = {
+    modelList: async () => {
+      // Start the one-time query alongside the catalog, never block startup.
+      void graphicsAdapters()
+      const states = await store.list()
+      const initial = first ? installSelection(process.resourcesPath, profile) : []
+      first = false
+      return { catalog, states, initial }
+    },
+    modelInstall: (ids, proxy) => store.install(resolveIds(ids), { allowProxy: proxy === true }),
+    modelCancel: (id) => store.cancel(definition(id).id),
+    modelRemove: async (id) => {
+      const target = definition(id)
+      const result = await dialog.showMessageBox(win, {
+        type: 'question',
+        title: '移除本地模型',
+        message: '移除「' + target.name + '」？',
+        detail: ['drunet', 'denoise', 'detail', 'quick'].includes(id)
+          ? '使用此模型的照片将保留参数。再次查看完整效果或导出成片前，需要重新下载或导入对应模型。'
+          : '已保存的人像定位、修补和蒙版仍可使用。重新计算和处理新照片时需要重新下载或导入该模型。',
+        buttons: ['取消', '移除'],
+        cancelId: 0,
+        defaultId: 0,
+      })
+      if (result.response !== 1) return
+      worker.stop()
+      return store.remove(id)
+    },
+    modelImport: async (id) => {
+      const model = definition(id)
+      const result = await dialog.showOpenDialog(win, {
+        title: '导入模型 · ' + model.file,
+        properties: ['openFile'],
+        filters: [{ name: model.name, extensions: [path.extname(model.file).slice(1)] }],
+      })
+      if (!result.canceled && result.filePaths[0]) return store.importFile(id, result.filePaths[0])
+    },
+    modelImportFolder: async () => {
+      const result = await dialog.showOpenDialog(win, {
+        title: '导入文件夹内的已知模型',
+        buttonLabel: '校验并导入',
+        properties: ['openDirectory'],
+      })
+      const root = result.filePaths[0]
+      if (result.canceled || !root) return
+      const states = await store.list()
+      const summary = { imported: 0, failed: 0, skipped: 0 }
+      // Only probe exact, trusted names. Ignore other files and subdirectories.
+      for (const { id, file } of manifest) {
+        const source = path.join(root, file)
+        const info = await fs.promises.lstat(source).catch((error) => {
+          if (error.code !== 'ENOENT') summary.failed++
+          return null
+        })
+        if (!info) continue
+        if (!info.isFile()) {
+          summary.failed++
+          continue
+        }
+        if (!states.some((s) => s.id === id && ['error', 'missing'].includes(s.state))) {
+          summary.skipped++
+          continue
+        }
+        try {
+          const state = await store.importFile(id, source)
+          if (state.state === 'ready') summary.imported++
+          else summary.failed++
+        } catch {
+          summary.failed++
+        }
+      }
+      return summary
+    },
+    modelAdapters: graphicsAdapters,
+    inference: worker.infer,
+    inferenceStop: (requestId) => worker.cancel(requestId),
+  }
+  function close() {
+    if (closed) return
+    closed = true
+    worker.close()
+    store.close()
+  }
+  win.once('closed', close)
+  return { handlers, store, close, releaseIdle: worker.releaseIdle }
+}
+module.exports = { createModelService }
