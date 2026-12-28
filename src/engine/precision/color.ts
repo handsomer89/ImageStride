@@ -99,9 +99,15 @@ function makeInput(input: LinearSurface, edit: Edit, rawOnly = false) {
     const channel = (gain: number) => {
       if (!transfer && gain === 1 && softGain === 1) return display
       const table = new Float32Array(65536)
-      for (let i = 0; i < 65536; i++) {
-        const value = transfer ? inverse[i] : i / 65535
-        table[i] = soft(toDisplay(f(value * gain)))
+      // Preserve exact level endpoints before high-gamma finishing curves.
+      // Unit gain on sRGB input needs no round trip through linear light.
+      if (transfer && gain === 1) {
+        for (let i = 0; i < 65536; i++) table[i] = soft(i / 257)
+      } else {
+        for (let i = 0; i < 65536; i++) {
+          const value = transfer ? inverse[i] : i / 65535
+          table[i] = soft(toDisplay(f(value * gain)))
+        }
       }
       return table
     }

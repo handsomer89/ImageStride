@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { blank } from '../../src/core/model.ts'
+import { defaultFinish } from '../../src/engine/finishing/settings.ts'
+import { localDefaults } from '../../src/engine/localAdjust.ts'
 import { renderWebGpu } from '../../src/engine/precision/webgpu.ts'
 import { renderPrecision } from '../../src/engine/precision/pipeline.ts'
 import { renderCpu } from '../../src/engine/precision/cpu.ts'
@@ -48,4 +50,22 @@ test('Disabled, absent, software, insufficient and failing adapters preserve the
   await verify('limits')
   use({ requestAdapter: async () => { throw Error('GPU process failed') } })
   await verify('device')
+})
+
+test('Hard masks and finishing replay the complete edit on CPU, never a partial WebGPU frame', async () => {
+  const finish = defaultFinish()
+  finish.post.exposure = -1
+  const local = { ...localDefaults, exposure: 1, saturation: -30, invert: true }
+  const base = { ...blank(), local }
+  const finished = await renderPrecision(input, { ...base, finish })
+  assert.deepEqual(finished.backend, { kind: 'cpu', reason: 'effects' })
+  assert.deepEqual(finished.image, renderCpu(input, { ...base, finish }, 0))
+  assert.notDeepEqual(finished.image, renderCpu(input, base, 0))
+  assert.notDeepEqual(finished.image, renderCpu(input, { ...blank(), finish }, 0))
+  for (const kind of ['linear', 'radial', 'luminance'] as const) {
+    const hard = { ...base, local: { ...local, kind, feather: 0 } }
+    const result = await renderPrecision(input, hard)
+    assert.deepEqual(result.backend, { kind: 'cpu', reason: 'effects' })
+    assert.deepEqual(result.image, renderCpu(input, hard, 0))
+  }
 })

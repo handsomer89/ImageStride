@@ -4,7 +4,7 @@ import { blank, type Edit } from '../../src/core/model.ts'
 import { applyCurves } from '../../src/engine/curves.ts'
 import { profilePixels } from '../../src/engine/develop/profile.ts'
 import { developDefaults } from '../../src/engine/develop/settings.ts'
-import { defaultFinish } from '../../src/engine/finishing/settings.ts'
+import { applyFinish, defaultFinish, ranges } from '../../src/engine/finishing/index.ts'
 import { processImage } from '../../src/engine/imaging.ts'
 import { applyLocal, localDefaults } from '../../src/engine/localAdjust.ts'
 import { applyLut, parseCube } from '../../src/engine/lut.ts'
@@ -35,7 +35,7 @@ const red = (data: Uint16Array) => [...data.filter((_, i) => i % 3 === 0)]
 const encoded = (x: number) => Math.round(65535 * (x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055))
 const shoulder = (v: number) => v <= 0.48 ? v : 1 - 0.52 * Math.exp((0.48 - v) / 0.52)
 
-test('sRGB16 all 65536 codes survive the EOTF/OETF round trip without touching the source', () => {
+test('sRGB16 all 65536 neutral codes survive without touching the source', () => {
   const input = srgb(256, 256, i => Math.floor(i / 3))
   const before = input.data.slice()
   const image = renderCpu(input, blank(), 0)
@@ -178,7 +178,7 @@ test('legacy profile, global controls, grain and local effects stay close in bot
 
 test('unsupported effects fail before rendering instead of disappearing from high-precision exports', () => {
   const finish = defaultFinish()
-  finish.post.tint = -1
+  finish.post.tint = NaN
   const cases: [string, Partial<Edit>][] = [
     ['unknown', { futureEffect: true } as Partial<Edit>],
     ['adjustments', { values: { ...blank().values, futureValue: 20 } as Edit['values'] }],
@@ -199,6 +199,7 @@ test('unsupported effects fail before rendering instead of disappearing from hig
     ['background', { background: {} as Edit['background'] }],
     ['detail', { detail: { strength: 2 } }],
     ['finish', { finish }],
+    ['finish', { finish: Object.assign(defaultFinish(), { futureEffect: true }) }],
     ['retouch', { semantic: { map: graded().semantic!.map, layers: [{ ...defaultRegion, hairGloss: 15 }] } }],
     ['lens', { lens: { enabled: true, strength: 1 } as Edit['lens'] }],
     ['guard', { guard: { enabled: true, strength: 20 } as Edit['guard'], warps: [{}] as Edit['warps'] }],
@@ -254,4 +255,119 @@ test('starting a RAW profile never moves exposure or white balance across the hi
     const start = renderCpu(input, edit, 0)
     assert.ok(start.data.every((value, i) => Math.abs(value - plain.data[i]) < 200))
   }
+})
+
+test('finish levels keep sub-byte detail and exact black when a 9.99 gamma starts at code 142', () => {
+  const finish = defaultFinish()
+  finish.levels.red = { black: 142, white: 143, gamma: 9.99, outputBlack: 0, outputWhite: 255 }
+  const edit = { ...blank(), finish }
+  const input = gray(Array.from({ length: 258 }, (_, i) => 142 * 257 + i))
+  const view = renderCpu(input, edit, 0)
+  assert.equal(view.data[0], 0)
+  assert.equal(view.data[257 * 3], 65535)
+  for (let i = 1; i <= 257; i++) {
+    const expected = 65535 * (i / 257) ** (1 / 9.99)
+    assert.ok(Math.abs(view.data[3 * i] - expected) < 4)
+    assert.ok(view.data[3 * i] > view.data[3 * (i - 1)])
+    assert.equal(view.data[3 * i + 1], input.data[3 * i + 1])
+  }
+  finish.levels.rgb.outputBlack = 255
+  finish.levels.rgb.outputWhite = 0
+  const reversed = renderCpu(input, edit, 0)
+  assert.ok(reversed.data.every((v, i) => Math.abs(v + view.data[i] - 65535) <= 1))
+})
+
+test('finish post-exposure and shadow ramps stay continuous between 8-bit and 12-bit lookup knots', () => {
+  const finish = defaultFinish()
+  const edit = { ...blank(), finish }
+  const input = gray(Array.from({ length: 2000 }, (_, i) => i))
+  finish.post.exposure = 5
+  const lifted = red(renderCpu(input, edit, 0).data)
+  for (const [i, v] of lifted.entries()) assert.ok(Math.abs(v - encoded(32 * i / (65535 * 12.92))) <= 1)
+  finish.post.exposure = 0
+  finish.post.shadows = 95
+  const ramp = red(renderCpu(input, edit, 0).data)
+  const gain = 2 ** (95 / 55) - 1
+  for (const [i, v] of ramp.entries()) {
+    const dark = 1 - i / (65535 * 0.68)
+    const expected = i + i * dark * dark * gain / (1 + (1 - dark) * gain)
+    assert.ok(Math.abs(v - expected) < 1)
+  }
+})
+
+test('all nine selective-colour masks run on fractional RGB, including relative and absolute ink', () => {
+  const frame = srgb(9, 1, i => [
+    65535, 0, 0, 65535, 65535, 0, 0, 65535, 0, 0, 65535, 65535, 0, 0, 65535, 65535, 0, 65535,
+    65535, 65535, 65535, 32768, 32768, 32768, 0, 0, 0,
+  ][i])
+  for (const [index, name] of ranges.entries()) {
+    const finish = defaultFinish()
+    finish.selective.relative = false
+    finish.selective[name].black = name === 'black' ? -40 : 40
+    const { data } = renderCpu(frame, { ...blank(), finish }, 0)
+    for (let i = 0; i < 9; i++) {
+      const change = [0, 1, 2].some(c => data[3 * i + c] !== frame.data[3 * i + c])
+      assert.equal(change, i === index, name + ' / ' + i)
+    }
+  }
+  const finish = defaultFinish()
+  finish.selective.red.cyan = 50
+  const strip = srgb(512, 1, i => i % 3 === 0 ? 40000 + i : 10241)
+  for (const relative of [true, false]) {
+    finish.selective.relative = relative
+    const { data } = renderCpu(strip, { ...blank(), finish }, 0)
+    for (let i = 0; i < data.length; i += 3) {
+      const r = strip.data[i], room = relative ? r : 65535
+      assert.ok(Math.abs(data[i] - (r - (r - 10241) * room * 0.5 / 65535)) <= 0.51)
+    }
+  }
+})
+
+test('nonlinear finishing follows manual liquify and precedes linear-light downsampling', () => {
+  const finish = defaultFinish()
+  finish.levels.rgb.gamma = 2
+  const edit = { ...blank(), finish }
+  assert.equal(renderCpu(gray([0, 65535]), edit, 1).data[0], encoded(0.5))
+  const frame = srgb(8, 8, i => i % 24 < 12 ? 0 : 65535)
+  edit.warps.push({ x: 3.5 / 8, y: 4 / 8, dx: 0.5 / 8, dy: 0, r: 3 / 8 })
+  const warped = renderCpu(frame, edit, 0, 1)
+  assert.equal(warped.data[3 * (4 * 8 + 4)], Math.round(65535 * Math.sqrt(0.5)))
+  edit.crop = { x: 0.25, y: 0.25, w: 0.5, h: 0.5 }
+  assert.deepEqual(renderCpu(frame, edit, 3, 1), renderCpu(frame, edit, 3, 8))
+})
+
+test('mixed finish matches the legacy order and blends overall strength only once', () => {
+  const finish = defaultFinish()
+  finish.levels.red.gamma = 1.36
+  finish.levels.rgb.outputBlack = 8
+  finish.calibration.blue.hue = 51
+  finish.calibration.green.saturation = -27
+  finish.calibration.shadowTint = 22
+  finish.selective.yellow.cyan = 70
+  finish.selective.neutral.black = -6
+  finish.grade.shadows = { hue: 202, saturation: 31, luminance: -12 }
+  finish.grade.highlights = { hue: 52, saturation: 45, luminance: 15 }
+  finish.grade.midtones.saturation = 27
+  finish.grade.global.luminance = -4
+  finish.grade.balance = -18
+  finish.grade.blend = 68
+  Object.assign(finish.post, { contrast: 22, temp: -4, tint: 6, exposure: -0.31, vibrance: 23, saturation: 11 })
+  const src = new ImageData(41, 13)
+  const frame = srgb(src.width, src.height, i => {
+    const v = (i * 43 + Math.floor(i / 13)) % 256
+    src.data[4 * Math.floor(i / 3) + i % 3] = v
+    src.data[4 * Math.floor(i / 3) + 3] = 255
+    return v * 257
+  })
+  const edit = { ...blank(), finish }
+  const whole = renderCpu(frame, edit, 0)
+  const legacy = applyFinish(src, finish)
+  whole.data.forEach((v, i) => {
+    assert.ok(Math.abs(v / 257 - legacy.data[4 * Math.floor(i / 3) + i % 3]) < 1)
+  })
+  finish.strength = 37
+  const partial = renderCpu(frame, edit, 0)
+  assert.ok(partial.data.every((v, i) => Math.abs(v - 0.37 * whole.data[i] - 0.63 * frame.data[i]) <= 1))
+  finish.enabled = false
+  assert.deepEqual(renderCpu(frame, edit, 0).data, frame.data)
 })

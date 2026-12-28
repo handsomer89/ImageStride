@@ -114,7 +114,8 @@ export function EncodedThumbnail({ file }: { file: EncodedPhoto }) {
         className={png ? 'ex-png-thumbnail' : 'ex-jpeg-thumbnail'}
         width={width}
         height={height}
-        aria-label={file.blob.type === 'image/tiff' ? tr('TIFF 成片预览') : png ? tr('PNG 成片预览') : file.quality ? 'JPEG 试算预览' : 'JPEG 成片预览'}
+        aria-label={tr(file.blob.type === 'image/tiff' ? 'TIFF 成片预览'
+          : png ? 'PNG 成片预览' : file.quality ? 'JPEG 试算预览' : 'JPEG 成片预览')}
       />
       {failed && (
         <small role="alert" className="ex-look-thumb">

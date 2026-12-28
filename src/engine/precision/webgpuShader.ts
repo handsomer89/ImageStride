@@ -10,6 +10,8 @@ struct Frame {
   curves: vec4u,  // offsets for master, red, green and blue
   low: vec4f,     // Cube domain min and strength
   high: vec4f,    // Cube domain max and size
+  localGain: vec4f, // RGB exposure/WB and saturation
+  mask: vec4f,    // signed kind (negative inverts), feather, low and high
 }
 @group(0) @binding(0) var<uniform> p: Frame;
 @group(0) @binding(1) var<storage, read> source: array<u32>;
@@ -61,6 +63,30 @@ fn cube(rgb: vec3f) -> vec3f {
   let value = mix(plane(i,n,f.xy), plane(i+n*n,n,f.xy), f.z);
   return mix(rgb, saturate(value/255.0), p.low.w);
 }
+// Run after the master, channel curves and Cube, before area sampling.
+// The mask geometry follows the resize spans in the shared axes buffer.
+fn adjustLocal(color: vec3f, pos: vec2u) -> vec3f {
+  let kind = abs(p.mask.x);
+  var t = 0.0;
+  if (kind == 3.0) {
+    let level = dot(color, vec3f(0.299,0.587,0.114));
+    let outside = max(p.mask.z-level, level-p.mask.w);
+    t = 1.0 - (2.0 * outside) / p.mask.y;
+  } else {
+    let start = p.size.z + p.size.w;
+    let a = axes[start + pos.x];
+    let b = axes[start + p.size.x + pos.y];
+    let uv = (a.xy+b.xy) + (a.zw+b.zw);
+    if (kind == 1.0) { t = (1.0 - length(uv)) / p.mask.y; }
+    else { t = 0.5 + uv.x / p.mask.y; }
+  }
+  let weight = smoothstep(0.0, 1.0, t);
+  let alpha = select(weight, 1.0-weight, p.mask.x < 0.0);
+  if (alpha <= 0.0) { return color; }
+  let rgb = encode(saturate(decode(color) * p.localGain.rgb));
+  let y = dot(rgb, vec3f(0.299,0.587,0.114));
+  return mix(color, saturate(y + p.localGain.w * (rgb-y)), alpha);
+}
 fn grade(rgb: vec3f, pos: vec2u) -> vec3f {
   var color = rgb;
   if (any(p.grade != vec4f(1,0,0,0))) {
@@ -80,6 +106,7 @@ fn grade(rgb: vec3f, pos: vec2u) -> vec3f {
     }
   }
   if (p.low.w > 0.0) { color = cube(color); }
+  if (p.mask.x != 0.0) { color = adjustLocal(color, pos); }
   return color;
 }
 

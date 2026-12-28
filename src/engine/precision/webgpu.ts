@@ -1,7 +1,9 @@
 /// <reference types="@webgpu/types" />
 import type { Edit } from '../../core/model.ts'
 import { channels, floatCurve } from '../curves.ts'
+import { hasFinish } from '../finishing/settings.ts'
 import { defaults, tonalDelta } from '../imaging.ts'
+import type { LocalAdjust } from '../localAdjust.ts'
 import { preparedLutTable } from '../lut.ts'
 import { unsupportedEdit } from './cpu.ts'
 import { colorParameters } from './color.ts'
@@ -13,11 +15,20 @@ type Fallback = { reason: 'unavailable' | 'software' | 'limits' | 'effects' | 'd
 type Rendered = { image: Rgb16; adapter: string; intermediate: string }
 type Geometry = ReturnType<typeof outputGeometry>
 
+const maskKind = { radial: 1, linear: 2, luminance: 3 } as const
+function activeLocal({ local }: Edit) {
+  return local && (local.exposure || local.temp || local.saturation) ? local : undefined
+}
+
 // Do not partially accelerate a stack. The caller replays the whole edit on
 // CPU if even one enabled operator is not represented in the shader.
 function supported(edit: Edit) {
+  const local = activeLocal(edit)
+  // A hard edge can flip a whole pixel when two backends differ by one
+  // ULP. The UI's smallest nonzero feather is 1%. Use CPU below that.
+  if (local && (!Object.hasOwn(maskKind, local.kind) || !(local.feather >= 1))) return false
   return !(
-    unsupportedEdit(edit) || edit.develop?.profile?.amount || edit.warps.length || edit.local ||
+    unsupportedEdit(edit) || hasFinish(edit.finish) || edit.develop?.profile?.amount || edit.warps.length ||
     edit.mixer || edit.semantic || edit.values.grain || edit.values.sharpness
   )
 }
@@ -29,7 +40,7 @@ function fits(limits: GPUSupportedLimits) {
   const bytes = edge * edge * 6
   return limits.maxTextureDimension2D >= edge &&
     limits.maxBufferSize >= bytes && limits.maxStorageBufferBindingSize >= bytes &&
-    limits.maxStorageBuffersPerShaderStage >= 3 && limits.maxStorageTexturesPerShaderStage >= 1 &&
+    limits.maxStorageBuffersPerShaderStage >= 4 && limits.maxStorageTexturesPerShaderStage >= 1 &&
     limits.maxSampledTexturesPerShaderStage >= 1 && limits.maxComputeInvocationsPerWorkgroup >= 64 &&
     limits.maxComputeWorkgroupSizeX >= 64 && limits.maxComputeWorkgroupsPerDimension >= edge * edge / 64
 }
@@ -54,6 +65,43 @@ function axis(
     table[offset++] = b - last
   }
   return { start, length: last - start + 1 }
+}
+
+// Project the same pixel centres as maskFor(), using the full oriented
+// dimensions. Store two contributions per axis, not a full-resolution mask.
+// The residual pair keeps nearly cancelling terms accurate on thin, rotated
+// ellipses. At most 48 KiB of additional data per tile.
+function projectMask(
+  table: Float32Array, offset: number, local: LocalAdjust, width: number, height: number,
+  x: ReturnType<typeof axis>, y: ReturnType<typeof axis>,
+) {
+  const angle = local.angle * Math.PI / 180
+  const cos = Math.abs(local.angle) === 90 ? 0 : Math.cos(angle)
+  const sin = local.angle % 180 ? Math.sin(angle) : 0
+  function append(u: number, v: number) {
+    table[offset++] = u
+    table[offset++] = v
+    table[offset++] = u - Math.fround(u)
+    table[offset++] = v - Math.fround(v)
+  }
+  if (local.kind === 'linear') {
+    const length = width * Math.abs(cos) + height * Math.abs(sin)
+    const center = (local.x / 100 - 0.5) * length
+    for (let i = 0; i < x.length; i++)
+      append(((x.start + i + 0.5 - width / 2) * cos - center) / length, 0)
+    for (let i = 0; i < y.length; i++)
+      append((y.start + i + 0.5 - height / 2) * sin / length, 0)
+    return
+  }
+  const rx = width * Math.max(1, local.rx) / 100, ry = height * Math.max(1, local.ry) / 100
+  for (let i = 0; i < x.length; i++) {
+    const dx = x.start + i + 0.5 - width * local.x / 100
+    append(dx * cos / rx, -dx * sin / ry)
+  }
+  for (let i = 0; i < y.length; i++) {
+    const dy = y.start + i + 0.5 - height * local.y / 100
+    append(dy * sin / rx, dy * cos / ry)
+  }
 }
 
 // Only the rectangle changes on CPU. Apply the rotation and mirror to all
@@ -100,7 +148,17 @@ async function draw(
     return b
   }
   const usage = GPUBufferUsage
-  const params = buffer(128, usage.UNIFORM | usage.COPY_DST)
+  const info = new Uint32Array(40)
+  const params = buffer(info.byteLength, usage.UNIFORM | usage.COPY_DST)
+  const local = activeLocal(edit)
+  if (local) {
+    const kind = maskKind[local.kind]
+    new Float32Array(info.buffer, 128).set([
+      2 ** (local.exposure + local.temp * 0.006), 2 ** local.exposure,
+      2 ** (local.exposure - local.temp * 0.008), 1 + local.saturation / 100,
+      local.invert ? -kind : kind, local.feather / 100, local.low / 100, local.high / 100,
+    ])
+  }
   // Share the CPU splines and tone response. Keep master and channel
   // curves separate so neither lookup rounds to a byte or integer node.
   const a = edit.values
@@ -111,7 +169,6 @@ async function draw(
   const cube = lut?.enabled && lut.strength ? preparedLutTable(lut) : undefined
   const tables = buffer((4096 + points + (cube?.table.length ?? 0)) * 4, usage.STORAGE | usage.COPY_DST)
   if (hasTone) device.queue.writeBuffer(tables, 0, tonalDelta(a))
-  const info = new Uint32Array(32)
   let offset = 4096
   if (cube && lut) {
     const [r, g, b, r1, g1, b1] = cube.limits
@@ -126,7 +183,9 @@ async function draw(
     offset += 65536
   })
   const source = buffer(w * h * 6, usage.STORAGE | usage.COPY_DST)
-  const axes = buffer((cols + rows) * 16, usage.STORAGE | usage.COPY_DST)
+  const spatial = local && local.kind !== 'luminance' ? local : undefined
+  const table = new Float32Array((cols + rows + (spatial ? w + h : 0)) * 4)
+  const axes = buffer(table.byteLength, usage.STORAGE | usage.COPY_DST)
   const low = buffer(w * h * 4, usage.STORAGE)
   const high = device.createTexture({
     format: 'rgba16float', size: [w, h],
@@ -141,7 +200,7 @@ async function draw(
     entries: [
       { binding: 0, resource: { buffer: params } }, { binding: 1, resource: { buffer: source } },
       { binding: 2, resource: view }, { binding: 3, resource: { buffer: low } },
-      { binding: 7, resource: { buffer: tables } },
+      { binding: 5, resource: { buffer: axes } }, { binding: 7, resource: { buffer: tables } },
     ],
   })
   const second = device.createBindGroup({
@@ -158,7 +217,6 @@ async function draw(
     red * input.scale, green * input.scale, blue * input.scale, softGain,
     1 + a.saturation / 100, a.vibrance / 100, a.vignette * 0.0065, Number(hasTone),
   ])
-  const table = new Float32Array((cols + rows) * 4)
   const scratch = new Uint16Array(align(w * h * 6) / 2)
   const data = new Uint16Array(width * height * 3)
   for (let y = 0; y < height; y += rows) {
@@ -167,6 +225,7 @@ async function draw(
       const dx = Math.min(cols, width - x)
       const a = axis(table, 0, x, dx, g.left, stepX, fullWidth)
       const b = axis(table, dx * 4, y, dy, g.top, stepY, fullHeight)
+      if (spatial) projectMask(table, (dx + dy) * 4, spatial, fullWidth, fullHeight, a, b)
       const tile = upload(input, edit, scratch, a.start, b.start, a.length, b.length)
       info.set([a.length, b.length, dx, dy])
       info.set([a.start, b.start, fullWidth, fullHeight], 16)

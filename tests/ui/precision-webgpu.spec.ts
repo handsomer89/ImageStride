@@ -1,12 +1,13 @@
 import { expect, test } from '@playwright/test'
 import { build } from 'vite'
+import type { LocalAdjust } from '../../src/engine/localAdjust'
 import type { LinearSurface } from '../../src/engine/precision/surface'
 
 declare global {
   interface Window {
     precisionTest: typeof import('../../src/engine/precision/webgpu') &
       typeof import('../../src/engine/precision/cpu') & typeof import('../../src/core/model') &
-      typeof import('../../src/engine/lut')
+      typeof import('../../src/engine/lut') & typeof import('../../src/engine/localAdjust')
   }
 }
 
@@ -20,7 +21,8 @@ test.use({
   },
 })
 
-test('WebGPU · RGB16, RAW shoulder, sRGB, odd rows, tiled rotation, fractional crop and area resize', async ({ page }) => {
+let script: string
+test.beforeAll(async () => {
   const result = await build({
     configFile: false,
     logLevel: 'error',
@@ -33,16 +35,21 @@ test('WebGPU · RGB16, RAW shoulder, sRGB, odd rows, tiled rotation, fractional 
           export { renderCpu } from '/src/engine/precision/cpu.ts'
           export { blank } from '/src/core/model.ts'
           export { parseCube } from '/src/engine/lut.ts'
+          export { localDefaults } from '/src/engine/localAdjust.ts'
         `
       },
     }],
     build: { write: false, target: 'es2022', lib: { entry: 'precision-test', formats: ['iife'], name: 'precisionTest' } },
   })
   if (!Array.isArray(result)) throw Error('WebGPU test entry failed')
+  script = result[0].output[0].code
+})
+
+test.beforeEach(async ({ page }) => {
   const url = 'https://precision.invalid/'
   await page.route(url, (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html>' }))
   await page.goto(url)
-  await page.addScriptTag({ content: result[0].output[0].code })
+  await page.addScriptTag({ content: script })
   const adapter = await page.evaluate(async () => {
     const info = (await navigator.gpu?.requestAdapter())?.info
     return info && { vendor: info.vendor, arch: info.architecture, software: info.isFallbackAdapter }
@@ -52,6 +59,9 @@ test('WebGPU · RGB16, RAW shoulder, sRGB, odd rows, tiled rotation, fractional 
     test.skip(!adapter || adapter.software, 'Hardware WebGPU unavailable')
   expect(adapter).toBeTruthy()
   if (software) expect(adapter?.software).toBe(true)
+})
+
+test('WebGPU · RGB16, RAW shoulder, sRGB, odd rows, tiled rotation, fractional crop and area resize', async ({ page }) => {
   const report = await page.evaluate(async (allowSoftware) => {
     const { renderWebGpu, renderCpu, blank } = window.precisionTest
     const render = async (input: LinearSurface, edit = blank(), edge = 0) => {
@@ -125,4 +135,56 @@ test('WebGPU · RGB16, RAW shoulder, sRGB, odd rows, tiled rotation, fractional 
   }, software)
   console.log('Max RGB16 code difference by quarter-turn', report)
   expect(Math.max(...report)).toBeLessThanOrEqual(2)
+})
+
+test('WebGPU · local colour, near-boundary pixels, inverted masks and global tile coordinates', async ({ page }) => {
+  const errors = await page.evaluate(async allowSoftware => {
+    const { blank, localDefaults, parseCube, renderCpu, renderWebGpu } = window.precisionTest
+    const width = 3403, height = 67
+    const data = Uint16Array.from({ length: width * height * 3 }, (_, i) => i * 12791 + 43)
+    const source: LinearSurface = { width, height, data, scale: 1, transfer: 'srgb' }
+    const compare = async (input: LinearSurface, local: Partial<LocalAdjust>, rotation = 0, edge = 0) => {
+      const edit = blank()
+      edit.rotation = rotation
+      edit.mirror = !!rotation
+      edit.local = { ...localDefaults, exposure: 1.21, temp: -28, saturation: 35, ...local }
+      if (edge) {
+        edit.crop = { x: .031, y: .021, w: .83, h: .971 }
+        edit.values.temp = 7
+        edit.curves = { red: [[0, 1], [134, 120], [255, 251]] }
+        edit.lut = parseCube('LUT_3D_SIZE 2\n0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1')
+      }
+      const expected = renderCpu(input, edit, edge)
+      const plain = renderCpu(input, { ...edit, local: undefined }, edge)
+      if (!plain.data.some((v, i) => Math.abs(v-expected.data[i]) > 256))
+        throw Error('Fixture must exercise the mask')
+      const gpu = await renderWebGpu(input, edit, edge, { allowSoftware })
+      if ('reason' in gpu) throw Error('WebGPU fallback: ' + gpu.reason)
+      let max = 0
+      const output = gpu.image.data
+      if (output.length !== expected.data.length) throw Error('Local adjustment changed output size')
+      for (let i = 0; i < output.length; i++) max = Math.max(max, Math.abs(output[i]-expected.data[i]))
+      return max
+    }
+    const raw: LinearSurface = { width, height, data, scale: 1, protect: true }
+    // A 1% ramp straddles the x=1534 seam. Rotation swaps the long axis,
+    // and the second ellipse crosses a y seam in a fractional crop.
+    const deltas = [
+      await compare(source, { kind: 'linear', x: 45, angle: 27, feather: 1 }),
+      await compare(source, { kind: 'linear', angle: -90, invert: true, feather: 68 }, 3, 1911),
+      await compare(source, { kind: 'radial', x: 45, rx: 5, ry: 5, angle: 89, feather: 1 }),
+      await compare(raw, { kind: 'radial', y: 47, rx: 61, ry: 4, angle: -33, invert: true }, 1, 1911),
+      await compare(raw, { kind: 'luminance', low: 39, high: 59, invert: true }, 2, 2203),
+    ]
+    // Test every adjacent sRGB16 code through both sides of the narrowest
+    // feather, including exact 40% and 60% levels.
+    const ramp: LinearSurface = {
+      width: 256, height: 256, scale: 1, transfer: 'srgb',
+      data: Uint16Array.from({ length: 65536 * 3 }, (_, i) => Math.floor(i / 3)),
+    }
+    deltas.push(await compare(ramp, { kind: 'luminance', low: 40, high: 60, feather: 1 }))
+    return deltas
+  }, software)
+  console.log('Max RGB16 differences by local mask', errors)
+  expect(Math.max(...errors)).toBeLessThanOrEqual(2)
 })

@@ -55,6 +55,8 @@ await session(ctx, async ({ page, btn, choose, openDevelop, numeric }) => {
     } else await click(english ? 'Preview photo' : '预览本张')
     const backend = dialog.locator('.ex-precision-status')
     await expect(backend).toContainText(/CPU FP32|WebGPU/)
+    const label = format === 'TIFF' ? 'TIFF 成片预览' : format === 'PNG' ? 'PNG preview' : 'JPEG estimate'
+    await expect(dialog.locator('canvas[aria-label="' + label + '"]')).toBeVisible()
     const frame = JSON.parse(linear.at(-1))
     assert.equal(frame.format, 'rgb16')
     assert.equal(frame.byteOrder, 'le')

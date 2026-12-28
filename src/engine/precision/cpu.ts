@@ -1,7 +1,7 @@
 import type { Edit } from '../../core/model.ts'
 import { validProfile } from '../develop/profile.ts'
 import { hasMicro, hasNoise } from '../develop/settings.ts'
-import { hasFinish } from '../finishing/settings.ts'
+import { validFinish } from '../finishing/settings.ts'
 import { hasGarment } from '../garment/settings.ts'
 import { defaults } from '../imaging.ts'
 import { hasLighting } from '../lighting/settings.ts'
@@ -10,6 +10,7 @@ import { validLut } from '../lut.ts'
 import { hasLocalRetouch, hasRegion } from '../masks/semantic.ts'
 import { hasPortrait } from '../portrait/settings.ts'
 import { colorPipeline } from './color.ts'
+import { precisionFinish } from './finish.ts'
 import { inputSteps, outputGeometry, outputRows } from './geometry.ts'
 import { checkSurface, type LinearSurface, type Rgb16 } from './surface.ts'
 
@@ -45,7 +46,7 @@ export function unsupportedEdit(edit: Edit): string | undefined {
   if (edit.lens?.enabled && edit.lens.strength) return 'lens'
   if (edit.guard?.enabled && edit.guard.strength && edit.warps.length) return 'guard'
   if (edit.spots.length || edit.healing?.length) return 'healing'
-  if (hasFinish(edit.finish)) return 'finish'
+  if (edit.finish !== undefined && !validFinish(edit.finish)) return 'finish'
   if (edit.detail) return 'detail'
   if (edit.layers?.length) return 'layers'
 }
@@ -89,14 +90,26 @@ export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, til
   const trace = warpField(fullWidth, fullHeight, edit.warps)
   const cache = trace && new Uint16Array(fullHeight * stride)
   const image = { width, height, data: new Uint16Array(width * height * 3) }
-  const emit = outputRows(geometry, image)
+  const output = outputRows(geometry, image)
+  const finish = precisionFinish(edit)
   // Grain advances in full-image scan order. Warps can source arbitrary
   // pixels. Otherwise only the actual crop footprint needs developing.
   const entire = !!cache || !!edit.values.grain
-  const left = entire ? 0 : Math.floor(geometry.left)
-  const right = entire ? fullWidth : Math.min(fullWidth, Math.ceil(geometry.left + geometry.stepX * width))
-  const first = entire ? 0 : Math.floor(geometry.top)
-  const stop = entire ? fullHeight : Math.min(fullHeight, Math.ceil(geometry.top + geometry.stepY * height))
+  const cropLeft = Math.floor(geometry.left)
+  const cropRight = Math.min(fullWidth, Math.ceil(geometry.left + geometry.stepX * width))
+  const left = entire ? 0 : cropLeft
+  const right = entire ? fullWidth : cropRight
+  const cropTop = Math.floor(geometry.top)
+  const cropBottom = Math.min(fullHeight, Math.ceil(geometry.top + geometry.stepY * height))
+  const first = entire ? 0 : cropTop
+  const stop = entire ? fullHeight : cropBottom
+  // Finish the actual warped RGB values, before area reduction. Empty
+  // margins still participate in the full-image grain/warp passes above.
+  function emit(offset: number, y: number) {
+    if (y < cropTop || y >= cropBottom) return
+    if (finish) finish(tile, offset + 3 * cropLeft, offset + 3 * cropRight)
+    output(tile, offset, y)
+  }
   for (let top = first; top < stop; top += rows) {
     const end = Math.min(top + rows, stop)
     for (let y = top; y < end; y++) {
@@ -105,7 +118,7 @@ export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, til
       for (let x = left; x < right; x++, src += step) color(src, tile, offset + x * 3, x, y)
       if (cache) {
         for (let i = 0; i < stride; i++) cache[y * stride + i] = Math.round(tile[offset + i] * 257)
-      } else emit(tile, offset, y)
+      } else emit(offset, y)
     }
   }
   if (trace && cache) {
@@ -113,7 +126,7 @@ export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, til
     for (let top = 0; top < fullHeight; top += rows) {
       const end = Math.min(top + rows, fullHeight)
       warp(top, end)
-      for (let y = top; y < end; y++) emit(tile, (y - top) * stride, y)
+      for (let y = top; y < end; y++) emit((y - top) * stride, y)
     }
   }
   return image
