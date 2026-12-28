@@ -4,16 +4,20 @@
 
 第三方代码、库、模型、引擎、图标和示例照片等材料仍适用各自的许可。ImageStride 的非商业性使用和相同方式共享条件仅适用于本项目有权许可的自有部分。它们不限制上游独立授予的权利，也不扩大第三方授权。再分发前请按组件核对来源、版权声明、许可副本和对应源码，见[分发核对清单](docs/agreement.md#分发核对清单)。
 
-Windows 桌面版使用 [Electron 45.8.2](https://github.com/electron/electron/tree/v45.8.2)，安装目录随附 Electron 和 Chromium 许可文件。原生 LibRaw 0.22.3、兼容解码器 LibRaw 0.22.1 与基于兼容版相机表生成的[离线相机索引](public/help/cameras.js)适用 [CDDL 1.0](desktop/raw/LICENSE.CDDL)，绑定、归属与对应源码见[分发声明](desktop/raw/NOTICE.md)。Windows x64 原生解码器使用微软 Visual C++ 静态运行库和随附的 OpenMP 运行库 `vcomp140.dll`，适用相应 Visual Studio 许可条款，见[微软再分发清单](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution)。离线原型内嵌的轻量人脸检测级联文件见 [pico 声明](third_party/pico/NOTICE)。可在应用帮助中查看「第三方组件许可」和「千问 2.1 生成模型与授权」。安装目录的 `resources/licenses/` 提供本声明、用户协议、软件许可证及各组件的随附文件。
+桌面版使用 [Electron 45.8.2](https://github.com/electron/electron/tree/v45.8.2)，安装目录随附 Electron 和 Chromium 许可文件。原生 LibRaw 0.22.3、兼容解码器 LibRaw 0.22.1 与基于兼容版相机表生成的[离线相机索引](public/help/cameras.js)适用 [CDDL 1.0](desktop/raw/LICENSE.CDDL)，绑定、归属与对应源码见[分发声明](desktop/raw/NOTICE.md)。Windows x64 原生解码器使用微软 Visual C++ 静态运行库和随附的 OpenMP 运行库 `vcomp140.dll`，适用相应 Visual Studio 许可条款，见[微软再分发清单](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution)。离线原型内嵌的轻量人脸检测级联文件见 [pico 声明](third_party/pico/NOTICE)。可在应用帮助中查看「第三方组件许可」和「千问 2.1 生成模型与授权」。安装目录的 `resources/licenses/` 提供本声明、用户协议、软件许可证及各组件的随附文件。
 
-## Windows 本地推理运行库
+Linux x64 原生解码器静态链接 [GCC libgomp](https://gcc.gnu.org/git/?p=gcc.git;a=tree;f=libgomp)，采用 [GPLv3](third_party/openmp/COPYING3) 加 [GCC Runtime Library Exception 3.1](third_party/openmp/COPYING.RUNTIME)。AppImage 使用 [type2-runtime 20251108](https://github.com/AppImage/type2-runtime/tree/20251108)，见[许可、作者与静态依赖](third_party/appimage/LICENSE)。macOS arm64 随附 [LLVM OpenMP](https://github.com/llvm/llvm-project/tree/main/openmp)，见 [Apache-2.0 with LLVM Exceptions](third_party/openmp/LICENSE.llvm)。具体分发前请记录实际编译器和运行库版本，按上游许可提供相应源码、重链接材料及声明。
+
+## 桌面本地推理运行库
+
+- Windows 和 Linux 的可选 CUDA 执行器使用 Microsoft ONNX Runtime 1.31.1，需用户确认后下载。常规 AI 基础包不含 CUDA、cuDNN 或 NVIDIA 驱动。macOS 版通过系统 Core ML 框架工作，见[运行库清单](third_party/onnxruntime/NOTICE.md)。
 
 - [@mediapipe/tasks-vision 1.5.0](https://www.npmjs.com/package/@mediapipe/tasks-vision/v/1.5.0) 采用 Apache-2.0，用于面部、姿态和分区推理。`resources/licenses/mediapipe/` 内提供上游 LICENSE 和完整 NOTICE，含相关依赖声明与隐私说明。
-- [ONNX Runtime Node 1.31.1](https://www.npmjs.com/package/onnxruntime-node/v/1.31.1) 采用 MIT 许可。微软 DirectML 1.15.4 采用[独立许可](third_party/onnxruntime/DirectML-LICENSE.txt)，其中第 1、3 节规定平台与分发范围，第 2 节说明微软可能收集和使用的数据。组件版本、适用条款和依赖声明详见 [Windows 推理组件声明](third_party/onnxruntime/NOTICE.md)及安装目录 `resources/licenses/onnxruntime/`。
+- [ONNX Runtime Node 1.31.1](https://www.npmjs.com/package/onnxruntime-node/v/1.31.1) 采用 MIT 许可。微软 DirectML 1.15.4 采用[独立许可](third_party/onnxruntime/DirectML-LICENSE.txt)，其中第 1、3 节规定平台与分发范围，第 2 节说明微软可能收集和使用的数据。组件版本、适用条款和依赖声明详见 [本地推理组件声明](third_party/onnxruntime/NOTICE.md)及安装目录 `resources/licenses/onnxruntime/`。
 
 ## 按需安装的视觉模型
 
-Windows 安装包提供运行库、计算图模板和许可声明。下列 19 份模型权重由用户选装或从本地导入，许可独立于应用和运行库。照片推理在本机执行。模型下载由主进程按清单发起，来源与网络设置见[模型安装与来源指南](docs/model-sources.md)。
+各平台基础包提供运行库、计算图模板和许可声明。下列 19 份模型权重由用户选装或从本地导入，许可独立于应用和运行库。照片推理在本机执行。模型下载由主进程按清单发起，来源与网络设置见[模型安装与来源指南](docs/model-sources.md)。
 
 | 模型 | 权重许可及随附声明 |
 | --- | --- |
@@ -36,7 +40,7 @@ ImageStride 基于 Alibaba, Inc. and its affiliates 的 [ModelScope 美肤实现
 
 ## 可选的千问图像生成模型
 
-「生成模型」单独管理[六份可选权重](docs/qwen-weights.md)，每个方案使用其中三份。权重由用户自行关联或确认下载，Windows 安装包与本仓库均不提供这些权重。
+「生成模型」单独管理[六份可选权重](docs/qwen-weights.md)，每个方案使用其中三份。权重由用户自行关联或确认下载，各平台安装包与本仓库均不提供这些权重。
 
 | 组件 | 文件发布者与许可依据 |
 | --- | --- |
@@ -49,9 +53,12 @@ ImageStride 基于 Alibaba, Inc. and its affiliates 的 [ModelScope 美肤实现
 
 ## 专用生成引擎与解压工具
 
-Windows 安装包提供本项目的[本机 Python 适配器](desktop/generation/qwen_worker.py)和引擎管理工具。用户可在程序内确认[按需安装或导入](docs/generation-runtime.md)由 [Comfy-Org 发布的 Windows 便携包](https://github.com/Comfy-Org/ComfyUI/releases/tag/v0.50.0)。桌面程序另起 Python 进程，适配器在该进程中直接导入 ComfyUI 模块。请在组合分发适配器与引擎前核对 GPLv3 的适用范围及源码提供义务。CC BY-NC-SA 4.0 未提供向 GPLv3 转换的[兼容许可机制](https://creativecommons.org/compatible-licenses/)。
+各平台安装包提供本项目的[本机 Python 适配器](desktop/generation/qwen_worker.py)和引擎管理工具。用户可在程序内确认[按需安装或导入](docs/generation-runtime.md)。Windows x64 采用 [Comfy-Org 发布的 Windows 便携包](https://github.com/Comfy-Org/ComfyUI/releases/tag/v0.50.0)。Linux x64 和 Apple 芯片 Mac 根据应用内[版本与来源清单](desktop/generation/runtime-lock.json)获取 [Astral 构建的 CPython 3.12.16](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215)、ComfyUI 源码、[PyTorch 2.14.1](https://github.com/pytorch/pytorch/tree/v2.14.1)、[torchvision 0.29.1](https://github.com/pytorch/vision/tree/v0.29.1) 和对应依赖，不随应用分发这些归档。
 
-- [ComfyUI 0.50.0](https://github.com/Comfy-Org/ComfyUI/tree/v0.50.0)采用 [GNU GPL 第 3 版](https://github.com/Comfy-Org/ComfyUI/blob/v0.50.0/LICENSE)。安装后的 `ComfyUI/LICENSE` 保留上游许可原文。[comfy-kitchen](https://github.com/Comfy-Org/comfy-kitchen) 0.2.45 采用 Apache-2.0，原文和 NOTICE 位于专用引擎的 `python_embeded/Lib/site-packages/comfy_kitchen-0.2.45.dist-info/licenses/`。
+桌面程序另起 Python 进程，适配器在该进程中直接导入 ComfyUI 模块。请在组合分发适配器与引擎前核对 GPLv3 的适用范围及源码提供义务。CC BY-NC-SA 4.0 未提供向 GPLv3 转换的[兼容许可机制](https://creativecommons.org/compatible-licenses/)。
+
+- [ComfyUI 0.50.0](https://github.com/Comfy-Org/ComfyUI/tree/v0.50.0)采用 [GNU GPL 第 3 版](https://github.com/Comfy-Org/ComfyUI/blob/v0.50.0/LICENSE)。安装后的 `ComfyUI/LICENSE` 保留上游许可原文。[comfy-kitchen](https://github.com/Comfy-Org/comfy-kitchen) 0.2.45 采用 Apache-2.0，原文和 NOTICE 位于专用引擎的 `site-packages/comfy_kitchen-0.2.45.dist-info/licenses/`。Windows 的 `site-packages` 在 `python_embeded/Lib/` 下，Linux 和 Mac 在 `python/lib/python3.12/` 下。
+- Linux 和 Mac 安装后可在 `python/lib/python3.12/LICENSE.txt` 查看 Python 许可，在 `site-packages` 内的各包 `.dist-info` 目录查看 wheel 随附许可及声明。Linux CUDA 方案包含 NVIDIA 用户态计算库，使用和分发须遵守对应组件的协议。
 - [Python](https://docs.python.org/3/license.html)、[PyTorch](https://github.com/pytorch/pytorch/blob/main/LICENSE)、[psutil](https://github.com/giampaolo/psutil/blob/master/LICENSE)、[NVIDIA CUDA](https://docs.nvidia.com/cuda/eula/index.html)、[AMD ROCm](https://rocm.docs.amd.com/en/latest/about/license.html) 和 Intel XPU 运行库等分别适用其许可及所含依赖的声明。另行组合、修改或分发运行环境时，须核对相关组件的分发条件。
 - Windows 版随附 [7-Zip 24.09 控制台程序](https://github.com/ip7z/7zip/releases/tag/24.09) `7za.exe`，Copyright © 1999–2024 Igor Pavlov。未修改的文件取自 [electron-builder 的 Windows 工具集](https://github.com/electron-userland/electron-builder-binaries/releases/tag/7zip%401.0.0)。随附 GNU LGPL 等许可原文见 `resources/licenses/7zip/COPYING` 和 `resources/licenses/7zip/LICENSE.txt`。可从[上游源代码](https://github.com/ip7z/7zip/tree/24.09)获取对应版本。
 

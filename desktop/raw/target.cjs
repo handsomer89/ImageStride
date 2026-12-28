@@ -7,6 +7,8 @@ function rawTarget(platform = process.platform, arch = process.arch) {
   switch (id) {
     case 'win32-x64':
       return { id, binary: 'imagestride-raw.exe', libraries: ['vcomp140.dll'] }
+    case 'darwin-arm64':
+      return { id, binary: 'imagestride-raw', libraries: ['libomp.dylib'] }
     case 'linux-x64':
       return { id, binary: 'imagestride-raw', libraries: [] }
   }

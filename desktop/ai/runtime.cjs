@@ -36,6 +36,11 @@ function createRuntime() {
   const providers = availableProviders(ort)
   const unavailable = new Map()
   const objects = createObjectSelection(ort)
+  function resident() {
+    let bytes = memoryUsage.rss()
+    for (const session of sessions.values()) bytes += (session.residentMiB ?? 0) * 2 ** 20
+    return bytes
+  }
   async function clear(keepFaces = false) {
     key = undefined
     objects.clear()
@@ -83,7 +88,7 @@ function createRuntime() {
         const graph = require('./abpn/index.cjs')
         data = name === 'detector' ? graph.buildDetector(checkpoint) : graph.buildRepair(checkpoint)
       }
-      const s = await ort.InferenceSession.create(data, {
+      const options = {
         executionProviders: [provider],
         executionMode: 'sequential',
         graphOptimizationLevel: 'all',
@@ -92,7 +97,11 @@ function createRuntime() {
         intraOpNumThreads: Math.min(compact ? 4 : 8, availableParallelism()),
         interOpNumThreads: 1,
         logSeverityLevel: 3,
-      })
+      }
+      const s = backend === 'cuda'
+        ? await require('./cuda/session.cjs').cudaSession(input.cudaDirectory, deviceId,
+          options.intraOpNumThreads, data, compact)
+        : await ort.InferenceSession.create(data, options)
       sessions.set(name, s)
       return s
     }
@@ -211,7 +220,7 @@ function createRuntime() {
   async function infer(input) {
     if (input.task === 'object' && input.id !== 'sam-decoder') throw Error('无效的选物模型')
     const start = performance.now()
-    // Reuse verification only within this request, including a DirectML
+    // Reuse verification only within this request, including a provider
     // retry. Never keep an extra copy of a checkpoint between images.
     let fileError
     const checkpoints = new Map()
@@ -232,9 +241,9 @@ function createRuntime() {
     const plan = attempts(input, providers)
     for (const attempt of plan) {
       const { name, label, deviceId } = attempt
-      const combination = input.id + '/' + (deviceId ?? 0)
-      if (name === 'dml' && !input.retry && unavailable.get(combination) > Date.now()) continue
-      const before = memoryUsage.rss()
+      const combination = input.id + '/' + name + '/' + (deviceId ?? 0)
+      if (name !== 'cpu' && !input.retry && unavailable.get(combination) > Date.now()) continue
+      const before = resident()
       const began = performance.now()
       const sample = { cold: false }
       let result
@@ -248,19 +257,21 @@ function createRuntime() {
         failed.push(attempt)
         continue
       }
-      if (name === 'dml') unavailable.delete(combination)
+      if (name !== 'cpu') unavailable.delete(combination)
       for (const fault of failed) {
-        if (fault.name === 'dml') unavailable.set(input.id + '/' + (fault.deviceId ?? 0), Date.now() + retryDelay)
+        if (fault.name !== 'cpu')
+          unavailable.set(input.id + '/' + fault.name + '/' + (fault.deviceId ?? 0), Date.now() + retryDelay)
       }
       const end = performance.now()
       return {
         ...result,
         backend: label,
         ...(deviceId !== undefined ? { deviceId } : {}),
-        fallback: input.gpu && name === 'cpu' && !input.cpuFirst,
+        fallback: input.gpu && !input.cpuFirst &&
+          (name === 'cpu' || failed.some((fault) => fault.name !== name)),
         ms: Math.round(end - start),
         cold: sample.cold,
-        memoryMiB: Math.max(0, Math.round((memoryUsage.rss() - before) / 2 ** 20)),
+        memoryMiB: Math.max(0, Math.round((resident() - before) / 2 ** 20)),
         ...(input.measure ? { sampleMs: sample.scans ?? end - began, failed } : {}),
       }
     }

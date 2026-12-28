@@ -108,6 +108,9 @@ const statuses = {
   error: '更新失败',
 }
 const errors = {
+  unavailable: '最新正式版尚未提供适合此系统和架构的更新包，请稍后再检查。',
+  quarantine: '无法确认 macOS 下载隔离保护。请勿打开该文件，请在支持隔离属性的本地磁盘上重新下载。',
+  reveal: '无法定位文件，请查看系统下载目录。',
   network: '无法连接 GitHub 或下载中断，请检查网络后重试。',
   invalid: '发布来源、版本或包信息无效，已停止更新。',
   signature: '更新签名缺失或不可信，已停止更新。',
@@ -116,7 +119,17 @@ const errors = {
   launch: '无法启动更新，请检查文件权限后重试。',
   portable: '无法安全切换免安装目录。请检查空间、权限和额外文件，或使用已校验的 ZIP 手动更新。',
 }
-const editions = { setup: '安装版', portable: '免安装版', manual: '手动更新' }
+const editions = {
+  setup: '安装版',
+  portable: '免安装版',
+  appimage: 'Linux x64 · AppImage',
+  dmg: 'macOS ARM64 · DMG',
+  manual: '手动更新',
+}
+const manualSteps = {
+  appimage: '将新版 AppImage 放在单独的位置，在文件属性中只为自己添加执行权限，再启动新版。',
+  dmg: '打开 DMG，将应用复制到「应用程序」。若 macOS 拦截，请停止安装，不要绕过 Gatekeeper。',
+}
 const busyMessage = '请先完成编辑、导入、模型任务或导出，再更新。'
 const mib = (size: number) => (size / 2 ** 20).toFixed(1) + ' MiB'
 
@@ -139,6 +152,7 @@ export function Updates({
   current.current = reason
   if (!api || !state) return <p role="status">{tr(prefs.error || '正在读取更新设置…')}</p>
   const { phase, version, verified, kind, total, received, error } = state
+  const manual = kind === 'appimage' || kind === 'dmg'
   const active = phase === 'checking' || phase === 'downloading'
   async function install() {
     if (!api || reason || locked) return
@@ -204,7 +218,14 @@ export function Updates({
                   {mib(received ?? 0)} / {mib(total)}
                 </div>
               )}
-              {phase === 'ready' && (
+              {phase === 'ready' && manual && (
+                <div className="is-update-actions">
+                  <button className="primary" onClick={() => void run(api.reveal)}>
+                    {tr(kind === 'dmg' ? '在访达中显示已校验的 DMG' : '显示已校验的 AppImage')}
+                  </button>
+                </div>
+              )}
+              {phase === 'ready' && !manual && (
                 <>
                   <p>
                     {tr(
@@ -232,6 +253,12 @@ export function Updates({
                   {tr(error ? '重新下载' : '下载更新')} {total && mib(total)}
                 </button>
               )}
+            </>
+          )}
+          {manual && (
+            <>
+              <p>{tr('需手动更新。请等待任务完成，保存项目并退出，备份旧版和用户资料。')}</p>
+              <p>{tr(manualSteps[kind])} {tr('如需回退，请退出新版并恢复备份。')}</p>
             </>
           )}
         </div>

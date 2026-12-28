@@ -63,7 +63,7 @@ test('不向渲染进程提供直接安装入口，任务繁忙、未知包类�
   controls.busy = true
   assert.equal(await request(), 'busy')
   controls.busy = false
-  for (const kind of ['unknown', 'manual']) {
+  for (const kind of ['unknown', 'manual', 'appimage', 'dmg']) {
     state.kind = kind
     assert.equal(await request(), 'busy')
   }

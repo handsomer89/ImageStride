@@ -45,7 +45,11 @@ test('packaging and runtime isolate platform-specific RAW resources and decline 
     })
     assert.deepEqual(rawTarget(platform, 'x64'), { id, binary, libraries: libs })
   }
-  for (const [os, arch] of [['darwin', 'arm64'], ['win32', 'arm64'], ['linux', '../x64']]) {
+  assert.deepEqual(rawResources('darwin', 'arm64'), {
+    from: '.cache/native-raw/darwin-arm64', to: 'native-raw/darwin-arm64',
+    filter: ['imagestride-raw', 'libomp.dylib'],
+  })
+  for (const [os, arch] of [['darwin', 'x64'], ['win32', 'arm64'], ['linux', '../x64']]) {
     assert.equal(rawTarget(os, arch), undefined)
     assert.equal(rawResources(os, arch), undefined)
   }

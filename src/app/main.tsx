@@ -10,6 +10,7 @@ import { initializePresets, readShelf, shelfKey } from '../core/presets/library'
 
 async function main() {
   document.documentElement.lang = locale()
+  if (desktop?.platform) document.documentElement.dataset.platform = desktop.platform
   const root = createRoot(document.getElementById('root')!)
   root.render(
     <div className="loading">

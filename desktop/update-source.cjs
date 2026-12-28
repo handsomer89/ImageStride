@@ -4,7 +4,7 @@ const {
   newer,
   assetName,
   verifyManifest,
-  manifestName,
+  targetFor,
   maxBytes,
   maxManifest,
 } = require('./update-manifest.cjs')
@@ -23,7 +23,7 @@ async function get(request, url, signal, limit) {
     redirect: 'manual',
     cache: 'no-store',
     signal,
-    headers: { 'User-Agent': 'ImageStride/Windows', 'Accept-Encoding': 'identity' },
+    headers: { 'User-Agent': 'ImageStride', 'Accept-Encoding': 'identity' },
   }
   let response = await request(url, options)
   if ([301, 302, 303, 307, 308].includes(response.status)) {
@@ -83,16 +83,24 @@ async function checkRelease(request, signal, current, kind, key) {
   const version = release.tag_name.slice(1)
   expect(release.html_url === releases + '/tag/v' + version)
   if (!newer(version, current)) return null
-  const binary = asset(release, version, assetName(version, kind === 'manual' ? 'portable' : kind), maxBytes)
+  // A Windows-only release must not light the update badge for Linux or macOS.
+  let binary
+  if (kind !== 'manual') {
+    const name = assetName(version, kind)
+    expect(release.assets.some((item) => item?.name === name), 'unavailable')
+    binary = asset(release, version, name, maxBytes)
+  }
   if (!key || kind === 'manual') {
     const notes = typeof release.body === 'string' ? release.body.slice(0, 12000) : ''
     return { version, notes }
   }
+  const { manifestName } = targetFor(kind)
   const json = asset(release, version, manifestName, maxManifest, 'signature')
   const sig = asset(release, version, manifestName + '.sig', 64, 'signature')
   const raw = await bytes(request, assetUrl(version, json.name), signal, json.size)
   const signature = await bytes(request, assetUrl(version, sig.name), signal, sig.size)
-  const manifest = verifyManifest(raw, signature, key, version)
+  expect(raw.length === json.size && signature.length === sig.size, 'signature')
+  const manifest = verifyManifest(raw, signature, key, version, kind)
   const file = manifest.files.find((item) => item.kind === kind)
   expect(binary.size === file.size, 'integrity')
   return { version, notes: manifest.notes, raw, signature, file }

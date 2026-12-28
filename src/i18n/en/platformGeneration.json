@@ -1,0 +1,18 @@
+{
+  "CPU 兼容模式，速度较慢。": "CPU compatibility mode is slower.",
+  "CPU 兼容模式使用 {0} 包，速度较慢。": "CPU compatibility mode uses the {0} package and runs more slowly.",
+  "MPS 和 CPU 共用引擎。": "MPS and CPU share one engine.",
+  "启用前会检查设备和量化算子。": "ImageStride checks device and quantization support before activation.",
+  "未检测到 NVIDIA 显卡": "No NVIDIA GPU detected",
+  "未检测到 AMD 显卡": "No AMD GPU detected",
+  "未检测到 Intel 显卡": "No Intel GPU detected",
+  "生成引擎清单无效。": "Invalid generation engine manifest.",
+  "生成引擎需要 macOS 14 或更高版本。": "The generation engine requires macOS 14 or later.",
+  "生成引擎需要 glibc 2.31 或更高版本。": "The generation engine requires glibc 2.31 or later.",
+  "此系统或架构暂无兼容的生成引擎。": "No generation engine is available for this system or architecture.",
+  "Apple MPS 不可用，请改用 CPU。": "Apple MPS unavailable. Select CPU instead.",
+  "CUDA 13 需要兼容显卡和 580 或更高版本的驱动。": "CUDA 13 requires a compatible GPU and driver 580 or later.",
+  "引擎文件校验失败。": "Engine file verification failed.",
+  "引擎解压失败。": "Could not extract the engine.",
+  "离线导入请选择含 {0} 个清单文件的文件夹。": "For offline setup, select the folder with all {0} listed files."
+}

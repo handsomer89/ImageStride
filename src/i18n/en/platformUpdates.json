@@ -1,0 +1,11 @@
+{
+  "最新正式版尚未提供适合此系统和架构的更新包，请稍后再检查。": "The latest release has no package for this system and architecture yet. Check again later.",
+  "无法确认 macOS 下载隔离保护。请勿打开该文件，请在支持隔离属性的本地磁盘上重新下载。": "Could not confirm macOS download quarantine. Do not open the file. Download it again to a local disk that supports quarantine.",
+  "无法定位文件，请查看系统下载目录。": "Could not reveal the file. Check your Downloads folder.",
+  "需手动更新。请等待任务完成，保存项目并退出，备份旧版和用户资料。": "Manual update required. Wait for tasks to finish, save your project and quit. Back up the old app and your user data.",
+  "将新版 AppImage 放在单独的位置，在文件属性中只为自己添加执行权限，再启动新版。": "Keep the new AppImage separate. In file properties, grant execute permission to your account only, then start the new version.",
+  "打开 DMG，将应用复制到「应用程序」。若 macOS 拦截，请停止安装，不要绕过 Gatekeeper。": "Open the DMG and copy the app to Applications. If macOS blocks it, stop. Do not bypass Gatekeeper.",
+  "如需回退，请退出新版并恢复备份。": "To roll back, quit the new version and restore your backups.",
+  "在访达中显示已校验的 DMG": "Show verified DMG in Finder",
+  "显示已校验的 AppImage": "Show verified AppImage"
+}

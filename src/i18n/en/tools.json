@@ -1600,6 +1600,7 @@
   "跨照片": "Across photos",
   "GPU 优先": "Prefer GPU",
   "识别失败，已保留上次定位": "Detection failed. Kept previous landmarks.",
+  "WebGL 不可用，仍可调整肤色": "WebGL is unavailable. Skin tone adjustments are still available.",
   "模型加载失败，仍可调整肤色": "Model failed to load. Skin tone adjustments are still available.",
   "正在本机识别人脸和身体…": "Detecting faces and bodies locally…",
   "仅显示本范围已调的项目和有单人调整的头像": "Show only edits in the current scope and faces with individual edits",

@@ -101,6 +101,17 @@ class ComputeDevice:
         if name == "cpu":
             self.kind, self.label = "cpu", "CPU"
             return
+        if name == "mps":
+            try:
+                if sys.platform != "darwin" or not torch.backends.mps.is_available():
+                    raise UnsupportedDevice("mps")
+            except (AttributeError, OSError, RuntimeError, AssertionError) as exc:
+                raise UnsupportedDevice("mps") from exc
+            self.kind, self.label, self.shared = "mps", "Apple MPS", True
+            # Unified memory has no independent CUDA-style VRAM/peak counters.
+            # Shared devices are never pooled. The layer probe below must
+            # actually run on MPS before the device can be selected.
+            return
         if name not in ("nvidia", "amd", "intel"):
             raise UnsupportedDevice()
         # ROCm uses PyTorch's cuda namespace, including on Windows. Verify
@@ -549,6 +560,10 @@ def run():
         except psutil.Error:
             pass
     root = Path(sys.argv[1]).resolve(strict=True)
+    if sys.flags.no_site:
+        # Our Unix interpreter starts with -I -S. No startup hooks, .pth
+        # scripts, user packages, externally supplied modules or PYTHONPATH.
+        sys.path.append(str(root.parent / "python/lib/python3.12/site-packages"))
     engine = None
     while True:
         engine = next_request(root, engine)

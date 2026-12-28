@@ -307,6 +307,23 @@ assert events[-1]["peakMiB"] == 0
 assert next(e for e in reversed(events) if e["stage"] == "diffusion")["device"] == "CPU"
 assert previous == calls.count("reset-peak")
 
+# Apple Silicon shares RAM and has no independent CUDA allocator. The
+# selected backend must be available and match Comfy's actual device.
+original_platform = sys.platform
+sys.platform = "darwin"
+torch.backends = Box(mps=Box(is_available=lambda: False))
+rejected("mps", "mps")
+torch.backends.mps.is_available = lambda: True
+rejected("mps", "device")
+active.type = "mps"
+assert submit(None, dict(header, device="mps")) is None
+assert "--cpu" not in sys.argv and events[-1]["peakMiB"] == 0
+assert next(e for e in reversed(events) if e["stage"] == "diffusion")["device"] == "Apple MPS"
+ram.available = 6 * GiB
+rejected("mps", "ram")
+ram.available = 22 * GiB
+active.type, sys.platform = "cpu", original_platform
+
 # Install-time inspection exercises two tiny layers without reading models,
 # and an unavailable operator only disables its corresponding variant.
 class Linear:

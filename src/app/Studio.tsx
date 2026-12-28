@@ -1,5 +1,5 @@
 import { toolHistory } from '../features/editor/toolLabels'
-import { tr } from '../i18n/index'
+import { shortcut, tr } from '../i18n/index'
 import { useEffect, useState, useRef, useMemo, useLayoutEffect } from 'react'
 import { useLookApplication } from './useLookApplication'
 import PanelRail from '../features/editor/PanelRail'
@@ -223,7 +223,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     let live = true
     void initModels().then((ids) => {
       // Never replace an active task or start a transfer from installer state.
-      if (!live || !ids.length || document.querySelector('dialog[open]')) return
+      if (!live || (!ids.length && modelLibrary().initialMode !== 'choose') || document.querySelector('dialog[open]')) return
       if (modelLibrary().initialMode === 'custom') openModels(ids)
       else openSettings('常用模型')
     })
@@ -275,7 +275,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const [activeLayer, selectLayer] = useState('')
   const [home, setHome] = useState(false)
   const device = gpuInfo()
-  // DirectML runs in the native worker independently of the preview's WebGL context.
+  // ONNX runs in the native worker independently of the preview's WebGL context.
   const accelerated = hardware && (!!desktop || device.available)
   const noise = current?.edit.develop
   const model = noise?.neural ? models.state[noise.model ?? 'denoise'] : undefined
@@ -1342,7 +1342,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             {tr('保存预设')}
           </button>
         )}
-        <button onClick={() => show('sync')} title="Ctrl + Shift + S">
+        <button onClick={() => show('sync')} title={shortcut('Ctrl + Shift + S')}>
           <CopyCheck size={15} />
           {layersOpen && edit.layers?.length ? tr('同步图层') : tr('批量同步设置')}
         </button>
@@ -2071,13 +2071,13 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           </button>
           <div className="device-info">
             <b>{hardware && device.available ? tr('调色预览 · WebGL 2') : tr('调色预览 · CPU')}</b>
-            <p>{tr(device.renderer || device.reason || 'WebGL 预览设备不可用')}</p>
+            <p>{tr(device.renderer || device.reason || 'WebGL 预览设备不可用')}{device.renderer && device.reason && ' · ' + tr(device.reason)}</p>
             <button className="primary" style={{ padding: '6px 12px' }} onClick={() => openModels()}>
               {tr('管理本地模型')}
             </button>
             <p>
-              {tr('当前会话已完成 {0} 次 GPU 预览渲染，后台导出使用 GPU {1} / {2} 张。无调色的照片无需经过着色器。',
-                device.frames, exportStats.gpu, exportStats.total)}{tr(device.reason)}
+              {tr('GPU 预览 {0} 次 · GPU 导出 {1} / {2} 张',
+                device.frames, exportStats.gpu, exportStats.total)}
             </p>
             <label>
               <input
@@ -2094,7 +2094,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             </label>
             {desktop && <VisionDevice enabled={hardware} />}
             <p>
-              {tr('调色、人脸定位、姿态和智能选区由系统选择 WebGL 设备。常规 AI 设备用于通过 DirectML 运行的 祛瑕、匀肤、合照增强、人物匹配、抠图、点选物体、深度、降噪和超清。生成模型单独选择设备。')}
+              {tr('生成模型单独选择设备。')}
             </p>
             <p>
               {tr('当前使用')}
@@ -2133,7 +2133,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     ? tr('无法保存设置，请检查本机目录权限。')
                     : memory !== desktop.memoryProfile
                       ? tr('已保存，重新打开软件后生效。')
-                      : tr('自动模式会根据可用内存加载高清。选择「节省显存与内存」可关闭自动高清，仍可点 100% 旁的「原片检查」。')}
+                      : tr('节省模式关闭自动高清，仍可手动检查原片。')}
                 </small>
               </>
             )}

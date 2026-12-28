@@ -1,4 +1,4 @@
-# Windows 桌面架构
+# 桌面架构
 
 [项目首页](../README.md) · [交互规则](product.md) · [存储布局](storage.md) · [渲染与性能](rendering.md) · [工程目录](development.md)
 
@@ -6,17 +6,18 @@ ImageStride 1.0.0 由 Electron 管理本机文件、窗口和计算进程，Reac
 
 ## 平台边界
 
-目前发行目标为 Windows x64。Linux x64 开发环境验证了原生 RAW、WASM、CPU 推理与 Electron 编辑流程。原生 Windows 打包、DirectML 真机和实际安装更新仍需对应设备验证。Linux AppImage 和 macOS Apple Silicon DMG 均未发布。
+正式版仍为 Windows x64。三种本机构建共用一份工作区和成像核心，见[多平台目标和验收](platforms.md)。Linux x64 开发环境验证了原生 RAW、WASM、CPU 推理与 Electron 编辑流程。原生 Windows 打包、DirectML 真机和实际安装更新仍需对应设备验证。Linux AppImage 和 macOS Apple Silicon DMG 均未发布。
 
 - [RAW 目标表](../desktop/raw/target.cjs)由构建脚本、打包配置和工作进程共用。二进制与依赖按 `native-raw/<平台>-<架构>/` 隔离。新架构须单独构建、核对运行库并通过像素对照，缺少适配时仅用 WASM 输出 PNG，不能把 8 位数据当作线性 RGB16。
 - 设备识别在桌面进程，Windows DXGI 与 [ONNX 执行器](../desktop/ai/providers.cjs)分别核对实际硬件和随包组件。增加其他系统的执行器时需提供设备映射、模型兼容性和输出测试。模型档位、算法偏好、编辑协议、线性像素格式和离线帮助不调用 Windows API。图像渲染能力与常规模型推理独立判断。
-- [安装向导](../desktop/installer/models.nsh)和[签名更新](updates.md)当前只处理 Windows x64 的安装版与免安装版。未来其他平台需单独定义包类型、签名目标、资源目录、替换和回滚方式，不能复用 Windows 的安装命令。
+- [安装向导](../desktop/installer/models.nsh)只用于 Windows。[签名更新](updates.md)保留其 v1 清单，Linux x64 AppImage 和 macOS arm64 DMG 使用各自独立签名清单。非 Windows 版不调用 NSIS、PowerShell 或 Windows 文件切换脚本。
+- macOS 在启动前注册 Finder 打开事件，使用原生窗口标题栏与 Command 快捷键。Linux 启动参数接受本地绝对路径和本地 file URL。两者都在许可同意、项目库及编辑器就绪后导入，关闭主窗口走统一的保存和进程退出流程。
 
 ## 界面语言与更新
 
 [界面语言目录](../src/i18n/)以中文界面文案为键，默认简体中文。工作区切换时只更新显示文本和文档语言。独立参数窗口使用同一 React 树，语言和主题同步。编辑协议、工作流指令、项目和用户输入保留原值。首启页有独立的静态目录，主进程根据通过校验的窗口提交的语言设置显示应用提供的对话框文案。
 
-[设置](../src/features/appearance/Updates.tsx)保存本机偏好、显示检查状态并订阅进度。[主进程](../desktop/updates.cjs)负责只读访问固定 GitHub 发行源、验证、更换及启动。预加载只开放固定动作和状态，不接受渲染进程传入的下载地址、命令或文件路径。更新前排空保存队列，阻止正在处理或未保存时退出。用户在原生确认框同意后才复核文件并启动 NSIS 或独立的免安装切换进程。详见[信任边界、备份和恢复](updates.md)。
+[设置](../src/features/appearance/Updates.tsx)保存本机偏好、显示检查状态并订阅进度。[主进程](../desktop/updates.cjs)负责只读访问固定 GitHub 发行源、验证、更换及启动。预加载只开放固定动作和状态，不接受渲染进程传入的下载地址、命令或文件路径。更新前排空保存队列，阻止正在处理或未保存时退出。Windows 用户在原生确认框同意后才复核文件并启动 NSIS 或独立的免安装切换进程。Linux 和 Mac 仅下载并定位经验证的资产，不执行包。详见[信任边界、备份和恢复](updates.md)。
 
 ## 进程与边界
 
@@ -28,7 +29,7 @@ ImageStride 1.0.0 由 Electron 管理本机文件、窗口和计算进程，Reac
 | [工作区](../src/app/Studio.tsx)与[项目状态](../src/app/useStudio.ts) | 图库、批量预设、AI 生成与图层共用当前项目、照片和选择。草稿先预览，确认后提交到会话历史和保存队列。 |
 | [RAW 解码](../desktop/raw/decode.cjs) | Node Worker 调用独立的 [LibRaw 多线程进程](native-raw.md)，缺失或失败时由 WebAssembly 接手。新导入的兼容 RAW 自动读取线性 RGB16，普通路径保留 8 位 sRGB PNG。单张任务结束后释放解码器。 |
 | [人像识别](../src/engine/portrait/detect.ts)与[识别线程](../src/engine/portrait/visionWorker.ts) | 串行运行 MediaPipe，按画布与识别方案复用结果。普通定位、合照增强、智能分区的输入长边上限分别为 1280、1600、512 像素。识别线程会[确认 WebGL 2 渲染设备](../src/engine/portrait/visionDevice.ts)，无法确认或使用软件渲染时本次会话采用 CPU。GPU 运行失败时重建线程并以 CPU 重试，遇到错误的任务类型 15 分钟内不再反复尝试 GPU。标准模式在人像、姿态和分区之间复用已载入的网络，更换体态模型或计算设备时重建，空闲 60 秒释放。节省模式在姿态和分区之间切换即释放旧线程，空闲 20 秒释放。 |
-| [原生推理](../desktop/ai/client.cjs) | Electron utilityProcess 隔离 ONNX Runtime，按任务检查输入和模型。主进程将设备偏好解析为已探测到的 DirectML 索引列表。普通会话空闲时标准模式 60 秒、节省模式 20 秒后释放。 |
+| [原生推理](../desktop/ai/client.cjs) | Electron utilityProcess 隔离 ONNX Runtime，按任务检查输入和模型。主进程只传入已探测的 DirectML 索引、Core ML 或已校验的 CUDA 设备。普通会话空闲时标准模式 60 秒、节省模式 20 秒后释放。 |
 | [生成服务](../desktop/generation/service.cjs) | 管理专用生成引擎、千问权重、设备兼容性和资源策略。通过管道调用独立 Python 进程，支持设备、运行库和量化算子检查。 |
 
 ### 线性 RAW 接口
@@ -83,12 +84,12 @@ ImageStride 1.0.0 由 Electron 管理本机文件、窗口和计算进程，Reac
 
 [安装器模型页](../desktop/installer/models.nsh)和应用共用[两档固定清单](../desktop/models/recommend.cjs)。打包时按模型 ID 展开依赖、去重并汇总体积。首次交互安装不预选，用户须主动选择「轻量模型」「精细模型」或「暂不下载」。安装器只记录批次和选择。升级和静默安装跳过模型页，清除旧选择。桌面包不附带推理权重。
 
-[模型服务](../desktop/models/service.cjs)在协议通过后读取[安装偏好](../desktop/models/selection.cjs)，每位用户对同一批次只处理一次。兼容旧版显式 ID 清单。首次提示、工具提示和「设置 → 常用模型」共用[下载确认面板](../src/features/models/QuickDownload.tsx)。[下载计划](../src/features/models/downloadPlan.ts)按模型 ID 合并依赖与安装状态，只有同一 ID 的文件通过校验才可扣减待下载量。不同型号即使能用于同一功能，也不会替换所选清单。用户点击「下载所选模型」才提交该档的下载请求，跳过不触发模型联网。
+[模型服务](../desktop/models/service.cjs)在协议通过后读取[安装偏好](../desktop/models/selection.cjs)，每位用户对同一批次只处理一次。兼容旧版显式 ID 清单。Linux 和 Mac 在用户资料目录独占创建首启记录。首次无已有模型和档位时展示未预选的常用模型页，不读取 Windows 安装器标记。首次提示、工具提示和「设置 → 常用模型」共用[下载确认面板](../src/features/models/QuickDownload.tsx)。[下载计划](../src/features/models/downloadPlan.ts)按模型 ID 合并依赖与安装状态，只有同一 ID 的文件通过校验才可扣减待下载量。不同型号即使能用于同一功能，也不会替换所选清单。用户点击「下载所选模型」才提交该档的下载请求，跳过不触发模型联网。
 
 - [视觉模型清单](../desktop/models/manifest.cjs)固定文件名、长度、摘要、依赖和来源。[下载器](../desktop/models/transport.cjs)先直连，获得用户许可后才可尝试系统代理。[模型库](../desktop/models/store.cjs)串行处理下载、离线导入和校验。取消或中断时保留可用的 `.part`。续传只在 HTTP 206 的起点、终点和总长与本地断点及清单一致时追加。若返回完整的 200 响应，收到首块有效数据后再从头写入。激活前校验完整字节数和 SHA-256，改名后复核。[运行时](../desktop/ai/runtime.cjs)首次建会话前再次检查权重。需转换的张量按固定模板组图，见[模型来源](model-sources.md)。
-- [DXGI 探测](../desktop/ai/dxgi.ps1)与模型目录读取并行，结果由常规 AI 和生成服务共享。只枚举通过 Direct3D 12 能力检查的硬件，保留原始索引，分开记录专用显存和共享内存。自动模式以专用显存从大到小作为初始顺序，手选用 PCI 型号与同型号序号匹配。无法识别可用硬件时，常规 ONNX 推理只使用 CPU。`nvidia-smi` 仅作为设备信息的后备来源，不提供 DirectML 索引。见 [ONNX Runtime 的设备索引规则](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html)。
+- Windows [DXGI 探测](../desktop/ai/dxgi.ps1)与模型目录读取并行，结果由常规 AI 和生成服务共享。只枚举通过 Direct3D 12 能力检查的硬件，保留原始索引，分开记录专用显存和共享内存。自动模式以专用显存从大到小作为初始顺序，手选用 PCI 型号与同型号序号匹配。无法识别可用硬件时，常规 ONNX 推理只使用 CPU。`nvidia-smi` 仅作为设备信息的后备来源，不提供 DirectML 索引。见 [ONNX Runtime 的设备索引规则](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html)。
 - [后端选择](../desktop/ai/selection.cjs)结合任务、模型摘要、输入尺寸档、设备和运行环境，利用正常任务的冷启动与复用耗时，并在内存紧张时考虑进程常驻内存增量。条件允许时用小任务分次考察候选设备，不为测速重复执行同一任务。可在高级设置关闭「用本机推理记录优化自动选择」，停止读写评分缓存。[本机记录](../desktop/ai/sample-cache.cjs)只保留散列键、时间、失败状态、采样耗时和内存增量，不保存图像、路径或人脸特征。
-- [ONNX 会话](../desktop/ai/runtime.cjs)按后端和设备隔离。[后端列表](../desktop/ai/providers.cjs)只在当前运行库实际附带 DirectML 时尝试显卡。自动模式可按记录调整顺序，也可优先 CPU。手选显卡只尝试所选卡，失败时回退 CPU。只有重试成功才暂时记住失败组合。权重校验失败与取消均不重试。DirectML 和调色预览的 WebGL 上下文相互独立。详见[常规 AI 设备选择与验证](vision-backends.md)。
+- [ONNX 会话](../desktop/ai/runtime.cjs)按后端和设备隔离。[后端列表](../desktop/ai/providers.cjs)在 Node 绑定支持时尝试 DirectML 或 Core ML。CUDA 独立进程使用固定版本的 ONNX Runtime，不在主进程混装两个 ORT。自动模式可按记录调整顺序，也可优先 CPU。手选显卡只尝试所选卡，失败时回退 CPU。只有重试成功才暂时记住失败组合。权重校验失败与取消均不重试。DirectML 和调色预览的 WebGL 上下文相互独立。详见[常规 AI 设备选择与验证](vision-backends.md)。
 - [算法选择表](../src/core/strategies.ts)声明候选和依赖。[本机偏好](../src/platform/models.ts)把安装时选择或在「常用模型」中切换的档位存为 `model-bundle`，与手动算法偏好 `model-strategies` 分开。保留已有的手动选择。恢复「自动」时结合所选档位和已装模型更新首选项。例如两种姿态模型都就绪时优先采用所选档位的一种。运行时的资源保护和设备选择单独判断，不改变文件清单。偏好影响新操作，已保存的参数和结果保留。[本图对比](../src/features/models/AlgorithmReview.tsx)使用相同输入，串行试算两侧并复用结果。定位、试算参数及预览不写入项目。
 - [点击选物](../desktop/ai/sam/index.cjs)独立选装 SAM 2.1 Hiera Small 编码器和解码器，供 AI 生成选区和衣物保护共用。按尺寸和像素摘要复用最近一帧约 16 MiB 的特征，每次加减点都用完整点集解码。节省模式下同一时间只驻留一个 SAM 会话。切换模型组、后端或关闭推理进程时释放特征。点选无需启动生成模型。
 
@@ -96,7 +97,7 @@ ImageStride 1.0.0 由 Electron 管理本机文件、窗口和计算进程，Reac
 
 1. [工作流库](../src/features/generation/TemplateGallery.tsx)初始包含 6 个工作流，工具入口可带入专用指令，打开面板不采样。本机最多保留 64 个工作流，完整清单和口令一次写入 `localStorage`，[示例图](../src/features/generation/workflowPreviews.ts)按版本口令在 IndexedDB 独立缓存。`.isflow` v1 只传规定的指令和参数。[主进程](../desktop/generation/request.cjs)复核模型、采样参数和最多三帧 RGBA。局部替换或修复加入参考图时，第二帧必须为同尺寸、非空的黑白选区，第三帧参考图最多 30 万像素。导入的工作流不执行脚本。
 2. [生成权重](../desktop/generation/catalog.cjs)与普通视觉模型分开。首选千问图像 2.1 Turbo INT8，可选标准 INT8 和实验性 Turbo INT4。主模型与编码器按精度配对，共用 BF16 VAE。先核对本机缓存和只读外部权重库，确认后才下载缺失组件。详见[权重说明](qwen-weights.md)。
-3. [引擎管理](../desktop/generation/engines.cjs)按[固定版本与摘要](../desktop/generation/engine-catalog.cjs)安装专用运行库。[设备检查](../desktop/generation/compatibility.cjs)先过滤不支持的硬件，再检查实际可用的 INT8 与 INT4 算子。混合显卡优先保留 CUDA 路径。另有 ROCm、XPU 和 CPU 选项，分别按探测结果启用。[进程通信](../desktop/generation/worker.cjs)调用专用环境中的 Python 和本项目的[适配器](../desktop/generation/qwen_worker.py)，无需启动 ComfyUI 服务或加载第三方节点。生成前可回收空闲的原生推理进程。
+3. [引擎管理](../desktop/generation/engines.cjs)按[固定版本与摘要](../desktop/generation/engine-catalog.cjs)安装专用运行库。[设备检查](../desktop/generation/compatibility.cjs)先过滤不支持的硬件，再检查实际可用的 INT8 与 INT4 算子。混合显卡优先保留 CUDA 路径。Windows 另有 ROCm、XPU 和 CPU 选项。Linux 与 Apple Silicon 使用[独立清单](../desktop/generation/runtime-lock.json)，Linux 检查 CPU 或 NVIDIA CUDA，macOS 检查 MPS 或 CPU。[进程通信](../desktop/generation/worker.cjs)调用专用环境中的 Python 和本项目的[适配器](../desktop/generation/qwen_worker.py)，无需启动 ComfyUI 服务或加载第三方节点。生成前可回收空闲的原生推理进程。
 4. [资源规划](../desktop/performance.cjs)参考所选设备、系统内存和可用余量。节省资源用完释放，均衡最多在内存保留 120 秒，连续精修最多在显存保留 90 秒。CPU 兼容模式和编辑器节省内存模式都限制为节省资源。[进程池](../desktop/generation/worker-pool.cjs)一次运行一项任务，最多保留一个引擎。空闲时每 2.5 秒检查资源余量，压力过大时提前卸载。也可在设置中立即释放。详见[连续生成](generation-cache.md)。
 5. [本机编辑底图](../src/engine/generation/photoLayers.ts)沿用当前裁剪与可见的贴合图层，保留上次局部修复，跳过文字和普通水印。[局部重绘](../src/engine/generation/patch.ts)按选区和邻域取景，用周围可信像素调整边缘色差，再保存贴合原位置的透明补片。
 6. [透明图层](../src/engine/generation/alpha.ts)检查真实 Alpha。独立物件缺少有效透明底时停止采用。指令修图中的背景、天空和衣物局部处理会检查选区覆盖，必要时限制外溢或按原选区合成。[结果合成](../src/engine/generation/compose.ts)复用同一图层做预览、调强度和原尺寸合成。扩图把原片按原尺寸放回。生成分辨率和最终合成尺寸分别受限。

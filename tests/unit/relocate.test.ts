@@ -361,3 +361,130 @@ test('确认期间切换项目、原片重新出现或写入时有一项失败�
   assert.deepEqual(single, { status: 'ok', originals: 1, photos: 1, verified: true, skipped: 0 })
   assert.equal(lib.original(b.id), join(before, b.name))
 })
+
+// Catch even attempted I/O, including probes whose errors the library normally
+// swallows. Never let a test resolve a foreign name or touch a network share.
+function monitorPaths(t: TestContext, forbidden: (path: string) => boolean) {
+  const probes: string[] = []
+  for (const key of ['stat', 'lstat', 'realpath', 'readFile', 'open'] as const) {
+    const original = fs[key]
+    t.mock.method(fs, key, async (file: string, ...args: unknown[]) => {
+      if (typeof file === 'string' && forbidden(file)) {
+        probes.push(key + ' ' + file)
+        throw Error('unexpected probe')
+      }
+      return Reflect.apply(original, fs, [file, ...args])
+    })
+  }
+  return probes
+}
+
+const foreignRoot = process.platform === 'win32' ? '/home/old/相册/' : 'X:\\旧机\\相册\\'
+
+test('跨系统旧库不访问原路径，按原系统语法核对同名、大小和摘要，确认前不改变位置', async (t) => {
+  const { add, lib, db, reopen, after } = await fixture(t)
+  const a = await add('Frame.NEF')
+  const b = await add('别张.jpg')
+  const wrong = await add('错片.jpg')
+  const old = await add('旧记录.jpg', undefined, false)
+  const copy = { ...a, id: lib.copy(a.id) }
+  const photos = [a, b, wrong, old, copy]
+  lib.save(project(photos))
+  const set = db.prepare('UPDATE photos SET original=? WHERE id=?')
+  for (const photo of photos) set.run(foreignRoot + photo.name, photo.id)
+  db.exec('DROP TABLE original_platform_v1')
+  const catalog = reopen()
+  const probes = monitorPaths(t, (file) =>
+    process.platform === 'win32' ? file.startsWith('/home') : file.startsWith('X:'))
+  assert.equal(catalog.load().projects[0].photos.length, 5)
+  assert.throws(() => catalog.original(a.id))
+  await assert.rejects(catalog.read(a.id))
+  await assert.rejects(catalog.readRawLinear(a.id))
+  assert.deepEqual(await catalog.photoInfo(b.id), {})
+  assert.equal((await catalog.relocate(old.id, choose(join(after, old.name)))).status, 'failed')
+  const next = join(after, a.name)
+  await fs.writeFile(next, Buffer.alloc(contents.length))
+  const bad = await catalog.relocate(a.id, choose(next))
+  assert.equal(bad.status, 'failed')
+  assert.match(bad.message, /抽样/)
+  await fs.writeFile(next, contents)
+  await fs.writeFile(join(after, b.name), contents)
+  await fs.writeFile(join(after, wrong.name), Buffer.alloc(contents.length))
+  assert.equal((await catalog.relocate(a.id, choose(join(after, a.name.toLowerCase())))).status, 'failed')
+  const cancel = await catalog.relocate(a.id, { ...choose(next), showMessageBox: async () => ({ response: 1 }) })
+  assert.equal(cancel.status, 'cancelled')
+  assert.throws(() => catalog.original(a.id))
+  let confirmed = false
+  const result = await catalog.relocate(copy.id, choose(next, (dialog) => {
+    assert.equal(dialog.defaultId, 1)
+    assert.equal(dialog.checkboxChecked, false)
+    assert.match(dialog.checkboxLabel!, /2 张/)
+    confirmed = true
+  }, true))
+  assert.ok(confirmed)
+  assert.deepEqual(result, { status: 'ok', originals: 2, photos: 3, verified: true, skipped: 1 })
+  const reopened = reopen()
+  for (const photo of [a, b, copy]) assert.equal(reopened.original(photo.id), join(after, photo.name))
+  assert.deepEqual(await reopened.read(b.id), contents)
+  assert.throws(() => reopened.original(wrong.id))
+  assert.throws(() => reopened.original(old.id))
+  assert.deepEqual(probes, [])
+})
+
+test('即使本机有相同绝对路径也不自动读取异系统原片，副本继承来源，重连后同步切换平台', async (t) => {
+  const { add, lib, db, before, after, reopen } = await fixture(t)
+  const a = await add('same.png')
+  const original = join(before, a.name)
+  const next = join(after, a.name)
+  await fs.copyFile(original, next)
+  lib.save(project([a]))
+  const marker = db.prepare('SELECT platform FROM original_platform_v1 WHERE id=?')
+  assert.equal(marker.get(a.id)!.platform, process.platform)
+  const other = process.platform === 'linux' ? 'darwin' : 'linux'
+  db.prepare('UPDATE original_platform_v1 SET platform=?').run(other)
+  const catalog = reopen()
+  const probes = monitorPaths(t, (file) => file === before || file === original)
+  const copy = { ...a, id: catalog.copy(a.id) }
+  await assert.rejects(catalog.read(copy.id))
+  catalog.save(project([a, copy]))
+  assert.equal(marker.get(copy.id)!.platform, other)
+  assert.deepEqual(await catalog.photoInfo(a.id), {})
+  await assert.rejects(catalog.read(a.id))
+  assert.equal((await catalog.relocate(a.id, choose(next))).photos, 2)
+  for (const item of [a, copy]) {
+    assert.equal(marker.get(item.id)!.platform, process.platform)
+    assert.deepEqual(await catalog.read(item.id), contents)
+  }
+  assert.deepEqual(probes, [])
+  catalog.save(project([]))
+  assert.equal(marker.get(a.id), undefined)
+  assert.equal(marker.get(copy.id), undefined)
+})
+
+test('导入、原片访问和重新定位都在文件系统访问前拒绝 UNC、设备名、相对与穿越路径', async (t) => {
+  const { add, lib, db, after } = await fixture(t)
+  const photo = await add('local.jpg')
+  lib.save(project([photo]))
+  const next = join(after, photo.name)
+  const inputs = [
+    '//server/share/local.jpg', '\\\\server\\share\\local.jpg', '\\\\?\\C:\\local.jpg',
+    '\\\\.\\GLOBALROOT\\local.jpg', 'C:\\x\\NUL.jpg', 'Z:\\a\\..\\local.jpg',
+    'Z:\\a\\file:stream.jpg', 'C:local.jpg', 'smb://server/share/local.jpg', '/C:/local.jpg',
+    '../local.jpg', 'local.jpg', after + sep + '..' + sep + 'local.jpg',
+  ]
+  // No I/O is expected at all until the test restores its spies.
+  const probes = monitorPaths(t, () => true)
+  assert.deepEqual(await lib.scan(inputs), [])
+  for (const input of inputs) {
+    assert.equal((await lib.relocate(photo.id, choose(input))).status, 'failed')
+  }
+  for (const input of inputs) {
+    db.prepare('UPDATE photos SET original=? WHERE id=?').run(input, photo.id)
+    assert.throws(() => lib.original(photo.id))
+    await assert.rejects(lib.read(photo.id))
+    assert.deepEqual(await lib.photoInfo(photo.id), {})
+    assert.equal((await lib.relocate(photo.id, choose(next))).status, 'failed')
+  }
+  t.mock.restoreAll()
+  assert.deepEqual(probes, [])
+})

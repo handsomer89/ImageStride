@@ -41,9 +41,9 @@ async function small(filename, limit) {
 // without re-hashing several GiB of binaries on each status refresh.
 async function inspect(folder, pack) {
   const root = path.join(folder, 'ComfyUI')
-  const embedded = path.join(folder, 'python_embeded')
-  const python = path.join(embedded, 'python.exe')
-  const modules = path.join(embedded, 'Lib', 'site-packages')
+  const embedded = path.join(folder, pack.parts ? 'python' : 'python_embeded')
+  const python = path.join(embedded, pack.parts ? 'bin/python3.12' : 'python.exe')
+  const modules = path.join(embedded, pack.parts ? 'lib/python3.12' : 'Lib', 'site-packages')
   const files = [
     path.join(root, 'comfyui_version.py'),
     path.join(root, 'comfy_extras', 'nodes_qwen.py'),
@@ -52,8 +52,8 @@ async function inspect(folder, pack) {
     path.join(root, 'comfy', 'sd.py'),
     path.join(modules, 'comfy_kitchen', '__init__.py'),
     path.join(modules, 'torch', '__init__.py'),
-    path.join(embedded, pack.id === 'amd' ? 'python312._pth' : 'python313._pth'),
-    python,
+    path.join(embedded, pack.parts ? 'lib/python3.12/encodings/__init__.py'
+      : pack.id === 'amd' ? 'python312._pth' : 'python313._pth'),
   ]
   const contents = await Promise.all(files.map((file) => small(file, 4 * 1024 * 1024)))
   if (
@@ -65,13 +65,21 @@ async function inspect(folder, pack) {
     throw Error('生成引擎与千问 2.1 不匹配。')
   const seal = createHash('sha256')
   for (const data of contents) seal.update(String(data.length) + ':').update(data)
-  for (const library of ['torch_cpu.dll', pack.library]) {
+  const exe = await small(python, (pack.parts ? 32 : 4) * 1024 * 1024)
+  if (pack.parts && createHash('sha256').update(exe).digest('hex') !== pack.executable)
+    throw Error('引擎文件校验失败。')
+  seal.update(String(exe.length) + ':').update(exe)
+  const libs = pack.parts
+    ? pack.device === 'nvidia' ? [pack.library, 'libtorch_cuda.so'] : [pack.library]
+    : ['torch_cpu.dll', pack.library]
+  for (const library of libs) {
     const info = await regular(path.join(modules, 'torch', 'lib', library))
     seal.update([info.dev, info.ino, info.size, info.mtimeNs].join('/'))
   }
   return {
     root,
     python,
+    ...(pack.parts && { isolated: true }),
     edition: pack.id,
     version: pack.version,
     seal: seal.digest('hex'),
@@ -122,7 +130,7 @@ async function activate(base, pack, signal, extract) {
   const parent = await directory(base)
   const staging = await fs.mkdtemp(path.join(base, '.setup-'))
   const ticket = await directory(staging)
-  const source = path.join(staging, portable)
+  const source = path.join(staging, pack.parts ? 'runtime' : portable)
   const target = installation(base, pack)
   try {
     signal.throwIfAborted()

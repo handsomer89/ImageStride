@@ -7,10 +7,16 @@ const { modelPlan } = require('./recommend.cjs')
 
 // This one-time local preference is only a suggestion for the first-run
 // confirmation. It grants no network permission or choice of source/proxy.
-function installPreference(resources, profile) {
+function installPreference(resources, profile, edition) {
   const input = path.join(resources, 'model-selection.ini')
   const remembered = path.join(profile, 'model-selection-seen.txt')
   try {
+    if (edition === 'appimage' || edition === 'dmg') {
+      // No installer on these systems. A read-only app may be mounted at
+      // a different path every launch. Keep the marker with the profile.
+      fs.writeFileSync(remembered, 'choose', { flag: 'wx', mode: 0o600 })
+      return { mode: 'choose', ids: [] }
+    }
     const stat = fs.lstatSync(input)
     if (!stat.isFile() || stat.size > 512) return
     const text = fs

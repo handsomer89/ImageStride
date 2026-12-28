@@ -32,7 +32,7 @@ for (const [level, names] of Object.entries({
 })) for (const name of names.split(' ')) levels.set(name, level)
 
 const enums = {
-  backend: new Set(['libraw-native', 'libraw-wasm', 'CPU', 'DirectML', 'WebGL', 'WebGPU']),
+  backend: new Set(['libraw-native', 'libraw-wasm', 'CPU', 'DirectML', 'CUDA', 'CoreML', 'WebGL', 'WebGPU']),
   format: formats, code: codes,
   reason: new Set(['unavailable', 'software', 'limits', 'effects', 'device', 'disabled', 'memory', 'source', 'noise', 'model', 'unsupported']),
   noise: new Set(['classic', 'neural', 'combined']),

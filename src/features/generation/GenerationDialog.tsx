@@ -701,7 +701,7 @@ export default function GenerationDialog({
         }
         if (!needsMask || locked || selection.loading || e.nativeEvent.isComposing) return
         const key = e.key.toLowerCase()
-        if (e.ctrlKey && (key === 'z' || key === 'y')) {
+        if ((e.ctrlKey || e.metaKey) && (key === 'z' || key === 'y')) {
           e.preventDefault()
           editMarks(key === 'y' || e.shiftKey)
         }

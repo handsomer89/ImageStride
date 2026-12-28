@@ -31,6 +31,13 @@ await session(ctx, async ({ page, btn, panel, choose, numeric, digest, canvas })
     await expect(btn('全身美型')).toHaveAttribute('aria-expanded', 'true')
     await expect(pose).toHaveValue('48')
   }
+  if (process.env.IMAGESTRIDE_TEST_NO_GL === '1') {
+    await expect(status).toContainText('WebGL 不可用，仍可调整肤色')
+    await expect(btn('重试')).toBeVisible()
+    await expect(canvas).toBeVisible()
+    console.log('未提供 WebGL 时准确提示，未误报缺少模型')
+    return
+  }
   await expect(status).toHaveAccessibleDescription('0 张脸 · 1 个姿态')
   const original = await digest()
   await btn('人物 1').click()
@@ -94,4 +101,5 @@ await session(ctx, async ({ page, btn, panel, choose, numeric, digest, canvas })
   await requirePerson()
   await expect.poll(digest).toBe(recovered)
 })
-console.log('已核对离线安装、旧图补脸、单人身体参数与撤销重做。')
+if (process.env.IMAGESTRIDE_TEST_NO_GL !== '1')
+  console.log('已核对离线安装、旧图补脸、单人身体参数与撤销重做。')

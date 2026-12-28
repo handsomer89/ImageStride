@@ -1,0 +1,96 @@
+name: Desktop builds and tests
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - 'native/**'
+      - 'scripts/**'
+      - 'src/**'
+      - 'public/help/**'
+      - 'tests/**'
+      - 'package*.json'
+      - 'electron-builder.cjs'
+      - '.github/workflows/desktop.yml'
+permissions:
+  contents: read
+jobs:
+  desktop:
+    name: ${{ matrix.target }} · ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            target: win
+            arch: x64
+            binary: win-unpacked/ImageStride.exe
+          - runner: ubuntu-22.04
+            target: linux
+            arch: x64
+            binary: linux-unpacked/imagestride
+          - runner: macos-15
+            target: mac
+            arch: arm64
+            binary: mac-arm64/ImageStride.app/Contents/MacOS/ImageStride
+    env:
+      IMAGESTRIDE_REQUIRE_NATIVE: '1'
+      ONNXRUNTIME_NODE_INSTALL: skip
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Native build prerequisites
+        run: |
+          node -e "require('node:assert/strict').equal(process.arch, '${{ matrix.arch }}')"
+          if [[ "$RUNNER_OS" == macOS ]]; then brew list libomp >/dev/null || brew install libomp; fi
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth libgtk-3-0 libnss3 libasound2 fonts-noto-cjk
+            python3 -m pip install --user cmake==3.31.6
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          fi
+          npm ci
+      - name: Build locally without publishing
+        run: |
+          npm run dist:${{ matrix.target }}
+          version=$(node -p "require('./package.json').version")
+          echo "BASE=release/$version" >> "$GITHUB_ENV"
+      - name: Verify architecture, inventory and native decoder
+        run: |
+          node scripts/check-platform.cjs
+          if [[ "$RUNNER_OS" == Windows ]]; then node tests/desktop/package.mjs; fi
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            hdiutil verify "$BASE"/ImageStride-*-mac-arm64.dmg
+            codesign --verify --deep --strict "$BASE/mac-arm64/ImageStride.app"
+          fi
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            (cd "$BASE" && ./ImageStride-*-linux-x64.AppImage --appimage-extract > /dev/null)
+            node scripts/check-platform.cjs "$BASE/squashfs-root"
+          fi
+      - name: Model routing, fallback, signing and privacy
+        run: |
+          node --experimental-strip-types --test --test-concurrency=2 tests/unit/{platform,i18n,nativeLanguage,installer-locales,onboarding,rawNative,precision-raw,visionBackends,visionWorker,modelStore,platformAI,platformGeneration,library,relocate,exports,updates,update-bridge,update-portable,diagnostics-boundaries}.test.ts
+      - name: Exercise the packaged editor with synthetic photos
+        run: |
+          run=()
+          binary="$BASE/${{ matrix.binary }}"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            run=(xvfb-run -a -s "-screen 0 1920x1080x24")
+            binary="$BASE/squashfs-root/AppRun"
+            export IMAGESTRIDE_TEST_NO_CUDA=1
+          fi
+          "${run[@]}" node tests/desktop/startup.mjs "$binary"
+          "${run[@]}" node tests/desktop/platform.mjs "$binary"
+          "${run[@]}" node tests/desktop/precision-export.mjs "$binary"
+          "${run[@]}" node tests/desktop/updates.mjs

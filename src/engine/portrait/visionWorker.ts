@@ -145,6 +145,17 @@ self.onmessage = async ({ data: { image, delegate, plan } }) => {
       self.postMessage(mask, { transfer: [mask.data.buffer] })
     }
   } catch (error) {
+    // MediaPipe Tasks Vision uses GL for image transfer even with its
+    // XNNPACK CPU delegate. Check only after failure, never on each image.
+    if (delegate === 'CPU') {
+      const canvas = new OffscreenCanvas(1, 1)
+      const gl = canvas.getContext('webgl2') || canvas.getContext('webgl')
+      if (!gl) {
+        self.postMessage({ error: 'vision-webgl-unavailable' })
+        return
+      }
+      gl.getExtension('WEBGL_lose_context')?.loseContext()
+    }
     self.postMessage({ error: String(error) })
   } finally {
     image.close()

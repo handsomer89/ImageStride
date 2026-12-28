@@ -1,5 +1,5 @@
 import { aspectTitle, folderTitle, matchingItems, presetTitle } from './display'
-import { tr } from '../../i18n/index'
+import { shortcut as shortcutLabel, tr } from '../../i18n/index'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ChevronsDownUp,
@@ -538,7 +538,7 @@ export default function LookBook({
                     <hr />
                     <button onClick={onSelectAll} aria-label={tr('全选可见照片')}>
                       <SquareCheck size={15} />
-                      {tr('全选可见照片')}<span>Ctrl+A</span>
+                      {tr('全选可见照片')}<span>{shortcutLabel('Ctrl+A')}</span>
                     </button>
                   </>
                 )}

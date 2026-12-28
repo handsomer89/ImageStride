@@ -73,16 +73,22 @@ type TaskResult = {
   object: { mask: Uint8Array; reused: boolean; score: number }
 }
 export type VisionTask = keyof TaskResult
+export type VisionRuntime = {
+  state: 'missing' | 'ready' | 'prerequisites' | 'dependencies' | 'checking' | 'invalid' | 'failed' | 'downloading'
+  size: number
+  percent: number
+}
 export type GpuAdapter = {
+  provider?: 'cuda' | 'coreml'
   key: string
   deviceId: number
   gpu: string
-  vendor: 'nvidia' | 'amd' | 'intel' | 'other'
+  vendor: 'nvidia' | 'amd' | 'intel' | 'apple' | 'other'
   vramGiB: number
   sharedGiB: number
 }
 export type InferenceResult<T extends VisionTask> = {
-  backend: 'DirectML' | 'CPU'
+  backend: 'DirectML' | 'CUDA' | 'CoreML' | 'CPU'
   deviceId?: number
   ms: number
   fallback: boolean
@@ -99,12 +105,13 @@ export type NoisePacket16 = {
   denoiseWindow: DenoiseWindow
 }
 export type ModelBridge = {
+  visionRuntime?: (action: 'status' | 'check' | 'install' | 'cancel') => Promise<VisionRuntime | undefined>
   modelAdapters: () => Promise<GpuAdapter[] | undefined>
   modelList: () => Promise<{
     catalog: ModelInfo[]
     states: ModelState[]
     initial: ModelId[]
-    initialMode?: ModelPlan['tier'] | 'custom' | 'skip'
+    initialMode?: ModelPlan['tier'] | 'custom' | 'skip' | 'choose'
     plans: ModelPlan[]
   }>
   modelInstall: (ids: ModelId[], proxy: boolean) => Promise<ModelState[]>

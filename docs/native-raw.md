@@ -50,7 +50,7 @@
 
 ## 构建与复验
 
-Windows x64 目标使用 x64 Node.js 24、CMake 3.24+、Visual Studio 2022 的 C++ 桌面开发工具、MSVC v143、Windows SDK 和 x64 Microsoft.VC143.OpenMP 发布运行库。Linux x64 开发机使用带 OpenMP 的 GCC、Make、CMake 和 Node.js。运行以下命令前先按[工程说明](development.md)安装 npm 依赖。
+Windows x64 目标使用 x64 Node.js 24、CMake 3.24+、Visual Studio 2022 的 C++ 桌面开发工具、MSVC v143、Windows SDK 和 x64 Microsoft.VC143.OpenMP 发布运行库。Linux x64 使用 GCC、静态 libgomp、Make、CMake 和 Node.js。Apple Silicon 使用 arm64 Node、AppleClang、CMake 和 Homebrew libomp。见[多平台构建与验收](platforms.md)。运行以下命令前先按[工程说明](development.md)安装 npm 依赖。
 
 ```sh
 npm run build:raw
@@ -60,6 +60,8 @@ node tests/desktop/raw-native.mjs <本机已授权的拜耳原片路径> ...
 ```
 
 [构建脚本](../scripts/build-raw.cjs)使用[固定的官方源码与 SHA-256](../native/raw/CMakeLists.txt)，初次配置需联网访问 www.libraw.org。原生默认 0.22.3，另有仅用于对照的 0.22.1，匹配现有 WASM。两者均不启用可选的外部 JPEG、zlib 或 LCMS 解码依赖。许可及源码见[随包声明](../desktop/raw/NOTICE.md)。开发版从 `.cache/native-raw/<platform>-x64` 读取，旧版本仅从独立的 `compare-wasm` 子目录用于对照测试。未构建时原生专项测试会跳过，验收时检查跳过计数。
+
+Linux 将 libgomp.a 链入 `native-raw/linux-x64/imagestride-raw`，用 ldd 检查运行时依赖。Mac 只接受 arm64，随应用放入 `native-raw/darwin-arm64/libomp.dylib`。仅修改构建产物的加载路径为 `@loader_path`，以 lipo 和 otool 复核架构与引用。Mach-O 构建期本机签名只用于本地验证。分发需由作者签署嵌套组件和应用并完成公证。任一目标缺少原生组件时沿用原有 8 位兼容路径，不伪造线性数据。
 
 Windows 的 `pack:win` 和 `build:win` 在打包前自动构建正式组件，静态链接 LibRaw 和 MSVC C/C++ 运行时，在 `resources/native-raw/win32-x64/` 仅放入 `imagestride-raw.exe` 与 `vcomp140.dll`。缺失运行库、版本不匹配或错误平台会阻止打包。随包后用 `node tests/desktop/package.mjs` 核验实际 x64 PE、版本和合成竖拍 DNG 的直接解码，避免 WASM 回退掩盖损坏的辅助程序。安装和便携运行均无需用户另装编译器。未制作 Linux 或 macOS 发行包。
 

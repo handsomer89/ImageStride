@@ -63,7 +63,7 @@ async function write(file, rows) {
 function createSampleCache(profile, now) {
   const file = path.join(profile, 'vision-backends-v1.json')
   const records = new Map()
-  let loading, saving
+  let loading, saving, timer
   let dirty = false
 
   // The main process owns the application single-instance lock and this store.
@@ -74,6 +74,12 @@ function createSampleCache(profile, now) {
       await write(file, [...records.values()]).catch(() => {})
     }
     saving = undefined
+  }
+  function flush() {
+    clearTimeout(timer)
+    timer = undefined
+    if (dirty) saving ??= save()
+    return saving
   }
   return {
     load() {
@@ -93,9 +99,10 @@ function createSampleCache(profile, now) {
       records.set(key, row)
       if (records.size > entryLimit) records.delete(records.keys().next().value)
       dirty = true
-      saving ??= save()
+      // A burst of photos can supply all cold and warm samples in one write.
+      if (!timer && !saving) timer = setTimeout(flush, 3000).unref()
     },
-    flush: () => saving,
+    flush,
   }
 }
 

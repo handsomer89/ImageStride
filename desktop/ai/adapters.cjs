@@ -1,4 +1,5 @@
 'use strict'
+const { cardRoute } = require('./providers.cjs')
 const os = require('node:os')
 const fs = require('node:fs/promises')
 const path = require('node:path')
@@ -49,6 +50,12 @@ function parseAdapters(text) {
 }
 
 async function queryAdapters() {
+  if (os.platform() === 'darwin' && os.arch() === 'arm64') {
+    // Core ML schedules work across the SoC. The worker also checks that
+    // the shipped native binding actually exposes the provider.
+    return [{ key: 'coreml', provider: 'coreml', deviceId: 0, gpu: 'Apple Silicon',
+      vendor: 'apple', vramGiB: 0, sharedGiB: os.totalmem() / GiB }]
+  }
   const root = process.env.SystemRoot
   if (os.platform() !== 'win32' || !root || !/^[a-z]:\\Windows$/i.test(root)) return
   const system = path.win32.join(root, 'System32')
@@ -83,7 +90,7 @@ function deviceOrder(adapters, preferred) {
   // Only try validated hardware. A blocked or unsupported probe means CPU.
   if (!adapters) return []
   const selected = adapters.find((a) => a.key === preferred)
-  return selected ? [selected.deviceId] : adapters.map((a) => a.deviceId)
+  return selected ? [cardRoute(selected)] : adapters.map(cardRoute)
 }
 
 module.exports = { graphicsAdapters, deviceOrder, queryAdapters, parseAdapters }

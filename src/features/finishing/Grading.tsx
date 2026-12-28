@@ -31,7 +31,7 @@ function GradeWheel({ zone, value, choose, onChange }: Block<Wheel> & { zone: Zo
     active.last = {
       ...active.start,
       hue: saturation < 2 || evt.shiftKey ? active.start.hue : hue,
-      saturation: evt.ctrlKey ? active.start.saturation : saturation,
+      saturation: (evt.ctrlKey || evt.metaKey) ? active.start.saturation : saturation,
     }
     onChange(active.last)
   }

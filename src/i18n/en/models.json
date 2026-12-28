@@ -1,4 +1,5 @@
 {
+  "这张照片缺少原片识别记录，请在原系统核对后再迁移": "This photo has no original file fingerprint. Verify it on the original system before migrating.",
   "未知的祛瑕权重": "Unknown blemish removal weights",
   "祛瑕计算图完整性校验未通过": "Blemish removal graph failed integrity checks",
   "祛瑕检测输出无效": "Invalid blemish detection output",

@@ -137,7 +137,7 @@ export default function PortraitPanel({
   const [analysis, setAnalysis] = useState<(Analysis & { plan?: string }) | undefined>(() =>
     saved ? { points: saved, engine: '已保存' } : rotated,
   )
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<false | 'graphics' | 'model'>(false)
   const [detecting, setDetecting] = useState(false)
   const [attempt, retry] = useState(0)
   const [unlocked, unlock] = useState<string[]>([])
@@ -180,7 +180,7 @@ export default function PortraitPanel({
         if (live) {
           console.warn(error)
           setDetecting(false)
-          setFailed(true)
+          setFailed(error?.message === 'vision-webgl-unavailable' ? 'graphics' : 'model')
         }
       })
     return () => {
@@ -535,7 +535,7 @@ export default function PortraitPanel({
             people.length ? (
               tr('识别失败，已保留上次定位')
             ) : (
-              tr('模型加载失败，仍可调整肤色')
+              tr(failed === 'graphics' ? 'WebGL 不可用，仍可调整肤色' : '模型加载失败，仍可调整肤色')
             )
           ) : (
             tr('正在本机识别人脸和身体…')

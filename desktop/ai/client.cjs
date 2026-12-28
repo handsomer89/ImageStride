@@ -122,7 +122,7 @@ function payload(input, id, location, compact, encoderLocation) {
   return { task, width, height, ...pixels, gpu, strength, strengthMap, rect, denoiseWindow, location, id, compact }
 }
 
-function createInference({ utilityProcess, store, compact, progress, devices, adapters, profile, version }) {
+function createInference({ utilityProcess, store, compact, progress, devices, adapters, cudaDirectory, profile, version }) {
   let child, active, deadline, idle, last
   let closed = false
   const selector = profile && createSelector({ profile, version, compact })
@@ -177,7 +177,7 @@ function createInference({ utilityProcess, store, compact, progress, devices, ad
       if (job.linear === undefined || job.origin || (result.fallback && !last?.fallback)) {
         diagnostics.record('inference.done', {
           ...context(job),
-          ...(['CPU', 'DirectML'].includes(result.backend) ? { backend: result.backend } : {}),
+          ...(['CPU', 'DirectML', 'CUDA', 'CoreML'].includes(result.backend) ? { backend: result.backend } : {}),
           ...(Number.isFinite(result.ms) ? { ms: result.ms } : {}),
           fallback: result.fallback === true,
         })
@@ -252,7 +252,7 @@ function createInference({ utilityProcess, store, compact, progress, devices, ad
     if (job.preferred === 'cpu') message.gpu = false
     job.selection = message.gpu ? 'default' : 'manual'
     if (message.gpu && devices) {
-      // Resolve an opaque saved preference against the host's DXGI listing.
+      // Resolve an opaque saved preference against the host's verified providers.
       // Never pass an adapter index supplied directly by the renderer.
       message.deviceIds = await devices(job.preferred)
       if (job !== active) return
@@ -287,6 +287,8 @@ function createInference({ utilityProcess, store, compact, progress, devices, ad
       }
       if (job !== active) return
     }
+    if (message.deviceIds?.some((id) => typeof id === 'string' && id.startsWith('cuda-')))
+      message.cudaDirectory = cudaDirectory
     job.input = undefined
     clearTimeout(idle)
     const proc = (child ??= spawn())

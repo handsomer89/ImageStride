@@ -283,7 +283,7 @@ function meanGraph() {
   return Buffer.concat([field(1, 8), field(7, graph), field(8, field(2, 11))])
 }
 
-test('真实 ORT CPU 加载临时小图、验证冷暖会话与输出，校验失败不改走其他执行器', async (t) => {
+async function meanRuntime(t: TestContext) {
   const dir = await temporary(t)
   const location = join(dir, 'mean.onnx')
   const graph = meanGraph()
@@ -296,6 +296,11 @@ test('真实 ORT CPU 加载临时小图、验证冷暖会话与输出，校验�
   run((id: string) => id === '../models/manifest.cjs' ? { definition } : require(id), module, process, console)
   const runtime = module.exports.createRuntime()
   t.after(() => runtime.clear())
+  return { dir, graph, runtime, location }
+}
+
+test('真实 ORT CPU 加载临时小图、验证冷暖会话与输出，校验失败不改走其他执行器', async (t) => {
+  const { graph, runtime, location } = await meanRuntime(t)
   const rgba = new Uint8Array(4 * 32 * 32).fill(255)
   const request = { task: 'matte', id: 'matte', location, width: 32, height: 32, rgba, gpu: true, cpuFirst: true, measure: true }
   const first = await runtime.infer(request)
@@ -317,4 +322,44 @@ test('真实 ORT CPU 加载临时小图、验证冷暖会话与输出，校验�
   await runtime.clear()
   await writeFile(location, Buffer.alloc(graph.length))
   await assert.rejects(runtime.infer(request), /模型校验失败/)
+})
+
+test('已构建的独立 ORT helper 使用本机 CPU 通过真实管道处理连续两次推理', async (t) => {
+  const { existsSync } = require('node:fs')
+  const { helper, asset } = require('./cuda/install.cjs')
+  if (!asset || !existsSync(helper)) return t.skip('请先运行 node desktop/ai/cuda/build.cjs')
+  const root = join(require.resolve('onnxruntime-node/package.json'), '..', 'bin', 'napi-v6', process.platform, 'x64')
+  const library = join(root, process.platform === 'linux' ? 'libonnxruntime.so.1' : 'onnxruntime.dll')
+  const { openSession } = require('./cuda/session.cjs')
+  const session = await openSession(library, 'cpu', 1, meanGraph(), false)
+  t.after(() => session.release())
+  assert.deepEqual(session.inputNames, ['input'])
+  assert.deepEqual(session.outputNames, ['output'])
+  for (const n of [1, 0.5]) {
+    const input = { dims: [1, 3, 32, 32], data: new Float32Array(3 * 32 * 32).fill(n) }
+    const { output } = await session.run({ input })
+    assert.deepEqual(output.dims, [1, 1, 32, 32])
+    assert.ok(output.data.every((value: number) => value === n))
+    assert.ok(session.residentMiB > 0)
+  }
+})
+
+test('CUDA 缺失时只重试 CPU，实际输出有效且故障按模型和执行器隔离', async (t) => {
+  const { dir, location, runtime } = await meanRuntime(t)
+  const warning = t.mock.method(console, 'warn', () => {})
+  const request = {
+    task: 'matte', id: 'matte', location, width: 32, height: 32, rgba: new Uint8Array(4 * 32 * 32).fill(255),
+    gpu: true, deviceIds: ['cuda-0'], cudaDirectory: join(dir, 'absent'), measure: true,
+  }
+  const first = await runtime.infer(request)
+  assert.equal(first.backend, 'CPU')
+  assert.equal(first.fallback, true)
+  assert.deepEqual(first.failed, [{ name: 'cuda', label: 'CUDA', deviceId: 0 }])
+  assert.ok(first.mask.every((n: number) => n === 255))
+  const warm = await runtime.infer(request)
+  assert.equal(warm.cold, false)
+  assert.deepEqual(warm.failed, [])
+  await runtime.infer({ ...request, retry: true })
+  assert.equal(warning.mock.callCount(), 2)
+  assert.doesNotMatch(JSON.stringify(warning.mock.calls.map((call) => call.arguments)), /absent|mean\.onnx/)
 })

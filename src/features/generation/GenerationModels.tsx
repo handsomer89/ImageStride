@@ -95,7 +95,7 @@ const names = {
   ready: '可用',
   error: '未通过',
 }
-const devices = { nvidia: 'NVIDIA · CUDA', amd: 'AMD · ROCm', intel: 'Intel · XPU', cpu: 'CPU · 兼容模式' }
+const devices = { nvidia: 'NVIDIA · CUDA', amd: 'AMD · ROCm', intel: 'Intel · XPU', mps: 'Apple · MPS', cpu: 'CPU · 兼容模式' }
 const engineStages = {
   checking: '正在校验引擎包',
   downloading: '正在下载引擎',
@@ -189,7 +189,10 @@ function EnginePanel({
           {tr(job.source)}
         </div>
       ) : selected.disabled ? (
-        <p role="alert">{tr(selected.reason) || tr('此设备不支持千问量化。')} {tr('请选择其他设备。')}</p>
+        <p role="alert">
+          {tr(selected.reason) || tr('此设备不支持千问量化。')}
+          {options.some((item) => !item.disabled) && <> {tr('请选择其他设备。')}</>}
+        </p>
       ) : selected.blocked ? (
         <p role="alert">{tr('专用目录已被占用或指向其他位置。请检查后刷新，已有文件会保留。')}</p>
       ) : damaged ? (
@@ -197,16 +200,20 @@ function EnginePanel({
       ) : (
         <p>
           {installed && !selected.checked
-            ? tr('启用前会在本机检查显卡和量化算子，不加载模型。')
+            ? tr('启用前会检查设备和量化算子。')
             : installed
               ? tr('引擎已安装。准备好千问权重后可离线生成。')
-              : tr('首次使用由 ImageStride 安装专用引擎，无需另装或启动 ComfyUI。')}
+              : !selected.components && tr('首次使用由 ImageStride 安装专用引擎，无需另装或启动 ComfyUI。')}
           {locale() === 'en-US' && ' '}
           {cpu
-            ? tr('CPU 使用 {0} 包中的 CPU 运行库，速度较慢。', tr(name))
-            : edition === 'nvidia'
-              ? tr('需要兼容 CUDA 13 的显卡和驱动。')
-              : tr('需显卡和驱动支持对应后端。若设备不可用，可尝试 CPU。')}
+            ? selected.components
+              ? tr('CPU 兼容模式，速度较慢。')
+              : tr('CPU 兼容模式使用 {0} 包，速度较慢。', tr(name))
+            : selected.device === 'mps'
+              ? tr('MPS 和 CPU 共用引擎。')
+              : selected.device === 'nvidia'
+                ? tr('需要兼容 CUDA 13 的显卡和驱动。')
+                : tr('需显卡和驱动支持对应后端。若设备不可用，可尝试 CPU。')}
         </p>
       )}
       {!job && !installed && !selected.blocked && !selected.disabled && !damaged && (
@@ -225,10 +232,19 @@ function EnginePanel({
               {tr(devices[item.device])}　{tr(item.reason) || tr('不支持当前量化方案')}
             </p>
           ))}
-        <p>{tr('Comfy-Org 官方 Windows 便携包 · ComfyUI')} {version} · GPL-3.0</p>
-        <p>
-          https://github.com/Comfy-Org/ComfyUI/releases/download/v{version}/{selected.file}
-        </p>
+        {selected.components ? (
+          <>
+            <p>ComfyUI {version} · GPL-3.0 · Python 3.12.16 · PyTorch 2.14.1</p>
+            <p>GitHub · Astral / Comfy-Org · PyPI · PyTorch</p>
+            <p>{tr('离线导入请选择含 {0} 个清单文件的文件夹。', selected.components)}</p>
+            <p>{selected.file}</p>
+          </>
+        ) : (
+          <>
+            <p>{tr('Comfy-Org 官方 Windows 便携包 · ComfyUI')} {version} · GPL-3.0</p>
+            <p>https://github.com/Comfy-Org/ComfyUI/releases/download/v{version}/{selected.file}</p>
+          </>
+        )}
         <p>SHA-256　{selected.sha256}</p>
         <p>{tr('包含独立 Python 和 PyTorch。仅运行内置流程，不加载第三方节点，不修改系统环境。')}</p>
         {s.runtime?.edition === edition && <p>{tr('安装位置')}　{s.runtime.root}</p>}

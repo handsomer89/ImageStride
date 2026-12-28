@@ -36,6 +36,8 @@ if (location.href === 'stride://editor/agreement.html')
 // install a native bridge in the secondary inspector or a blank document.
 else if (location.href === 'stride://editor/index.html')
   contextBridge.exposeInMainWorld('imageStride', {
+    platform: process.platform,
+    visionRuntime: (action) => call('visionRuntime', action),
     setLanguage: (language) => call('setLanguage', language),
     updates: {
       snapshot: () => call('updateSnapshot'),

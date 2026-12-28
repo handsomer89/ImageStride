@@ -45,7 +45,7 @@ function isJpeg(data) {
 }
 
 function checkedName(name) {
-  if (typeof name !== 'string' || name.length > 210 || /[\x00-\x1f<>:"/\\|?*]/.test(name))
+  if (typeof name !== 'string' || !name.isWellFormed() || name.length > 210 || /[\x00-\x1f<>:"/\\|?*]/.test(name))
     throw new Error('无效的导出文件名')
   const ext = path.extname(name)
   const stem = name.slice(0, -ext.length)
@@ -58,6 +58,21 @@ function checkedName(name) {
   )
     throw new Error('无效的导出文件名')
   return { ext, stem }
+}
+
+// Allow room for the actual collision suffix and extension. Count UTF-8 bytes
+// on POSIX volumes without splitting a Unicode code point.
+function exportName(stem, ext, n) {
+  const tail = (n === 1 ? '' : '_' + n) + ext
+  let remaining = 255 - Buffer.byteLength(tail)
+  if (process.platform === 'win32' || Buffer.byteLength(stem) <= remaining) return stem + tail
+  let prefix = ''
+  for (const char of stem) {
+    remaining -= Buffer.byteLength(char)
+    if (remaining < 0) break
+    prefix += char
+  }
+  return prefix.replace(/[ .]+$/, '') + tail
 }
 
 function sameFile(a, b) {
@@ -85,7 +100,10 @@ function createExporter({ dialog, shell, window }) {
       properties: ['openDirectory'],
     })
     if (canceled || !filePaths.length) return null
+    const { localPath } = require('./originals/relocate.cjs')
+    if (!localPath(filePaths[0])) throw new Error('请选择文件夹')
     const folder = await fs.realpath(filePaths[0])
+    if (!localPath(folder)) throw new Error('请选择文件夹')
     const info = await fs.lstat(folder, { bigint: true })
     if (!info.isDirectory()) throw new Error('请选择文件夹')
     selected = { folder, info }
@@ -108,13 +126,13 @@ function createExporter({ dialog, shell, window }) {
 
     for (let n = 1; ; n++) {
       await requireFolder(folder)
-      const filename = n === 1 ? name : stem + '_' + n + ext
+      const filename = exportName(stem, ext, n)
       const target = path.join(folder, filename)
       // Exclusive creation handles simultaneous exports and existing symlinks
       // without ever opening the existing file for writing.
       let file
       try {
-        file = await fs.open(target, 'wx')
+        file = await fs.open(target, 'wx', 0o600)
       } catch (error) {
         if (error.code === 'EEXIST') continue
         throw new Error('无法创建文件，请检查文件夹权限及路径长度')

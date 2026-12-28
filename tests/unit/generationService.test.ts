@@ -236,6 +236,7 @@ async function fixture(t: TestContext, configured = true) {
   const prompts: Prompt[] = []
   const open = (answer: () => number = () => 0, compact = true, probe = async () => capable) => {
     const service = createGeneration({
+      targetPlatform: { rows: packs }, // The fixtures exercise the existing Windows payload on every test host.
       app: {
         getPath: (key: string) => {
           assert.equal(key, 'userData')

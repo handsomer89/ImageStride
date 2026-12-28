@@ -1,10 +1,10 @@
-const { startWizard } = require('./update-setup.cjs')
-const { startPortable } = require('./update-portable.cjs')
-const { createHash } = require('node:crypto')
+const { execFile } = require('node:child_process')
+const { createHash, randomUUID } = require('node:crypto')
 const { lstatSync, readFileSync } = require('node:fs')
 const { mkdir, mkdtemp, open, rename, rmdir, unlink } = require('node:fs/promises')
 const { dirname, join } = require('node:path')
-const { UpdateError, expect, newer, digest, verifyManifest } = require('./update-manifest.cjs')
+const { promisify } = require('node:util')
+const { UpdateError, expect, newer, digest, verifyManifest, targets } = require('./update-manifest.cjs')
 const { checkRelease, releases, openAsset } = require('./update-source.cjs')
 
 // The archive contains the untouched portable marker. NSIS replaces it with
@@ -27,6 +27,32 @@ function packageKind(resources) {
     if (installed?.isFile() && edition.toLowerCase() === directory.toLowerCase()) return 'setup'
   } catch {}
   return 'manual'
+}
+
+function detectKind(packaged, platform, arch, edition, resources) {
+  if (!packaged) return 'manual'
+  const target = targets.find((item) => item.platform === platform && item.arch === arch)
+  if (!target) return 'manual'
+  if (platform === 'win32') return packageKind(resources)
+  return target.kinds.includes(edition) ? edition : 'manual'
+}
+
+// Node fetch doesn't set Finder's download quarantine. Use the system tool
+// without a shell, never launch the DMG, and fail closed on unsupported volumes.
+async function quarantine(file, create, run = promisify(execFile)) {
+  const tool = '/usr/bin/xattr'
+  const attribute = 'com.apple.quarantine'
+  const options = { timeout: 10000, maxBuffer: 4096 }
+  try {
+    if (create) {
+      const value = '0081;' + Math.floor(Date.now() / 1000).toString(16) + ';ImageStride;' + randomUUID()
+      await run(tool, ['-s', '-w', attribute, value, file], options)
+    }
+    const { stdout } = await run(tool, ['-s', '-p', attribute, file], options)
+    expect(/^0081;[0-9a-f]+;ImageStride;[0-9a-f-]{36}$/.test(stdout.trim()))
+  } catch {
+    throw new UpdateError('quarantine')
+  }
 }
 
 async function transfer(request, signal, { file, version }, output, notify) {
@@ -61,7 +87,7 @@ async function transfer(request, signal, { file, version }, output, notify) {
   expect(count === file.size && hash.digest('hex') === file.sha256, 'integrity')
 }
 
-async function saveFile(folder, release, request, signal, notify) {
+async function saveFile(folder, release, request, signal, quarantineDmg, notify) {
   const { file } = release
   await mkdir(folder, { recursive: true, mode: 0o700 })
   const dir = await mkdtemp(join(folder, 'ImageStride-'))
@@ -76,6 +102,7 @@ async function saveFile(folder, release, request, signal, notify) {
     } finally {
       await output.close()
     }
+    if (file.kind === 'dmg') await quarantineDmg(staging, true)
     signal.throwIfAborted()
     await rename(staging, final)
     saved = true
@@ -96,7 +123,8 @@ function updateService({
   shell,
   emit,
   request = fetch,
-  launch = startWizard,
+  quarantineDmg = quarantine,
+  launch = (file) => require('./update-setup.cjs').startWizard(file),
   replacePortable,
 }) {
   const base = { current, kind }
@@ -154,7 +182,7 @@ function updateService({
     const cancellation = begin()
     offer('downloading', { received: 0 })
     try {
-      destination = await saveFile(folder, release, request, cancellation, (received) =>
+      destination = await saveFile(folder, release, request, cancellation, quarantineDmg, (received) =>
         offer('downloading', { received }),
       )
       return offer('ready', { received: release.file.size })
@@ -167,23 +195,25 @@ function updateService({
   }
 
   // Repeat signature, target, version and on-disk checks after the save
-  // handshake, immediately before launch (or before revealing a portable ZIP).
+  // handshake, immediately before launch or revealing a download.
   async function useDownload(action) {
-    if (operation || state.phase !== 'ready' || !destination || kind === 'manual') return false
-    if (action === 'reveal' && kind !== 'portable') return false
+    if (operation || state.phase !== 'ready' || !destination) return false
+    if (action === 'install' && !['setup', 'portable'].includes(kind)) return false
+    if (action === 'reveal' && !['portable', 'appimage', 'dmg'].includes(kind)) return false
     begin()
     if (action === 'install') offer('installing')
     try {
       expect(newer(release.version, current))
-      const manifest = verifyManifest(release.raw, release.signature, key, release.version)
+      const manifest = verifyManifest(release.raw, release.signature, key, release.version, kind)
       const file = manifest.files.find((item) => item.kind === kind)
       const actual = await digest(destination).catch(() => {
         throw new UpdateError('integrity')
       })
       expect(actual.size === file.size && actual.sha256 === file.sha256, 'integrity')
+      if (kind === 'dmg') await quarantineDmg(destination, false)
       if (action === 'reveal') shell.showItemInFolder(destination)
       else if (kind === 'setup') await launch(destination)
-      else {
+      else if (kind === 'portable') {
         try {
           await replacePortable(destination, file, release.version)
         } catch (error) {
@@ -194,7 +224,7 @@ function updateService({
       }
       return true
     } catch (error) {
-      offer('error', { error: failure(error, 'launch') })
+      offer('error', { error: failure(error, action === 'reveal' ? 'reveal' : 'launch') })
       return false
     } finally {
       finish()
@@ -221,16 +251,14 @@ function updateService({
 }
 
 function createUpdater({ app, shell, emit }) {
-  const kind =
-    app.isPackaged && process.platform === 'win32' && process.arch === 'x64'
-      ? packageKind(process.resourcesPath)
-      : 'manual'
+  const { imageStrideUpdateKey, imageStrideUpdateKind } = require('../package.json')
+  const kind = detectKind(app.isPackaged, process.platform, process.arch, imageStrideUpdateKind, process.resourcesPath)
   return updateService({
     current: app.getVersion(),
     kind,
-    key: require('../package.json').imageStrideUpdateKey,
+    key: imageStrideUpdateKey,
     replacePortable: (archive, file, version) =>
-      startPortable({
+      require('./update-portable.cjs').startPortable({
         archive,
         file,
         version,
@@ -250,9 +278,9 @@ function createUpdater({ app, shell, emit }) {
           'temp',
         ].map((name) => app.getPath(name)),
       }),
-    folder: kind === 'portable' ? app.getPath('downloads') : app.getPath('temp'),
+    folder: app.getPath(['portable', 'appimage', 'dmg'].includes(kind) ? 'downloads' : 'temp'),
     shell,
     emit,
   })
 }
-module.exports = { createUpdater, updateService, packageKind }
+module.exports = { createUpdater, updateService, packageKind, detectKind, quarantine }

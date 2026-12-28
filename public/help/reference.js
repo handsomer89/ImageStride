@@ -268,9 +268,9 @@ window.ImageStrideHelp.push(
   {
     id: 'shortcuts',
     group: '查阅与支持',
-    title: 'Windows 快捷键速查',
+    title: '桌面快捷键速查',
     html: `
-      <p>下表用于桌面软件。输入框中的复制、粘贴和撤销优先编辑文字。弹窗、裁剪框、画笔和布局拖动会接管部分按键。遇到快捷键无效时，先检查当前焦点及窗口。</p>
+      <p>Windows 和 Linux 使用下列组合键，macOS 可将 Ctrl 换成 Command（⌘）。输入框中的复制、粘贴和撤销优先编辑文字。弹窗、裁剪框、画笔和布局拖动会接管部分按键。遇到快捷键无效时，先检查当前焦点及窗口。</p>
       <h3>切换位置和面板</h3>
       <table>
         <thead><tr><th>按键</th><th>操作</th></tr></thead>
@@ -420,6 +420,7 @@ window.ImageStrideHelp.push(
     group: '查阅与支持',
     title: '项目备份与原片重新定位',
     html: `
+      <p>Linux 默认资料目录为 <code>~/.config/ImageStride</code>（设置 XDG_CONFIG_HOME 时使用该位置），macOS 使用 <code>~/Library/Application Support/ImageStride</code>。迁移前先退出软件并备份资料和原片。切换系统后请通过「重新定位」核对原片，保留大小写。无法核对时请返回原系统检查。用「自定义或导入」复用经校验的模型文件，生成运行库需在新系统重新安装。</p>
       <p>Windows 版默认资料目录为 <code>%APPDATA%\\ImageStride</code>，可粘贴到资源管理器地址栏。普通导入的原片留在原目录。应用保存位置和编辑状态，只有数据库不足以恢复整组作品。</p>
       <h3>需要保留哪些数据</h3>
       <table>
@@ -483,7 +484,8 @@ window.ImageStrideHelp.push(
     group: '查阅与支持',
     title: '用户协议与许可',
     html: `
-      <p>ImageStride 1.0.0 · Windows x64　© 2026 handsomer89</p>
+      <p>常规 AI 的可选 CUDA 执行器来自微软 ONNX Runtime。驱动、CUDA 与 cuDNN 由用户另装。Linux 解码器使用 GCC libgomp，AppImage 含 type2-runtime。Mac 解码器随附 LLVM OpenMP。各自许可见应用资源的 licenses 目录。</p>
+      <p>ImageStride 1.0.0 · 桌面版　© 2026 handsomer89</p>
       <h3>在哪里阅读完整条款</h3>
       <p>返回应用，点右上角「帮助 → 关于与许可」。在目录选择「用户协议」、软件许可证或第三方声明，正文可滚动、选择和复制。安装目录的 <code>resources/licenses/</code> 也保留相关文件，<code>ImageStride-terms.txt</code> 合并了用户协议与软件许可证。</p>
       <h3>ImageStride 自有内容</h3>

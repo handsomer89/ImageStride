@@ -1,4 +1,6 @@
-# 工程目录与 Windows 构建
+# 工程目录与桌面构建
+
+Linux 和 Apple Silicon 的前置工具、打包、首启测试与本机签名边界详见[多平台构建与验收](platforms.md)。
 
 [项目首页](../README.md) · [架构](architecture.md) · [项目存储](storage.md) · [渲染与性能](rendering.md)
 
@@ -41,7 +43,7 @@
 
 ## 构建和验证
 
-Windows 签名更新构建需显式配置 `IMAGESTRIDE_UPDATE_PUBLIC_KEY`。请先阅读[离线生成密钥、签署清单和发布检查](updates.md)。没有公钥的构建只检查版本，并提供手动更新入口。不要将私钥、密码或测试密钥写入仓库。
+三平台签名更新构建需显式配置 `IMAGESTRIDE_UPDATE_PUBLIC_KEY`。请先阅读[离线生成密钥、签署清单和发布检查](updates.md)。没有公钥的构建只检查版本，并提供手动更新入口。不要将私钥、密码或测试密钥写入仓库。
 
 正式版使用 [package.json](../package.json) 的 `version` 作为唯一版本号。`1.0.0` 对应 `release/1.0.0/`、安装包和免安装包及 Git 标签 `v1.0.0`。不要将构建产物、工作目录、个人素材、测试资料或模型权重提交到源码仓库。公开下载使用 GitHub Releases，上传前核对校验和与[随包许可](agreement.md)。
 

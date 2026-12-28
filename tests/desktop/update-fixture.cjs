@@ -10,12 +10,12 @@ process.on('uncaughtExceptionMonitor', (e) => console.error(e))
 dialog.showErrorBox = (...args) => console.error(...args)
 app.getAppPath = () => resolve(__dirname, '../..')
 const updates = require('../../desktop/updates.cjs')
-const { assetName, manifestName } = require('../../desktop/update-manifest.cjs')
+const { assetName, targetFor } = require('../../desktop/update-manifest.cjs')
 const profile = realpathSync(app.getPath('userData'))
 assert.equal(dirname(profile), realpathSync(resolve(__dirname, '../../.local')))
 assert.match(basename(profile), /^updates-[\w-]+$/)
 const kind = app.commandLine.getSwitchValue('edition')
-assert.ok(['setup', 'portable'].includes(kind))
+const { manifestName, kinds, platform, arch } = targetFor(kind)
 const probe = (global.updateTest = {
   mode: 'ok',
   checks: 0,
@@ -28,7 +28,7 @@ const { publicKey, privateKey } = generateKeyPairSync('ed25519')
 const version = '1.10.0'
 const origin = 'https://github.com/handsomer89/ImageStride/releases'
 const payload = Buffer.alloc(16384, 23)
-const files = ['setup', 'portable'].map((kind) => ({
+const files = kinds.map((kind) => ({
   kind,
   name: assetName(version, kind),
   size: payload.length,
@@ -38,8 +38,8 @@ const raw = Buffer.from(
   JSON.stringify({
     format: 'ImageStrideUpdate/1',
     version,
-    platform: 'win32',
-    arch: 'x64',
+    platform,
+    arch,
     notes: 'Release <img src="test">',
     files,
   }),
@@ -112,9 +112,15 @@ updates.createUpdater = ({ emit }) =>
     folder: join(profile, 'updates'),
     key: publicKey.export({ type: 'spki', format: 'pem' }),
     shell: {
-      showItemInFolder() {
+      showItemInFolder(path) {
+        assert.equal(basename(path), assetName(version, kind))
         probe.revealed = true
       },
+    },
+    quarantineDmg: async (path, create) => {
+      assert.equal(kind, 'dmg')
+      assert.equal(basename(path), assetName(version, kind) + (create ? '.part' : ''))
+      probe.quarantine = create ? 'set' : 'checked'
     },
     launch: (path) => complete('setup', path),
     replacePortable: (path) => {

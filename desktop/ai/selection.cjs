@@ -1,5 +1,6 @@
 'use strict'
 
+const { cardRoute, route } = require('./providers.cjs')
 const os = require('node:os')
 const { createHash } = require('node:crypto')
 const { version: ort } = require('onnxruntime-node/package.json')
@@ -71,12 +72,12 @@ function createSelector({ profile, version, compact, now = Date.now, freeMiB = (
     const model = workload(input)
     function candidate(device, card) {
       const key = digest([machine, model, device, card && [card.key, card.gpu, card.vramGiB, card.driver]])
-      return { key, row: cache.get(key), id: card?.deviceId }
+      return { key, row: cache.get(key), id: card && cardRoute(card) }
     }
     const cpu = candidate('cpu')
     const cards = gpu ? deviceIds.map((id) => {
-      const card = adapters?.find((item) => item.deviceId === id)
-      if (card) return candidate('dml', card)
+      const card = adapters?.find((item) => cardRoute(item) === id)
+      if (card) return candidate(card.provider ?? 'dml', card)
     }) : []
     // Never trust a cached DXGI index, even when the card list has changed.
     if (cards.some((card) => !card)) return
@@ -91,10 +92,10 @@ function createSelector({ profile, version, compact, now = Date.now, freeMiB = (
       options: { deviceIds: order, cpuFirst: selected === cpu, measure: true, retry: true },
       record(result) {
         const { failed, backend, deviceId, cold, sampleMs, memoryMiB } = result
-        const actual = backend === 'CPU' ? cpu : cards.find(({ id }) => id === deviceId)
+        const actual = backend === 'CPU' ? cpu : cards.find(({ id }) => id === route(backend, deviceId))
         if (!actual || !Array.isArray(failed)) return 'default'
         for (const fault of failed) {
-          const entry = fault.name === 'cpu' ? cpu : cards.find(({ id }) => id === fault.deviceId)
+          const entry = fault.name === 'cpu' ? cpu : cards.find(({ id }) => id === route(fault.name, fault.deviceId))
           if (entry) cache.put(entry.key, { failed: true })
         }
         const values = Array.isArray(sampleMs) ? sampleMs : [sampleMs]

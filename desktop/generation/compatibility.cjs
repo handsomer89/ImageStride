@@ -6,7 +6,7 @@ const { packs } = require('./engine-catalog.cjs')
 const { manifest, required } = require('./catalog.cjs')
 
 const labels = { nvidia: 'NVIDIA', amd: 'AMD', intel: 'Intel' }
-const supported = (device) => device === 'cpu' || packs.some((pack) => pack.id === device)
+const supported = (device, rows = packs) => device === 'cpu' || rows.some((pack) => (pack.device ?? pack.id) === device)
 const windows10 = process.platform === 'win32' && Number(os.release().split('.')[2]) < 22000
 const processor = os.cpus()[0]?.model ?? ''
 const bytes = new Map(manifest.map((item) => [item.id, item.bytes]))
@@ -35,6 +35,7 @@ function adapters(hardware) {
 }
 
 function shared(hardware, device) {
+  if (device === 'mps') return true
   if (device !== 'amd' && device !== 'intel') return false
   const cards = adapters(hardware).filter((card) => card.vendor === device)
   return cards.length > 0 && cards.every((item) => item.vramGiB < 1 && item.sharedGiB > 1)
@@ -48,11 +49,18 @@ function limits(hardware, device, integrated) {
 // Match the Windows support matrices of the pinned PyTorch builds. A hardware
 // match only allows setup. The local operator probe decides actual usability.
 function unavailable(hardware, device) {
+  if (hardware?.generationBlock) return hardware.generationBlock
   if (limits(hardware, device, shared(hardware, device)).length === 3) return '系统内存不足以加载千问模型'
   if (device === 'cpu') return ''
+  if (device === 'mps') return hardware?.vendor === 'mps' ? '' : 'Apple MPS 不可用，请改用 CPU。'
   const cards = adapters(hardware).filter((item) => item.vendor === device)
   if (!cards.length) return '未检测到 ' + labels[device] + ' 显卡'
-  if (device === 'nvidia') return ''
+  if (device === 'nvidia') {
+    if (hardware?.capability !== undefined &&
+        (hardware.capability < 7.5 || Number.parseInt(hardware.driver, 10) < 580))
+      return 'CUDA 13 需要兼容显卡和 580 或更高版本的驱动。'
+    return ''
+  }
   if (windows10) return '此后端需要 Windows 11'
   if (device === 'intel') {
     if (!cards.some((card) => /\barc\b/i.test(card.gpu))) return '当前 Intel 显卡不在 XPU 支持范围'
@@ -65,10 +73,10 @@ function unavailable(hardware, device) {
   return ''
 }
 
-function recommended(hardware) {
+function recommended(hardware, rows = packs) {
   // Preserve the existing CUDA path on mixed systems, regardless of the
   // order in which DXGI reports a second adapter or integrated graphics.
-  return ['nvidia', 'amd', 'intel', 'cpu'].find((key) => !unavailable(hardware, key)) ?? 'cpu'
+  return rows.map((pack) => pack.device ?? pack.id).find((key) => !unavailable(hardware, key)) ?? 'cpu'
 }
 
 function signature(hardware, runtime) {

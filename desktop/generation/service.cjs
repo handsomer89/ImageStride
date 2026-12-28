@@ -19,7 +19,7 @@ const {
   blockReason,
   shared,
 } = require('./compatibility.cjs')
-const { packs } = require('./engine-catalog.cjs')
+const { platformTarget, portableHardware } = require('./portable.cjs')
 const { validateRequest } = require('./request.cjs')
 const { createWorkerPool, probeRuntime } = require('./worker.cjs')
 const { detectHardware, planFor } = require('../performance.cjs')
@@ -134,6 +134,7 @@ function createGeneration({
   runner,
   beforeRun,
   probe = probeRuntime,
+  targetPlatform = platformTarget(),
   detect = () => (detecting ??= detectHardware()),
 }) {
   const base = app.getPath('userData')
@@ -150,7 +151,9 @@ function createGeneration({
     ? path.join(process.resourcesPath, 'generation', 'qwen_worker.py')
     : path.join(__dirname, 'qwen_worker.py')
   const pool = createWorkerPool({ notify: publish })
+  const packs = targetPlatform.rows
   const engines = createEngines({
+    rows: packs,
     base,
     resources: app.isPackaged ? path.dirname(script) : undefined,
     notify: publish,
@@ -168,7 +171,7 @@ function createGeneration({
     if (!closed && !win.isDestroyed() && !win.webContents.isDestroyed())
       win.webContents.send('studio:' + channel, payload)
   }
-  const device = () => prefs.device ?? recommended(hardware)
+  const device = () => prefs.device ?? recommended(hardware, packs)
   const selected = () => engines.resolve(device(), prefs.edition)
   const support = (target = device()) =>
     compatibility(hardware, target, engines.resolve(target, prefs.edition), prefs.checks?.[target])
@@ -228,7 +231,7 @@ function createGeneration({
       if (profiles.has(data?.performance)) prefs.performance = data.performance
       // Older runtime paths must never select a Python interpreter. Only
       // persist a device enum and explicitly chosen, read-only weight folders.
-      if (supported(data?.device)) prefs.device = data.device
+      if (supported(data?.device, packs)) prefs.device = data.device
       if (packs.some((pack) => pack.id === data?.edition)) prefs.edition = data.edition
       if (data?.checks && typeof data.checks === 'object') prefs.checks = data.checks
       if (!data?.runtime) {
@@ -237,7 +240,8 @@ function createGeneration({
         if (data?.external === null) prefs.external = null
       }
     } catch {}
-    ;[hardware] = await Promise.all([detect(), engines.scan()])
+    const [detected] = await Promise.all([detect(), engines.scan()])
+    hardware = await portableHardware(targetPlatform, detected)
     assets = createAssets({
       directory: path.join(base, 'diffusion'),
       external: prefs.external ?? null,
@@ -359,7 +363,7 @@ function createGeneration({
     return state()
   }
   async function changeEngine(action, target, proxy, approved) {
-    if (!supported(target)) throw Error('请选择有效的生成设备。')
+    if (!supported(target, packs)) throw Error('请选择有效的生成设备。')
     if (action !== 'installEngine' && (proxy !== undefined || approved !== undefined))
       throw Error('请选择单个生成引擎。')
     await engines.scan()
@@ -410,8 +414,9 @@ function createGeneration({
       if (action === 'importEngine') {
         const { filePaths, canceled } = await dialog.showOpenDialog(win, {
           title: tr('导入所选设备的官方离线引擎包'),
-          properties: ['openFile'],
-          filters: [{ name: tr('已支持的官方生成引擎'), extensions: ['7z'] }],
+          ...(packs[0].parts
+            ? { properties: ['openDirectory'] }
+            : { properties: ['openFile'], filters: [{ name: tr('已支持的官方生成引擎'), extensions: ['7z'] }] }),
         })
         if (canceled || !filePaths.length) return
         idle(true)

@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { assetName, manifestName, newer, publicPem, verifyManifest } from '../../desktop/update-manifest.cjs'
-import { packageKind, updateService } from '../../desktop/updates.cjs'
+import { createPackage } from '@electron/asar'
+import { assetName, manifestName, newer, publicPem, targetFor, verifyManifest } from '../../desktop/update-manifest.cjs'
+import { detectKind, packageKind, quarantine, updateService } from '../../desktop/updates.cjs'
+import { prepareAssets } from '../../scripts/update-assets.cjs'
 import pkg from '../../package.json' with { type: 'json' }
 
 const origin = 'https://github.com/handsomer89/ImageStride/releases'
@@ -16,6 +18,11 @@ const current = '1.9.0'
 const version = '1.10.0'
 const url = (name: string) => origin + '/download/v' + version + '/' + name
 const synthetic = { setup: Buffer.from('test EXE'), portable: Buffer.from('test ZIP') }
+const downloads = { ...synthetic, appimage: Buffer.from('test AppImage'), dmg: Buffer.from('test DMG') }
+const platforms = [
+  { id: 'linux-x64', platform: 'linux', arch: 'x64', kind: 'appimage', suffix: 'linux-x64.AppImage' },
+  { id: 'mac-arm64', platform: 'darwin', arch: 'arm64', kind: 'dmg', suffix: 'mac-arm64.dmg' },
+] as const
 const sha = (data: Buffer) => createHash('sha256').update(data).digest('hex')
 
 async function temporary(t: TestContext) {
@@ -24,20 +31,19 @@ async function temporary(t: TestContext) {
   return folder
 }
 
-function signed() {
+function signed(edition = 'setup') {
+  const target = targetFor(edition)
   const { publicKey, privateKey } = generateKeyPairSync('ed25519')
   const key = publicKey.export({ type: 'spki', format: 'pem' })
-  const files = Object.entries(synthetic).map(([kind, bytes]) => ({
-    kind,
-    name: assetName(version, kind),
-    size: bytes.length,
-    sha256: sha(bytes),
-  }))
+  const files = target.kinds.map((kind: keyof typeof downloads) => {
+    const bytes = downloads[kind]
+    return { kind, name: assetName(version, kind), size: bytes.length, sha256: sha(bytes) }
+  })
   const manifest = {
     format: 'ImageStrideUpdate/1',
     version,
-    platform: 'win32',
-    arch: 'x64',
+    platform: target.platform,
+    arch: target.arch,
     notes: '已签名',
     files,
   }
@@ -48,13 +54,14 @@ function signed() {
 
 async function fixture(t: TestContext, kind = 'setup', trust = true) {
   const folder = await temporary(t)
-  const { manifest, key, raw, signature } = signed()
+  const edition = kind === 'manual' ? 'portable' : kind
+  const { manifestName } = targetFor(edition)
+  const { key, raw, signature } = signed(edition)
   const objects = new Map<string, Buffer>([
     [manifestName, raw],
     [manifestName + '.sig', signature],
-    [manifest.files[0].name, synthetic.setup],
-    [manifest.files[1].name, synthetic.portable],
   ])
+  for (const [type, payload] of Object.entries(downloads)) objects.set(assetName(version, type), payload)
   const release = {
     tag_name: 'v' + version,
     html_url: origin + '/tag/v' + version,
@@ -70,7 +77,8 @@ async function fixture(t: TestContext, kind = 'setup', trust = true) {
   }
   const requests: string[] = []
   const launches: string[] = []
-  const failures = { launch: false, portable: true }
+  const failures = { launch: false, portable: true, quarantine: false }
+  const quarantineSteps: boolean[] = []
   const swaps: string[] = []
   const revealed: string[] = []
   const browser: string[] = []
@@ -82,6 +90,22 @@ async function fixture(t: TestContext, kind = 'setup', trust = true) {
     kind,
     key: trust ? key : null,
     folder,
+    quarantineDmg: (file: string, create: boolean) => quarantine(file, create,
+      async (tool: string, args: string[]) => {
+        assert.equal(tool, '/usr/bin/xattr')
+        assert.equal(args.at(-1), file)
+        assert.ok(file.endsWith(create ? '.dmg.part' : '.dmg'))
+        assert.ok(args.includes('com.apple.quarantine'))
+        if (args.includes('-w')) {
+          assert.equal(create, true)
+          quarantineSteps.push(true)
+          assert.match(args.at(-2)!, /^0081;[a-f0-9]+;ImageStride;[a-f0-9-]{36}$/)
+        } else {
+          assert.ok(args.includes('-p'))
+          quarantineSteps.push(false)
+          return { stdout: failures.quarantine ? '' : '0081;ffff;ImageStride;' + '0'.repeat(36) }
+        }
+      }),
     shell: {
       showItemInFolder: (path: string) => revealed.push(path),
       openExternal: (href: string) => browser.push(href),
@@ -127,6 +151,7 @@ async function fixture(t: TestContext, kind = 'setup', trust = true) {
     revealed,
     browser,
     phases,
+    quarantineSteps,
     received,
     overrides,
     destination,
@@ -302,7 +327,7 @@ test('免安装版只取 ZIP，独立更新失败可以定位文件并重试。�
 })
 
 test('未内置公钥和未知包类型只能查看正式发行页，不能下载或执行', async (t) => {
-  for (const kind of ['setup', 'portable', 'manual']) {
+  for (const kind of ['setup', 'portable', 'appimage', 'dmg', 'manual']) {
     const { service, requests, launches, browser } = await fixture(t, kind, kind === 'manual')
     const checked = await service.check()
     assert.equal(checked.verified, false)
@@ -438,4 +463,135 @@ test('离线命令生成加密临时密钥，构建时仅注入公钥，签发�
   run('verify', key, dir)
   await writeFile(join(dir, assetName(pkg.version, 'portable')), 'tampered')
   assert.throws(() => run('verify', key, dir))
+  // All targets can share one staging directory and one offline trust anchor.
+  // Test real ASAR metadata and CLI signing without producing a runnable app.
+  const app = join(dir, 'app')
+  await mkdir(app)
+  for (const { id, kind, suffix } of platforms) {
+    const archive = join(dir, id + '.asar')
+    const name = 'ImageStride-' + pkg.version + '-' + suffix
+    await writeFile(join(app, 'package.json'), JSON.stringify({
+      version: pkg.version, imageStrideUpdateKey: publicKey, imageStrideUpdateKind: kind,
+    }))
+    await createPackage(app, archive)
+    await writeFile(join(dir, name), downloads[kind])
+    await assert.rejects(prepareAssets(id, archive, dir, undefined))
+    await assert.rejects(prepareAssets(id === 'linux-x64' ? 'mac-arm64' : 'linux-x64', archive, dir, key))
+    await prepareAssets(id, archive, dir, key)
+    assert.equal(await readFile(join(dir, 'ImageStride-update-public-' + id + '.pem'), 'utf8'), publicKey)
+    const sums = join(dir, 'SHA256SUMS-' + id + '.txt')
+    assert.equal(await readFile(sums, 'utf8'), sha(downloads[kind]) + '  ' + name + '\n')
+    run('sign', keys, notes, dir, '--target', id)
+    run('verify', key, dir, '--target', id)
+    const file = join(dir, 'ImageStride-update-' + id + '.json')
+    const manifest = verifyManifest(await readFile(file), await readFile(file + '.sig'), publicKey, pkg.version, kind)
+    assert.equal(manifest.files[0].name, name)
+    assert.throws(() => run('sign', keys, notes, dir, '--target', id))
+    await writeFile(join(dir, name), 'different')
+    await writeFile(sums, sha(Buffer.from('different')) + '  ' + name + '\n')
+    assert.throws(() => run('verify', key, dir, '--target', id), /发行文件与签名清单不符/)
+  }
+  assert.throws(() => run('verify', key, dir, '--target', 'mac-x64'), /用法/)
+})
+
+test('旧 Windows v1 清单仍固定含安装版、免安装版且资产名不变', () => {
+  assert.equal(manifestName, 'ImageStride-update.json')
+  const { manifest, key, raw, signature } = signed()
+  assert.equal(manifest.platform, 'win32')
+  assert.equal(manifest.arch, 'x64')
+  assert.deepEqual(manifest.files.map((file: { name: string }) => file.name), [
+    'ImageStride-1.10.0-win-x64-setup.exe', 'ImageStride-1.10.0-win-x64-portable.zip',
+  ])
+  for (const kind of ['setup', 'portable']) assert.deepEqual(verifyManifest(raw, signature, key, version, kind), manifest)
+})
+
+for (const { id, kind, platform, arch, suffix } of platforms) {
+  const other = kind === 'dmg' ? 'appimage' : 'dmg'
+  const name = 'ImageStride-' + version + '-' + suffix
+  const json = 'ImageStride-update-' + id + '.json'
+
+  test(id + ' 必须匹配正式包、系统、架构与类型，可信私钥签出的错误目标也须拒绝', () => {
+    assert.equal(detectKind(true, platform, arch, kind), kind)
+    assert.equal(detectKind(false, platform, arch, kind), 'manual')
+    assert.equal(detectKind(true, platform, arch === 'arm64' ? 'x64' : 'arm64', kind), 'manual')
+    for (const type of ['setup', 'portable', other, undefined])
+      assert.equal(detectKind(true, platform, arch, type), 'manual')
+    const { key, privateKey, manifest, raw, signature } = signed(kind)
+    assert.equal(verifyManifest(raw, signature, key, version, kind).files[0].name, name)
+    assert.throws(() => verifyManifest(raw, signature, key, version, other), /invalid/)
+    assert.throws(() => verifyManifest(raw, signature, key, version, 'portable'), /invalid/)
+    const [file] = manifest.files
+    for (const patch of [
+      { version: current }, { platform: 'win32' }, { arch: 'ia32' }, { files: [file, file] },
+      { files: [{ ...file, kind: other }] }, { files: [{ ...file, name: assetName(version, other) }] },
+      { files: [{ ...file, name: name.toUpperCase() }] }, { files: [{ ...file, size: -1 }] },
+    ]) {
+      const raw = Buffer.from(JSON.stringify({ ...manifest, ...patch }))
+      assert.throws(() => verifyManifest(raw, sign(null, raw, privateKey), key, version, kind), /invalid/)
+    }
+  })
+
+  test(id + ' 缺包、签名无效、资产长度与签名不符时无新版提示，拒绝其他系统的包', async (t) => {
+    const { service, overrides, release, requests } = await fixture(t, kind)
+    const assets = release.assets.filter((item) => item.name !== name)
+    overrides.set(latest, () => Response.json({ ...release, assets }))
+    assert.equal((await service.check()).error, 'unavailable')
+    assert.equal(service.snapshot().version, undefined)
+    assert.deepEqual(requests, [latest])
+    overrides.clear()
+    overrides.set(url(json + '.sig'), () => new Response(Buffer.alloc(64)))
+    assert.equal((await service.check()).error, 'signature')
+    overrides.clear()
+    release.assets.find((item) => item.name === name)!.size++
+    assert.equal((await service.check()).error, 'integrity')
+    assert.equal((await service.download()).version, undefined)
+    assert.ok(requests.every((href) => [latest, url(json), url(json + '.sig')].includes(href)))
+  })
+
+  test(id + ' 校验文件与落盘内容，只允许用户定位完整包，不能执行、切换目录或退出', async (t) => {
+    const { service, requests, overrides, folder, launches, swaps, phases, revealed, destination,
+      failures, quarantineSteps } = await fixture(t, kind)
+    failures.portable = false
+    const checked = await service.check()
+    assert.equal(checked.verified, true)
+    assert.equal(checked.notes, '已签名')
+    assert.deepEqual(requests, [latest, url(json), url(json + '.sig')])
+    const data = downloads[kind]
+    for (const corrupt of [data.subarray(1), Buffer.alloc(data.length), Buffer.concat([data, data])]) {
+      overrides.set(url(name), () => new Response(corrupt))
+      assert.equal((await service.download()).error, 'integrity')
+      assert.deepEqual(await readdir(folder), [])
+    }
+    overrides.clear()
+    assert.deepEqual(quarantineSteps, [])
+    assert.equal((await service.download()).phase, 'ready')
+    const path = await destination()
+    assert.deepEqual(await readFile(path), data)
+    if (process.platform !== 'win32') assert.equal((await stat(path)).mode & 0o177, 0)
+    assert.deepEqual(revealed, [])
+    assert.equal(await service.install(), false)
+    assert.equal((await service.reveal()).phase, 'ready')
+    assert.deepEqual(revealed, [path])
+    assert.deepEqual(quarantineSteps, kind === 'dmg' ? [true, false, false] : [])
+    await writeFile(path, Buffer.alloc(data.length))
+    assert.equal((await service.reveal()).error, 'integrity')
+    assert.deepEqual(revealed, [path])
+    assert.ok(requests.slice(3).every((href) => href === url(name)))
+    assert.deepEqual(launches, [])
+    assert.deepEqual(swaps, [])
+    assert.ok(!phases.includes('installing'))
+  })
+}
+
+test('DMG 缺少下载隔离属性时不交付，定位前隔离丢失也须拒绝', async (t) => {
+  const { service, failures, folder, revealed } = await fixture(t, 'dmg')
+  await service.check()
+  failures.quarantine = true
+  assert.equal((await service.download()).error, 'quarantine')
+  assert.deepEqual(await readdir(folder), [])
+  failures.quarantine = false
+  assert.equal((await service.download()).phase, 'ready')
+  failures.quarantine = true
+  assert.equal((await service.reveal()).error, 'quarantine')
+  assert.deepEqual(revealed, [])
 })

@@ -27,7 +27,7 @@ export type ModelLibrary = {
   automatic: boolean
   plans?: ModelPlan[]
   tier?: ModelPlan['tier']
-  initialMode?: ModelPlan['tier'] | 'custom' | 'skip'
+  initialMode?: ModelPlan['tier'] | 'custom' | 'skip' | 'choose'
 }
 function readPreferences() {
   const fallback = cleanPreferences({})
@@ -140,7 +140,8 @@ export function initModels(): Promise<ModelId[]> {
           state: Object.fromEntries(states.map((s) => [s.id, s])),
           loaded: true,
           plans,
-          initialMode,
+          initialMode: initialMode === 'choose' && (savedTier() || states.some(s => s.state === 'ready'))
+            ? undefined : initialMode,
           ...(initialMode === 'light' || initialMode === 'standard'
             ? rememberTier(initialMode)
             : { tier: savedTier() }),

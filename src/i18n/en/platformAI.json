@@ -1,0 +1,16 @@
+{
+  "下载 NVIDIA CUDA 执行器？": "Download the NVIDIA CUDA execution provider?",
+  "从 Microsoft NuGet 下载 ONNX Runtime {0}（约 {1} MiB）。校验通过后供常规 AI 自动或手动选择。需本机安装 NVIDIA 驱动、CUDA 13 与 cuDNN 9。不会上传照片或安装驱动。": "Download ONNX Runtime {0} from Microsoft NuGet (about {1} MiB). Once verified, it will be available for automatic or manual selection in standard AI. Requires an installed NVIDIA driver, CUDA 13 and cuDNN 9. No photos will be uploaded or drivers installed.",
+  "下载并校验": "Download and verify",
+  "检测并下载（{0} MiB）": "Check and download ({0} MiB)",
+  "可选。需要兼容的 NVIDIA 驱动、CUDA 13 和 cuDNN 9。": "Optional. Requires a compatible NVIDIA driver, CUDA 13 and cuDNN 9.",
+  "执行器校验失败，已停用。重新下载时将隔离原目录。": "Verification failed. The provider is disabled. Downloading again will isolate the original directory.",
+  "下载或校验失败。请检查网络与磁盘空间后重试。": "Download or verification failed. Check your connection and disk space, then try again.",
+  "未检测到兼容的 NVIDIA 设备、CUDA 13 或 cuDNN 9，尚未下载。": "A compatible NVIDIA device, CUDA 13 or cuDNN 9 is missing. Nothing was downloaded.",
+  "执行器已安装，当前不可用。请检查 NVIDIA 驱动、CUDA 13 和 cuDNN 9。": "The provider is installed but unavailable. Check the NVIDIA driver, CUDA 13 and cuDNN 9.",
+  "执行器可用。可在常规 AI 设备中选择 CUDA 或自动。": "Ready. Choose CUDA or Auto under Standard AI device.",
+  "正在检测执行器…": "Checking the execution provider…",
+  "正在检测可用的 AI 设备…": "Checking available AI devices…",
+  "未发现可用的加速设备，常规 AI 使用 CPU。": "No accelerator available. Standard AI will use the CPU.",
+  "由系统分配计算与统一内存。": "macOS manages compute units and unified memory."
+}

@@ -2,6 +2,10 @@
 
 [项目首页](../README.md) · [存储布局](storage.md) · [离线帮助](../public/help/index.html#diagnostics) · [反馈模板](../.github/ISSUE_TEMPLATE/bug_report.md)
 
+## 跨系统诊断
+
+三平台共用事件格式。常规推理后端只记录 CPU、DirectML、CUDA 或 CoreML 等已认可的执行器，不记录本机安装路径、输入内容或设备序列号。CoreML 名称表示系统执行器，不能据此认定每个算子都使用 GPU。设备信息不可得时可留空。判断是否确实加速，请对照同一模型和输入的首次与后续耗时。诊断日志与[模型后端选择记录](vision-backends.md)分开，删除日志不会改变自动选择。
+
 ## 复现和反馈
 
 日常使用无需配置。桌面版同意协议后默认在本机记录关键事件。无需登录即可在「设置 → 高级设置 → 故障诊断」查看、导出或清除。英文入口为 Settings → Advanced settings → Diagnostics。

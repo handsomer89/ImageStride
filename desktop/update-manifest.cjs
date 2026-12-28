@@ -4,8 +4,22 @@ const { createHash, createPublicKey, verify } = require('node:crypto')
 const { createReadStream } = require('node:fs')
 const { lstat } = require('node:fs/promises')
 
-const manifestName = 'ImageStride-update.json'
-const kinds = ['setup', 'portable']
+// One v1 manifest per target. In particular, existing Windows clients
+// require exactly two assets in the original ImageStride-update.json.
+const targets = [
+  { id: 'win-x64', platform: 'win32', arch: 'x64', kinds: ['setup', 'portable'] },
+  { id: 'linux-x64', platform: 'linux', arch: 'x64', kinds: ['appimage'] },
+  { id: 'mac-arm64', platform: 'darwin', arch: 'arm64', kinds: ['dmg'] },
+].map((target) => {
+  const suffix = target.platform === 'win32' ? '' : '-' + target.id
+  return {
+    ...target,
+    manifestName: 'ImageStride-update' + suffix + '.json',
+    sums: 'SHA256SUMS' + suffix + '.txt',
+    publicName: 'ImageStride-update-public' + suffix + '.pem',
+  }
+})
+const { kinds, manifestName } = targets[0]
 const maxBytes = 2 ** 31
 const maxManifest = 64 * 1024
 
@@ -14,7 +28,7 @@ function expect(condition, code = 'invalid') {
   if (!condition) throw new UpdateError(code)
 }
 
-// Windows release tags follow the three numeric components in package.json.
+// Release tags follow the three numeric components in package.json.
 function validVersion(version) {
   return (
     typeof version === 'string' &&
@@ -29,9 +43,17 @@ function newer(next, current) {
   return changes.find((n) => n !== 0) > 0
 }
 
+function targetFor(kind) {
+  const target = targets.find((item) => item.kinds.includes(kind))
+  expect(target)
+  return target
+}
+
 function assetName(version, kind) {
-  expect(validVersion(version) && kinds.includes(kind))
-  return 'ImageStride-' + version + '-win-x64-' + (kind === 'setup' ? 'setup.exe' : 'portable.zip')
+  expect(validVersion(version))
+  const { id } = targetFor(kind)
+  const suffix = { setup: '-setup.exe', portable: '-portable.zip', appimage: '.AppImage', dmg: '.dmg' }
+  return 'ImageStride-' + version + '-' + id + suffix[kind]
 }
 
 function publicPem(pem) {
@@ -51,7 +73,8 @@ function publicPem(pem) {
   }
 }
 
-function verifyManifest(raw, signature, key, version) {
+function verifyManifest(raw, signature, key, version, kind = 'setup') {
+  const { platform, arch, kinds } = targetFor(kind)
   let manifest
   try {
     expect(raw.length <= maxManifest && signature.length === 64, 'signature')
@@ -61,7 +84,7 @@ function verifyManifest(raw, signature, key, version) {
     throw new UpdateError('signature')
   }
   expect(manifest?.format === 'ImageStrideUpdate/1' && manifest.version === version)
-  expect(manifest.platform === 'win32' && manifest.arch === 'x64')
+  expect(manifest.platform === platform && manifest.arch === arch)
   expect(
     typeof manifest.notes === 'string' && manifest.notes.trim().length > 0 && manifest.notes.length <= 12000,
   )
@@ -92,6 +115,8 @@ async function digest(file) {
 }
 
 module.exports = {
+  targets,
+  targetFor,
   manifestName,
   kinds,
   maxBytes,

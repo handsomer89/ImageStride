@@ -271,3 +271,15 @@ test('离线搜索可找到自动高清限制、原片检查、图库缓存与�
   }
   await expect(page.locator('#reader')).not.toContainText('默认开启的 RAW 启动缓存')
 })
+
+test('多平台首启、设备、更新和迁移可在离线手册检索', async ({ page }) => {
+  await page.goto(manual)
+  const search = page.getByRole('combobox', { name: '搜索帮助文档' })
+  for (const term of ['AppImage', 'CoreML', 'cuDNN', 'MPS', 'XDG_CONFIG_HOME', 'Command']) {
+    await search.fill(term)
+    await expect(page.getByRole('option').first()).toBeVisible()
+    await search.press('Enter')
+    await expect(page.locator('article:visible mark').first()).toBeVisible()
+    await search.press('Escape')
+  }
+})

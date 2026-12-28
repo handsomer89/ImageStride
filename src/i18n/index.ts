@@ -1,3 +1,6 @@
+import platformAI from './en/platformAI.json' with { type: 'json' }
+import platformGeneration from './en/platformGeneration.json' with { type: 'json' }
+import platformUpdates from './en/platformUpdates.json' with { type: 'json' }
 import app from './en/app.json' with { type: 'json' }
 import preferences from './en/preferences.json' with { type: 'json' }
 import tools from './en/tools.json' with { type: 'json' }
@@ -30,14 +33,21 @@ export function changeLanguage(next: Language) {
   }
 }
 
-const en: Record<string, string> = { ...app, ...tools, ...models, ...messages, ...preferences }
+const en: Record<string, string> = { ...app, ...tools, ...models, ...messages, ...preferences, ...platformAI, ...platformGeneration, ...platformUpdates }
+// Format known UI shortcuts before interpolating paths, names or other user data.
+const command = typeof window !== 'undefined' && (window as Window & { imageStride?: { platform?: string } }).imageStride?.platform === 'darwin'
+export function shortcut(label: string, mac = command) {
+  return mac ? label.replace(/Ctrl/g, '⌘') : label
+}
 const plurals = new Intl.PluralRules('en-US')
 
 // Chinese source messages double as stable lookup keys. Only translate UI
 // labels, never protocol fields. Substitutions are opaque, even if a file or
 // project name happens to match a key or contains braces or dollar signs.
 export function translate(lang: Language, key: string, ...args: unknown[]): string {
-  const format = lang === 'en-US' && Object.hasOwn(en, key) ? en[key] : key
+  const known = Object.hasOwn(en, key)
+  const label = lang === 'en-US' && known ? en[key] : key
+  const format = command && known ? shortcut(label) : label
   if (!args.length) return format
   return format.replace(/\{(\d+)(?::(s|es|ies))?\}/g, (_, i, suffix) => {
     if (!suffix) return String(args[i])
@@ -48,8 +58,9 @@ export function translate(lang: Language, key: string, ...args: unknown[]): stri
 export function tr(key: string, ...args: unknown[]): string
 export function tr(key: string | undefined, ...args: unknown[]): string | undefined
 export function tr(key: string | undefined, ...args: unknown[]) {
-  if (typeof key !== 'string' || (language === 'zh-CN' && !args.length)) return key
+  if (typeof key !== 'string' || (language === 'zh-CN' && !args.length && !command)) return key
   if (args.length || Object.hasOwn(en, key)) return translate(language, key, ...args)
+  if (language === 'zh-CN') return key
   const trimmed = key.trim()
   if (trimmed !== key && Object.hasOwn(en, trimmed)) return key.replace(trimmed, () => en[trimmed])
   return key

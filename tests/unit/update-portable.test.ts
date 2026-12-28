@@ -21,7 +21,7 @@ const current = '1.1.0'
 const version = '1.2.0'
 
 async function fixture(t: TestContext) {
-  const dir = await mkdtemp(join(tmpdir(), 'ImageStride-portable-test-'))
+  const dir = await mkdtemp(join(await disk.promises.realpath(tmpdir()), 'ImageStride-portable-test-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const root = join(dir, '独立目录 with spaces')
   const source = join(dir, 'stage')

@@ -35,7 +35,9 @@ const profiles = new Set(['auto', 'compact', 'standard'])
 const site = 'stride://editor/'
 const documentURL = site + 'index.html'
 app.setName('ImageStride')
-app.setAppUserModelId('com.imagestride.studio')
+if (process.platform === 'win32') app.setAppUserModelId('com.imagestride.studio')
+else process.umask(process.umask() | 0o077)
+const { shellFiles } = require('./shell-files.cjs')
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'stride',
@@ -58,9 +60,7 @@ let ready = false,
 let queued = []
 let pending = 0
 function requestedFiles(argv) {
-  return argv
-    .slice(app.isPackaged ? 1 : 2)
-    .filter((v) => path.isAbsolute(v) && !v.startsWith('--') && path.extname(v))
+  return shellFiles(argv.slice(app.isPackaged ? 1 : 2))
 }
 async function openFiles(files) {
   if (!files.length) return
@@ -105,7 +105,7 @@ function bridge(setProfile, moveInspector, rawCache) {
     updater,
     dialog,
     win,
-    busy: () => !ready || quitting || waiting || pending > 0 || generation.busy || models.store.busy,
+    busy: () => !ready || quitting || waiting || pending > 0 || generation.busy || models.busy,
     finish() {
       quitting = true
       win.close()
@@ -197,7 +197,7 @@ function bridge(setProfile, moveInspector, rawCache) {
     if (!local(e)) return
     ready = true
     diagnostics.record('app.ready')
-    openFiles(queued.splice(0)).catch(() => dialog.showErrorBox(tr('导入失败'), tr('无法读取指定的照片。')))
+    openFiles([...new Set(queued.splice(0))]).catch(() => dialog.showErrorBox(tr('导入失败'), tr('无法读取指定的照片。')))
   })
   ipcMain.on('studio:closed', (e, ok) => {
     if (!local(e) || !waiting) return
@@ -338,7 +338,15 @@ async function boot() {
     }
     return new Response(null, { status: 404 })
   })
-  Menu.setApplicationMenu(null)
+  const mac = process.platform === 'darwin'
+  // Leave the editor's Command shortcuts to the renderer. Text fields use
+  // native edit actions from the separate menu without global accelerators.
+  Menu.setApplicationMenu(mac ? Menu.buildFromTemplate([
+    { role: 'appMenu' },
+    { role: 'editMenu', submenu: ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll']
+      .map(role => ({ role, accelerator: null })) },
+    { role: 'windowMenu' },
+  ]) : null)
   win = new BrowserWindow({
     title: 'ImageStride',
     width: prefs.width || 1500,
@@ -347,9 +355,12 @@ async function boot() {
     minHeight: 668,
     show: false,
     backgroundColor: '#151618',
-    icon: path.join(__dirname, 'icon.ico'),
-    titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#1b1c1f', symbolColor: '#d8d9dc', height: 44 },
+    ...(mac ? {} : {
+      icon: process.platform === 'win32' ? path.join(__dirname, 'icon.ico')
+        : app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : undefined,
+      titleBarStyle: 'hidden',
+      titleBarOverlay: { color: '#1b1c1f', symbolColor: '#d8d9dc', height: 44 },
+    }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false,
@@ -469,6 +480,18 @@ async function boot() {
   }
 }
 if (primary) {
+  if (process.platform === 'darwin') {
+    // Finder may deliver open-file before app.whenReady or consent.
+    app.on('open-file', (event, file) => {
+      event.preventDefault()
+      openFiles(shellFiles([file])).catch(() => dialog.showErrorBox(tr('导入失败'), tr('无法读取指定的照片。')))
+    })
+    app.on('activate', () => {
+      if (!win || win.isDestroyed() || quitting) return
+      if (win.isMinimized()) win.restore()
+      win.focus()
+    })
+  }
   app.on('second-instance', (_, argv) => {
     if (win?.isMinimized()) win.restore()
     win?.focus()

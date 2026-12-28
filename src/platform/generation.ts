@@ -37,8 +37,9 @@ export type Weight = {
   error?: string
 }
 export type PerformanceProfile = 'auto' | 'economy' | 'balanced' | 'fast'
-export type EngineEdition = 'nvidia' | 'amd' | 'intel'
-export type EngineDevice = EngineEdition | 'cpu'
+type WindowsEdition = 'nvidia' | 'amd' | 'intel'
+export type EngineEdition = WindowsEdition | 'linux-cpu' | 'linux-cuda' | 'apple-arm64'
+export type EngineDevice = WindowsEdition | 'cpu' | 'mps'
 export type EngineAction =
   | 'installEngine'
   | 'importEngine'
@@ -55,6 +56,7 @@ export type EngineOption = {
   sha256: string
   bytes: number
   unpacked: number
+  components?: number
   received: number
   bundled: boolean
   installed: boolean
@@ -75,7 +77,7 @@ export type GenerationState = {
     availableGiB: number
     vramGiB?: number
     gpu?: string
-    vendor?: GpuAdapter['vendor']
+    vendor?: GpuAdapter['vendor'] | 'mps'
     adapters?: GpuAdapter[]
   }
   performance: PerformanceProfile

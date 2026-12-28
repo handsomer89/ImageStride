@@ -1,4 +1,4 @@
-import { tr } from '../../i18n/index'
+import { shortcut, tr } from '../../i18n/index'
 import { useRef, type KeyboardEvent } from 'react'
 import {
   GripHorizontal,
@@ -106,7 +106,7 @@ export function PanelBar({ ws, active, shelf }: Props & { active: string; shelf?
       <button
         type="button"
         className="ws-fold-panel"
-        title={tr(title) + ' · Ctrl + B'}
+        title={tr(title) + shortcut(' · Ctrl + B')}
         aria-label={tr(title)}
         aria-expanded={!collapsed}
         aria-keyshortcuts="Control+B"

@@ -8,6 +8,9 @@
   font:
     14px/1.6 'Microsoft YaHei UI',
     'Segoe UI',
+    'PingFang SC',
+    'Noto Sans CJK SC',
+    system-ui,
     sans-serif;
   color: #f2f2f4;
   background: #161719;
@@ -25,6 +28,9 @@ body {
   padding: 0 20px;
   font:
     700 19px/1 'Segoe UI',
+    'PingFang SC',
+    'Noto Sans CJK SC',
+    system-ui,
     sans-serif;
   background: #1b1c1f;
   border-bottom: 1px solid #101113;

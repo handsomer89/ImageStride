@@ -9,8 +9,7 @@ const { version } = require('../package.json')
 const {
   assetName,
   digest,
-  kinds,
-  manifestName,
+  targets,
   publicPem,
   verifyManifest,
 } = require('../desktop/update-manifest.cjs')
@@ -72,29 +71,37 @@ async function generate(dir) {
   console.log('已生成 Ed25519 密钥。请离线保管加密私钥与密码，仅将公钥复制到构建机。')
 }
 
-async function inventory(folder) {
+async function inventory(folder, target) {
   const files = []
-  for (const kind of kinds) {
+  for (const kind of target.kinds) {
     const name = assetName(version, kind)
     files.push({ kind, name, ...(await digest(join(folder, name))) })
   }
   const checksums = files.map((file) => file.sha256 + '  ' + file.name + '\n').join('')
-  if (checksums !== (await readFile(join(folder, 'SHA256SUMS.txt'), 'utf8')).replaceAll('\r\n', '\n'))
-    throw Error('安装包或免安装包不符合 SHA256SUMS.txt')
+  if (checksums !== (await readFile(join(folder, target.sums), 'utf8')).replaceAll('\r\n', '\n'))
+    throw Error('发行包不符合 ' + target.sums)
   return files
 }
 
-async function main([action, path, notesFile, directory]) {
-  if (action === 'generate' && path) return generate(path)
-  if (!path || (action !== 'verify' && !(action === 'sign' && notesFile)))
-    throw Error('用法请参阅 docs/updates.md')
+async function main(args) {
+  if (args[0] === 'generate' && args.length === 2) return generate(args[1])
+  // Preserve the original Windows commands and require an explicit opt-in
+  // for any other target. Never infer a target from the signing machine.
+  const id = args.at(-2) === '--target' ? args.splice(-2)[1] : 'win-x64'
+  const target = targets.find((entry) => entry.id === id)
+  const [action, path, notesFile, directory] = args
   const signing = action === 'sign'
+  const required = signing ? 3 : 2
+  if (!target || (!signing && action !== 'verify') || args.length < required ||
+      args.length > required + 1 || args.some((arg) => !arg || arg.startsWith('--')))
+    throw Error('用法请参阅 docs/updates.md')
   const folder = resolve((signing ? directory : notesFile) || join(root, 'release', version))
   const publicKey = publicPem(await readFile(signing ? join(path, publicName) : path, 'utf8'))
-  if (signing && publicPem(await readFile(join(folder, publicName), 'utf8')) !== publicKey)
+  if (signing && publicPem(await readFile(join(folder, target.publicName), 'utf8')) !== publicKey)
     throw Error('构建时嵌入的公钥不匹配')
-  const files = await inventory(folder)
-  const file = join(folder, manifestName)
+  const files = await inventory(folder, target)
+  const file = join(folder, target.manifestName)
+  const { platform, arch, kinds } = target
   if (signing) {
     const notes = (await readFile(notesFile, 'utf8')).trim()
     const key = createPrivateKey({
@@ -102,20 +109,20 @@ async function main([action, path, notesFile, directory]) {
       passphrase: await password(false),
     })
     if (createPublicKey(key).export({ type: 'spki', format: 'pem' }) !== publicKey) throw Error('密钥不匹配')
-    const manifest = { format: 'ImageStrideUpdate/1', version, platform: 'win32', arch: 'x64', notes, files }
+    const manifest = { format: 'ImageStrideUpdate/1', version, platform, arch, notes, files }
     const raw = Buffer.from(JSON.stringify(manifest, null, 2) + '\n')
     const signature = sign(null, raw, key)
-    verifyManifest(raw, signature, publicKey, version)
+    verifyManifest(raw, signature, publicKey, version, kinds[0])
     await writeFile(file, raw, { flag: 'wx' })
     await writeFile(file + '.sig', signature, { flag: 'wx' })
   }
-  const manifest = verifyManifest(await readFile(file), await readFile(file + '.sig'), publicKey, version)
+  const manifest = verifyManifest(await readFile(file), await readFile(file + '.sig'), publicKey, version, kinds[0])
   for (const asset of files) {
     const expected = manifest.files.find((item) => item.kind === asset.kind)
     if (asset.size !== expected.size || asset.sha256 !== expected.sha256)
       throw Error('发行文件与签名清单不符')
   }
-  console.log('已核验 ImageStride ' + version + ' 的更新清单、签名与两份 Windows x64 文件。')
+  console.log('已核验 ImageStride ' + version + ' ' + id + ' 的更新清单、签名与发行包。')
 }
 
 main(process.argv.slice(2)).catch((error) => {

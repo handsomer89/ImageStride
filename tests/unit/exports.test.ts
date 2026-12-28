@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import fs, { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { createExporter } from '../../desktop/exports.cjs'
@@ -135,4 +135,35 @@ test('用户选择后目录被替换或改为链接时拒绝写入和打开', as
     await assert.rejects(e.revealExport(dir))
     assert.deepEqual(await readdir(e.other), [])
   })
+})
+
+test('POSIX 导出为中文和表情保留扩展名与同名序号，逐码点限制 UTF-8 长度，权限仅限当前账号', {
+  skip: process.platform === 'win32',
+}, async (t) => {
+  const e = await setup(t)
+  const dir = await e.pickExportFolder()
+  const name = '中' + '📷'.repeat(79) + '.png'
+  const first = await e.writeExport(dir, name, png)
+  const second = await e.writeExport(dir, name, png)
+  assert.equal(first, '中' + '📷'.repeat(62) + '.png')
+  assert.equal(second, '中' + '📷'.repeat(61) + '_2.png')
+  for (const file of [first, second]) {
+    assert.ok(Buffer.byteLength(file) <= 255)
+    assert.deepEqual(await readFile(join(dir, file)), png)
+    assert.equal((await stat(join(dir, file))).mode & 0o777, 0o600)
+  }
+  await assert.rejects(e.writeExport(dir, '\ud800.png', png))
+})
+
+test('原生导出选取器返回网络或外系统路径时不会解析或授权', async (t) => {
+  const e = await setup(t)
+  const real = t.mock.method(fs, 'realpath', async () => { throw Error('unexpected probe') })
+  for (const path of ['//server/share', '\\\\server\\share', '../photos',
+    process.platform === 'win32' ? '/home/pictures' : 'Z:\\pictures']) {
+    e.choose(path)
+    await assert.rejects(e.pickExportFolder(), /请选择文件夹/)
+  }
+  assert.equal(real.mock.callCount(), 0)
+  real.mock.restore()
+  assert.deepEqual(e.opened, [])
 })

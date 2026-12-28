@@ -412,7 +412,7 @@ const quick = {
   guard: ['液化背景修复', '背景保护 保护背景 冻结 解冻'],
   help: ['帮助', '打开帮助文档 关于与许可 用户协议 作者 许可证 GitHub'],
   settings: ['设置', '主题色 外观 性能 设置 语言 更新'],
-  device: ['硬件加速', 'GPU 加速 NVIDIA AMD Intel 独显 核显 集成显卡 显存 内存 CUDA DirectML'],
+  device: ['硬件加速', 'GPU 加速 NVIDIA AMD Intel 独显 核显 集成显卡 显存 内存 CUDA DirectML Core ML CoreML'],
   models: ['生成模型', '千问 Qwen INT8 INT4 ComfyUI 扩散模型 下载'],
   recommended: ['常用模型', '一键下载 轻量模型 精细模型 暂不下载 续传'],
   performance: ['高级设置', '内存 释放缓存 节省资源 连续精修 均衡 立即释放'],

@@ -4,6 +4,9 @@
 // language after startup and on each switch, before opening the next dialog.
 const en = {
   ...require('../src/i18n/en/models.json'),
+  ...require('../src/i18n/en/platformAI.json'),
+  ...require('../src/i18n/en/platformGeneration.json'),
+  ...require('../src/i18n/en/platformUpdates.json'),
   ...require('./locales/en-US.json'),
 }
 let locale = 'zh-CN'

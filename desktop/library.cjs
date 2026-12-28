@@ -6,7 +6,7 @@ const { pngKey } = require('./raw/variant.cjs')
 const { checkFbdd } = require('./raw/camera.cjs')
 const { inspectPhoto } = require('./photo-info.cjs')
 const { sampleFile, sampleBytes } = require('./originals/sample.cjs')
-const { createRelocator } = require('./originals/relocate.cjs')
+const { createRelocator, localPath } = require('./originals/relocate.cjs')
 const { createLayerMasters } = require('./layer-masters.cjs')
 const { createThumbnails } = require('./thumbnails.cjs')
 const { assetId, isAssetId, mapAssets, expandTransfer } = require('./asset-fields.mjs')
@@ -30,6 +30,10 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
       size INTEGER NOT NULL,
       digest TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS original_platform_v1 (
+      id TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+      platform TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS edit_assets (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
     CREATE TEMP TABLE live (id TEXT PRIMARY KEY);
     CREATE TEMP TABLE live_edit_assets (id TEXT PRIMARY KEY);
@@ -43,12 +47,18 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
   function restored(id) {
     const source = copies.get(id)
     if (!source) return
-    return existing.get(source) ?? (pending.has(source) ? { original: pending.get(source) } : undefined)
+    return existing.get(source) ?? pending.get(source)
   }
   const raw = new Set(rawExtensions)
   const extensions = ['jpeg', 'jpg', 'webp', 'png', 'bmp', 'avif', ...rawExtensions]
   const suffix = (file) => path.extname(file).slice(1).toLowerCase()
-  const existing = db.prepare('SELECT original FROM photos WHERE id=?')
+  // Never probe a foreign path, even if two systems share POSIX path syntax.
+  // Catalogues without platform rows retain the legacy native-path behavior.
+  const existing = db.prepare(
+    'SELECT original,platform FROM photos LEFT JOIN original_platform_v1 USING(id) WHERE id=?',
+  )
+  const mark = db.prepare('INSERT INTO original_platform_v1(id,platform) VALUES(?,?)')
+  const localFile = (row) => row && localPath(row.original, row.platform) ? row.original : undefined
   const thumbnails = createThumbnails(db)
   const record = db.prepare('INSERT INTO original_samples_v1(id,size,digest) VALUES(?,?,?)')
   const inherited = db.prepare('SELECT size,digest FROM original_samples_v1 WHERE id=?')
@@ -85,10 +95,10 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     if (!setting?.enabled) return
     // Cache-only previews never attach a virtual copy to rawLinks. Resolve
     // only the saved photo's authorized path, without decoding or promoting it.
-    const file = existing.get(active.id)?.original
+    const file = localFile(existing.get(active.id))
     if (!file || !raw.has(suffix(file))) return
     const stat = await fs.stat(file).catch(() => undefined)
-    if (!stat?.isFile() || focused !== active || existing.get(active.id)?.original !== file) return
+    if (!stat?.isFile() || focused !== active || localFile(existing.get(active.id)) !== file) return
     const entry = rendered(rawKey(file, stat), active.mode)
     if (entry) await startup.save(active.owner, file, stat, await entry.result, entry.variant)
   }
@@ -210,9 +220,11 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
           const { id, thumb, ...rest } = photo
           if (!existing.get(id)) {
             const parent = restored(id)
-            if (parent) pending.set(id, parent.original)
+            if (parent) pending.set(id, parent)
             if (!pending.has(id) && !/^summer-\d+$/.test(id)) throw new Error('缺少已授权的原片引用')
-            thumbnails.add(id, pending.get(id) ?? null, thumb, copies.get(id), aliases)
+            const entry = pending.get(id)
+            thumbnails.add(id, entry?.original ?? null, thumb, copies.get(id), aliases)
+            if (entry?.platform != null) mark.run(id, entry.platform)
             const source = copies.get(id) ?? id
             const sample = samples.get(source) ?? (parent && inherited.get(source))
             if (sample) record.run(id, sample.size, sample.digest)
@@ -249,23 +261,26 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
   async function scan(paths) {
     const files = new Set()
     for (const file of paths) {
-      if (typeof file !== 'string' || !path.isAbsolute(file)) continue
+      if (!localPath(file)) continue
       const stat = await fs.stat(file).catch(() => null)
       if (stat?.isDirectory()) {
         const entries = await fs.readdir(file, { withFileTypes: true })
         entries.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
-        for (const e of entries)
-          if (e.isFile() && extensions.includes(suffix(e.name))) files.add(path.join(file, e.name))
+        for (const e of entries) {
+          if (!e.isFile() || !extensions.includes(suffix(e.name))) continue
+          const candidate = path.join(file, e.name)
+          if (localPath(candidate)) files.add(candidate)
+        }
       } else if (stat?.isFile() && extensions.includes(suffix(file))) files.add(file)
     }
     return [...files].map((file) => {
       const id = randomUUID()
-      pending.set(id, file)
+      pending.set(id, { original: file, platform: process.platform })
       return { id, name: path.basename(file), raw: raw.has(suffix(file)) }
     })
   }
   function original(id) {
-    const file = pending.get(id) ?? existing.get(id)?.original ?? restored(id)?.original
+    const file = localFile(pending.get(id) ?? existing.get(id) ?? restored(id))
     if (!file) throw new Error('未找到原片')
     return file
   }
@@ -274,7 +289,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id)) return {}
     // Only current catalogue entries and picker-authorized pending imports.
     // A deleted virtual copy's redo link does not confer access here.
-    const current = () => pending.get(id) ?? existing.get(id)?.original
+    const current = () => localFile(pending.get(id) ?? existing.get(id))
     try {
       const file = current()
       if (!file) return {}
@@ -314,7 +329,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
   async function captureImport(id, file, stat, bytes) {
     // Capture only newly imported originals. Do not silently trust whatever
     // happens to be at a legacy catalog path when an old project is opened.
-    if (pending.get(id) === file && !copies.has(id) && !samples.has(id)) {
+    if (pending.get(id)?.original === file && !copies.has(id) && !samples.has(id)) {
       const sample = bytes ? sampleBytes(bytes) : await sampleFile(file)
       const after = await fs.stat(file)
       if (
@@ -326,26 +341,26 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
         stat.size !== after.size
       )
         throw Error('原片在导入期间发生了变化，请重新导入')
-      if (pending.get(id) === file) samples.set(id, sample)
+      if (pending.get(id)?.original === file) samples.set(id, sample)
     }
   }
   // A full linear import can supply the thumbnail and the working pixels.
   // Preserve the same pending-import identity and relocation safeguards as
   // the half-resolution index path. Never enroll a legacy path or copy.
   async function captureLinearImport(id, camera) {
-    const file = pending.get(id)
+    const file = localFile(pending.get(id))
     if (!file || copies.has(id) || !raw.has(suffix(file))) throw Error('未找到原片')
     const stat = await fs.stat(file)
     await captureImport(id, file, stat)
-    if (pending.get(id) !== file) throw Error('原片在导入期间发生了变化，请重新导入')
+    if (pending.get(id)?.original !== file) throw Error('原片在导入期间发生了变化，请重新导入')
     const source = rawKey(file, stat)
     attach(id, source)
     if (camera) captures.get(source).camera = camera
   }
   async function rawIndex(id) {
     if (typeof id !== 'string' || !pending.has(id) || copies.has(id)) return
-    const file = pending.get(id)
-    if (!indexRaw || !raw.has(suffix(file))) return
+    const file = localFile(pending.get(id))
+    if (!file || !indexRaw || !raw.has(suffix(file))) return
     const stat = await fs.stat(file)
     // The optional second worker has a bounded input and pixel count. Tiny
     // fixtures and oversized frames go straight through the full decoder.
@@ -353,7 +368,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     // A camera whose half-size processing fails may still support normal
     // development. Keep the full-size reader as the compatibility path.
     const index = await indexRaw(file, compact).catch(() => undefined)
-    if (!index || pending.get(id) !== file) return
+    if (!index || pending.get(id)?.original !== file) return
     await captureImport(id, file, stat)
     const source = rawKey(file, stat)
     attach(id, source)
@@ -449,7 +464,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     if (!file && !pending.has(id)) throw new Error('照片不存在')
     const next = randomUUID()
     copies.set(next, id)
-    pending.set(next, file ? file.original : pending.get(id))
+    pending.set(next, file ?? pending.get(id))
     if (rawLinks.has(id)) attach(next, rawLinks.get(id))
     return next
   }

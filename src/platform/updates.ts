@@ -1,6 +1,6 @@
 export type UpdateSnapshot = {
   current: string
-  kind: 'setup' | 'portable' | 'manual'
+  kind: 'setup' | 'portable' | 'appimage' | 'dmg' | 'manual'
   phase: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing' | 'error'
   version?: string
   notes?: string
@@ -8,6 +8,7 @@ export type UpdateSnapshot = {
   total?: number
   received?: number
   error?: 'network' | 'invalid' | 'signature' | 'integrity' | 'storage' | 'launch' | 'portable'
+    | 'unavailable' | 'quarantine' | 'reveal'
 }
 export type UpdateBridge = {
   snapshot(): Promise<UpdateSnapshot>

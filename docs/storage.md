@@ -1,8 +1,16 @@
-# Windows 项目库的增量保存
+# 桌面项目库的增量保存与跨系统迁移
 
 [项目首页](../README.md) · [桌面架构](architecture.md) · [SQLite 项目库](../desktop/library.cjs) · [传输缓存](../src/platform/assets.ts)
 
-桌面版默认把用户数据放在 `%APPDATA%\ImageStride`。项目数据库为 `library.sqlite3`，普通导入的原片仍在原目录。项目可能包含人脸坐标、缩略图、局部像素和透明图层，请把项目备份视作私人资料。
+桌面版通过 Electron 的 `userData` 目录保存本机资料。各系统的默认位置如下。
+
+| 系统 | 默认用户资料目录 |
+| --- | --- |
+| Windows | `%APPDATA%\ImageStride` |
+| Linux | `$XDG_CONFIG_HOME/ImageStride`，未设置时使用 `~/.config/ImageStride` |
+| macOS | `~/Library/Application Support/ImageStride` |
+
+项目数据库为 `library.sqlite3`，普通导入的原片仍在原目录。项目可能包含人脸坐标、缩略图、局部像素和透明图层，请把项目备份视作私人资料。
 
 ## 存储布局
 
@@ -10,6 +18,7 @@
 | --- | --- |
 | `photos` | 每个照片 ID 的路径与缩略图。虚拟副本拥有独立 ID 和编辑状态，可复用同一原片路径。 |
 | `original_samples_v1` | 新导入的原片大小与固定片段的 SHA-256 摘要，用于找回移位的文件。按照片 ID 关联，移出项目时同步删除。摘要和原片路径仅留在桌面端数据库。 |
+| `original_platform_v1` | 新导入或重新定位时记录原片所在系统。虚拟副本继承原片的系统标记，移出项目时同步删除。旧库可保留没有标记的记录。 |
 | `catalog` | [Library](../src/core/model.ts) 的 JSON 快照，包含项目、活动项目和各项目当前照片、回收站状态、个人预设及其[关键词](preset-files.md#给预设添加关键词)、照片标记、编辑参数及素材引用。 |
 | `edit_assets` | 以内容摘要为键保存大字段。完全相同的内容在不同照片、图层或预设中只占一条记录。 |
 | `layer_masters_v1` | 以 SHA-256 为键保存大图层和背景的原尺寸 PNG。编辑和预设里只记对应的键与显示用小图。 |
@@ -59,11 +68,23 @@
 
 1. 打开无法读取的照片，点「重新定位」，选择本机磁盘上的同名原片。查看系统确认框里的新位置和关联数量。确认后会一起修复当前项目中原路径和识别记录相同的虚拟副本，保留各自的修图参数。选错文件或取消时不会改动位置。
 2. 整个目录一起移动时，可在确认框勾选「一并检查同目录其他原片」。只在新目录的这一层检查当前项目中有识别记录的同目录文件。原位置仍存在、同名但大小或抽样不符、没有权限、缺失或使用链接的文件会跳过。关闭此选项只处理选中的原片及关联记录。
-3. 没有识别记录的照片需要逐张确认，系统只能核对文件名。请自行核对内容，尤其是不同存储卡中重名的照片。确认后会为这一张建立识别记录，打开项目时不会自动接受磁盘上的同名文件。
+3. 在同一系统上，没有识别记录的照片需要逐张确认，系统只能核对文件名。请自行核对内容，尤其是不同存储卡中重名的照片。确认后会为这一张建立识别记录，打开项目时不会自动接受磁盘上的同名文件。
 
 [识别方法](../desktop/originals/sample.cjs)取开头、中间和结尾各 16 KiB，文件不超过 48 KiB 时读取全部。JPEG、PNG 等直接复用导入时的图像字节，RAW 额外读取最多 48 KiB。抽样可减少同名误选，但未覆盖的字节有差异时可能识别不出，请保留独立备份。
 
 [重新定位](../desktop/originals/relocate.cjs)只接受桌面系统选取器的路径。文件按只读方式打开，不递归扫描目录，不接受目录联接、符号链接及文件硬链接。确认后复查文件和目录，更新事务内再次核对活动项目、照片归属、旧路径及识别记录。一次操作内各条位置更新在同一笔事务中提交，失败时回滚，成功后清除对应的旧 RAW 解码缓存。
+
+### 跨系统迁移
+
+1. 退出源端和目标端的 ImageStride，分别备份两端用户资料目录和外部原片，保留已有的项目库。不要把两份数据库合并覆盖。将源端项目数据库及同名的 `-wal`、`-shm` 文件（如有）作为一组复制到目标端独立的资料目录。原片和 `generated/` 中加入项目的图片也需要另行复制。运行时、设备检测记录及缓存依赖本机系统，请在目标系统重新配置。
+2. 新版在原片记录中保存来源系统。打开项目时，程序不会在本机探测异系统记录里的旧路径，即使 Linux 与 macOS 上恰好存在相同的绝对路径。旧库没有系统标记时，只能依靠盘符或 POSIX 路径语法区分，无法从旧的 POSIX 路径判断具体系统。重新定位前仍可查看项目中的缩略图。
+3. 在目标端点「重新定位」，选择本机同名原片。跨系统时文件名必须匹配大小写，大小和原有抽样摘要也要一致。核对位置并主动确认，取消为默认选项。可另行勾选同目录检查，仅核对同一项目、相同原目录和来源系统的记录。仅在验证通过后，将本机路径和系统标记一并写入项目库。
+4. 异系统记录缺少识别信息时不能直接重连。请在原系统自行核对原片，用支持重新定位的版本为旧记录逐张确认位置、建立抽样，再备份并迁移。请勿为了关联同名文件而修改数据库中的路径或摘要。
+5. 原片路径使用本机绝对路径。Windows 已映射的盘符和 Linux、macOS 已挂载的卷仍按本机路径处理，访问远程挂载时仍可能联网。导入和重新定位不接受直接 UNC、设备路径、双斜线开头、相对路径或带 `..` 穿越的路径。重新定位不会尝试连接旧的网络地址。
+
+### 导出文件与权限
+
+[桌面导出](../desktop/exports.cjs)只向用户最近一次选定、身份仍一致的目录写入。使用 `wx` 独占创建新文件，遇到重名自动编号，不打开已有文件进行覆盖。Linux 和 macOS 按 UTF-8 字节为扩展名和实际编号预留空间，必要时按完整 Unicode 码点截短主文件名，使总长度不超过 255 字节。POSIX 新导出文件使用 `0600` 权限，主进程让新建文件与目录默认不向组和其他用户开放。原有文件权限不变。共享导出成片前请自行核对目标卷的访问权限。
 
 ## 透明素材和生成文件
 
@@ -126,7 +147,7 @@ Linux、Node 24.22.3，4 个虚拟 CPU、16 GiB 容器上限。使用 500 条模
 
 ### 回归测试
 
-运行 `node --experimental-strip-types --test tests/unit/library.test.ts tests/unit/assets.test.ts tests/unit/saveQueue.test.ts tests/unit/thumbnails.test.ts tests/unit/photoHistory.test.ts tests/unit/relocate.test.ts tests/unit/transparentLayers.test.ts` 检查连续保存、去重、回滚、重做、千张照片的工作区清单体积、原片重新定位和透明图层。
+运行 `node --experimental-strip-types --test tests/unit/library.test.ts tests/unit/assets.test.ts tests/unit/saveQueue.test.ts tests/unit/thumbnails.test.ts tests/unit/photoHistory.test.ts tests/unit/relocate.test.ts tests/unit/exports.test.ts tests/unit/transparentLayers.test.ts` 检查连续保存、去重、回滚、重做、千张照片的工作区清单体积、原片跨系统重新定位、导出权限与长文件名和透明图层。
 
 桌面版构建后运行 `node tests/desktop/catalog.mjs -`，用内置样片核对重启后的画面与标记、目录写入次数、按需绘制和智能挑图。运行 `node tests/desktop/thumbnails.mjs -`，用合成 DNG、JPEG 和 PNG 检查 RAW 占位图、原片离线、虚拟副本及透明导出。更多检查见[透明 PNG 用例](../tests/desktop/alpha.mjs)、[生成图层用例](../tests/desktop/generation-layers.mjs)和[开发说明](development.md)。
 

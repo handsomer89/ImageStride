@@ -1,0 +1,57 @@
+{
+  "version": "1.31.1",
+  "targets": {
+    "win32": {
+      "package": "microsoft.ml.onnxruntime.gpu.windows",
+      "library": "onnxruntime.dll",
+      "bytes": 160446793,
+      "sha256": "9c9c7c951b9e76036b5e90d2a519359969d717d1c16dfc718c808afb42d778b1",
+      "files": {
+        "onnxruntime.dll": {
+          "bytes": 17719608,
+          "sha256": "e0b6cdd2b20b84c1bf75c1ddb661a1cc7ab3fca31b0d01cffd1c941e588d8637",
+          "offset": 478850,
+          "compressed": 6357145
+        },
+        "onnxruntime_providers_cuda.dll": {
+          "bytes": 196835128,
+          "sha256": "a4bdb2a7353876183d96bb2fedd1d6ab4ec9991652d8c30462a09a3a56299a5b",
+          "offset": 6836821,
+          "compressed": 153183155
+        },
+        "onnxruntime_providers_shared.dll": {
+          "bytes": 21816,
+          "sha256": "4eb58e0a90ab7f65a614a114e616367f5ff6ce54e3e23688f4ac9adebd8ce96f",
+          "offset": 160020782,
+          "compressed": 12455
+        }
+      }
+    },
+    "linux": {
+      "package": "microsoft.ml.onnxruntime.gpu.linux",
+      "library": "libonnxruntime.so",
+      "bytes": 244926281,
+      "sha256": "cfb5315b87f812d8d91194075eb4aab3cbfd97a932f2b56c9bfa41e36087c4a2",
+      "files": {
+        "libonnxruntime.so": {
+          "bytes": 33076832,
+          "sha256": "43c4028a88fd86be88d795b3423a7bdeddcbae6aa8e775a950e7bff1bbc1702d",
+          "offset": 478840,
+          "compressed": 12619109
+        },
+        "libonnxruntime_providers_cuda.so": {
+          "bytes": 284011000,
+          "sha256": "4aef328b5256ed7479ef268d5a2a157bbd64f691bdf78759a2b365f4348dd5d2",
+          "offset": 13098037,
+          "compressed": 231296218
+        },
+        "libonnxruntime_providers_shared.so": {
+          "bytes": 14632,
+          "sha256": "c6a12593396095f5670160e284c35d1700b7708cf3037b7042e2a5200ccae772",
+          "offset": 244394345,
+          "compressed": 1685
+        }
+      }
+    }
+  }
+}

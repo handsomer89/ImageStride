@@ -5,7 +5,7 @@ does not replace these licenses or restrict their original grants.
 
 ## Native helper
 
-The Windows x64 helper links the unmodified
+Each Windows x64, Linux x64 or macOS arm64 helper links the unmodified
 [LibRaw 0.22.3 source distribution](https://www.libraw.org/data/LibRaw-0.22.3.tar.gz)
 (SHA-256 `789f3c33466210a1a0907f747a97c715d21bbf4af712f257fcbbd90111b227e4`).
 LibRaw is distributed under [CDDL 1.0](LICENSE.CDDL). See [COPYRIGHT](COPYRIGHT)

@@ -7,7 +7,7 @@ export const agreementURL = 'stride://editor/agreement.html'
 
 // Keep earlier executables usable by the comparison and migration suites.
 // Consent is exercised by clicking the real UI, only in an isolated test profile.
-export async function acceptAgreement(page, application) {
+export async function acceptAgreement(page, application, { keepChooser = false } = {}) {
   await page.waitForURL((u) => u.href !== 'about:blank', { waitUntil: 'domcontentloaded' })
   if (page.url() !== agreementURL) return false
   const root = await realpath(fileURLToPath(new URL('../../', import.meta.url)))
@@ -17,5 +17,12 @@ export async function acceptAgreement(page, application) {
   await page.getByRole('checkbox', { name: /我已阅读并同意/ }).check()
   await page.getByRole('button', { name: '同意并继续', exact: true }).click()
   await page.waitForURL('stride://editor/index.html', { waitUntil: 'domcontentloaded' })
+  // Existing editor suites use a fresh profile. Handle only the actual
+  // first-run chooser, never a mocked Windows installer selection.
+  if (!keepChooser && process.platform !== 'win32' && await application.evaluate(({ app }) => app.isPackaged)) {
+    const skip = page.locator('.mc-quick').getByRole('button', { name: '暂不下载', exact: true })
+    if (await skip.isVisible() || await skip.waitFor({timeout: 3500}).then(() => true, () => false))
+      await skip.click()
+  }
   return true
 }

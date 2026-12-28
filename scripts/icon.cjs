@@ -55,4 +55,10 @@ const images = sizes.map((n, i) => {
   offset += data.length
   return data
 })
-fs.writeFileSync(path.join(__dirname, '../desktop/icon.ico'), Buffer.concat([entries, ...images]))
+if (process.platform === 'win32') {
+  fs.writeFileSync(path.join(__dirname, '../desktop/icon.ico'), Buffer.concat([entries, ...images]))
+} else {
+  const dir = path.join(__dirname, '../.cache/icons')
+  fs.mkdirSync(dir, {recursive: true})
+  fs.writeFileSync(path.join(dir, 'icon.png'), png(1024))
+}

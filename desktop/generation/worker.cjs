@@ -3,11 +3,13 @@ const { spawn } = require('node:child_process')
 const { join } = require('node:path')
 const { mkdtemp, rmdir, mkdir, readdir } = require('node:fs/promises')
 const { workerPool } = require('./worker-pool.cjs')
+const { isolatedEnv } = require('./portable-install.cjs')
 const diagnostics = require('../diagnostics/events.cjs')
 
 const messages = {
   device: '推理引擎与所选设备不匹配。请在生成模型设置中检查设备和引擎版本。',
   nvidia: 'NVIDIA CUDA 不可用。请检查显卡驱动和 NVIDIA 版引擎，或选用 CPU。',
+  mps: 'Apple MPS 不可用，请改用 CPU。',
   amd: 'AMD ROCm 不可用。请检查显卡与 Windows ROCm 的兼容性、驱动和 AMD 版引擎，或选用 CPU。',
   intel: 'Intel XPU 不可用。请检查显卡是否支持 XPU、更新驱动并安装 Intel 版引擎，或选用 CPU。',
   dependencies: '本地引擎缺少千问 2.1 节点或运行依赖。请在生成模型设置中重新安装对应版本的引擎。',
@@ -33,7 +35,7 @@ const gpuSetting =
   /^(?:(?:CUDA|HIP|ROCR)_VISIBLE_DEVICES|ONEAPI_DEVICE_SELECTOR|SYCL_DEVICE_FILTER|ZE_AFFINITY_MASK)$/i
 const cancelled = () => Error('本次生成已取消')
 function engineCode(code) {
-  if (['nvidia', 'amd', 'intel', 'device'].includes(code)) return 'ERR_DEVICE'
+  if (['nvidia', 'amd', 'intel', 'mps', 'device'].includes(code)) return 'ERR_DEVICE'
   if (['ram', 'memory'].includes(code)) return 'ERR_MEMORY'
   if (['int4', 'int8', 'operator'].includes(code)) return 'ERR_OPERATOR'
   return code === 'dependencies' ? 'ERR_DEPENDENCIES' : 'ERR_RUNTIME'
@@ -56,17 +58,17 @@ async function cleanup(work) {
 async function openSession({ runtime, script, folder, signal, debug }, launch = spawn) {
   signal.throwIfAborted()
   const { device } = runtime
-  if (!['nvidia', 'amd', 'intel', 'cpu'].includes(device)) throw Error(messages.device)
+  if (!['nvidia', 'amd', 'intel', 'cpu', 'mps'].includes(device)) throw Error(messages.device)
   await mkdir(folder, { recursive: true })
   const work = await mkdtemp(join(folder, 'session-'))
   try {
     signal.throwIfAborted()
-    const env = { ...process.env }
+    const env = runtime.isolated ? isolatedEnv(work) : { ...process.env }
     for (const key of Object.keys(env))
       if (packageSetting.test(key) || gpuSetting.test(key)) delete env[key]
     if (debug) env.IMAGESTRIDE_WORKER_DEBUG = '1'
     env.TEMP = env.TMP = work
-    const child = launch(runtime.python, ['-B', '-I', '-u', script, runtime.root], {
+    const child = launch(runtime.python, ['-B', '-I', ...(runtime.isolated ? ['-S'] : []), '-u', script, runtime.root], {
       cwd: work,
       env,
       windowsHide: true,

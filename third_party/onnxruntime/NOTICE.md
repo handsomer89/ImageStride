@@ -1,4 +1,6 @@
-# Windows x64 本地推理组件
+# 桌面本地推理组件
+
+Windows x64、Linux x64 和 macOS arm64 只随附对应平台的 Node 绑定及运行库。常规 AI 的可选 CUDA 执行器来自 [Microsoft.ML.OnnxRuntime.Gpu.Windows](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.Gpu.Windows/1.31.1) 或 [Microsoft.ML.OnnxRuntime.Gpu.Linux](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.Gpu.Linux/1.31.1)，版本均为 1.31.1。ORT 头文件和运行库采用 MIT 许可，见本目录 LICENSE 和 ThirdPartyNotices.txt。CUDA Toolkit、cuDNN 与显卡驱动由用户另行取得并遵守 [NVIDIA 许可](https://docs.nvidia.com/cuda/eula/index.html)。Apple Core ML 是 macOS 系统框架。
 
 本目录随程序复制到 `resources/licenses/onnxruntime/`。以下条款按上游组件分别适用，模型权重的许可另列。
 

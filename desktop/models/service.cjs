@@ -1,6 +1,7 @@
 const { tr } = require('../locale.cjs')
 const path = require('node:path')
 const fs = require('node:fs')
+const { createCudaManager } = require('../ai/cuda/manager.cjs')
 const { createInference } = require('../ai/client.cjs')
 const { graphicsAdapters, deviceOrder } = require('../ai/adapters.cjs')
 const { definition, manifest, resolveIds } = require('./manifest.cjs')
@@ -22,14 +23,28 @@ function createModelService({ app, dialog, utilityProcess, win, compact }) {
       if (!closed && !win.isDestroyed()) win.webContents.send('studio:model-event', event)
     },
   })
+  const cuda = createCudaManager({ profile, dialog, win })
+  let reportedCuda
+  async function adapters() {
+    const [cards, nvidia] = await Promise.all([graphicsAdapters(), cuda.adapters()])
+    if (nvidia.length) {
+      if (!cards?.length && reportedCuda !== nvidia) {
+        reportedCuda = nvidia
+        diagnostics.adapters(nvidia)
+      }
+      return [...nvidia, ...(cards ?? [])]
+    }
+    return cards ?? (process.platform === 'win32' ? undefined : [])
+  }
   const worker = createInference({
+    cudaDirectory: cuda.directory,
     utilityProcess,
     profile,
     version: app.getVersion?.(),
-    adapters: graphicsAdapters,
+    adapters,
     store,
     compact,
-    devices: async (preferred) => deviceOrder(await graphicsAdapters(), preferred),
+    devices: async (preferred) => deviceOrder(await adapters(), preferred),
     progress(event) {
       if (!closed && !win.isDestroyed()) win.webContents.send('studio:detail-progress', event)
     },
@@ -45,7 +60,7 @@ function createModelService({ app, dialog, utilityProcess, win, compact }) {
         void graphicsAdapters().then((cards) => diagnostics.adapters(cards))
       }
       const states = await store.list()
-      const plan = first ? installPreference(process.resourcesPath, profile) : undefined
+      const plan = first ? installPreference(process.resourcesPath, profile, require('../../package.json').imageStrideUpdateKind) : undefined
       first = false
       // The marker can suggest a plan, never grant download permission.
       return {
@@ -120,17 +135,22 @@ function createModelService({ app, dialog, utilityProcess, win, compact }) {
       }
       return summary
     },
-    modelAdapters: () => (process.platform === 'win32' ? graphicsAdapters() : []),
+    modelAdapters: adapters,
+    visionRuntime: cuda.action,
     inference: worker.infer,
     inferenceStop: (requestId) => worker.cancel(requestId),
   }
   function close() {
     if (closed) return
     closed = true
+    cuda.close()
     worker.close()
     store.close()
   }
   win.once('closed', close)
-  return { handlers, store, close, releaseIdle: worker.releaseIdle }
+  return {
+    handlers, store, close, releaseIdle: worker.releaseIdle,
+    get busy() { return store.busy || cuda.busy },
+  }
 }
 module.exports = { createModelService }

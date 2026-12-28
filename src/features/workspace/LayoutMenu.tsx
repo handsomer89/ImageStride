@@ -1,4 +1,4 @@
-import { locale, tr } from '../../i18n/index'
+import { locale, shortcut, tr } from '../../i18n/index'
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Check, Eye, EyeOff, LayoutPanelLeft, Plus, RotateCcw, Trash2, X } from 'lucide-react'
 import { arrange } from './geometry'
@@ -88,7 +88,7 @@ function Placement({
   const verb = visible ? (optional ? '隐藏' : '收起') : optional ? '显示' : '展开'
   const action = tr(verb) + (locale() === 'en-US' ? ' ' : '') + tr(names[part])
   const hotkey =
-    part === 'panel' ? 'Ctrl + B' : part === 'film' ? 'Ctrl + J' : part === 'presets' ? 'Shift + S' : ''
+    part === 'panel' ? shortcut('Ctrl + B') : part === 'film' ? shortcut('Ctrl + J') : part === 'presets' ? 'Shift + S' : ''
   return (
     <div className="ws-row" data-for={part}>
       <span>{tr(names[part])}</span>
@@ -313,7 +313,7 @@ export function LayoutMenu({ ws, desktop }: { ws: Workspace; desktop: boolean })
       aria-label={tr(title)}
       onKeyDown={(e) => {
         e.stopPropagation()
-        if (e.ctrlKey && e.shiftKey && e.code === 'KeyL') {
+        if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === 'KeyL') {
           e.preventDefault()
           ws.close()
         } else navigate(e)

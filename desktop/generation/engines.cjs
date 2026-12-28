@@ -7,16 +7,17 @@ const { localPath, fits, managedFiles, discardTarget } = require('./weights/file
 const { limitedTransfer } = require('./weights/transfer.cjs')
 const { packs } = require('./engine-catalog.cjs')
 const { getExtractor, unpack } = require('./extract.cjs')
+const { unpackPortable } = require('./portable-install.cjs')
 const { activate, directory, installation, inventory, discardInstallation } = require('./runtime.cjs')
 
 const reserve = 512 * 1024 ** 2
 
 // Only the main process supplies dependencies. Unit fixtures use tiny archives
-// and a local extractor. Production has exactly three immutable packages.
+// and a local extractor. Each authorized byte count covers a fixed set of files.
 function createEngines({ base, resources, notify, rows = packs, transport, extract }) {
   const home = path.join(localPath(base), 'engines')
   const downloads = path.join(home, 'downloads')
-  const index = new Map(rows.map((row) => [row.id, row]))
+  const devices = new Map(rows.map((row) => [row.device ?? row.id, row.id]))
   const restart = new Map()
   const invalid = new Map()
   let slots = new Map()
@@ -25,52 +26,58 @@ function createEngines({ base, resources, notify, rows = packs, transport, extra
   let closed = false
   const store = createModelStore({
     dir: downloads,
-    manifest: rows,
+    manifest: rows.flatMap((row) => row.parts ?? [row]),
     transport: (...args) => active.transfer.request(...args),
     onEvent(event) {
       if (!active?.controller || active.controller.signal.aborted) return
       if (event.state === 'checking') report('checking')
       if (event.state === 'downloading' && !active.transfer.blocked)
-        report('downloading', event.received, event.source)
+        report('downloading', active.offset + event.received, event.source)
     },
   })
+  async function inspect(row) {
+    const archive = await managedFiles(downloads, row)
+    const complete = archive.file?.bytes === row.bytes && invalid.get(row.id) !== archive.file.stamp
+    const prefix = archive.partial?.bytes ?? 0
+    const received = complete ? row.bytes
+      : prefix <= row.bytes && restart.get(row.id) !== archive.partial?.stamp ? prefix : 0
+    return { row, archive, received }
+  }
   async function scan() {
     const request = ++revision
     const entries = await Promise.all(
       rows.map(async (pack) => {
         const current = await inventory(home, pack)
-        const archive = await managedFiles(downloads, pack)
-        const bundle = resources && path.join(resources, pack.file)
+        const files = await Promise.all((pack.parts ?? [pack]).map(inspect))
+        const received = files.reduce((n, item) => n + item.received, 0)
+        const downloadBytes = files.reduce((n, { archive }) =>
+          n + (archive.file?.bytes ?? 0) + (archive.partial?.bytes ?? 0), 0)
+        const bundle = !pack.parts && resources ? path.join(resources, pack.file) : undefined
         const info = bundle && (await fs.lstat(bundle).catch(() => undefined))
         const bundled = info?.isFile() && info.size === pack.bytes ? bundle : undefined
-        const complete = archive.file?.bytes === pack.bytes && invalid.get(pack.id) !== archive.file.stamp
-        const prefix = archive.partial?.bytes ?? 0
-        const received = complete
-          ? pack.bytes
-          : prefix <= pack.bytes && restart.get(pack.id) !== archive.partial?.stamp
-            ? prefix
-            : 0
-        return [pack.id, { ...current, pack, archive, received, bundled }]
+        return [pack.id, { ...current, pack, files, received, downloadBytes, bundled }]
       }),
     )
     if (!closed && revision === request) slots = new Map(entries)
   }
   function slot(device, preferred) {
-    if (device === 'cpu') {
+    // Windows CPU reuses an installed vendor build. Apple has one unified
+    // wheel set. Linux CPU is independent of the much larger CUDA runtime.
+    if (device === 'cpu' && !devices.has('cpu')) {
       const selected = slots.get(preferred)
       if (selected?.runtime) return selected
-      return [...slots.values()].find((item) => item.runtime) ?? slots.get('nvidia')
+      return [...slots.values()].find((item) => item.runtime) ?? slots.get(rows[0].id)
     }
-    if (!index.has(device)) throw Error('请选择有效的生成设备。')
-    return slots.get(device)
+    if (!devices.has(device)) throw Error('请选择有效的生成设备。')
+    return slots.get(devices.get(device))
   }
   function resolve(device, preferred) {
     const { runtime } = slot(device, preferred)
     return runtime && { ...runtime, device }
   }
   function snapshot(device, preferred) {
-    const options = [...index.keys(), 'cpu'].map((key) => {
-      const { pack, received, bundled, runtime, damaged, blocked, archive } = slot(key, preferred)
+    const options = [...new Set([...devices.keys(), 'cpu'])].map((key) => {
+      const { pack, received, bundled, runtime, damaged, blocked, downloadBytes } = slot(key, preferred)
       return {
         device: key,
         edition: pack.id,
@@ -85,7 +92,8 @@ function createEngines({ base, resources, notify, rows = packs, transport, extra
         installed: !!runtime,
         damaged: !!damaged,
         blocked: !!blocked,
-        downloadBytes: (archive.file?.bytes ?? 0) + (archive.partial?.bytes ?? 0),
+        downloadBytes,
+        ...(pack.parts && { components: pack.parts.length }),
       }
     })
     return { device, options, job: active && { ...active.job } }
@@ -127,65 +135,77 @@ function createEngines({ base, resources, notify, rows = packs, transport, extra
     if (!source && (approved?.edition !== pack.id || approved?.bytes !== need))
       throw Error('引擎下载量已变化，请重新确认。')
     return task(device, current, 'checking', async (signal) => {
-      const exe = extract ? undefined : await getExtractor(resources)
+      const exe = extract || pack.parts ? undefined : await getExtractor(resources)
       await directory(base)
       if (!(await fits(home, pack.unpacked + reserve + (source || bundled ? pack.bytes : need))))
         throw Error('引擎目录空间不足，请腾出下载、解压和临时文件所需空间。')
       await fs.mkdir(home, { recursive: true })
       await directory(home)
       signal.throwIfAborted()
-      const transfer = limitedTransfer(pack, source ? 0 : need, transport)
-      active.transfer = transfer
-      if (source || bundled) {
-        // A user-selected file is read once and remains untouched. The store
-        // copies it to its own staging area and verifies the fixed digest.
-        const input = localPath(source || bundled)
-        const parent = await fs.realpath(path.dirname(input))
+      const input = source || bundled
+      if (input) {
+        const parent = pack.parts ? localPath(input) : await fs.realpath(path.dirname(localPath(input)))
+        if (pack.parts) await directory(parent)
         if (!path.relative(parent, downloads)) throw Error('请从下载缓存之外选择离线包，或直接继续安装。')
-        try {
-          await store.importFile(pack.id, input)
-        } catch {
-          signal.throwIfAborted()
-          throw Error('离线包大小或 SHA-256 未通过校验，请核对所选设备和版本。')
-        }
-      } else {
-        const [result] = await store.install([pack.id], { allowProxy: proxy === true })
-        signal.throwIfAborted()
-        if (result.state !== 'ready') {
-          const files = await managedFiles(downloads, pack)
-          if (files.file) invalid.set(pack.id, files.file.stamp)
-          if (transfer.restart && files.partial) restart.set(pack.id, files.partial.stamp)
-          if (transfer.blocked) throw Error('无法按当前进度续传，请重新确认下载量。')
-          throw Error((result.error ?? '引擎下载未完成。').replaceAll('模型', '引擎'))
-        }
       }
-      const archive = await store.path(pack.id)
+      const archives = []
+      let completed = 0
+      for (const { row, received: prefix } of current.files) {
+        signal.throwIfAborted()
+        const transfer = limitedTransfer(row, input ? 0 : row.bytes - prefix, transport)
+        active.transfer = transfer
+        active.part = row.id
+        active.offset = completed
+        if (input) {
+          const file = pack.parts ? path.join(input, row.original) : localPath(input)
+          try {
+            await store.importFile(row.id, file)
+          } catch {
+            signal.throwIfAborted()
+            throw Error('离线包大小或 SHA-256 未通过校验，请核对所选设备和版本。')
+          }
+        } else {
+          const [result] = await store.install([row.id], { allowProxy: proxy === true })
+          signal.throwIfAborted()
+          if (result.state !== 'ready') {
+            const files = await managedFiles(downloads, row)
+            if (files.file) invalid.set(row.id, files.file.stamp)
+            if (transfer.restart && files.partial) restart.set(row.id, files.partial.stamp)
+            if (transfer.blocked) throw Error('无法按当前进度续传，请重新确认下载量。')
+            throw Error((result.error ?? '引擎下载未完成。').replaceAll('模型', '引擎'))
+          }
+        }
+        archives.push(await store.path(row.id))
+        completed += row.bytes
+      }
       signal.throwIfAborted()
       report('extracting')
       const runtime = await activate(home, pack, signal, async (folder) => {
         const progress = (n) => report('extracting', n)
-        if (extract) await extract(archive, folder, signal, progress)
-        else await unpack(exe, archive, folder, signal, progress)
+        if (extract) await extract(pack.parts ? archives : archives[0], folder, signal, progress)
+        else if (pack.parts) await unpackPortable(pack, archives, folder, resources, signal, progress)
+        else await unpack(exe, archives[0], folder, signal, progress)
         signal.throwIfAborted()
         report('validating')
       })
       // The installation is now committed. Never remove the selected original.
       active.controller = undefined
-      await store.remove(pack.id).catch(() => {})
+      for (const { row } of current.files) await store.remove(row.id).catch(() => {})
       return { ...runtime, device }
     })
   }
   async function remove(device, preferred, archiveOnly, confirm, release) {
     const current = slot(device, preferred)
-    const { pack, archive, owner } = current
-    if (archiveOnly ? !archive.file && !archive.partial : !owner) throw Error('没有可清理的专用文件。')
+    const { pack, files, owner } = current
+    if (archiveOnly ? !files.some(({ archive }) => archive.file || archive.partial) : !owner) throw Error('没有可清理的专用文件。')
     return task(device, current, 'removing', async (signal) => {
       const target = archiveOnly ? downloads : installation(home, pack)
       if (!(await confirm(pack, target)) || closed) return
       signal.throwIfAborted()
       if (archiveOnly) {
-        for (const kind of ['file', 'partial'])
-          if (archive[kind]) await discardTarget(downloads, pack, kind, archive[kind])
+        for (const { row, archive } of files)
+          for (const kind of ['file', 'partial'])
+            if (archive[kind]) await discardTarget(downloads, row, kind, archive[kind])
       } else {
         await release()
         if (!closed) await discardInstallation(home, pack, owner)
@@ -195,7 +215,7 @@ function createEngines({ base, resources, notify, rows = packs, transport, extra
   function cancel() {
     if (!active?.controller) return
     active.controller.abort()
-    store.cancel(active.job.edition)
+    if (active.part) store.cancel(active.part)
     notify()
   }
   return {

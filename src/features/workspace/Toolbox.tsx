@@ -1,4 +1,4 @@
-import { tr } from '../../i18n/index'
+import { shortcut, tr } from '../../i18n/index'
 import {
   Fragment,
   useEffect,
@@ -98,7 +98,7 @@ function ToolHint({ side, hint }: { side: ToolEdge; hint: Hint }) {
     <div ref={box} role="tooltip" className="tb-hint">
       <strong>{tr(hint.name)}</strong>
       {hint.shortcut && (
-        <kbd>{hint.shortcut.replace('Control', 'Ctrl').replace('Tab F', 'Tab / F').replace('+', ' + ')}</kbd>
+        <kbd>{shortcut(hint.shortcut.replace('Control', 'Ctrl')).replace('Tab F', 'Tab / F').replace('+', ' + ')}</kbd>
       )}
     </div>,
     document.body,

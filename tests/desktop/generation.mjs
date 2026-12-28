@@ -38,7 +38,10 @@ await session(ctx, async ({ page, app, btn, digest, work, profile, screenshot, c
   await expect(models.locator('.qgm-file')).toHaveCount(3)
   await expect(models.locator('.qgm-license')).toContainText('非商业研究')
   const device = models.getByLabel('生成设备', { exact: true })
-  await expect(device.locator('option')).toHaveCount(4)
+  const { platform, arch } = await app.evaluate(() => ({ platform: process.platform, arch: process.arch }))
+  const windows = platform === 'win32' && arch === 'x64'
+  const supported = (platform === 'linux' && arch === 'x64') || (platform === 'darwin' && arch === 'arm64')
+  await expect(device.locator('option')).toHaveCount(windows ? 4 : supported ? 2 : 1)
   await expect(btn('选择运行环境', models)).toHaveCount(0)
   if (!real) {
     const status = await page.evaluate(() => window.imageStride.generation.models('status'))
@@ -51,7 +54,7 @@ await session(ctx, async ({ page, app, btn, digest, work, profile, screenshot, c
       )
     if (!status.engine.options.find((item) => item.device === 'cpu').disabled) {
       await device.selectOption('cpu')
-      await expect(models.locator('.qgm-engine')).toContainText('CPU 运行库')
+      await expect(models.locator('.qgm-engine')).toContainText('CPU 兼容模式')
       await expect(btn('导入离线包', models)).toBeEnabled()
       await device.selectOption(status.engine.device)
     }

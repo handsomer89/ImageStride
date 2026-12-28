@@ -3,6 +3,10 @@
   -webkit-app-region: drag;
   padding-right: 154px;
 }
+:root[data-platform='darwin'] .windows .topbar,
+:root[data-platform='darwin'] .home-top {
+  padding-right: 12px;
+}
 .windows .topbar button,
 .home-top button,
 .windows .topbar input {

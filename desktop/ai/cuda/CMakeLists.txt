@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.18)
+project(ImageStrideORT LANGUAGES CXX)
+add_executable(imagestride-ort helper.cpp)
+target_compile_features(imagestride-ort PRIVATE cxx_std_17)
+target_include_directories(imagestride-ort PRIVATE "${ORT_INCLUDE}")
+target_compile_definitions(imagestride-ort PRIVATE NOMINMAX UNICODE _UNICODE _WIN32_WINNT=0x0A00)
+target_link_libraries(imagestride-ort PRIVATE shell32 ole32 psapi)
+set_property(TARGET imagestride-ort PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)

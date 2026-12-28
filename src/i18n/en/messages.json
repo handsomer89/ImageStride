@@ -234,7 +234,7 @@
   "应用「{0}」": "Apply “{0}”",
   "批量应用「{0}」": "Batch apply “{0}”",
   "当前为{0}，大图自动生成档位 {1}。": "Current profile is {0}. Large images use {1}. ",
-  "当前会话已完成 {0} 次 GPU 预览渲染，后台导出使用 GPU {1} / {2} 张。无调色的照片无需经过着色器。": "This session used the GPU for {0} preview render{0:s} and {1} of {2} background exports. Ungraded photos skip the shader. ",
+  "GPU 预览 {0} 次 · GPU 导出 {1} / {2} 张": "GPU previews {0} · GPU exports {1} / {2}",
   "{0}来源": "{0} source",
   "删除来源「{0}」？": "Delete source “{0}”?",
   "项目尚未保存，更新已暂停。请检查磁盘空间和用户目录的写入权限。": "Update paused. Your project is unsaved. Check available space and write permissions for your profile."

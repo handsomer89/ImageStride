@@ -40,6 +40,7 @@ export type LocateResult =
   | { status: 'failed'; message: string }
   | { status: 'ok'; originals: number; photos: number; skipped: number; verified: boolean }
 export type DesktopBridge = ModelBridge & {
+  platform?: string
   setLanguage?: (lang: import('../i18n/index').Language) => Promise<void>
   updates?: import('./updates').UpdateBridge
   diagnosticEvent?: (name: DiagnosticEvent, fields?: DiagnosticFields) => void

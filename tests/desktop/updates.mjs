@@ -199,3 +199,35 @@ for (const kind of ['setup', 'portable']) {
   })
   console.log(kind, '语言切换、项目保存、签名校验、进度与取消、确认及重启偏好通过')
 }
+
+// Simulate the two non-Windows targets on any host. Keep the renderer, IPC,
+// signature check and actual disk transfer. Never launch a real platform tool.
+for (const kind of ['appimage', 'dmg']) {
+  const profile = await mkdtemp(join(local, 'updates-'))
+  await launch(profile, kind, async ({ page, settings, dot, pane, probe, button }) => {
+    const mac = kind === 'dmg'
+    await settings.click()
+    await button('更新').click()
+    await expect(pane).toContainText(mac ? 'macOS ARM64 · DMG' : 'Linux x64 · AppImage')
+    await button('检查更新').click()
+    await expect(dot).toBeVisible()
+    await expect(pane).toContainText('备份旧版和用户资料')
+    await button(/^下载更新/).click()
+    await expect(button(mac ? '在访达中显示已校验的 DMG' : '显示已校验的 AppImage')).toBeVisible()
+    await expect(button('更新并重启')).toHaveCount(0)
+    assert.equal((await probe()).revealed, undefined)
+    assert.equal((await probe()).quarantine, mac ? 'set' : undefined)
+    await button('外观').click()
+    await page.getByLabel('界面语言').selectOption('en-US')
+    await button('Updates').click()
+    await expect(pane).toContainText('Manual update required')
+    await expect(pane).toContainText(mac ? 'Do not bypass Gatekeeper' : 'grant execute permission')
+    await expect(button('Update and restart')).toHaveCount(0)
+    assert.equal(await page.evaluate(() => window.imageStride.updates.requestInstall()), 'busy')
+    await button(mac ? 'Show verified DMG in Finder' : 'Show verified AppImage').click()
+    await expect.poll(async () => (await probe()).revealed).toBe(true)
+    assert.equal((await probe()).quarantine, mac ? 'checked' : undefined)
+    assert.deepEqual((await probe()).prompts, [])
+  })
+  console.log(kind, '模拟平台的签名下载、双语手动更新提示与仅定位通过')
+}
