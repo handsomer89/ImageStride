@@ -12,6 +12,7 @@ struct Frame {
   high: vec4f,    // Cube domain max and size
   localGain: vec4f, // RGB exposure/WB and saturation
   mask: vec4f,    // signed kind (negative inverts), feather, low and high
+  luma: u32,      // linear target Y indexed by sRGB-encoded Y
 }
 @group(0) @binding(0) var<uniform> p: Frame;
 @group(0) @binding(1) var<storage, read> source: array<u32>;
@@ -43,6 +44,24 @@ fn curve(v: f32, offset: u32) -> f32 {
   if (offset == 0) { return v; }
   if (v >= 1.0) { return tables[offset + 65535] / 255.0; }
   return lookup(offset, v * 65535.0) / 255.0;
+}
+// Match the CPU's linear sRGB hue line. In shadows limit chroma gain
+// when raising black. At the gamut boundary shrink all chroma together.
+fn adjustLuma(color: vec3f) -> vec3f {
+  let rgb = decode(color);
+  let y = saturate(dot(rgb, vec3f(0.2126, 0.7152, 0.0722)));
+  let code = encode(vec3f(y)).x;
+  var t = tables[p.luma + 65535u];
+  if (code < 1.0) { t = lookup(p.luma, code * 65535.0); }
+  var gain = 1.0;
+  if (t > y) {
+    gain = min(4.0, 1.0 + (t-y)/max(y, 0.0031308));
+    let peak = max(rgb.r, max(rgb.g, rgb.b));
+    if (peak > y) { gain = min(gain, (1.0-t)/(peak-y)); }
+  } else if (y > 0.0) {
+    gain = t/y;
+  }
+  return encode(saturate(t + gain*(rgb-y)));
 }
 // Red varies fastest. Interpolate before clamping out-of-gamut nodes.
 fn node(i: u32) -> vec3f {
@@ -105,6 +124,7 @@ fn grade(rgb: vec3f, pos: vec2u) -> vec3f {
       color[c] = curve(curve(color[c], p.curves.x), p.curves[c+1]);
     }
   }
+  if (p.luma != 0u) { color = adjustLuma(color); }
   if (p.low.w > 0.0) { color = cube(color); }
   if (p.mask.x != 0.0) { color = adjustLocal(color, pos); }
   return color;

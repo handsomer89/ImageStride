@@ -1,7 +1,6 @@
-import { channels } from '../../engine/curves.ts'
 import { groupActive, primaries, type Zone } from '../../engine/finishing/settings.ts'
 import { wheels } from '../../engine/finishing/xmp.ts'
-import { presetFileName, serializePreset } from '../presetFiles.ts'
+import { presetFileName, serializePreset, xmpCurveChannels } from '../presetFiles.ts'
 import type { Preset, Key } from '../model.ts'
 
 const fields = {
@@ -82,11 +81,12 @@ export function xmpExport(input: Preset) {
     field('HSL', 'SaturationAdjustment' + bands[i], sat)
     field('HSL', 'LuminanceAdjustment' + bands[i], lum)
   })
-  for (const key of channels) {
+  if (p.curves?.luma) skipped.add('明度曲线')
+  for (const [key, suffix] of xmpCurveChannels) {
     const points = p.curves?.[key]
     if (!points) continue
     included.add('曲线')
-    const name = 'crs:ToneCurvePV2012' + (key === 'rgb' ? '' : cap(key))
+    const name = 'crs:ToneCurvePV2012' + suffix
     const seq = points.map(([x, y]) => '<rdf:li>' + x + ', ' + y + '</rdf:li>').join('')
     curves.push('<' + name + '><rdf:Seq>' + seq + '</rdf:Seq></' + name + '>')
   }

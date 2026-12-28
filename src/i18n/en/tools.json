@@ -553,6 +553,8 @@
   "选中头像可分别调整脸部。「全部肤色」会影响画面中的相近颜色，单独调整过的人脸保留自己的设置。": "Select a thumbnail to adjust one face. All skin tones affects similar colors throughout the photo. Faces edited individually keep their own settings.",
   "重置全部曲线": "Reset all curves",
   "曲线通道": "Curve channel",
+  "明度直方图 · 当前预览": "Luma histogram · Current preview",
+  "调整明暗，尽量保持色相与饱和度": "Adjust brightness while preserving hue and saturation where possible",
   "通道": "Channel",
   "曲线控制点": "Curve control point",
   "输入": "Input",

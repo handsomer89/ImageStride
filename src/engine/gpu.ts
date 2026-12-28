@@ -1,3 +1,5 @@
+import { linearCurves, type Curves } from './curves'
+import { lumaCurve, isLumaIdentity } from './luma'
 import { defaults, colorGains, tonalDelta, type Adjustments } from './imaging'
 import { buildTable, type Mixer } from './mixer'
 import type { Edit } from '../core/model'
@@ -30,7 +32,7 @@ void main() {
 
 // 复用 CPU 的查表和舍入精度。第一行 RGB 为曝光增益，其后 12 行为 HSL，
 // 16 行的 alpha 通道保存 4096 个调色偏移值。
-function curves(a: Adjustments, mixer?: Mixer, softExposure?: boolean) {
+function curves(a: Adjustments, mixer?: Mixer, softExposure?: boolean, graph?: Curves) {
   const { red, green, blue } = colorGains(a, softExposure)
   const tone = tonalDelta(a)
   const table = new Float32Array(256 * 16 * 4)
@@ -46,6 +48,13 @@ function curves(a: Adjustments, mixer?: Mixer, softExposure?: boolean) {
       table[j + 1] = hsl[i + 1]
       table[j + 2] = hsl[i + 2]
     }
+  }
+  // Row 13 is free after the mixer rows. Decode the composed RGB curves
+  // into linear values here, before the Luma stage in the shader.
+  if (graph) {
+    const tables = linearCurves(graph)
+    for (let c = 0; c < 3; c++)
+      for (let i = 0; i < 256; i++) table[13 * 1024 + i * 4 + c] = tables[c][i]
   }
   for (let i = 0; i < tone.length; i++) table[i * 4 + 3] = tone[i]
   return table
@@ -146,12 +155,15 @@ function createRenderer(gl: GL) {
   const weights = texture(3, gl.R32F, gl.RED, gl.FLOAT)
   const noise = texture(4, gl.R16I, gl.RED_INTEGER, gl.SHORT)
   const output = texture(5, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE)
+  const luma = texture(9, gl.R32F, gl.RED, gl.FLOAT)
+  let uploaded: Float32Array | undefined
   const skinTarget = framebuffer(totals.handle, weights.handle)
   const target = framebuffer(output.handle)
   const u = adjust.uniform
   adjust.use()
   gl.uniform1i(u('original'), original.unit)
   gl.uniform1i(u('curves'), lookup.unit)
+  gl.uniform1i(u('lumaGraph'), luma.unit)
   gl.uniform1i(u('rowTotals'), totals.unit)
   gl.uniform1i(u('rowWeight'), weights.unit)
   gl.uniform1i(u('noiseField'), noise.unit)
@@ -184,8 +196,15 @@ function createRenderer(gl: GL) {
       weights.reserve(tw, th)
     }
     if (a.grain) noise.reserve(w, h)
-    lookup.upload(256, 16, curves(a, mixer, edit.softExposure), 256)
+    const tone = lumaCurve(edit.curves?.luma)
+    if (tone && tone !== uploaded) {
+      luma.reserve(256, 256)
+      luma.upload(256, 256, tone, 256)
+      uploaded = tone
+    }
+    lookup.upload(256, 16, curves(a, mixer, edit.softExposure, tone ? edit.curves : undefined), 256)
     adjust.use()
+    gl.uniform1i(u('useLuma'), tone ? 1 : 0)
     gl.uniform2i(u('fullSize'), width, height)
     gl.uniform1i(u('radius'), radius)
     gl.uniform1i(u('people'), people.length)
@@ -522,7 +541,7 @@ function initialize() {
 export function gpuProcess(source: ImageData, edit: Edit): ImageData | null {
   const a = { ...defaults, ...edit.values }
   const mixer = edit.mixer?.some((m) => m && (m.hue || m.sat || m.lum)) ? edit.mixer : undefined
-  if (!Object.values(a).some(Boolean) && !edit.individuals?.length && !mixer) return source
+  if (!Object.values(a).some(Boolean) && !edit.individuals?.length && !mixer && isLumaIdentity(edit.curves?.luma)) return source
   const device = initialize()
   if (!device) return null
   try {

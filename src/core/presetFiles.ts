@@ -294,6 +294,14 @@ function parseNative(text: string): ImportedPreset {
 }
 
 const crs = 'http://ns.adobe.com/camera-raw-settings/1.0/'
+// Only the four Camera Raw point-curve keys have a portable mapping.
+// Keep this list separate from native channels for both import and export.
+export const xmpCurveChannels = [
+  ['rgb', ''],
+  ['red', 'Red'],
+  ['green', 'Green'],
+  ['blue', 'Blue'],
+] as const
 const rdf = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#'
 const xml = 'http://www.w3.org/XML/1998/namespace'
 type Name = { uri: string; key: string }
@@ -609,8 +617,7 @@ function parseXmp(text: string, filename: string): ImportedPreset {
     preset.mixer = bands
     notes.add('HSL 按八色整组导入，未指定的色段设为 0。')
   }
-  for (const channel of channels) {
-    const suffix = channel === 'rgb' ? '' : channel[0].toUpperCase() + channel.slice(1)
+  for (const [channel, suffix] of xmpCurveChannels) {
     const modern = take('ToneCurvePV2012' + suffix)
     const legacy = take('ToneCurve' + suffix)
     const item = modern ?? legacy

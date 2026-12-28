@@ -52,6 +52,47 @@ test('Disabled, absent, software, insufficient and failing adapters preserve the
   await verify('device')
 })
 
+test('A device without room for the Luma offset replays all curves on the RGB16 CPU path', async t => {
+  const original = Object.getOwnPropertyDescriptor(navigator, 'gpu')
+  t.after(() => {
+    if (original) Object.defineProperty(navigator, 'gpu', original)
+    else Reflect.deleteProperty(navigator, 'gpu')
+  })
+  const limits = new Proxy({}, { get: (_, key) => key === 'maxUniformBufferBindingSize' ? 160 : 2 ** 30 })
+  const adapter = { info: {}, limits, features: new Set(['core-features-and-limits']) }
+  Object.defineProperty(navigator, 'gpu', {
+    configurable: true, value: { requestAdapter: async () => adapter },
+  })
+  const request = blank()
+  request.curves = {
+    rgb: [[0, 0], [80, 100], [255, 251]],
+    luma: [[0, 5], [142, 87], [255, 229]],
+    red: [[0, 2], [170, 186], [255, 249]],
+  }
+  const result = await renderPrecision(input, request)
+  assert.deepEqual(result.backend, { kind: 'cpu', reason: 'limits' })
+  assert.deepEqual(result.image, renderCpu(input, request, 0))
+  delete request.curves.luma
+  assert.notDeepEqual(result.image, renderCpu(input, request, 0))
+})
+
+test('Extreme Luma steps keep RGB16 precision through CPU fallback, including reversed steps', async () => {
+  const ramp = {
+    width: 257, height: 256, transfer: 'srgb' as const, scale: 1 as const,
+    data: Uint16Array.from({ length: 257 * 256 * 3 }, (_, i) => Math.floor(i / 3)),
+  }
+  for (const [a, b] of [[0, 255], [255, 0]]) {
+    const request = blank()
+    request.curves = { luma: [[0, a], [123, a], [124, b], [255, b]] }
+    const result = await renderPrecision(ramp, request)
+    assert.deepEqual(result.backend, { kind: 'cpu', reason: 'limits' })
+    assert.deepEqual(result.image, renderCpu(ramp, request, 0))
+    const segment = result.image.data.subarray(3 * 123 * 257, 3 * 124 * 257)
+    assert.ok(new Set(segment).size > 250)
+    assert.ok(segment.some(value => value % 257 !== 0))
+  }
+})
+
 test('Hard masks and finishing replay the complete edit on CPU, never a partial WebGPU frame', async () => {
   const finish = defaultFinish()
   finish.post.exposure = -1

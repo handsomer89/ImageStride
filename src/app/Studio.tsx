@@ -1269,6 +1269,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         ) : panel === '曲线' ? (
           <CurvePanel
             curves={edit.curves}
+            preview={processed && (draft || precisionPending) ? undefined : processed}
+            crop={preview.crop}
             onChange={(curves, commit) => {
               const e = { ...current.edit, curves, manualCurves: !!curves }
               if (commit) setEdit(e, '曲线')

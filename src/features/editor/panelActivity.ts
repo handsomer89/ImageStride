@@ -1,5 +1,6 @@
 import { groups, sizeOf, type Edit, type Photo } from '../../core/model.ts'
 import { curveLut, type Curves } from '../../engine/curves.ts'
+import { isLumaIdentity } from '../../engine/luma.ts'
 import { developForPhoto, hasDevelop } from '../../engine/develop/settings.ts'
 import { hasFinish } from '../../engine/finishing/settings.ts'
 import { hasLighting } from '../../engine/lighting/settings.ts'
@@ -19,6 +20,7 @@ import { hasBlend, hasClothing, hasLens, hasMatte, hasSelection } from './panelM
 function hasCurve(curves: Curves) {
   // Match the renderer, including identity curves with intermediate nodes
   // and a master curve cancelled by all three channel curves.
+  if (!isLumaIdentity(curves.luma)) return true
   const master = curveLut(curves.rgb)
   return [curves.red, curves.green, curves.blue].some((points) => {
     const channel = points?.length ? curveLut(points) : null

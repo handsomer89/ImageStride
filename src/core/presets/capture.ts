@@ -269,6 +269,7 @@ export function presetKeywords(p: Preset) {
   if (p.complexion) terms.push('AI 匀肤')
   if (p.repair?.mode && p.repair.mode !== 'classic') terms.push('AI 祛瑕')
   if (p.mixer) terms.push('HSL')
+  if (p.curves?.luma) terms.push('明度曲线')
   if (p.lut) terms.push('LUT')
   if (p.develop) {
     const d = p.develop

@@ -14,6 +14,7 @@ import { gpuProcess, gpuDevelop, gpuFinish } from './gpu'
 import { applyFinish, hasFinish } from './finishing'
 import { applyHealing } from './healing'
 import { applyCurves } from './curves'
+import { isLumaIdentity } from './luma'
 import { applyLut } from './lut'
 import { applySemantic, type Overlay } from './masks/semantic'
 import { applyGarment } from './garment'
@@ -58,11 +59,14 @@ export function renderPixels(raw: ImageData, edit: Edit, overlay: Overlay = fals
   const source = edit.complexion ? applyComplexion(repaired, edit.complexion) : repaired
   // Keep tiny thumbnails on CPU to avoid readback overhead.
   let result = hardware && raw.width * raw.height >= 100000 ? gpuProcess(source, edit) : null
+  // In WebGL the active Luma graph includes both its master and its RGB
+  // channels in the existing adjustment pass. Never apply these twice.
+  const graphRendered = result && !isLumaIdentity(edit.curves?.luma)
   if (!result) {
     result = processImage(source, edit.values, edit.individuals, edit.softExposure)
     if (edit.mixer) result = mixColors(result, edit.mixer)
   }
-  if (edit.curves) result = applyCurves(result, edit.curves)
+  if (edit.curves && !graphRendered) result = applyCurves(result, edit.curves)
   if (edit.lut) result = applyLut(result, edit.lut)
   if (edit.local || overlay === true)
     result = applyLocal(result, edit.local ?? localDefaults, overlay === true)

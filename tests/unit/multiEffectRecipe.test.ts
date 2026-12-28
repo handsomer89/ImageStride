@@ -544,7 +544,7 @@ test('裁剪比例预计算、套用与同步一致，按目标裁剪后的尺�
   assert.deepEqual(s.events, [])
 })
 
-test('直接导出与精修套用一致，旧单值联动双侧，新单侧、手调和明确的零值各自保留', async () => {
+test('直接导出与精修套用一致，保留手调曲线、双侧联动、独立单侧和明确的零值', async () => {
   const s = setup()
   const { prepareLook } = source<typeof import('../../src/features/export/prepareLook.ts')>(
     'features/export/prepareLook',
@@ -566,14 +566,14 @@ test('直接导出与精修套用一致，旧单值联动双侧，新单侧、�
   const previous = saved([head], [pose])
   previous.values.armsRight = 11
   previous.manual = ['armsRight']
-  const edit = { ...blank(), portrait: previous }
+  const edit: Edit = { ...blank(), portrait: previous, curves: { rgb: [[0, 5], [255, 255]] }, manualCurves: true }
   const photo = { id: 'target', width: 1024, height: 1024, edit } as Photo
   const original = structuredClone(photo)
   const left = { forehead: 8, eyeDistance: 5, shoulders: 6, arms: 34 }
   const base = { name: '左右控制', values: {}, develop: { ...developDefaults, brightDetail: 72 } }
   const cases: Preset[] = [
     { ...base, portrait: left },
-    { ...base, portrait: left, independentSides: true },
+    { ...base, portrait: left, independentSides: true, curves: { luma: [[0, 0], [64, 51], [255, 255]] } },
     { ...base, portrait: { ...left, armsRight: 0, shouldersRight: 9 } },
   ]
   for (const input of cases) {
@@ -584,6 +584,8 @@ test('直接导出与精修套用一致，旧单值联动双侧，新单侧、�
       const output = await plan.prepare(photo, new AbortController().signal, () => {})
       assert.deepEqual(output.warnings, [])
       assert.deepEqual(output.photo.edit, expected.edit)
+      assert.deepEqual(output.photo.edit.curves, protect || !input.curves ? edit.curves : input.curves)
+      assert.equal(output.photo.edit.manualCurves, protect || !input.curves)
       const values = output.photo.edit.portrait!.values
       assert.equal(
         values.armsRight,

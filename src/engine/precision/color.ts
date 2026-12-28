@@ -1,3 +1,6 @@
+import { fromDisplay, toDisplay, inverse, display, lookup, prepareTransfer } from '../srgb.ts'
+import { lumaCurve, mapLuma, mapLinearLuma } from '../luma.ts'
+export { fromDisplay, toDisplay } from '../srgb.ts'
 import type { Edit } from '../../core/model.ts'
 import { responses, type RawProfile } from '../develop/profile.ts'
 import { defaults, tonalDelta } from '../imaging.ts'
@@ -26,23 +29,6 @@ export function colorParameters(edit: Edit) {
 const f = Math.fround
 const bound = (v: number) => Math.max(0, Math.min(255, v))
 const luma = (r: number, g: number, b: number) => f(0.299 * r + 0.587 * g + 0.114 * b)
-let inverse: Float32Array, display: Float32Array
-function prepareTransfer() {
-  if (inverse) return
-  inverse = new Float32Array(65536)
-  display = new Float32Array(65536)
-  for (let i = 0; i < 65536; i++) {
-    const v = i / 65535
-    inverse[i] = v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
-    display[i] = 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)
-  }
-}
-function lookup(table: Float32Array, i: number) {
-  const left = Math.min(65534, Math.floor(i))
-  return f(table[left] + (table[left + 1] - table[left]) * (i - left))
-}
-export const fromDisplay = (v: number) => lookup(inverse, v * 257)
-export const toDisplay = (v: number) => lookup(display, Math.min(65535, v * 65535))
 export function thumbnailChannel(code: number) {
   prepareTransfer()
   return display[code]
@@ -208,7 +194,6 @@ function maskStages({ local, semantic }: Edit, width: number, height: number) {
 
 export function colorPipeline(input: LinearSurface, edit: Edit, width: number, height: number) {
   prepareTransfer()
-  const read = makeInput(input, edit)
   const a = { ...defaults, ...edit.values }
   const tone = a.shadows || a.highlights || a.contrast || a.whites || a.blacks ? tonalDelta(a) : null
   const sat = 1 + a.saturation / 100, vibrance = a.vibrance / 100
@@ -217,10 +202,25 @@ export function colorPipeline(input: LinearSurface, edit: Edit, width: number, h
   const mixer = edit.mixer && buildTable(edit.mixer)
   const curves = edit.curves
   const master = curves?.rgb?.length ? floatCurve(curves.rgb) : null
-  const single = curves && [curves.red, curves.green, curves.blue].map(c => c?.length ? floatCurve(c) : null)
+  const lightCurve = lumaCurve(curves?.luma)
+  const single = curves && (master || curves.red?.length || curves.green?.length || curves.blue?.length)
+    ? [curves.red, curves.green, curves.blue].map(c => c?.length ? floatCurve(c) : null)
+    : null
   const cube = floatLut(edit.lut)
   const masks = maskStages(edit, width, height)
-  if (!global && !mixer && !single && !cube && !masks.length) return read
+  if (!global && !mixer && !single && !cube && !masks.length) {
+    if (!lightCurve) return makeInput(input, edit)
+    // With only Luma, avoid a linear → display → linear round trip for
+    // every input channel. Protected RAW still goes through its shoulder.
+    if (!needsShoulder(input) && !edit.develop?.profile?.amount && !a.temp && !a.tint && !a.exposure) {
+      const raw = input.data
+      if (input.transfer) return (src: number, dst: Float32Array, i: number) =>
+        mapLinearLuma(lightCurve, inverse[raw[src]], inverse[raw[src+1]], inverse[raw[src+2]], dst, i)
+      return (src: number, dst: Float32Array, i: number) =>
+        mapLinearLuma(lightCurve, f(raw[src]/65535), f(raw[src+1]/65535), f(raw[src+2]/65535), dst, i)
+    }
+  }
+  const read = makeInput(input, edit)
   let noise = 0x7a61bcd
   // Four neighbouring taps use the original, ungraded image. Their indices
   // are independent of orientation and can safely straddle tile boundaries.
@@ -275,6 +275,7 @@ export function colorPipeline(input: LinearSurface, edit: Edit, width: number, h
         dst[i + c] = curve ? lookup(curve, v * 257) : v
       }
     }
+    if (lightCurve) mapLuma(lightCurve, dst[i], dst[i + 1], dst[i + 2], dst, i)
     if (cube) cube(dst, i)
     for (let m = 0; m < masks.length; m++) masks[m](dst, i, x, y)
   }

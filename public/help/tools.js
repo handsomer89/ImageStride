@@ -229,7 +229,7 @@ window.ImageStrideHelp.push(
   {
     id: 'mixer',
     group: '编辑工具',
-    title: 'HSL 混色与通道曲线',
+    title: 'HSL 混色、RGB 与明度曲线',
     html: `
     <h3>混色只改一个颜色范围</h3>
     <p>右栏「混色」按红、橙、黄、绿、青、蓝、紫、洋红排列。色相负值向前一个色带、正值向后一个色带偏移，首尾相接。饱和度控制颜色浓淡，明度控制这组颜色的亮暗。三者均为 −100 到 100，相邻色带会自然过渡，中性灰受影响较少。</p>
@@ -244,6 +244,17 @@ window.ImageStrideHelp.push(
       <li>选中点后可直接编辑「输入」「输出」。方向键每次微调 1，加 Shift 每次 10。相邻点不能互相穿过。右键点中间控制点，或选中后按 Delete、Backspace 或点「删除控制点」。首尾端点保留。</li>
       <li>「线性」清当前通道曲线。「柔和」提暗压亮，「对比」加强 S 形，「褪色」抬黑、压白。样式替换当前通道，单色通道也会产生明显偏色。「重置全部曲线」清全部通道。</li>
     </ol>
+    <h3 id="luma-curve">明度曲线，调对比时尽量保色</h3>
+    <p>人像已经调好肤色，想单独加强明暗对比，可在右栏「曲线」点 RGB 后面的「明度」，再点「对比」。想只提亮中间调，可从「线性」开始，在中点加一个控制点，把输入 128 的输出改成 142。「线性」只清当前通道。</p>
+    <p>明度直方图按裁剪后的调色预览估算，忽略全透明像素和最后叠加的文字、贴图。拖动时保持原图表，松手后随预览刷新。检查细节请放大到 100%。</p>
+    <p>界面依次是 RGB、明度、红、绿、蓝。实际先算 RGB，再分别调红绿蓝，最后对调好的颜色应用明度曲线。点击顺序不影响结果。明度按线性光亮度调整，灰阶点位与 RGB 对应。强提亮暗部或饱和高光时会适当降低饱和度。后续滤镜和局部调整仍能改变颜色。</p>
+    <p>旧照片未调明度时效果不变。明度随曲线整组复制、同步和保存到原生预设，XMP 导出会提示跳过。支持的高精度照片自动保留浮点处理，显卡不可用或明度曲线过陡时由高精度 CPU 计算。输出位深见<a href="#precision-export">高级输出</a>。</p>
+    <h3 id="luma-english" lang="en">Luma curve and histogram</h3>
+    <div lang="en">
+      <p>Open Curves on the right. Choose Luma next to RGB, then try Contrast. To lift midtones, start with Linear, add a point and set Input to 128 and Output to 142. Linear resets only the selected channel. The histogram samples the cropped preview after you release the point. It excludes transparent pixels and final text or image layers.</p>
+      <p>The tabs read RGB, Luma, Red, Green, Blue. Rendering applies RGB first, then the individual color curves, then Luma, regardless of click order. Luma uses linear-light luminance to preserve the color you set. Deep shadows and very saturated highlights may lose saturation when lifted. Filters and local edits follow.</p>
+      <p>Existing edits stay unchanged until you use Luma. Copy, sync and native presets keep the curves together. XMP export lists Luma as skipped. For <a href="#precision-english">high precision</a>, steep curves and devices without WebGPU use floating-point CPU processing.</p>
+    </div>
     <aside>曲线让黑位、白位挤成一片时，先检查两端控制点。要按阴影、中间调和高光分别染色，请看<a href="#finishing">颜色分级</a>。</aside>
     `,
   },

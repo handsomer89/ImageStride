@@ -1,19 +1,32 @@
-import { tr } from '../../i18n/index'
-import { useRef, useState, type MouseEvent, type PointerEvent } from 'react'
+import { locale, tr } from '../../i18n/index'
+import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
 import { RotateCcw, Trash2 } from 'lucide-react'
+import { full } from '../../core/cropGeometry.ts'
+import type { Crop } from '../../core/model.ts'
+import { plotCurve } from '../../engine/curveSpline.ts'
 import {
   channels,
-  curveLut,
   orderedPoints,
   type Channel,
   type CurvePoint,
   type Curves,
 } from '../../engine/curves.ts'
+import { lumaCode } from '../../engine/luma.ts'
 import './curves.css'
 
-type Props = { curves?: Curves; onChange: (curves: Curves | undefined, commit: boolean) => void }
+type Props = {
+  curves?: Curves
+  preview?: HTMLCanvasElement | null
+  crop: Crop | null
+  onChange: (curves: Curves | undefined, commit: boolean) => void
+}
 const names = { rgb: 'RGB', red: '红', green: '绿', blue: '蓝' }
-const colors = { rgb: '#ebedf1', red: '#fc6f68', green: '#68d994', blue: '#68a0ff' }
+function channelName(channel: Channel) {
+  // 明度 in the HSL mixer is Lightness. This curve has a separate name.
+  if (channel === 'luma') return locale() === 'en-US' ? 'Luma' : '明度'
+  return tr(names[channel])
+}
+const colors = { rgb: '#ebedf1', red: '#fc6f68', green: '#68d994', blue: '#68a0ff', luma: '#f5cb7c' }
 const styles: Record<string, CurvePoint[]> = {
   柔和: [
     [0, 0],
@@ -56,12 +69,50 @@ function move(points: CurvePoint[], index: number, [x, y]: CurvePoint) {
 }
 
 function path(points: CurvePoint[]) {
-  return 'M' + Array.from(curveLut(points), (y, x) => x + ',' + (255 - y)).join(' L')
+  return 'M' + Array.from(plotCurve(points), (y, x) => x + ',' + (255 - y).toFixed(2)).join(' L')
+}
+
+// Sample the displayed preview, never the full RAW. Nearest samples keep
+// adjacent saturated colours separate instead of inventing a new midpoint.
+function lumaHistogram(image: HTMLCanvasElement, crop: Crop) {
+  if (!image.width || !image.height) return
+  const w = image.width * crop.w
+  const h = image.height * crop.h
+  const thumb = document.createElement('canvas')
+  const scale = Math.min(1, 320 / Math.max(w, h))
+  thumb.width = Math.max(1, Math.round(w * scale))
+  thumb.height = Math.max(1, Math.round(h * scale))
+  const ctx = thumb.getContext('2d', { willReadFrequently: true })
+  if (!ctx) return
+  ctx.imageSmoothingEnabled = false
+  ctx.drawImage(image, image.width * crop.x, image.height * crop.y, w, h, 0, 0, thumb.width, thumb.height)
+  const { data } = ctx.getImageData(0, 0, thumb.width, thumb.height)
+  const bins = new Uint32Array(256)
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3]) bins[Math.round(lumaCode(data[i], data[i + 1], data[i + 2]))]++
+  }
+  const peak = Math.max(1, ...bins)
+  let d = 'M0,255'
+  for (let i = 0; i < bins.length; i++)
+    d += ' L' + i + ',' + (255 - 217 * Math.sqrt(bins[i] / peak)).toFixed(1)
+  return d + ' L255,255Z'
+}
+
+function LumaHistogram({ preview, crop }: Pick<Props, 'preview' | 'crop'>) {
+  const [d, setPath] = useState<string>()
+  useEffect(() => {
+    // The parent omits transient drag frames. Keep the previous chart until
+    // a stable preview arrives, but clear it while switching photographs.
+    if (preview !== undefined) setPath(preview ? lumaHistogram(preview, crop ?? full) : undefined)
+  }, [preview, crop])
+  return d ? (
+    <path role="img" aria-label={tr('明度直方图 · 当前预览')} d={d} fill="#d0d6de" opacity=".24" />
+  ) : null
 }
 
 type Drag = { id: number; index: number; points: CurvePoint[]; start?: Curves; changed: boolean }
 
-export default function CurvePanel({ curves, onChange }: Props) {
+export default function CurvePanel({ curves, preview, crop, onChange }: Props) {
   const [channel, setChannel] = useState<Channel>('rgb')
   const [selection, select] = useState(0)
   const dragging = useRef<Drag | null>(null)
@@ -144,14 +195,14 @@ export default function CurvePanel({ curves, onChange }: Props) {
             <button
               key={c}
               aria-pressed={channel === c}
-              title={tr('{0}通道', tr(names[c]))}
+              title={c === 'luma' ? tr('调整明暗，尽量保持色相与饱和度') : tr('{0}通道', channelName(c))}
               onClick={() => {
                 setChannel(c)
                 select(0)
               }}
             >
               <i style={{ background: colors[c] }} />
-              {tr(names[c])}
+              {channelName(c)}
               {curves?.[c] && <b />}
             </button>
           ))}
@@ -160,7 +211,7 @@ export default function CurvePanel({ curves, onChange }: Props) {
           <svg
             viewBox="-7 -7 269 269"
             tabIndex={0}
-            aria-label={tr('{0} 曲线控制点', tr(names[channel]))}
+            aria-label={tr('{0} 曲线控制点', channelName(channel))}
             onPointerDown={startDrag}
             onPointerMove={(e) => {
               const drag = dragging.current
@@ -188,6 +239,7 @@ export default function CurvePanel({ curves, onChange }: Props) {
               e.stopPropagation()
             }}
           >
+            {channel === 'luma' && <LumaHistogram preview={preview} crop={crop} />}
             <g stroke="#404247" strokeWidth=".8" fill="none">
               <rect width="255" height="255" />
               {[63.75, 127.5, 191.25].map((n) => (
@@ -266,7 +318,7 @@ export default function CurvePanel({ curves, onChange }: Props) {
                 update(points, true)
               }}
             >
-              {tr(name)}
+              {tr(name === '对比' && locale() === 'en-US' ? '对比度' : name)}
             </button>
           ))}
         </div>

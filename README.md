@@ -31,7 +31,7 @@
 | 场景 | 操作与说明 |
 | --- | --- |
 | 一组照片里挑出好表情 | [相似组与选片](docs/culling.md)、[人像复核](docs/portrait-review.md)、[双屏工作区](docs/workspace.md)、收藏与色标、虚拟副本 |
-| 高感、逆光、室内混光 | [RAW 解码和机型](docs/raw-info.md)、[降噪和调色](docs/develop.md)、[曲线与 LUT](docs/lut.md)、[多图对色](docs/harmonize.md)与[后调色](docs/finishing.md) |
+| 高感、逆光、室内混光 | [RAW 解码和机型](docs/raw-info.md)、[降噪和调色](docs/develop.md)、[RGB 与明度曲线](docs/luma.md)、[LUT](docs/lut.md)、[多图对色](docs/harmonize.md)与[后调色](docs/finishing.md) |
 | 合照中分别调整人物 | [人像精修](docs/portrait.md)、[肤质](docs/skin-frequency.md)、[体态与背景保护](docs/background-guard.md)、[跨照片人物匹配](docs/matching.md) |
 | 调整衣物、背景与光影 | [衣物精修](docs/garment.md)、[背景抠图](docs/matting.md)、[局部蒙版](docs/local-retouch.md)、[光影布置](docs/lighting.md)、[景深](docs/lens.md) |
 | 清理杂物或替换局部 | [手动修补](docs/healing.md)、[本机 AI 工作流](docs/workflows.md)、[透明图层和原尺寸合成](docs/generation-hd.md) |

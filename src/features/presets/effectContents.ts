@@ -21,7 +21,7 @@ const finishGroupNames: Record<FinishGroup, string> = {
   selective: '可选颜色',
   grade: '颜色分级',
 }
-const channelNames = { rgb: 'RGB', red: '红', green: '绿', blue: '蓝' }
+const channelNames = { rgb: 'RGB', luma: '明度曲线', red: '红', green: '绿', blue: '蓝' }
 const n = (x: number) => (x > 0 ? '+' + x : String(x))
 
 function portraitValues(p: NonNullable<Preset['portrait']>) {

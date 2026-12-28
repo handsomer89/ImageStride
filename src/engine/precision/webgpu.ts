@@ -1,6 +1,7 @@
 /// <reference types="@webgpu/types" />
 import type { Edit } from '../../core/model.ts'
-import { channels, floatCurve } from '../curves.ts'
+import { floatCurve, orderedPoints } from '../curveSpline.ts'
+import { lumaCurve } from '../luma.ts'
 import { hasFinish } from '../finishing/settings.ts'
 import { defaults, tonalDelta } from '../imaging.ts'
 import type { LocalAdjust } from '../localAdjust.ts'
@@ -42,10 +43,14 @@ function supported(edit: Edit) {
 // At most 70 MiB of GPU allocations (including staging) plus one <14 MiB
 // CPU upload tile. A 45 MP frame need never fit a single GPU buffer.
 const edge = 1536
+// Frame ends in a scalar table offset, rounded to the WGSL struct's
+// 16-byte alignment. The combined curve and 33³ Cube table stays <2 MiB.
+const frameWords = 44
 function fits(limits: GPUSupportedLimits) {
   const bytes = edge * edge * 6
   return limits.maxTextureDimension2D >= edge &&
     limits.maxBufferSize >= bytes && limits.maxStorageBufferBindingSize >= bytes &&
+    limits.maxUniformBufferBindingSize >= frameWords * 4 &&
     limits.maxStorageBuffersPerShaderStage >= 4 && limits.maxStorageTexturesPerShaderStage >= 1 &&
     limits.maxSampledTexturesPerShaderStage >= 1 && limits.maxComputeInvocationsPerWorkgroup >= 64 &&
     limits.maxComputeWorkgroupSizeX >= 64 && limits.maxComputeWorkgroupsPerDimension >= edge * edge / 64
@@ -138,6 +143,7 @@ type Resources = {
   name: string
   software: boolean
   buffers: Map<string, GPUBuffer>
+  luma?: { table: Float32Array; offset: number; buffer: GPUBuffer }
   high?: GPUTexture
   pipelines?: GPUComputePipeline[]
   released?: boolean
@@ -172,7 +178,7 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
     return b
   }
   const usage = GPUBufferUsage
-  const info = new Uint32Array(40)
+  const info = new Uint32Array(frameWords)
   const params = buffer('params', info.byteLength, usage.UNIFORM | usage.COPY_DST)
   const local = activeLocal(edit)
   if (local) {
@@ -187,8 +193,12 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
   // curves separate so neither lookup rounds to a byte or integer node.
   const a = edit.values
   const hasTone = !!(a.contrast || a.shadows || a.highlights || a.whites || a.blacks)
-  const curves = channels.map(c => edit.curves?.[c])
-  const points = curves.filter(c => c?.length).length * 65536
+  // These four offsets fill p.curves exactly. A fifth would overwrite
+  // p.low.x (Cube domain minimum). Luma also stores linear target values.
+  const { rgb, red: rCurve, green: gCurve, blue: bCurve, luma } = edit.curves ?? {}
+  const curves = [rgb, rCurve, gCurve, bCurve]
+  const light = lumaCurve(luma)
+  const points = curves.filter(c => c?.length).length * 65536 + (light?.length ?? 0)
   const lut = edit.lut
   const cube = lut?.enabled && lut.strength ? preparedLutTable(lut) : undefined
   const tables = buffer('tables', (4096 + points + (cube?.table.length ?? 0)) * 4, usage.STORAGE | usage.COPY_DST)
@@ -206,6 +216,16 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
     device.queue.writeBuffer(tables, 4 * offset, floatCurve(curve))
     offset += 65536
   })
+  if (light) {
+    info[40] = offset
+    // The spline is immutable and keyed by its knots across worker jobs.
+    // A changed Cube or RGB stack can move it or replace the backing buffer.
+    const cached = resources.luma
+    if (cached?.table !== light || cached.offset !== offset || cached.buffer !== tables) {
+      device.queue.writeBuffer(tables, 4 * offset, light)
+      resources.luma = { table: light, offset, buffer: tables }
+    }
+  } else resources.luma = undefined
   const source = buffer('source', w * h * 6, usage.STORAGE | usage.COPY_DST)
   const spatial = local && local.kind !== 'luminance' ? local : undefined
   const table = new Float32Array((cols + rows + (spatial ? w + h : 0)) * 4)
@@ -317,6 +337,15 @@ export function createGpuSession() {
     // softExposure flag unchanged so those edits still use linear EV.
     edit = { ...edit, values: { ...defaults, ...edit.values } }
     if (!supported(edit)) return { reason: 'effects' }
+    if (edit.curves?.luma?.length) {
+      // Very steep transitions magnify small differences in GPU sRGB pow()
+      // and dot(). Keep those graphs on the high-depth CPU transfer tables.
+      const points = orderedPoints(edit.curves.luma)
+      for (let i = 1; i < points.length; i++) {
+        const [x, y] = points[i], [prevX, prevY] = points[i - 1]
+        if (Math.abs(y - prevY) > 4 * (x - prevX)) return { reason: 'limits' }
+      }
+    }
     if (edit.lut?.enabled && edit.lut.strength) {
       // Narrow domains may collapse in f32. Preserve the CPU's f64 domain
       // arithmetic instead of dividing by zero or using the wrong Cube cell.

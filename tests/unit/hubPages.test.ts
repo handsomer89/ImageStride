@@ -141,6 +141,22 @@ test('万条目录只加载前 24 款。排行不碰搜索表，筛选不发送�
   assert.equal(requests.at(-1), base + more[0] + '.isidx')
 })
 
+test('GitHub 共享明度曲线按摘要和原生点格式校验，无效控制点不能通过', async (t) => {
+  const { files, requests } = await fixture(t)
+  const url = endpoints.github + 'presets/look-0/2.islook'
+  const load = (luma: number[][]) => {
+    const packet = JSON.parse(payload.toString())
+    packet.preset.curves = { luma }
+    const bytes = Buffer.from(JSON.stringify(packet))
+    files.set(url, bytes)
+    return fetchPreset({ ...item(0), kind: 'preset', source: 'official', sha256: hash(bytes) })
+  }
+  const luma = [[0, 0], [64, 48], [255, 255]]
+  assert.deepEqual((await load(luma)).curves, { luma })
+  await assert.rejects(load([[0, 0], [0, 80], [255, 255]]), /超出范围/)
+  assert.deepEqual(requests, [url, url])
+})
+
 test('与随附样片相同的图零传输，重复的前后图只请求一次，GitHub 无 Cloudflare 请求', async (t) => {
   const { files, requests } = await fixture(t)
   const row: HubEntry = { ...item(1), kind: 'preset', source: 'official', previewSha256: '0'.repeat(64) }

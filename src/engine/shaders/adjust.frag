@@ -4,10 +4,10 @@ precision highp int;
 precision highp sampler2D;
 precision highp isampler2D;
 
-uniform sampler2D original, curves, rowTotals, rowWeight;
+uniform sampler2D original, curves, lumaGraph, rowTotals, rowWeight;
 uniform isampler2D noiseField;
 uniform ivec2 fullSize, origin, inset, extent;
-uniform bool usePortrait, useMixer;
+uniform bool usePortrait, useMixer, useLuma;
 uniform int radius, people;
 uniform vec4 faces[32]; // 全图中的中心和椭圆半轴
 uniform vec3 overrides[32];
@@ -85,6 +85,31 @@ vec3 mixBands(vec3 rgb) {
   return light + chroma * (clamp(ramps, 0.0, 1.0) - 0.5);
 }
 
+// Same neutral-axis gamut bound and shadow guard as engine/luma.ts.
+vec3 encodeSRGB(vec3 linear) {
+  return mix(1.055 * pow(linear, vec3(1.0/2.4)) - 0.055, linear * 12.92,
+             lessThanEqual(linear, vec3(0.0031308)));
+}
+float targetY(int i) {
+  return texelFetch(lumaGraph, ivec2(i & 255, i >> 8), 0).r;
+}
+vec3 graph(vec3 color) {
+  vec3 rgb = vec3(texelFetch(curves, ivec2(int(color.r), 13), 0).r,
+                  texelFetch(curves, ivec2(int(color.g), 13), 0).g,
+                  texelFetch(curves, ivec2(int(color.b), 13), 0).b);
+  float y = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+  float code = unit(encodeSRGB(vec3(y)).x) * 65535.0;
+  int i = min(65534, int(code));
+  float t = mix(targetY(i), targetY(i + 1), code - float(i));
+  float gain = 1.0;
+  if (t > y) {
+    gain = min(4.0, 1.0 + (t - y) / max(y, 0.0031308));
+    float peak = max(rgb.r, max(rgb.g, rgb.b));
+    if (peak > y) gain = min(gain, (1.0 - t) / (peak - y));
+  } else if (y > 0.0) gain = t/y;
+  return quantize(255.0 * encodeSRGB(clamp(t + gain * (rgb - y), 0.0, 1.0)));
+}
+
 void main() {
   ivec2 local = ivec2(gl_FragCoord.xy);
   ivec2 p = local + inset;
@@ -112,5 +137,6 @@ void main() {
   if (grain != 0.0) color += grain * float(texelFetch(noiseField, local, 0).r);
   color = quantize(color);
   if (useMixer) color = quantize(mixBands(color));
+  if (useLuma) color = graph(color);
   result = vec4(color, raw.a) / 255.0;
 }

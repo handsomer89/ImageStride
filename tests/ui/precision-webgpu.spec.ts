@@ -189,6 +189,129 @@ test('WebGPU · local colour, near-boundary pixels, inverted masks and global ti
   expect(Math.max(...errors)).toBeLessThanOrEqual(2)
 })
 
+test('WebGPU · Luma on RGB16 ramps and saturated colors, stacked curves, Cube and tile edges', async ({ page }) => {
+  const errors = await page.evaluate(async allowSoftware => {
+    const { createGpuSession, blank, renderWebGpu, renderCpu, parseCube } = window.precisionTest
+    const session = createGpuSession()
+    const edit = blank()
+    const diff: Record<string, number> = {}
+    async function compare(name: string, input: LinearSurface, edge = 0) {
+      const result = await renderWebGpu(input, edit, edge, { session, allowSoftware })
+      if ('reason' in result) throw Error('WebGPU fallback: ' + result.reason)
+      const gpu = result.image.data
+      const cpu = renderCpu(input, edit, edge).data
+      if (gpu.length !== cpu.length) throw Error('Different geometry')
+      let max = 0
+      for (let i = 0; i < gpu.length; i++) max = Math.max(max, Math.abs(cpu[i] - gpu[i]))
+      diff[name] = max
+      return gpu
+    }
+    try {
+      const gray: LinearSurface = {
+        width: 256, height: 256, scale: 1, transfer: 'srgb',
+        data: Uint16Array.from({ length: 65536 * 3 }, (_, i) => Math.floor(i / 3)),
+      }
+      const width = 3101, height = 43
+      const data = Uint16Array.from({ length: width * height * 3 }, (_, i) => i * 12713 + (i % 7) * 1319)
+      // All corners of the gamut, the sRGB toe and near-neutral highlights.
+      const colors = [0, 1, 17, 2649, 2650, 2651, 7001, 15000, 32767, 47000, 64000, 65534, 65535]
+      let i = 0
+      for (const r of colors) for (const g of colors) for (const b of colors) {
+        data.set([r, g, b], i)
+        i += 3
+      }
+      const swatches: LinearSurface = { width, height, scale: 1, transfer: 'srgb', data }
+      edit.curves = { luma: [[0, 0], [64, 45], [128, 128], [192, 211], [255, 255]] }
+      const s = await compare('gray', gray)
+      for (let i = 0; i < s.length; i += 3) {
+        if (s[i] !== s[i+1] || s[i] !== s[i+2] || (i && s[i] < s[i-3])) throw Error('Gray axis drifted')
+      }
+      if (new Set(s).size < 46000) throw Error('Lost high-depth gradient')
+      await compare('saturated', swatches)
+      edit.curves.luma = [[0, 0], [123, 0], [187, 255], [255, 255]]
+      await compare('steep', swatches)
+      edit.curves.luma = [[0, 143], [78, 230], [255, 255]]
+      await compare('lift', swatches)
+      edit.curves.luma = [[0, 255], [255, 0]]
+      await compare('inverted', swatches)
+      // Exercise all five curve slots and a nonzero Cube minimum at once.
+      edit.curves = {
+        rgb: [[0, 4], [123, 96], [255, 251]],
+        luma: [[0, 19], [120, 160], [255, 252]],
+        red: [[0, 5], [100, 130], [255, 251]],
+        green: [[0, 11], [90, 64], [255, 248]],
+        blue: [[0, 31], [112, 129], [255, 230]],
+      }
+      edit.lut = parseCube([
+        'DOMAIN_MIN .2 .02 -.1', 'DOMAIN_MAX .8 .95 1', 'LUT_3D_SIZE 2',
+        '0 0 0', '0 0 1', '1 0 0', '1 0 1', '0 1 0', '0 1 1', '1 1 0', '1 1 1',
+      ].join('\n'))
+      edit.rotation = 1
+      edit.mirror = true
+      edit.crop = { x: .012, y: .01, w: .95, h: .94 }
+      const raw: LinearSurface = { width, height, scale: 1, protect: true, data }
+      const first = await compare('stacked', raw, 1873)
+      edit.curves.luma = [[0, 0], [72, 72], [255, 255]]
+      const identity = await compare('identity', raw, 1873)
+      if (!first.some((v, j) => Math.abs(v - identity[j]) > 256)) throw Error('Luma had no effect')
+      delete edit.curves.luma
+      const cleared = await compare('cleared', raw, 1873)
+      if (!cleared.every((v, j) => v === identity[j])) throw Error('Stale Luma curve after reset')
+      return diff
+    } finally {
+      session.dispose()
+    }
+  }, software)
+  console.log('Max RGB16 differences by Luma case', errors)
+  expect(Math.max(...Object.values(errors))).toBeLessThanOrEqual(2)
+})
+
+test('WebGPU · Luma keeps one uploaded table until knots, allocation or layout change', async ({ page }) => {
+  const uploads = await page.evaluate(async allowSoftware => {
+    const { createGpuSession, blank, renderWebGpu, renderCpu } = window.precisionTest
+    const session = createGpuSession()
+    const input: LinearSurface = {
+      width: 41, height: 3, scale: 1, transfer: 'srgb',
+      data: Uint16Array.from({ length: 41 * 3 * 3 }, (_, i) => i * 179),
+    }
+    const edit = blank()
+    edit.curves = { luma: [[0, 0], [120, 152], [255, 244]] }
+    const writes: number[] = []
+    const original = GPUQueue.prototype.writeBuffer
+    let count = 0
+    GPUQueue.prototype.writeBuffer = function (...args) {
+      // Master and per-channel curves also use 65536 floats, but their
+      // entries represent 0…255 rather than linear Y in 0…1.
+      const values = args[2]
+      if (values instanceof Float32Array && values.length === 65536 && values[65535] <= 1) count++
+      return original.apply(this, args)
+    }
+    async function render() {
+      const gpu = await renderWebGpu(input, structuredClone(edit), 0, { session, allowSoftware })
+      if ('reason' in gpu) throw Error(gpu.reason)
+      const expected = renderCpu(input, edit, 0)
+      if (!expected.data.every((v, i) => Math.abs(v - gpu.image.data[i]) <= 2)) throw Error('Stale Luma table')
+      writes.push(count)
+    }
+    try {
+      await render()
+      edit.values.exposure = -.5
+      await render()
+      edit.curves.luma![1][1] = 82
+      await render()
+      edit.curves.red = [[0, 11], [255, 200]]
+      await render()
+      delete edit.curves.red
+      await render()
+      return writes
+    } finally {
+      GPUQueue.prototype.writeBuffer = original
+      session.dispose()
+    }
+  }, software)
+  expect(uploads).toEqual([1, 1, 2, 3, 4])
+})
+
 test('WebGPU workspace · reuse, resized crops, software policy, loss and memory errors', async ({ page }) => {
   const report = await page.evaluate(async allowSoftware => {
     const { createGpuSession, renderWebGpu, renderCpu, blank } = window.precisionTest
