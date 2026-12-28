@@ -1,3 +1,4 @@
+import { read, type HealingImage } from './pixels.ts'
 import type { HealingStroke } from './stroke.ts'
 import { lassoMask } from './lasso.ts'
 
@@ -71,7 +72,7 @@ export function brushMask(image: Pick<ImageData, 'width' | 'height'>, stroke: He
 // Only pixels on the outside of the selection can constrain the blend.
 // Hidden RGB in a transparent region cannot supply colour to a nearby edge.
 export function eachEdge(
-  image: ImageData,
+  image: HealingImage,
   mask: BrushMask,
   visit: (x: number, y: number, index: number) => void,
 ) {
@@ -89,7 +90,7 @@ export function eachEdge(
       )
         continue
       const i = 4 * ((top + y) * image.width + left + x)
-      if (image.data[i + 3]) visit(left + x, top + y, i)
+      if (read(image, i + 3)) visit(left + x, top + y, i)
     }
   }
 }

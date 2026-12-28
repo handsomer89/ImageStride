@@ -3,6 +3,7 @@ import { useState, useRef, useCallback, useEffect, useMemo } from 'react'
 import { keepFile, saveLibrary, removePhotos, loadFile, hasTemporaryPhotos } from '../platform/storage'
 import { desktop, type Source } from '../platform/desktop'
 import { importPhoto } from '../engine/render'
+import { importLinear } from '../engine/precision/input'
 import { markExported } from '../features/export/exportTask'
 import { applyMark, planMark, type Mark } from '../features/library/selection'
 import {
@@ -129,15 +130,20 @@ export function useStudio(initial: Library, persistent: boolean) {
     setHistory(empty)
     return p.id
   }
-  async function readImport(file: File | Source) {
+  async function readImport(file: File | Source, selected: boolean) {
     if ('id' in file) {
       const index = file.raw ? await desktop?.rawIndex(file.id) : undefined
+      if (!index && selected && file.raw) {
+        const high = await importLinear(file.id, file.name).catch(() => undefined)
+        if (high) return high
+      }
       const data = index?.png ?? (await loadFile(file.id))
       const photo = await importPhoto(new File([data], file.name))
       return {
         ...photo,
         id: file.id,
         raw: file.raw,
+        precisionSource: file.raw ? 'raw' as const : photo.precisionSource,
         width: index?.width ?? photo.width,
         height: index?.height ?? photo.height,
         camera: index ? index.camera : file.raw ? await desktop?.cameraInfo(file.id) : undefined,
@@ -208,7 +214,7 @@ export function useStudio(initial: Library, persistent: boolean) {
         if (count) setBackgroundImport(tr('正在导入') + ' ' + progress)
         else setImporting(tr('raw' in file && file.raw ? '正在读取 RAW' : '正在导入') + ' ' + progress)
         try {
-          const photo = await readImport(file)
+          const photo = await readImport(file, !count && !pending.length)
           if (photo) pending.push(photo)
         } catch {
           /* Skip damaged or unsupported originals without aborting the batch. */

@@ -1,7 +1,7 @@
 import { imageReader } from '../masks/backgroundImage.ts'
 import type { BackgroundEdit } from '../masks/backdrop.ts'
 import type { Raster } from '../masks/raster.ts'
-import type { ReadAlpha } from './coverage.ts'
+import { plateReader, type GuardPlate, type ReadAlpha } from './coverage.ts'
 import { unit } from './mask.ts'
 import { lineProbe } from './lines.ts'
 
@@ -80,13 +80,14 @@ function known(width: number, height: number, bg: BackgroundEdit): Fill | undefi
 // transverse contrast. All probes read the untouched plate, never a previous
 // fill, so traversal order cannot turn an artefact into a new source.
 export function revealBackground(
-  input: ImageData,
+  input: GuardPlate,
   map: Raster,
   mask: Uint8Array,
   alpha: ReadAlpha,
   bg?: BackgroundEdit,
 ): Fill {
-  const { width, height, data } = input
+  const { width, height } = input
+  const data = plateReader(input)
   const plate = bg && known(width, height, bg)
   if (plate) return plate
   const { w, h } = map
@@ -97,11 +98,13 @@ export function revealBackground(
   function index(x: number, y: number) {
     if (x < 0 || x >= width || y < 0 || y >= height) return -1
     const i = (x + y * width) * 4
-    return data[i + 3] === 255 && alpha(x, y) <= 0.03 ? i : -1
+    return data(i + 3) === 255 && alpha(x, y) <= 0.03 ? i : -1
   }
-  const lum = (i: number) => (data[i] * 3 + data[i + 1] * 6 + data[i + 2]) * 0.1
-  const vertical = lineProbe(width, height, step, data, index, true)
-  const horizontal = lineProbe(height, width, step, data, index, false)
+  const lum = (i: number) => (data(i) * 3 + data(i + 1) * 6 + data(i + 2)) * 0.1
+  const columns = 'read' in input ? new Float64Array(3 * width) : undefined
+  const rows = 'read' in input ? new Float64Array(3 * height) : undefined
+  const vertical = lineProbe(width, height, step, data, index, true, columns)
+  const horizontal = lineProbe(height, width, step, data, index, false, rows)
   const candidate = new Int32Array(4)
   const sign = new Int8Array(4)
   const distance = new Float64Array(4)
@@ -116,13 +119,19 @@ export function revealBackground(
     if (mask[m] <= 5) {
       const i = index(ix, iy)
       if (i >= 0) {
-        for (let c = 0; c < 3; c++) out[c] = data[i + c]
+        for (let c = 0; c < 3; c++) out[c] = data(i + c)
         return true
       }
     }
     const v = vertical(ix, iy)
     const row = horizontal(iy, ix)
     if ((v >= 0 || row >= 0) && (v < 0 || row < 0 || v === row)) {
+      if (columns && rows) {
+        const means = v >= 0 ? columns : rows
+        const start = 3 * (v >= 0 ? ix : iy)
+        for (let c = 0; c < 3; c++) out[c] = means[start + c]
+        return true
+      }
       const colour = Math.max(v, row)
       out[0] = colour >> 16
       out[1] = (colour >> 8) & 255
@@ -230,7 +239,7 @@ export function revealBackground(
       }
     }
     if (selected < 0) return false
-    for (let k = 0; k < 3; k++) out[k] = data[selected + k] * (1 - local) + out[k] * local
+    for (let k = 0; k < 3; k++) out[k] = data(selected + k) * (1 - local) + out[k] * local
     return true
   }
 }

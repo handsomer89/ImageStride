@@ -89,7 +89,7 @@ function makeThumbnail({ width, height, colors, bits, data }) {
   return png({ width: w, height: h, colors, bits, data: out })
 }
 
-async function wasmDecode({ file: path, fbdd, recover, thumbnail, backend }, info) {
+async function wasmDecode({ file: path, fbdd, recover, thumbnail, backend, linear }, info) {
   // The decoder build uses a wasm32 heap with a 2 GiB maximum.
   const heap = 2 ** 31
   if (info.size >= heap) throw new Error('RAW 文件超出解码器可用内存')
@@ -105,7 +105,7 @@ async function wasmDecode({ file: path, fbdd, recover, thumbnail, backend }, inf
         : input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength),
     )
     const samples = decoder.getRawWidth() * decoder.getRawHeight()
-    if (samples * (recover ? 14 : 8) + input.length >= heap) throw new Error('RAW 像素尺寸超出解码器可用内存')
+    if (samples * (recover || linear ? 14 : 8) + input.length >= heap) throw new Error('RAW 像素尺寸超出解码器可用内存')
     const camera = cameraSummary(decoder)
     let width, height
     // For special sensor layouts or odd sizes, do not infer the native
@@ -125,7 +125,16 @@ async function wasmDecode({ file: path, fbdd, recover, thumbnail, backend }, inf
     decoder.setHalfSize(thumbnail ? 1 : 0)
     decoder.setUseCameraWb(1)
     decoder.setOutputColor(1)
-    if (recover) reserveHeadroom(decoder)
+    if (linear) {
+      // Match native scene-linear scaling, including recovery. The PNG
+      // path reserves an extra stop and cannot supply this frame.
+      decoder.setOutputBps(16)
+      decoder.setNoAutoBright(1)
+      decoder.setBright(1)
+      decoder.setHighlight(recover ? 2 : 0)
+      decoder.setGamma(0, 1)
+      decoder.setGamma(1, 1)
+    } else if (recover) reserveHeadroom(decoder)
     else {
       decoder.setOutputBps(8)
       decoder.setGamma(0, 1 / 2.4)
@@ -136,6 +145,17 @@ async function wasmDecode({ file: path, fbdd, recover, thumbnail, backend }, inf
     // The memory writer already applies the orientation from the camera.
     // Reading its final dimensions avoids rotating portrait photographs twice.
     const bitmap = decoder.dcrawMakeMemImage()
+    if (linear) {
+      const { width, height, colors, bits, data } = bitmap
+      const { maxLinearBytes } = require('./linear-limit.mjs')
+      if (colors !== 3 || bits !== 16 || !ArrayBuffer.isView(data) ||
+        data.byteLength !== width * height * 6 || data.byteLength > maxLinearBytes)
+        throw Error('RAW 输出像素格式不支持')
+      const packed = new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice()
+      const frame = linearFrame({ width, height, stride: width * 6, version: LibRaw.version(), data: packed },
+        { fbdd, recover }, 'libraw-wasm')
+      return { frame: { ...frame, camera } }
+    }
     if (thumbnail) {
       if (bitmap.width * 2 !== width || bitmap.height * 2 !== height) return { fallback: true }
       const small = makeThumbnail(bitmap)
@@ -168,7 +188,7 @@ async function decode(request) {
     try {
       bitmap = await nativeBitmap(request, controller.signal)
     } catch (error) {
-      if (controller.signal.aborted || linear || backend === 'native')
+      if (controller.signal.aborted || backend === 'native')
         throw Object.assign(Error('RAW 解码器意外退出'), { native: true, code: error.code, exitCode: error.exitCode })
       if (error.code === 'ERR_CHILD_PROCESS_EXITED') nativeCrash = { exitCode: error.exitCode }
     } finally {
@@ -176,7 +196,7 @@ async function decode(request) {
     }
     if (bitmap?.fallback) return bitmap
     if (bitmap) {
-      if (linear) return { frame: linearFrame(bitmap, request) }
+      if (linear) return { frame: { ...linearFrame(bitmap, request), camera: bitmap.camera } }
       parentPort.postMessage({ local: true })
       const { camera, width, height } = bitmap
       if (thumbnail) {
@@ -189,7 +209,6 @@ async function decode(request) {
       }
     }
   }
-  if (linear) throw Error('RAW 输出像素格式不支持')
   parentPort.postMessage({ local: true, wasm: true, nativeCrash })
   return wasmDecode(request, info)
 }

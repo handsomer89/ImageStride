@@ -1,3 +1,4 @@
+import { read, type HealingImage } from './pixels.ts'
 import { eachEdge, type BrushMask } from './mask.ts'
 
 type Grid = { w: number; h: number; pixels: Float32Array }
@@ -64,29 +65,29 @@ function solve(level: Grid) {
   }
 }
 
-export function boundaryField(image: ImageData, mask: BrushMask, offset?: { dx: number; dy: number }) {
+export function boundaryField(image: HealingImage, mask: BrushMask, offset?: { dx: number; dy: number }) {
   // Limit working memory independently of the sensor resolution. The field
   // carries only low frequencies, never the texture or the final brush mask.
   const spacing = Math.max(1, Math.ceil(Math.sqrt((mask.w * mask.h) / 160000)), Math.round(mask.r / 20))
   const field = grid(Math.ceil((mask.w - 1) / spacing) + 1, Math.ceil((mask.h - 1) / spacing) + 1)
-  const { data, width, height } = image
+  const { width, height } = image
   const { pixels: p, w } = field
   let valid = false
   eachEdge(image, mask, (x, y, i) => {
-    let red = data[i],
-      green = data[i + 1],
-      blue = data[i + 2],
-      weight = data[i + 3] / 255
+    let red = read(image, i),
+      green = read(image, i + 1),
+      blue = read(image, i + 2),
+      weight = read(image, i + 3) / 255
     if (offset) {
       const u = x + offset.dx,
         v = y + offset.dy
       if (u < 0 || v < 0 || u >= width || v >= height) return
       const j = (v * width + u) * 4
-      if (!data[j + 3]) return
-      red -= data[j]
-      green -= data[j + 1]
-      blue -= data[j + 2]
-      weight *= data[j + 3] / 255
+      if (!read(image, j + 3)) return
+      red -= read(image, j)
+      green -= read(image, j + 1)
+      blue -= read(image, j + 2)
+      weight *= read(image, j + 3) / 255
     }
     const u = (x - mask.x) / spacing,
       v = (y - mask.y) / spacing

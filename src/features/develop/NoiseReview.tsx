@@ -24,14 +24,17 @@ import type { Photo } from '../../core/model'
 import { sourceFor } from '../../engine/render'
 import { loadFile } from '../../platform/storage'
 import { profilePixels } from '../../engine/develop/profile'
+import { reviewSession } from '../../engine/precision/noiseReview'
+import { measuredNoise } from '../../engine/develop/meter'
 import type { NoiseMeasurement } from '../../engine/develop/meter'
-import { classicFor, noiseMeasurement } from '../../engine/develop/reference'
-import { decodeVariant, developKeys, type DevelopSettings } from '../../engine/develop/settings'
+import { classicFor, noiseMeasurement, hasLinearNoise } from '../../engine/develop/reference'
+import { decodeVariant, developDefaults, developKeys, hasNoise, type DevelopSettings } from '../../engine/develop/settings'
 import type { NetworkReview } from '../../engine/develop/neural'
 import './noise-review.css'
 
 type Props = {
   photo: Photo
+  preview?: HTMLCanvasElement
   iso?: number
   settings: DevelopSettings
   render: (
@@ -51,10 +54,16 @@ type Drag = Point & { id: number; map: boolean; dx: number; dy: number; start: P
 type Tile = {
   classic: boolean
   comparison: ImageData
+  original?: ImageData
   key: string
   area: string
   pixels: ImageData
   offset: Point
+}
+type ReviewImage = HTMLCanvasElement | {
+  preview: HTMLCanvasElement
+  width: number
+  height: number
 }
 type Stage = 'reading' | 'queued' | 'rendering' | 'ready' | 'error'
 const halo = 64
@@ -63,7 +72,7 @@ const clamp = (n: number, max: number) => Math.max(0, Math.min(max, n))
 // Limit model work to a bounded, unscaled source rectangle. Rendering at a
 // high-DPI 100% uses one display pixel per source pixel, 200% uses two.
 function selection(
-  image: HTMLCanvasElement,
+  image: ReviewImage,
   view: Viewport,
   zoom: number,
   side: boolean,
@@ -84,7 +93,7 @@ function selection(
   }
 }
 
-function withContext(image: HTMLCanvasElement, box: Rect): Rect {
+function withContext(image: ReviewImage, box: Rect): Rect {
   const x = Math.max(0, box.x - halo),
     y = Math.max(0, box.y - halo)
   return {
@@ -151,7 +160,7 @@ export function residual(box: Rect, tile: Tile) {
   return diff
 }
 
-function Review({ photo, iso, settings, render, onApply, onClose, controls }: Props) {
+function Review({ photo, preview, iso, settings, render, onApply, onClose, controls }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const area = useRef<HTMLDivElement>(null)
   const thumb = useRef<HTMLCanvasElement>(null)
@@ -164,11 +173,16 @@ function Review({ photo, iso, settings, render, onApply, onClose, controls }: Pr
   const recoveryFile = useRef<Promise<Blob> | null>(null)
   const recovered = useRef<{ area: string; pixels: Promise<ImageData> } | null>(null)
   const source = useRef(photo)
+  const linear = useRef<ReturnType<typeof reviewSession> | null>(null)
   const process = useRef(render)
   useLayoutEffect(() => {
     process.current = render
   }, [render])
-  const [image, setImage] = useState<HTMLCanvasElement>()
+  const [image, setImage] = useState<ReviewImage | undefined>(() => {
+    if (!preview || !hasLinearNoise(preview)) return
+    const turn = photo.edit.rotation % 2
+    return { preview, width: turn ? photo.height : photo.width, height: turn ? photo.width : photo.height }
+  })
   const [levels, setLevels] = useState<Partial<Record<number, NoiseMeasurement>>>({})
   const [viewport, setViewport] = useState<Viewport>({ width: 0, height: 0, dpr: 1 })
   const [focus, center] = useState<Point | null>(null)
@@ -241,6 +255,8 @@ function Review({ photo, iso, settings, render, onApply, onClose, controls }: Pr
       window.removeEventListener('blur', clear)
       observer.disconnect()
       job.current?.abort()
+      linear.current?.close()
+      linear.current = null
       node.close()
     }
   }, [])
@@ -273,7 +289,7 @@ function Review({ photo, iso, settings, render, onApply, onClose, controls }: Pr
     const target = thumb.current
     const ctx = target.getContext('2d')!
     ctx.imageSmoothingQuality = 'high'
-    ctx.drawImage(image, 0, 0, target.width, target.height)
+    ctx.drawImage('preview' in image ? image.preview : image, 0, 0, target.width, target.height)
   }, [image, !!box])
 
   useLayoutEffect(() => {
@@ -281,7 +297,7 @@ function Review({ photo, iso, settings, render, onApply, onClose, controls }: Pr
     const left = before.current.getContext('2d')!
     left.clearRect(0, 0, box.w, box.h)
     if (!held && show && tile) left.putImageData(tile.comparison, -tile.offset.x, -tile.offset.y)
-    else left.drawImage(image, box.x, box.y, box.w, box.h, 0, 0, box.w, box.h)
+    else drawSource(left, image, box, show ? tile : undefined)
   }, [image, region, tile, show, held])
 
   useLayoutEffect(() => {
@@ -308,8 +324,32 @@ function Review({ photo, iso, settings, render, onApply, onClose, controls }: Pr
         try {
           setStage('rendering')
           const p = source.current
-          let full = image
           const level = decodeVariant(values)
+          if ('preview' in image) {
+            const session = linear.current ??= reviewSession(p)
+            const rect = withContext(image, box)
+            const crop = decodedCrop(p, rect)
+            const full = await session.get(values, signal)
+            signal.throwIfAborted()
+            const noise = full.measurement
+            setLevels(previous => previous[level] === noise ? previous : { ...previous, [level]: noise })
+            const pixels = await full.render(crop, values, signal)
+            signal.throwIfAborted()
+            const before = { ...developDefaults, profile: values.profile, recover: values.recover }
+            const classic = { ...values, neural: 0 }
+            const baseline = await session.get(before, signal)
+            const comparison = useClassic
+              ? await full.render(crop, hasNoise(values) || values.blotches ? classic : measuredNoise(noise, classic, iso), signal)
+              : await baseline.render(crop, before, signal)
+            const original = !useClassic && !values.profile?.amount ? comparison
+              : await baseline.render(crop, developDefaults, signal)
+            signal.throwIfAborted()
+            setTile({ area: region, key, pixels, comparison, original, classic: useClassic,
+              offset: { x: box.x - rect.x, y: box.y - rect.y } })
+            setStage('ready')
+            return
+          }
+          let full = image
           if (level && p.raw) {
             // Keep exactly the unprocessed decode and one alternate FBDD
             // level. Finish the previous decode before starting another.
@@ -607,7 +647,7 @@ function Review({ photo, iso, settings, render, onApply, onClose, controls }: Pr
                     hidden={!show || held}
                     style={{ clipPath: side ? undefined : 'inset(0 0 0 ' + split + '%)' }}
                   />
-                  {side && held && <Original image={image} box={box} />}
+                  {side && held && <Original image={image} box={box} tile={show ? tile : undefined} />}
                   {((side && held) || (show && (side || (!held && split < 84)))) && (
                     <span>
                       {held
@@ -775,13 +815,24 @@ function Review({ photo, iso, settings, render, onApply, onClose, controls }: Pr
   )
 }
 
-function Original({ image, box }: { image: HTMLCanvasElement; box: Rect }) {
+// Use the proxy for navigation while the exact, native-pixel proof loads.
+function drawSource(ctx: CanvasRenderingContext2D, image: ReviewImage, box: Rect, tile?: Tile) {
+  if (tile?.original) {
+    ctx.putImageData(tile.original, -tile.offset.x, -tile.offset.y)
+    return
+  }
+  const src = 'preview' in image ? image.preview : image
+  const sx = src.width / image.width, sy = src.height / image.height
+  ctx.drawImage(src, box.x * sx, box.y * sy, box.w * sx, box.h * sy, 0, 0, box.w, box.h)
+}
+
+function Original({ image, box, tile }: { image: ReviewImage; box: Rect; tile?: Tile }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   useLayoutEffect(() => {
     const ctx = canvas.current!.getContext('2d')!
     ctx.clearRect(0, 0, box.w, box.h)
-    ctx.drawImage(image, box.x, box.y, box.w, box.h, 0, 0, box.w, box.h)
-  }, [image, box])
+    drawSource(ctx, image, box, tile)
+  }, [image, box, tile])
   return <canvas ref={canvas} width={box.w} height={box.h} aria-hidden />
 }
 

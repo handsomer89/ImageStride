@@ -1,3 +1,4 @@
+import { copyPortrait, type FloatCrop, type PortraitImage } from './pixels.ts'
 import { pack, unpack, sampleMap, transformMap, type Raster } from '../masks/raster.ts'
 import type { Point, Skin } from './types.ts'
 import { classicSkin, enhanceSkin, finishSkinColour, skinArea } from './skin.ts'
@@ -99,7 +100,9 @@ export function encodeRepair(input: ImageData, points: Point[], rgba: Uint8Clamp
   return { map: pack(w, h, 6, data), count }
 }
 
-export function retouchSkin(raw: ImageData, faces: Subject[], repair?: RepairEdit) {
+export function retouchSkin(raw: ImageData, faces: Subject[], repair?: RepairEdit): ImageData
+export function retouchSkin(raw: FloatCrop, faces: Subject[], repair?: RepairEdit): FloatCrop
+export function retouchSkin(raw: PortraitImage, faces: Subject[], repair?: RepairEdit): PortraitImage {
   if (!repair || !repair.patches.length) return enhanceSkin(raw, faces)
   const { width, height, data } = raw
   const modes = faces.map((_, i) => repairFor(repair, i))
@@ -120,8 +123,7 @@ export function retouchSkin(raw: ImageData, faces: Subject[], repair?: RepairEdi
     const neural = setting.mode === 'neural'
     if (!params || !(params.acne || params.spots) || !patch.count) continue
     if (output === raw) {
-      output = new ImageData(width, height)
-      output.data.set(data)
+      output = copyPortrait(raw)
     }
     const dst = output.data
     const left = Math.max(0, Math.round(patch.x * width)),

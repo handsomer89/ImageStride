@@ -1,3 +1,4 @@
+import { read, write, type HealingImage } from './pixels.ts'
 import type { HealingStroke } from './stroke.ts'
 import { brushMask } from './mask.ts'
 import { findHealingSource } from './search.ts'
@@ -8,8 +9,8 @@ const snap = (n: number) => (Math.abs(n - Math.round(n)) < 1e-6 ? Math.round(n) 
 const nearest = (n: number) => Math.sign(n) * Math.floor(Math.abs(n) + 0.5 + 1e-8)
 
 // Sample in premultiplied alpha. Never read hidden colours from a cutout.
-function sample(image: ImageData, x: number, y: number, out: Float32Array) {
-  const { width, height, data } = image
+function sample(image: HealingImage, x: number, y: number, out: Float32Array) {
+  const { width, height } = image
   if (x <= -1 || y <= -1 || x >= width || y >= height) return 0
   const ix = Math.floor(x),
     iy = Math.floor(y)
@@ -17,10 +18,10 @@ function sample(image: ImageData, x: number, y: number, out: Float32Array) {
     fx = x - ix,
     fy = y - iy
   if (!fx && !fy) {
-    out[0] = data[a]
-    out[1] = data[a + 1]
-    out[2] = data[a + 2]
-    return data[a + 3] / 255
+    out[0] = read(image, a)
+    out[1] = read(image, a + 1)
+    out[2] = read(image, a + 2)
+    return read(image, a + 3) / 255
   }
   // A fractional sample that straddles the canvas has partial coverage.
   // Outside taps carry zero alpha, without repeating or dropping a whole row.
@@ -30,20 +31,20 @@ function sample(image: ImageData, x: number, y: number, out: Float32Array) {
     x1 = ix + 1 < width ? fx : 0,
     y0 = iy >= 0 ? 1 - fy : 0,
     y1 = iy + 1 < height ? fy : 0
-  const k1 = data[a + 3] * x0 * y0,
-    k2 = data[b + 3] * x1 * y0
-  const k3 = data[a + off + 3] * x0 * y1,
-    k4 = data[b + off + 3] * x1 * y1
+  const k1 = read(image, a + 3) * x0 * y0,
+    k2 = read(image, b + 3) * x1 * y0
+  const k3 = read(image, a + off + 3) * x0 * y1,
+    k4 = read(image, b + off + 3) * x1 * y1
   const sum = k1 + k2 + k3 + k4
   if (!sum) return 0
   for (let c = 0; c < 3; c++)
-    out[c] = (k1 * data[a + c] + k2 * data[b + c] + k3 * data[a + off + c] + k4 * data[b + off + c]) / sum
+    out[c] = (k1 * read(image, a + c) + k2 * read(image, b + c) + k3 * read(image, a + off + c) + k4 * read(image, b + off + c)) / sum
   return sum / 255
 }
 
-export function replayStroke(image: ImageData, stroke: HealingStroke): Area | undefined {
+export function replayStroke(image: HealingImage, stroke: HealingStroke): Area | undefined {
   if (!stroke.opacity) return
-  const { data, width, height } = image
+  const { width, height } = image
   const mask = brushMask(image, stroke)
   const source =
     stroke.source === undefined ? findHealingSource(image, stroke, undefined, mask) : stroke.source
@@ -71,14 +72,15 @@ export function replayStroke(image: ImageData, stroke: HealingStroke): Area | un
       const u = x + mask.x,
         v = y + mask.y,
         i = (v * width + u) * 4
-      if (!data[i + 3]) continue
+      if (!read(image, i + 3)) continue
       const alpha = source ? sample(image, u + dx, v + dy, sampleRGB) : 1
       if (!alpha) continue
       if (field) field(x, y, correction)
       const t = (stroke.opacity * alpha * ink) / 255
       for (let c = 0; c < 3; c++) {
         const target = Math.max(0, Math.min(255, sampleRGB[c] + correction[c]))
-        data[i + c] += (target - data[i + c]) * t
+        const at = i + c, current = read(image, at)
+        write(image, at, current + (target - current) * t)
       }
     }
   }

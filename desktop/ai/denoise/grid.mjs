@@ -22,6 +22,17 @@ export function validSize(width, height) {
   return validPhotoSize(width, height) && width * height <= 48000000
 }
 
+// 7×7 export windows in the normal profile are at most 2816².
+// Always require the exact, non-shared, fixed backing store on both sides
+// of the utility-process boundary. The grid itself is checked separately.
+export function validRgb16Window({ width, height, rgba, rgb16, transfer, denoiseWindow }) {
+  return validSize(width, height) && width <= 2816 && height <= 2816 &&
+    rgba === undefined && !!denoiseWindow && (transfer === 'linear' || transfer === 'srgb') &&
+    rgb16 instanceof Uint16Array && rgb16.length === width * height * 3 &&
+    rgb16.buffer instanceof ArrayBuffer && !rgb16.buffer.resizable &&
+    !rgb16.byteOffset && rgb16.buffer.byteLength === rgb16.byteLength
+}
+
 export function validRect(width, height, rect) {
   if (!rect || typeof rect !== 'object' || Array.isArray(rect)) return false
   const { x, y, w, h } = rect

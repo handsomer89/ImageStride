@@ -523,6 +523,7 @@ export default function DevelopPanel({
       {review && (
         <NoiseReview
           photo={photo}
+          preview={original}
           iso={camera?.iso}
           settings={review}
           render={async (input, settings, signal, region) => {

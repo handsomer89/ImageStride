@@ -1,3 +1,4 @@
+import type { Rgb16 } from '../precision/surface.ts'
 import { unpack, sampleMap } from '../masks/raster.ts'
 import type { Aperture, LensEdit } from './lens.ts'
 
@@ -149,7 +150,8 @@ export function showFocus(input: ImageData, lens: LensEdit, depthOnly = false) {
   return out
 }
 
-function impulse(layer: Float32Array, i: number, k: number, r: number, g: number, b: number, a: number) {
+type Accumulator = Float32Array | Float64Array
+function impulse(layer: Accumulator, i: number, k: number, r: number, g: number, b: number, a: number) {
   layer[i] += r * k
   layer[i + 1] += g * k
   layer[i + 2] += b * k
@@ -157,7 +159,15 @@ function impulse(layer: Float32Array, i: number, k: number, r: number, g: number
 }
 
 export function blurLens(input: ImageData, lens: LensEdit) {
-  if (!lens.enabled || !lens.strength) return input
+  return bokeh(input, lens) ?? input
+}
+
+export function blurLens16(input: Rgb16, lens: LensEdit) {
+  bokeh(input, lens)
+}
+
+function bokeh(input: ImageData | Rgb16, lens: LensEdit) {
+  if (!lens.enabled || !lens.strength) return
   const { width, height, data } = input
   const maxEdge = Math.max(width, height)
   const maxRadius = lens.strength * 0.00036 * maxEdge
@@ -167,7 +177,13 @@ export function blurLens(input: ImageData, lens: LensEdit) {
   const w = Math.max(1, Math.round(width * scale)),
     h = Math.max(1, Math.round(height * scale))
   const stride = (w + 1) * 4
-  const layers: (Float32Array | undefined)[] = []
+  const packed = data instanceof Uint16Array
+  const channels = packed ? 3 : 4
+  const unit = packed ? 257 : 1
+  // Subtracting bright impulses next to deep shadows can lose dark codes
+  // in a prefix sum. Use doubles only for these two bounded RGB16 grids.
+  const Accumulate = packed ? Float64Array : Float32Array
+  const layers: (Accumulator | undefined)[] = []
   const read = evaluate(lens, width, height)
   const apertures: Span[][] = []
   const high = Math.max(0, lens.highlights) * 0.01
@@ -184,17 +200,17 @@ export function blurLens(input: ImageData, lens: LensEdit) {
       // boundary. Its protected pixels must never colour a background highlight.
       bin.fill(0)
       for (let py = top; py < bottom; py++) {
-        for (let px = left, i = 4 * (py * width + left); px < right; px++, i += 4) {
-          if (!data[i + 3]) continue
+        for (let px = left, i = channels * (py * width + left); px < right; px++, i += channels) {
+          if (!packed && !data[i + 3]) continue
           const value = read(px, py)
           const amount = Math.abs(value)
           if (amount < 0.001) continue
           const j = value > 0 ? 5 : 0
-          const a = data[i],
-            b = data[i + 1],
-            c = data[i + 2]
+          const a = data[i] / unit,
+            b = data[i + 1] / unit,
+            c = data[i + 2] / unit
           const highlight = clamp((a * 0.28 + b * 0.62 + c * 0.1 - 172) / 83)
-          const energy = (data[i + 3] / 255) * (1 + 10 * high * highlight * highlight) * clamp(amount * 6)
+          const energy = (packed ? 1 : data[i + 3] / 255) * (1 + 10 * high * highlight * highlight) * clamp(amount * 6)
           bin[j] += a * a * energy
           bin[j + 1] += b * b * energy
           bin[j + 2] += c * c * energy
@@ -207,7 +223,7 @@ export function blurLens(input: ImageData, lens: LensEdit) {
         if (!sum) continue
         const r = Math.max(16, Math.round((bin[j + 4] / sum) * maxRadius * scale * 16))
         const spans = (apertures[r] ??= footprint(r / 16, lens.aperture))
-        const layer = (layers[j ? 1 : 0] ??= new Float32Array(h * stride))
+        const layer = (layers[j ? 1 : 0] ??= new Accumulate(h * stride))
         const gain = 1 / ((right - left) * (bottom - top))
         const red = bin[j] * gain,
           green = bin[j + 1] * gain,
@@ -233,7 +249,7 @@ export function blurLens(input: ImageData, lens: LensEdit) {
       }
     }
   }
-  if (!layers.length) return input
+  if (!layers.length) return
   for (const layer of layers) {
     if (!layer) continue
     for (let y = 0; y < h; y++) {
@@ -253,16 +269,17 @@ export function blurLens(input: ImageData, lens: LensEdit) {
       }
     }
   }
-  const out = new ImageData(width, height)
-  out.data.set(data)
+  const out = packed ? undefined : new ImageData(width, height)
+  out?.data.set(data)
+  const result = out?.data ?? data
   for (let y = 0, i = 0; y < height; y++) {
     const v = Math.max(0, Math.min(h - 1, (y + 0.5) / sy - 0.5)),
       row = Math.floor(v),
       dy = v - row
     const t = row * stride,
       b = Math.min(h - 1, row + 1) * stride
-    for (let x = 0; x < width; x++, i += 4) {
-      if (!data[i + 3]) continue
+    for (let x = 0; x < width; x++, i += channels) {
+      if (!packed && !data[i + 3]) continue
       const distance = read(x, y)
       if (!distance) continue
       const radius = Math.abs(distance) * maxRadius
@@ -284,7 +301,8 @@ export function blurLens(input: ImageData, lens: LensEdit) {
         const channel =
           layer[t + l + k] * a + layer[t + rr + k] * c + layer[b + l + k] * d + layer[b + rr + k] * e
         const adjusted = Math.sqrt(Math.max(0, channel / norm))
-        out.data[i + k] = data[i + k] + (adjusted - data[i + k]) * blend
+        const value = data[i + k] + (adjusted * unit - data[i + k]) * blend
+        result[i + k] = packed ? Math.round(Math.min(65535, value)) : value
       }
     }
   }

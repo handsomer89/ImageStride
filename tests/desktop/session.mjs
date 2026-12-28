@@ -50,6 +50,20 @@ export async function openSettings(page) {
   return dialog
 }
 
+// Exercise the byte-based camera cache and existing-project appearance
+// through the supported preference, without editing the catalogue.
+export async function useOrdinaryRaw(page) {
+  const settings = await openSettings(page)
+  await settings.getByRole('button', { name: '高级设置', exact: true }).click()
+  await settings.getByText('高级 · 图像处理精度', { exact: true }).click()
+  const auto = settings.getByLabel('自动选择精度')
+  await expect(auto).toBeChecked()
+  await auto.uncheck()
+  await expect(auto).not.toBeChecked()
+  await page.keyboard.press('Escape')
+  await expect(settings).toBeHidden()
+}
+
 export async function openModels(page) {
   const settings = await openSettings(page)
   await settings.getByRole('button', { name: '高级设置', exact: true }).click()

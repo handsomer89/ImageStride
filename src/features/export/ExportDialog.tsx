@@ -1,3 +1,6 @@
+import { preparePrecision } from '../../engine/precision/client'
+import type { PrecisionBackend } from '../../engine/precision/pipeline'
+import { precisionRoute } from '../../engine/precision/policy'
 import { presetTitle } from '../presets/display'
 import { recipeWarnings } from '../presets/feedback'
 import { tr } from '../../i18n/index'
@@ -110,6 +113,18 @@ function archive() {
   }
 }
 
+function backendLabel(backend: PrecisionBackend) {
+  if (backend.kind === 'webgpu') return 'WebGPU · ' + tr('16F 纹理与精度补偿')
+  const reasons: Record<string, string> = {
+    disabled: '已关闭硬件加速',
+    software: '仅有软件适配器',
+    limits: '显卡资源或能力不足',
+    effects: '由 CPU 处理所选效果',
+    device: 'WebGPU 任务中断',
+  }
+  return 'CPU FP32 · ' + tr(reasons[backend.reason] ?? 'WebGPU 不可用')
+}
+
 function download(blob: Blob, name: string) {
   const link = document.createElement('a')
   link.href = URL.createObjectURL(blob)
@@ -197,7 +212,7 @@ export default function ExportDialog({
   const regions = zoned ? areas : undefined
   const [review, setReview] = useState<HTMLCanvasElement>()
   const [loadingReview, setPreparing] = useState(false)
-  const [encoder] = useState(() => new OutputEncoder())
+  const [encoder] = useState(() => new OutputEncoder(preparePrecision))
   const trial = useRef<AbortController | null>(null)
   const reviewTask = useRef<AbortController | null>(null)
   const [trialStage, setTrialStage] = useState('')
@@ -210,6 +225,8 @@ export default function ExportDialog({
   const [index, setIndex] = useState(0)
   const transparent = items.some((item) => keepsAlpha(item, look))
   const [selectedFormat, setFormat] = useState<OutputFormat>('image/jpeg')
+  const [highDepth, setHighDepth] = useState(false)
+  const precision = highDepth ? true : undefined
   const format = transparent ? 'image/png' : selectedFormat
   const [quality, setQuality] = useState(95)
   const [limit, setLimit] = useState<LimitInput>(noLimit)
@@ -264,11 +281,16 @@ export default function ExportDialog({
   const filename = receipt?.name ?? files[current]?.name
   const maxEdge = resize ? Number(edge) : 0
   const validEdge = !resize || (Number.isInteger(maxEdge) && maxEdge >= 1 && maxEdge <= 65535)
-  const validSize = !enlarge || (capable && (!enhance || (ready && (!zoned || zoneReady))))
+  const precisionError = !precision ? undefined
+    : transparent ? '含透明区域，请在高级输出中关闭高精度处理'
+    : enlarge || savedSize ? '高精度处理仅支持原尺寸和限制长边，请切换输出尺寸'
+    : undefined
+  const validSize = !precisionError && (!enlarge || (capable && (!enhance || (ready && (!zoned || zoneReady)))))
   const settings =
     validEdge && validSequence && validLimit && validSize
       ? settingsForExport({
           format,
+          precision,
           quality,
           jpegLimit,
           size: sizeMode,
@@ -287,6 +309,7 @@ export default function ExportDialog({
   }
   function applySettings(value: ExportSettings) {
     setFormat(value.format)
+    setHighDepth(!!value.precision)
     setQuality(value.quality)
     setLimit(
       value.jpegLimit && !transparent
@@ -318,9 +341,11 @@ export default function ExportDialog({
   const intensiveHint = intensive ? '包含 AI 降噪或超清，原尺寸处理可能需要较长时间' : undefined
   const requestFor = (photo: Photo): OutputRequest => ({
     photo,
+    route: precisionRoute(photo),
     detail: settingsFor(photo),
     maxEdge,
     format,
+    precision,
     quality,
     jpegLimit,
     look: recipe,
@@ -330,6 +355,8 @@ export default function ExportDialog({
     valid && sample && proof?.photo === sample && proof.key === outputKey(requestFor(sample))
       ? proof
       : undefined
+  const outcome = receipt ?? currentProof?.file
+  const automatic = !precision && sample && precisionRoute(sample) === 'auto'
   const fileBytes = receipt?.bytes ?? currentProof?.file?.blob.size
   const fileQuality = receipt?.quality ?? currentProof?.file?.quality
   // Only retain the id in a long-running batch. The encoder releases the proof
@@ -475,6 +502,7 @@ export default function ExportDialog({
     const skipped: string[] = []
     const saved = new Map(written)
     let incomplete = [...saved.values()].filter((record) => record.warnings?.length).length
+    let fallbacks = [...saved.values()].filter((record) => record.fallback).length
     const errors = new Map<string, string>()
     let lastRefresh = 0
     let lastPercent = -1
@@ -495,6 +523,7 @@ export default function ExportDialog({
         failed: errors.size,
         percent,
         ...(incomplete ? { incomplete } : {}),
+        ...(fallbacks ? { fallbacks } : {}),
       })
     }
     function advance(fraction: number) {
@@ -526,7 +555,7 @@ export default function ExportDialog({
         setProgress({
           id,
           done: written.size + success.length + skipped.length,
-          total: desktop ? count : batch.length,
+          total: count,
           name,
           detail: !!detail,
         })
@@ -540,23 +569,28 @@ export default function ExportDialog({
           })
           if (signal.aborted) break
           blob = file.blob
+          let actual = name
           if (desktop) {
             const bytes = new Uint8Array(await blob.arrayBuffer())
             if (signal.aborted) break
             networkStage(tr('正在写入 · '))
             // A write already in flight must finish and count towards the saved photos.
-            const actual = await desktop.writeExport(folder, name, bytes)
-            if (file.warnings?.length) incomplete++
-            saved.set(id, {
-              name: actual,
-              folder,
-              width: file.width,
-              height: file.height,
-              bytes: file.quality || look || previewedId === id ? blob.size : undefined,
-              quality: file.quality,
-              warnings: file.warnings,
-            })
+            actual = await desktop.writeExport(folder, name, bytes)
           }
+          if (file.warnings?.length) incomplete++
+          if (file.fallback) fallbacks++
+          saved.set(id, {
+            name: actual,
+            folder,
+            width: file.width,
+            height: file.height,
+            bytes: file.quality || look || previewedId === id || file.backend || file.fallback ? blob.size : undefined,
+            quality: file.quality,
+            warnings: file.warnings,
+            backend: file.backend,
+            fallback: file.fallback,
+            format: request.format,
+          })
         } catch (err) {
           if (signal.aborted) break
           skipped.push(id)
@@ -577,6 +611,9 @@ export default function ExportDialog({
       if (success.length) {
         if (zip) download(zip.finish(), 'ImageStride_' + success.length + '张.zip')
         else if (single) download(single, batch[0].name)
+        // The browser can only confirm a download was initiated. Keep the same
+        // per-file rendering details available after the proof blob is released.
+        if (!desktop) setWritten(saved)
         // A temporary look is not the library's current edit. Keep existing
         // export badges intact without claiming this variant is that version.
         if (!look) onExported(source.projectId, success)
@@ -605,7 +642,8 @@ export default function ExportDialog({
         setDone(true)
         const kept = updateLibrary({ ...library, last: settings })
         const result = desktop ? tr('已导出 {0} 张照片', saved.size) : tr('已发起下载，请在浏览器下载列表中查看')
-        const note = incomplete ? tr(' · {0} 张有预设提示', incomplete) : ''
+        const note = (incomplete ? tr(' · {0} 张有预设提示', incomplete) : '') +
+          (fallbacks ? tr(' · {0} 张已切换为普通导出', fallbacks) : '')
         setMessage(result + note + (kept ? '' : tr(' · 本机未能记住此次参数')))
         publish('done')
       }
@@ -786,8 +824,19 @@ export default function ExportDialog({
           )}
           {fileBytes !== undefined && (
             <small className="ex-proof" title={tr('{0} 字节', fileBytes)} aria-live="polite">
-              {receipt ? tr('已写入') : trialName} {fileSize(fileBytes)}
+              {receipt ? tr(desktop ? '已写入' : '已发起下载') : trialName} {fileSize(fileBytes)}
               {fileQuality !== undefined && tr(' · 质量 {0}%', fileQuality)}
+            </small>
+          )}
+          {outcome?.backend && (
+            <small role="status" className="ex-precision-status">
+              {backendLabel(outcome.backend)} · {tr((receipt?.format ?? format) === 'image/jpeg' ? '8 位 sRGB' : '16 位 sRGB')}
+              {outcome.backend.byteAssets && ' · ' + tr('含 8 位局部素材或修饰图')}
+            </small>
+          )}
+          {outcome?.fallback && (
+            <small role="status" className="ex-precision-status ex-fallback">
+              {tr('已切换为普通导出 · 8 位 · {0}', tr(outcome.fallback))}
             </small>
           )}
           {currentProof?.error && (
@@ -848,7 +897,9 @@ export default function ExportDialog({
                   >
                     <span>{i + 1}</span>
                     <span>{actual}</span>
-                    {saved && <Check size={13} aria-label={tr('已写入')} />}
+                    {saved?.fallback
+                      ? <TriangleAlert size={13} className="ex-fallback" aria-label={tr('精度回退')} />
+                      : saved && <Check size={13} aria-label={tr(desktop ? '已写入' : '已发起下载')} />}
                   </button>
                 )
               })}
@@ -907,8 +958,44 @@ export default function ExportDialog({
                 <button aria-pressed={format === 'image/png'} onClick={() => setFormat('image/png')}>
                   PNG
                 </button>
+                {precision && !transparent && (
+                  <button aria-pressed={format === 'image/tiff'} onClick={() => setFormat('image/tiff')}>
+                    TIFF
+                  </button>
+                )}
               </div>
             </div>
+            <details className="ex-precision">
+              <summary>
+                {tr('高级输出')}
+                {precision ? ' · ' + tr('高精度处理') : automatic ? ' · ' + tr('自动选择精度') : ''}
+              </summary>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!!precision}
+                  disabled={transparent && !highDepth}
+                  onChange={(e) => {
+                    setHighDepth(e.target.checked)
+                    if (!e.target.checked && selectedFormat === 'image/tiff') setFormat('image/png')
+                  }}
+                />
+                {tr('高精度处理')} · {tr('不允许回退')}
+              </label>
+              <small>
+                {transparent
+                  ? tr('含透明区域的照片使用普通 PNG 导出。')
+                  : automatic
+                    ? tr('本张优先使用高精度。遇到不兼容的效果时，自动切换为普通导出以保留效果。')
+                    : tr('适用于相机 RAW 或 RGB 16 位 sRGB PNG。自动选择 WebGPU 或 CPU。')}
+              </small>
+              {precision && (
+                <small>{tr('PNG 和 TIFF 为 16 位，JPEG 为 8 位。部分效果需要普通导出，请先预览。')}</small>
+              )}
+              {precision && source.photos.some(photo => photo.raw) && (
+                <small>{tr('线性 RAW 不自动提亮，亮度可能与工作区不同。请检查预览并按需调整曝光。')}</small>
+              )}
+            </details>
             <div className="ex-field">
               <span>{limited ? tr('质量上限') : tr('图片质量')}</span>
               {format === 'image/jpeg' ? (
@@ -924,7 +1011,9 @@ export default function ExportDialog({
                   <output>{quality}%</output>
                 </div>
               ) : (
-                <small>{tr('无损压缩 · 不限制文件大小')}</small>
+                <small>{precision && !transparent
+                  ? format === 'image/tiff' ? tr('16 位 sRGB · 无压缩') : tr('16 位 sRGB · 无损压缩')
+                  : tr('无损压缩 · 不限制文件大小')}</small>
               )}
             </div>
             {format === 'image/jpeg' && (
@@ -1169,6 +1258,7 @@ export default function ExportDialog({
                   ? tr('长边须为 1 至 65535 的整数')
                   : !validSequence
                     ? tr('起始序号须为 1 至 999999 的整数')
+                    : precisionError ? tr(precisionError)
                     : !validSize
                       ? capable
                         ? tr('超清模型不可用，请检查模型或选择经典放大')

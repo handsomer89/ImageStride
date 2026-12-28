@@ -1,5 +1,5 @@
 import { noiseParams, sharpParams, hasMicro, hasNoise, type DevelopSettings } from './settings.ts'
-import { reduceBlotches } from './chroma.ts'
+import { reduceBlotches, type DevelopPixels } from './chroma.ts'
 const clamp = (v: number) => Math.max(0, Math.min(1, v))
 const luma = (r: number, g: number, b: number) => r * 0.299 + g * 0.587 + b * 0.114
 
@@ -7,9 +7,15 @@ const luma = (r: number, g: number, b: number) => r * 0.299 + g * 0.587 + b * 0.
 // and colour speckles can be removed separately. Never sample hidden RGB.
 export function reduceNoise(input: ImageData, settings: DevelopSettings) {
   if (!hasNoise(settings)) return input
+  const out = new ImageData(input.width, input.height)
+  noiseInto(input, out, settings)
+  return out
+}
+
+export function noiseInto(input: DevelopPixels, out: DevelopPixels, settings: DevelopSettings) {
   const { data: d, width: w, height: h } = input
-  const out = new ImageData(w, h),
-    dst = out.data
+  const dst = out.data
+  const floating = dst instanceof Float32Array
   const p = noiseParams(settings)
   for (let y = 0, i = 0; y < h; y++)
     for (let x = 0; x < w; x++, i += 4) {
@@ -71,17 +77,17 @@ export function reduceNoise(input: ImageData, settings: DevelopSettings) {
       const bump = (dy / wY) * p.luma * (1 - (p.contrast * local) / (local + 45))
       const red = (dr / wC) * p.chroma,
         blue = (db / wC) * p.chroma
-      dst[i] = r + bump + red
-      dst[i + 1] = g + bump - (0.299 * red + 0.114 * blue) / 0.587
-      dst[i + 2] = b + bump + blue
+      const nr = r + bump + red, ng = g + bump - (0.299 * red + 0.114 * blue) / 0.587, nb = b + bump + blue
+      dst[i] = floating ? Math.max(0, Math.min(255, nr)) : nr
+      dst[i + 1] = floating ? Math.max(0, Math.min(255, ng)) : ng
+      dst[i + 2] = floating ? Math.max(0, Math.min(255, nb)) : nb
     }
-  return out
 }
 
 // Isolate low-contrast relief in bright materials. A sample across a seam,
 // a dark background or a hole in a layer cannot brighten the other side.
 // A softened centre keeps single-pixel grain out of the detail signal.
-function brightContrast(input: ImageData, x: number, y: number, mid: number, soft: number, gain: number) {
+function brightContrast(input: DevelopPixels, x: number, y: number, mid: number, soft: number, gain: number) {
   if (mid <= 128 || mid >= 255) return 0
   const { data: d, width: w, height: h } = input
   const core = mid + Math.max(-2, Math.min(2, soft - mid)) * 0.78 * clamp((10 - Math.abs(soft - mid)) / 6)
@@ -111,10 +117,14 @@ function brightContrast(input: ImageData, x: number, y: number, mid: number, sof
 // texture from local contrast. Masked regions can be previewed independently.
 export function adjustMicro(input: ImageData, v: DevelopSettings, edges = false) {
   if (!edges && !hasMicro(v)) return input
+  const out = new ImageData(input.width, input.height)
+  microInto(input, out, v, edges)
+  return out
+}
+
+export function microInto(input: DevelopPixels, out: DevelopPixels, v: DevelopSettings, edges = false) {
   const { data: d, width: w, height: h } = input
-  const p = sharpParams(v),
-    out = new ImageData(w, h),
-    dst = out.data
+  const p = sharpParams(v), dst = out.data
   function blur(x: number, y: number, k: number, mid: number) {
     let sum = 0,
       n = 0
@@ -173,7 +183,6 @@ export function adjustMicro(input: ImageData, v: DevelopSettings, edges = false)
       dst[i + 1] = g + lift + p.dehaze * (g - 170)
       dst[i + 2] = b + lift + p.dehaze * (b - 170)
     }
-  return out
 }
 export function developCpu(input: ImageData, v: DevelopSettings, edges = false) {
   return adjustMicro(reduceBlotches(reduceNoise(input, v), v.blotches ?? 0), v, edges)

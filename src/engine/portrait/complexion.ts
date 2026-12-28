@@ -1,3 +1,5 @@
+import type { Rgb16 } from '../precision/surface.ts'
+import { code, level } from '../precision/retouchSurface.ts'
 import { pack, sampleMap, unpack, transformMap } from '../masks/raster.ts'
 import type { Point } from './types'
 import { skinArea } from './skin.ts'
@@ -98,13 +100,19 @@ function smooth(src: Uint8Array, w: number, h: number) {
   lowpass.set(src, dst)
   return dst
 }
-export function applyComplexion(input: ImageData, edit: ComplexionEdit) {
+// The reusable packed working surface belongs to the precision renderer.
+// Only the legacy ImageData path allocates a separate output.
+export function applyComplexion(input: ImageData, edit: ComplexionEdit): ImageData
+export function applyComplexion(input: Rgb16, edit: ComplexionEdit): Rgb16
+export function applyComplexion(input: ImageData | Rgb16, edit: ComplexionEdit) {
+  const packed = input.data instanceof Uint16Array
+  const stride = packed ? 3 : 4
   const { width, height } = input
   let output = input
   for (const patch of edit.patches) {
     const { strength, texture } = edit.people?.[patch.face] ?? edit
     if (!strength || !patch.count) continue
-    if (output === input) {
+    if (!packed && output === input) {
       output = new ImageData(width, height)
       output.data.set(input.data)
     }
@@ -121,14 +129,15 @@ export function applyComplexion(input: ImageData, edit: ComplexionEdit) {
     const retain = texture / 100,
       amount = strength / (100 * 127)
     for (let y = 0; y < dh; y++) {
-      for (let x = 0, i = ((top + y) * width + left) * 4; x < dw; x++, i += 4) {
-        if (!data[i + 3]) continue
+      for (let x = 0, i = ((top + y) * width + left) * stride; x < dw; x++, i += stride) {
+        if (!packed && !data[i + 3]) continue
         for (let c = 0; c < 3; c++) {
           const layer = direct(x, y, c * n) - 128
           if (!layer) continue
           const value = low ? layer + (low(x, y, c * n) - 128 - layer) * retain : layer
-          const pixel = data[i + c]
-          data[i + c] = pixel + value * amount * pixel * (1 - pixel / 255)
+          const pixel = packed ? level(data[i + c]) : data[i + c]
+          const blended = pixel + value * amount * pixel * (1 - pixel / 255)
+          data[i + c] = packed ? code(blended) : blended
         }
       }
     }

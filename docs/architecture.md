@@ -26,10 +26,18 @@ ImageStride 1.0.0 由 Electron 管理本机文件、窗口和计算进程，Reac
 | [主进程](../desktop/main.cjs) | 协议确认后才开放编辑器、照片及模型资源，打开项目库并初始化服务。启动参数和第二实例传来的文件等待工作区就绪后再导入。 |
 | [预加载](../desktop/preload.cjs)与[接口类型](../src/platform/desktop.ts) | 协议页只收到确认接口。编辑器在隔离沙箱内按功能调用授权操作，主进程检查窗口、主框架与文档地址。页面禁止外部导航和直接 HTTP、HTTPS、WebSocket 请求。帮助入口打开随包的 `help/index.html`，关于、协议与许可直接显示在帮助窗口。项目主页与共享库主页使用固定地址。 |
 | [工作区](../src/app/Studio.tsx)与[项目状态](../src/app/useStudio.ts) | 图库、批量预设、AI 生成与图层共用当前项目、照片和选择。草稿先预览，确认后提交到会话历史和保存队列。 |
-| [RAW 解码](../desktop/raw/decode.cjs) | Node Worker 调用独立的 [LibRaw 多线程进程](native-raw.md)，缺失或失败时由 WebAssembly 接手。当前编辑管线保留 8 位 sRGB PNG，另有独立的原生 RGB16 线性输入接口。单张任务结束后释放解码器。 |
+| [RAW 解码](../desktop/raw/decode.cjs) | Node Worker 调用独立的 [LibRaw 多线程进程](native-raw.md)，缺失或失败时由 WebAssembly 接手。新导入的兼容 RAW 自动读取线性 RGB16，普通路径保留 8 位 sRGB PNG。单张任务结束后释放解码器。 |
 | [人像识别](../src/engine/portrait/detect.ts)与[识别线程](../src/engine/portrait/visionWorker.ts) | 串行运行 MediaPipe，按画布与识别方案复用结果。普通定位、合照增强、智能分区的输入长边上限分别为 1280、1600、512 像素。识别线程会[确认 WebGL 2 渲染设备](../src/engine/portrait/visionDevice.ts)，无法确认或使用软件渲染时本次会话采用 CPU。GPU 运行失败时重建线程并以 CPU 重试，遇到错误的任务类型 15 分钟内不再反复尝试 GPU。标准模式在人像、姿态和分区之间复用已载入的网络，更换体态模型或计算设备时重建，空闲 60 秒释放。节省模式在姿态和分区之间切换即释放旧线程，空闲 20 秒释放。 |
 | [原生推理](../desktop/ai/client.cjs) | Electron utilityProcess 隔离 ONNX Runtime，按任务检查输入和模型。主进程将设备偏好解析为已探测到的 DirectML 索引列表。普通会话空闲时标准模式 60 秒、节省模式 20 秒后释放。 |
 | [生成服务](../desktop/generation/service.cjs) | 管理专用生成引擎、千问权重、设备兼容性和资源策略。通过管道调用独立 Python 进程，支持设备、运行库和量化算子检查。 |
+
+### 线性 RAW 接口
+
+[线性入口](../desktop/raw/linear.cjs)只按图库已授权的照片 ID 调用 `catalog.readRawLinear(id, { fbdd, recover, signal })`。有原生接口时使用其串行队列和原片修订校验。组件缺失、原片变化、取消或解码失败都不会绕过图库重新读取。没有可用原生解码器时，[共享解码线程](../desktop/raw/decode.cjs)尝试用 WebAssembly 提供线性帧。普通预览和普通导出继续使用原解码入口。
+
+当所选第一张 RAW 无快速索引且内存预算允许时，可直接从线性帧生成胶片条缩略图并转交工作区。原生提供者需在 `desktop/raw.cjs` 标明 `linearCamera: true`，在 `desktop/raw/decode.cjs` 将已过滤的 `bitmap.camera` 附至返回帧的 `camera` 字段。图库暂存拍摄摘要，`captureLinearImport` 核对原片摘要和文件修订。像素响应头不含相机字段。没有此能力时正常使用原有导入过程。
+
+`/linear/<id>?fbdd=0&recover=1` 以不超过 1 MiB 的块发送紧密 RGB16LE，`X-ImageStride-Frame` 携带元数据，禁止 HTTP 缓存。帧已应用相机方向、相机白平衡、sRGB 原色与 D65 白点。[接收端](../src/engine/precision/surface.ts)检查尺寸、行距、方向、位深、传递函数、黑白点、解码器及版本、变体和数据长度。线性通道为 `sample / 65535`，开启高光保护也不翻倍。按片转移缓冲区所有权，不读写 8 位启动缓存。原片限制 512 MiB，工作帧限制 576 MiB、单边 65535，仍受内存和解码器限制。单通道相机只有普通路径。
 
 ## 文件和项目
 
@@ -103,6 +111,20 @@ ImageStride 1.0.0 由 Electron 管理本机文件、窗口和计算进程，Reac
 - [像素主流程](../src/engine/pipeline.ts)在调色细节之后依次处理皮肤修补与匀肤、基础调色和混色、曲线与 LUT、局部与智能选区、衣物、背景、光影、景深、形变、点修与[手动精修](healing.md)，最后执行[后调色](finishing.md)。支持的步骤优先使用 WebGL 2，必要时回退 CPU。
 - [多图对色](harmonize.md)以参考照片为基准，为各目标生成独立调色参数。[裁剪](crop.md)仍记录归一化矩形，应用时不改写人像和蒙版坐标。旋转与镜像会同步变换相关坐标。
 
+## 高精度工作区与导出
+
+[导入](../src/app/useStudio.ts)和 [PNG 头检查](../src/engine/render.ts)为新照片记录可选的 `precisionSource`。缺字段、类型不匹配和示例照片按旧工程处理。精度开关只存本机偏好。先检查编辑栈、原图尺寸和可用内存，自动模式回退时使用完整的旧渲染流程。
+
+[工作区](../src/app/usePrecisionPhoto.ts)按 ID、尺寸、RAW 解码档位和重载版本选择一个[后台 Worker](../src/engine/precision/previewWorker.ts)。相同线性源可以重做旋转、镜像、调色和撤销，无需为这些操作重新解码。按下滑杆后仅保留当前任务和最后一次待处理编辑。画布和推理读取最后的显示结果，导出和原片检查直接取原始精度输入。方向或照片不匹配的旧结果不会显示。
+
+[线性原片管理](../src/engine/precision/input.ts)在允许时保留当前一份 RGB16。检查及导出前用同一授权 ID 核对原片修订，借出底层 ArrayBuffer，渲染后转移归还。取消或内存压力可能丢弃该缓冲，下次前台读取可重建。自动原片检查不发起额外 RAW 解码，仍受原高清预算约束。16F 代理与线性原片均不写启动缓存。
+
+[独立 Worker](../src/engine/precision/worker.ts) 接收线性 RAW 帧或原始 PNG Blob，不读取画布作为高位深输入。[后端选择](../src/engine/precision/pipeline.ts) 先检查完整编辑栈，优先 WebGPU，不可用时按同样的尺寸和编辑转入 CPU。有后调色时在手动液化之后、裁剪缩小之前按浮点行处理，复用普通路径的颜色分区、校准和总强度混合。普通导出仍保留原 WebGL 2 和 CPU 语义。详细步骤见[渲染说明](rendering.md#高精度输出)。
+
+解码后先按需运行[神经网络分窗](../src/engine/precision/noiseNetwork.ts)及[经典细节](../src/engine/precision/noise.ts)。主线程只代转分窗和进度，工作线程没有通用桌面 API。原[模型选择与散列校验](neural-denoise.md)沿用现有设备策略。人像、衣物、光影、景深、形变和修复按普通流程的顺序作用于高精度图。导出时使用原尺寸背景与图层母版，缺失母版会提示。图层在原尺寸裁剪和缩小之后，按系统字体或图片的透明度逐块混入成片。
+
+[输出缓存](../src/features/export/encodeOutput.ts)以照片快照、尺寸、临时预设和高精度选项区分结果。显式预览持有一张 RGB16，JPEG 试算按需复用 8 位画布。格式、质量或限额变化只重新编码。正式交付可直接取已核对的 Blob。取消、失败和清除时终止 Worker，项目、预设和 RAW 启动缓存不写入像素。导出方案仅增加可选的 `precision: true` 和 TIFF 格式。
+
 ## 后台导出
 
 [图层几何](../src/engine/layerGeometry.ts)区分普通水印、可移动物件和贴合原照片的图层。后者保留创建时的画幅关系，在裁剪、旋转和翻转后重新投影。图层图片在可见时按需解码并复用，过期的异步回调不能覆盖新预览。损坏的图层不会阻止整个资料库打开。导出会等待当前可见层，解码失败则停止该张并提示，避免静默漏层。
@@ -113,7 +135,7 @@ ImageStride 1.0.0 由 Electron 管理本机文件、窗口和计算进程，Reac
 
 [临时修图预设](../src/features/export/prepareLook.ts)在每张照片的编辑副本上调用批处理逻辑，保留本批手调保护和预设选择。先确定 RAW 解码设置，再按需缩图分析，完整渲染复用同一张已解码画布。超清只在输出阶段执行一次，用户指定的尺寸优先。成片及预设提示随任务记录，图库不写入临时参数、历史或导出标记。
 
-[成片检查](../src/features/export/OutputProof.tsx)直接解码本张预览的 JPEG 或 PNG，只按可见区域绘制画布。100% 使用显示器像素，返回或异步结果过期时关闭位图。预览缓存以照片和输出参数为准，不把命名或目录纳入像素键。
+[成片检查](../src/features/export/OutputProof.tsx)直接解码本张预览的 JPEG、PNG 或本应用的固定布局 TIFF，只按可见区域绘制画布。100% 使用显示器像素，返回或异步结果过期时关闭位图。预览缓存以照片和输出参数为准，不把命名或目录纳入像素键。
 
 含祛瑕或 AI 匀肤的配方先用[分析画布](../src/engine/analysisSize.ts)定位，标准模式长边 3072，节省模式 2048。[原片人脸取样](../src/engine/portrait/source.ts)按归一化关键点映射到原片，逆转手动镜像和旋转，针对符合条件的脸读取局部像素。临时导出预设复用已解码的整图，已保存的补片仍按原有参数应用。无需这两类补片时，另行读取的分析图仍限制在 1600 像素。
 
@@ -165,4 +187,4 @@ ImageStride 1.0.0 由 Electron 管理本机文件、窗口和计算进程，Reac
 - 系统内存至少 14 GiB 时，未编辑图和逐像素局部调色按整图和局部各每像素 16 字节估算临时开销，另留 3.5 GiB 余量。超过 2500 万像素仍至少需要 7 GiB 可用内存。2500 万像素内的普通整图合成也可在余量达到 7 GiB 时启用。含神经网络降噪、镜头虚化或高清母版的整图合成维持常规门槛。
 - 浏览器无法查询实时可用内存，最多 2500 万像素，设备报告内存低于 8 GiB 时限 1200 万。手动原片检查不受这组自动阈值限制。解码、合成和图层仍需额外内存。
 
-CPU 拖动预览长边上限为 860 像素。桌面原片单文件上限 512 MiB。缩小导出仍需完整解码原片，高光保护会增加解码期间的内存需求。编辑和成片使用 8 位 sRGB，尚无全程 16 位处理、ICC 软打样或 EXIF 保留。[RAW 支持](../desktop/raw/NOTICE.md)取决于 LibRaw 版本与具体机型。
+普通 CPU 拖动预览长边上限为 860 像素。高精度交互代理为 512 或 640 像素，稳定代理为 2048 或 3072 像素，均不放大。桌面原片单文件上限 512 MiB。缩小导出仍需完整解码，解码和显影都需要额外内存。尚无全应用 16 位处理、ICC 软打样或 EXIF 保留。[RAW 支持](../desktop/raw/NOTICE.md)取决于 LibRaw 版本与具体机型。

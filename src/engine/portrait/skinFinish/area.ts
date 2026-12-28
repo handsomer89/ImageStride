@@ -1,3 +1,4 @@
+import { precisionAmount, type PortraitData, type PortraitImage } from '../pixels.ts'
 import type { FinishKey, Point, Skin } from '../types.ts'
 import { clamp, distance as dist, smooth } from '../shapeGeometry.ts'
 export { clamp, dist }
@@ -21,8 +22,8 @@ export type Area = {
   points: Point[]
 }
 export type Face = {
-  input: ImageData
-  out: Uint8ClampedArray
+  input: PortraitImage
+  out: PortraitData
   area: Area
   amount: (key: FinishKey) => number
   // Unit vectors in image space. Down follows the chin, also after a flip.
@@ -31,7 +32,7 @@ export type Face = {
 }
 
 export const luma = (r: number, g: number, b: number) => 0.299 * r + 0.587 * g + 0.114 * b
-export const brightness = (data: Uint8ClampedArray, i: number) => luma(data[i], data[i + 1], data[i + 2])
+export const brightness = (data: PortraitData, i: number) => luma(data[i], data[i + 1], data[i + 2])
 export const offset = (p: Point, axis: Point, length: number) => ({
   x: p.x + axis.x * length,
   y: p.y + axis.y * length,
@@ -41,8 +42,8 @@ export const direction = (a: Point, b: Point) => {
   return { x: (b.x - a.x) / d, y: (b.y - a.y) / d }
 }
 export function faceContext(
-  input: ImageData,
-  out: Uint8ClampedArray,
+  input: PortraitImage,
+  out: PortraitData,
   area: Area,
   params: Partial<Skin>,
 ): Face {
@@ -99,8 +100,8 @@ export function edgeWeight(
 }
 
 // Preserve hue when lifting/reducing luminance near gamut limits.
-export function dodge(out: Uint8ClampedArray, i: number, amount: number) {
-  const delta = Math.round(
+export function dodge(out: PortraitData, i: number, amount: number) {
+  const delta = precisionAmount(out,
     Math.max(
       -Math.min(out[i], out[i + 1], out[i + 2]),
       Math.min(255 - Math.max(out[i], out[i + 1], out[i + 2]), amount),

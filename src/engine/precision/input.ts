@@ -1,0 +1,130 @@
+import type { Photo } from '../../core/model.ts'
+import { fromRawFrame, type RawLinearFrame } from './surface.ts'
+import { blank } from '../../core/model'
+import { maxLinearBytes } from '../../../desktop/raw/linear-limit.mjs'
+import { thumbnailChannel } from './color'
+import { desktop } from '../../platform/desktop'
+import { loadFile } from '../../platform/storage'
+import { decodeVariant } from '../develop/settings'
+import { fullSize } from '../fullSize'
+import { precisionBudget, precisionEnabled } from './policy'
+
+async function rawSource(photo: Photo, signal: AbortSignal, index = false) {
+  const { fbdd = 0, recover = false } = photo.edit.develop ?? {}
+  const response = await fetch('/linear/' + encodeURIComponent(photo.id) +
+    '?fbdd=' + fbdd + (recover ? '&recover=1' : '') + (index ? '&index=1' : ''), { signal })
+  if (!response.ok) throw Error('无法读取 16 位 RAW，请检查原片或使用普通导出')
+  const info = JSON.parse(response.headers.get('X-ImageStride-Frame') ?? 'null')
+  if (!info || (!index && (info.width !== photo.width || info.height !== photo.height)) ||
+    info.variant?.fbdd !== fbdd || info.variant.recover !== recover)
+    throw Error('RAW 线性数据与请求不符')
+  const source: RawLinearFrame = { ...info, data: await response.arrayBuffer() }
+  return { source, revision: response.headers.get('X-ImageStride-Revision') ?? undefined }
+}
+
+export async function budgetFor(photo: Photo) {
+  const memory = await desktop?.previewMemory?.().catch(() => undefined)
+  return precisionBudget(photo.width * photo.height, memory, desktop?.compact ?? true, desktop?.memoryProfile === 'auto')
+}
+
+export function sourceKey(photo: Photo) {
+  return JSON.stringify([photo.id, photo.width, photo.height, !!photo.raw, decodeVariant(photo.edit.develop)])
+}
+
+type Source = Blob | RawLinearFrame
+type Resident = { key: string; revision: string; source?: RawLinearFrame }
+let current: Resident | undefined
+
+async function revisionOf(photo: Photo, signal: AbortSignal) {
+  const response = await fetch('/linear-revision/' + encodeURIComponent(photo.id), { signal, cache: 'no-store' })
+  if (!response.ok) throw Error('无法读取或处理高精度原片')
+  return response.text()
+}
+
+// The workspace owns at most one packed sensor image. Transfer (never clone)
+// it to an inspection/export worker and return it when rendering completes.
+// Cancellation may drop a loan. The proxy survives and a later job can reload.
+export function rememberRaw(photo: Photo, source: RawLinearFrame, revision: string) {
+  const entry: Resident = { key: sourceKey(photo), source, revision }
+  current = entry
+  return () => { if (current === entry) current = undefined }
+}
+
+export async function openInput(photo: Photo, signal: AbortSignal, reuse = true): Promise<{
+  source: Source
+  revision?: string
+  restore?: (source: RawLinearFrame) => void
+}> {
+  signal.throwIfAborted()
+  if (!photo.raw) return { source: await loadFile(photo.id, 0, false, signal) }
+  const key = sourceKey(photo)
+  if (incoming?.key === key && incoming.source) {
+    const { source, revision } = incoming
+    incoming = undefined
+    if (revision === await revisionOf(photo, signal)) return { source, revision }
+  }
+  const entry = reuse ? current : undefined
+  if (entry && entry.source && key === entry.key) {
+    const revision = await revisionOf(photo, signal)
+    signal.throwIfAborted()
+    if (entry === current && entry.source && revision === entry.revision) {
+      const source = entry.source
+      entry.source = undefined
+      return { source, restore: (frame) => { if (entry === current) entry.source = frame } }
+    }
+    if (entry === current && revision !== entry.revision) current = undefined
+  }
+  if (fullSize.automatic(signal)) throw Error('当前资源不足')
+  return rawSource(photo, signal)
+}
+
+// Advisory only. openInput still checks the revision before lending a buffer.
+export function hasResident(photo: Photo) {
+  return !!photo.raw && !!current?.source && current.key === sourceKey(photo) &&
+    current.source.data.byteLength === photo.width * photo.height * 6
+}
+
+// On cameras without a small index, use the linear decode itself to build
+// the contact sheet. Only the first selected RAW may warm the workspace.
+// Reserve against the maximum frame before its dimensions are known.
+let incoming: Resident | undefined
+export async function importLinear(id: string, name: string): Promise<Photo | undefined> {
+  if (!desktop || !precisionEnabled()) return
+  const memory = await desktop.previewMemory()
+  if (!precisionBudget(maxLinearBytes / 6, memory, desktop.compact, desktop.memoryProfile === 'auto').allowed) return
+  const photo: Photo = {
+    id, name, width: 0, height: 0, raw: true, precisionSource: 'raw', thumb: '',
+    edit: blank(), exported: false, transparent: false,
+  }
+  const { source, revision } = await rawSource(photo, new AbortController().signal, true)
+  const { width, height, data } = fromRawFrame(source)
+  if (!revision) return
+  const scale = Math.min(1, 340 / Math.max(width, height))
+  const canvas = document.createElement('canvas')
+  const w = canvas.width = Math.max(1, Math.round(width * scale))
+  const h = canvas.height = Math.max(1, Math.round(height * scale))
+  const ctx = canvas.getContext('2d')!
+  const pixels = ctx.createImageData(w, h)
+  // This small JPEG is only for the strip. No full bitmap readback.
+  for (let y = 0, p = 0; y < h; y++) {
+    const row = Math.floor((y + 0.5) * height / h) * width
+    for (let x = 0; x < w; x++) {
+      const i = 3 * (row + Math.floor((x + 0.5) * width / w))
+      for (let c = 0; c < 3; c++) pixels.data[p++] = thumbnailChannel(data[i + c])
+      pixels.data[p++] = 255
+    }
+  }
+  ctx.putImageData(pixels, 0, 0)
+  photo.width = width
+  photo.height = height
+  photo.camera = await desktop.cameraInfo(id)
+  photo.thumb = canvas.toDataURL('image/jpeg', 0.88)
+  const key = sourceKey(photo)
+  incoming = { key, source, revision }
+  // Capture only the key, never a closure over a discarded frame.
+  expireImport(key)
+  return photo
+}
+function expireImport(key: string) {
+  window.setTimeout(() => { if (incoming?.key === key) incoming = undefined }, 10_000)
+}

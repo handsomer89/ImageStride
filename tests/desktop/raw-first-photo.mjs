@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
-import { expect, session, workspace, openSettings } from './session.mjs'
+import { expect, session, workspace, openSettings, useOrdinaryRaw } from './session.mjs'
 
 if (!process.env.IMAGESTRIDE_TEST_RAW) throw Error('Set IMAGESTRIDE_TEST_RAW to a local camera RAW file')
 const file = resolve(process.env.IMAGESTRIDE_TEST_RAW)
@@ -19,6 +19,7 @@ const ctx = await workspace('raw-first-photo')
 const before = await original()
 let first
 await session(ctx, async ({ page, btn, choose, canvas, digest }) => {
+  await useOrdinaryRaw(page)
   await choose([file])
   await btn('返回主页').click()
   const start = performance.now()

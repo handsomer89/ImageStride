@@ -1,3 +1,4 @@
+import { read, type HealingImage } from './pixels.ts'
 import { brushMask, eachEdge, marked } from './mask.ts'
 import type { HealingPoint, HealingStroke } from './stroke.ts'
 
@@ -7,18 +8,18 @@ const limit = 224
 // Find a coherent translation rather than filling each pixel independently.
 // A single donor preserves weave, film grain and thin lines crossing the mask.
 export function findHealingSource(
-  image: ImageData,
+  image: HealingImage,
   stroke: HealingStroke,
   avoid?: HealingPoint | HealingPoint[],
   mask = brushMask(image, stroke),
 ): HealingPoint | undefined {
-  const { width, height, data } = image
+  const { width, height } = image
   const { r, w, h, ink } = mask
   const edge: number[] = []
   let seen = 0,
     stride = 1
   eachEdge(image, mask, (_x, _y, i) => {
-    if (data[i + 3] < 96 || seen++ % stride) return
+    if (read(image, i + 3) < 96 || seen++ % stride) return
     edge.push(i)
     if (edge.length === limit * 2) {
       for (let j = 0; j < limit; j++) edge[j] = edge[j * 2]
@@ -41,8 +42,8 @@ export function findHealingSource(
     low = [255, 255, 255]
   for (const i of edge)
     for (let c = 0; c < 3; c++) {
-      low[c] = Math.min(low[c], data[i + c])
-      high[c] = Math.max(high[c], data[i + c])
+      low[c] = Math.min(low[c], read(image, i + c))
+      high[c] = Math.max(high[c], read(image, i + c))
     }
   const probes: number[] = []
   // A closed selection can have a large interior far from all path vertices.
@@ -81,11 +82,11 @@ export function findHealingSource(
     let odd = 0
     for (const i of probes) {
       const k = i + shift
-      if (data[k + 3] < 128 || marked(mask, (k / 4) % width, Math.floor(k / 4 / width))) return
+      if (read(image, k + 3) < 128 || marked(mask, (k / 4) % width, Math.floor(k / 4 / width))) return
       // Reject a donor with an unrelated object in its middle even when
       // the border appears to be a perfect match for a plain wall.
       for (let c = 0; c < 3; c++) {
-        const t = data[k + c]
+        const t = read(image, k + c)
         odd += Math.max(0, low[c] - t - 12, t - high[c] - 12) ** 2
       }
     }
@@ -95,10 +96,10 @@ export function findHealingSource(
       energy = 0
     for (const i of edge) {
       const k = i + shift
-      if (data[k + 3] < 96 || marked(mask, (k / 4) % width, Math.floor(k / 4 / width))) return
-      const dr = data[i] - data[k],
-        dg = data[i + 1] - data[k + 1],
-        db = data[i + 2] - data[k + 2]
+      if (read(image, k + 3) < 96 || marked(mask, (k / 4) % width, Math.floor(k / 4 / width))) return
+      const dr = read(image, i) - read(image, k),
+        dg = read(image, i + 1) - read(image, k + 1),
+        db = read(image, i + 2) - read(image, k + 2)
       a += dr
       b += dg
       c += db
@@ -141,7 +142,7 @@ export function findHealingSource(
       const start = (mask.y + y + dy) * width + mask.x + dx
       for (let x = 0; x < w; x++, k++) {
         if (!ink[k]) continue
-        if (!data[(start + x) * 4 + 3] || marked(mask, mask.x + x + dx, mask.y + y + dy)) continue candidates
+        if (!read(image, (start + x) * 4 + 3) || marked(mask, mask.x + x + dx, mask.y + y + dy)) continue candidates
       }
     }
     const x = anchor.x + dx / width,

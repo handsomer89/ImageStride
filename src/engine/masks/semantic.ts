@@ -156,7 +156,7 @@ export function startPartialRegion({ w, h }: Raster, layer: RegionLayer): Region
   if (layer.invert) data.fill(255)
   return { ...layer, custom: pack(w, h, 1, data) }
 }
-function feather(data: Uint8Array, w: number, h: number, r: number) {
+export function feather(data: Uint8Array, w: number, h: number, r: number) {
   if (!r) return data
   const out = new Uint8Array(w * h),
     tmp = new Uint8Array(w * h)
@@ -180,7 +180,7 @@ const bounded = (n: number) => (n < 0 ? 0 : n > 255 ? 255 : n)
 // Feather inwards for retouching. On a combined layer only the matching
 // class receives texture corrections. Single-class brush additions can fill
 // missed edges on the background, but cannot paint across other subjects.
-function retouchMask(map: Raster, layer: RegionLayer, target: 2 | 4, weights: Uint8Array, soft: Uint8Array) {
+export function retouchMask(map: Raster, layer: RegionLayer, target: 2 | 4, weights: Uint8Array, soft: Uint8Array) {
   const direct = effectiveTargets(layer) === target
   if (direct && !layer.custom && !layer.invert && soft === weights) return weights
   const allowed = direct ? undefined : regionWeights(map, target)

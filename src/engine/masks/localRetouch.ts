@@ -1,3 +1,5 @@
+import type { Rgb16 } from '../precision/surface.ts'
+import { code, level } from '../precision/retouchSurface.ts'
 import { sampleMap } from './raster.ts'
 import type { RegionSettings } from './semantic.ts'
 
@@ -15,7 +17,7 @@ const headroom = (v: number, change: number) =>
 // the last 2R+2 prefix rows contain all the rectangles the current row needs.
 // Uint32 accumulators may wrap; rectangle differences are exact modulo 2^32
 // because even 61² samples × 15 weight × 255² luma² fit in one unsigned word.
-function scan(image: ImageData, alpha: Uint8Array, w: number, h: number, radius: number) {
+function scan(image: ImageData | Rgb16, alpha: Uint8Array, w: number, h: number, radius: number) {
   let l = w,
     t = h,
     r = 0,
@@ -30,6 +32,9 @@ function scan(image: ImageData, alpha: Uint8Array, w: number, h: number, radius:
     }
   if (r <= l || b <= t) return
   const { width, height, data } = image
+  const packed = data instanceof Uint16Array
+  const step = packed ? 3 : 4
+  const channel = packed ? (i: number) => level(data[i]) : (i: number) => data[i]
   const left = Math.max(0, Math.floor(((l - 1) * width) / w))
   const top = Math.max(0, Math.floor(((t - 1) * height) / h))
   const right = Math.min(width, Math.ceil(((r + 1) * width) / w))
@@ -38,7 +43,9 @@ function scan(image: ImageData, alpha: Uint8Array, w: number, h: number, radius:
   const columns = right - left,
     stride = (columns + 1) * 5,
     rows = 2 * radius + 2
-  const tables = new Uint32Array(stride * rows)
+  // Preserve fractional channels and avoid cancellation when subtracting
+  // large prefix sums. The original byte path keeps its exact modulo sums.
+  const tables = packed ? new Float64Array(stride * rows) : new Uint32Array(stride * rows)
   const mask = new Uint8Array(columns * (radius + 1))
   let next = 0
   function prepare(row: number) {
@@ -53,20 +60,21 @@ function scan(image: ImageData, alpha: Uint8Array, w: number, h: number, radius:
         blue = 0,
         square = 0
       for (
-        let x = left, p = (y * width + left) * 4, q = 5, k = (next % (radius + 1)) * columns;
+        let x = left, p = (y * width + left) * step, q = 5, k = (next % (radius + 1)) * columns;
         x < right;
-        x++, p += 4, k++, q += 5
+        x++, p += step, k++, q += 5
       ) {
-        const value = data[p + 3] === 255 ? Math.round(255 * ramp(sample(x, y), 88, 226)) : 0
+        const value = packed || data[p + 3] === 255 ? Math.round(255 * ramp(sample(x, y), 88, 226)) : 0
         mask[k] = value
         const factor = value >>> 4
         if (factor) {
-          const light = luma(data[p], data[p + 1], data[p + 2])
+          const r = channel(p), g = channel(p + 1), b = channel(p + 2)
+          const light = luma(r, g, b)
           n += factor
-          red += factor * data[p]
-          green += factor * data[p + 1]
-          blue += factor * data[p + 2]
-          square += factor * Math.round(light * light)
+          red += factor * r
+          green += factor * g
+          blue += factor * b
+          square += factor * (packed ? light * light : Math.round(light * light))
         }
         const a = prior + q,
           c = base + q
@@ -80,7 +88,8 @@ function scan(image: ImageData, alpha: Uint8Array, w: number, h: number, radius:
     return (row % (radius + 1)) * columns
   }
   function sum(tl: number, tr: number, bl: number, br: number) {
-    return (tables[br] + tables[tl] - tables[tr] - tables[bl]) >>> 0
+    const value = tables[br] + tables[tl] - tables[tr] - tables[bl]
+    return packed ? value : value >>> 0
   }
   const stats = { light: 0, red: 0, blue: 0, variance: 0, coverage: 0 }
   function read(x: number, y: number, rad: number) {
@@ -114,7 +123,7 @@ function scan(image: ImageData, alpha: Uint8Array, w: number, h: number, radius:
 // Weighting precedes every window sum, so even large radii cannot borrow
 // colour from fingers outside the selected skin, a bright dress or the sky.
 export function retouchRegion(
-  image: ImageData,
+  image: ImageData | Rgb16,
   settings: RegionSettings,
   bits: 2 | 4,
   alpha: Uint8Array,
@@ -122,6 +131,9 @@ export function retouchRegion(
   h: number,
 ) {
   const { width, height, data } = image
+  const packed = data instanceof Uint16Array
+  const step = packed ? 3 : 4
+  const channel = packed ? (i: number) => level(data[i]) : (i: number) => data[i]
   const hair = bits === 2
   const long = Math.max(width, height)
   const small = Math.max(1, Math.min(4, Math.round(long / 1550)))
@@ -138,14 +150,14 @@ export function retouchRegion(
   const bright = (settings.bodyBright ?? 0) / 100
   for (let y = 0; y < bottom - top; y++) {
     const line = prepare(y)
-    for (let x = 0, p = ((top + y) * width + left) * 4; x < columns; x++, p += 4) {
+    for (let x = 0, p = ((top + y) * width + left) * step; x < columns; x++, p += step) {
       const amount = (mask[line + x] / 255) * opacity
       if (!amount) continue
       const near = read(x, y, small)
       if (!near) continue
-      const r = data[p],
-        g = data[p + 1],
-        b = data[p + 2]
+      const r = channel(p),
+        g = channel(p + 1),
+        b = channel(p + 2)
       const light = luma(r, g, b)
       const high = light - near.light
       const nearMean = near.light
@@ -207,9 +219,15 @@ export function retouchRegion(
         -Math.min(r + dr, g + dg, b + db),
         Math.min(255 - Math.max(r + dr, g + dg, b + db), lift),
       )
-      data[p] += amount * (gain + dr)
-      data[p + 1] += amount * (gain + dg)
-      data[p + 2] += amount * (gain + db)
+      if (packed) {
+        data[p] = code(r + amount * (gain + dr))
+        data[p + 1] = code(g + amount * (gain + dg))
+        data[p + 2] = code(b + amount * (gain + db))
+      } else {
+        data[p] += amount * (gain + dr)
+        data[p + 1] += amount * (gain + dg)
+        data[p + 2] += amount * (gain + db)
+      }
     }
   }
 }

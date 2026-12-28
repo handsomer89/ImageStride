@@ -1,0 +1,273 @@
+import { expect, test } from '@playwright/test'
+import { build } from 'vite'
+import type { LocalAdjust } from '../../src/engine/localAdjust'
+import type { LinearSurface } from '../../src/engine/precision/surface'
+
+declare global {
+  interface Window {
+    precisionTest: typeof import('../../src/engine/precision/webgpu') &
+      typeof import('../../src/engine/precision/cpu') & typeof import('../../src/core/model') &
+      typeof import('../../src/engine/lut') & typeof import('../../src/engine/localAdjust')
+  }
+}
+
+// Only the explicit software test enables SwiftShader. Never pass these
+// Chromium flags to the editor or count this as a hardware benchmark.
+const software = process.env.IMAGESTRIDE_WEBGPU_SOFTWARE === '1'
+test.use({
+  launchOptions: {
+    executablePath: process.env.IMAGESTRIDE_TEST_CHROMIUM,
+    args: software ? ['--enable-unsafe-webgpu', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [],
+  },
+})
+
+let script: string
+test.beforeAll(async () => {
+  const result = await build({
+    configFile: false,
+    logLevel: 'error',
+    plugins: [{
+      name: 'precision-test',
+      resolveId(id) { if (id.endsWith('precision-test')) return '/src/precision-test.ts' },
+      load(id) {
+        if (id === '/src/precision-test.ts') return `
+          export { renderWebGpu, createGpuSession } from '/src/engine/precision/webgpu.ts'
+          export { renderCpu } from '/src/engine/precision/cpu.ts'
+          export { blank } from '/src/core/model.ts'
+          export { parseCube } from '/src/engine/lut.ts'
+          export { localDefaults } from '/src/engine/localAdjust.ts'
+        `
+      },
+    }],
+    build: { write: false, target: 'es2022', lib: { entry: 'precision-test', formats: ['iife'], name: 'precisionTest' } },
+  })
+  if (!Array.isArray(result)) throw Error('WebGPU test entry failed')
+  script = result[0].output[0].code
+})
+
+test.beforeEach(async ({ page }) => {
+  const url = 'https://precision.invalid/'
+  await page.route(url, (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html>' }))
+  await page.goto(url)
+  await page.addScriptTag({ content: script })
+  const adapter = await page.evaluate(async () => {
+    const info = (await navigator.gpu?.requestAdapter())?.info
+    return info && { vendor: info.vendor, arch: info.architecture, software: info.isFallbackAdapter }
+  })
+  console.log('WebGPU', adapter)
+  if (!software && !process.env.IMAGESTRIDE_REQUIRE_GPU)
+    test.skip(!adapter || adapter.software, 'Hardware WebGPU unavailable')
+  expect(adapter).toBeTruthy()
+  if (software) expect(adapter?.software).toBe(true)
+})
+
+test('WebGPU · RGB16, RAW shoulder, sRGB, odd rows, tiled rotation, fractional crop and area resize', async ({ page }) => {
+  const report = await page.evaluate(async (allowSoftware) => {
+    const { renderWebGpu, renderCpu, blank } = window.precisionTest
+    const render = async (input: LinearSurface, edit = blank(), edge = 0) => {
+      const result = await renderWebGpu(input, edit, edge, { allowSoftware })
+      if ('reason' in result) throw Error('WebGPU fallback: ' + result.reason)
+      return result.image
+    }
+    const ramp: LinearSurface = {
+      width: 256, height: 256, scale: 1, transfer: 'srgb',
+      data: Uint16Array.from({ length: 65536 * 3 }, (_, i) => i),
+    }
+    if (allowSoftware) {
+      const auto = await renderWebGpu(ramp, blank(), 0)
+      if (!('reason' in auto) || auto.reason !== 'software') throw Error('Unexpected automatic software GPU')
+    }
+    const identity = await render(ramp)
+    if (!identity.data.every((v, i) => v === ramp.data[i])) throw Error('Lost a 16-bit code')
+    const width = 3333, height = 37
+    const data = Uint16Array.from({ length: width * height * 3 }, (_, i) => i * 12143 + (i % 3) * 45)
+    const differences = []
+    for (let rotation = 0; rotation < 4; rotation++) {
+      const source: LinearSurface = {
+        width, height, data, scale: rotation === 1 ? 2 : 1, protect: rotation === 3,
+        transfer: rotation === 2 ? 'srgb' : undefined,
+      }
+      const edit = blank()
+      edit.mirror = rotation > 1
+      edit.rotation = rotation
+      edit.softExposure = rotation >= 2
+      edit.values.exposure = rotation === 3 ? .42 : -.64
+      edit.values.tint = 11
+      edit.values.temp = -13
+      if (rotation) {
+        Object.assign(edit.values, {
+          contrast: -8, shadows: 16, highlights: -21, whites: -4, blacks: 8,
+          vibrance: 19, saturation: -13, vignette: 41,
+        })
+        edit.curves = {
+          rgb: [[0, 0], [91, 110], [242, 240], [255, 252]],
+          green: [[0, 2], [128, 123], [255, 254]],
+        }
+      }
+      if (rotation === 3) {
+        const lut = window.precisionTest.parseCube([
+          'DOMAIN_MIN .02 0 -.1', 'DOMAIN_MAX .93 .81 1', 'LUT_3D_SIZE 2',
+          '-.3 0 0', '0 0 1', '1 0 0', '1 0 1', '0 1 0', '0 1 1', '1 1 0', '1.3 1 1',
+        ].join('\n'))
+        edit.lut = { ...lut, strength: 64 }
+      }
+      if (rotation) edit.crop = { x: .103, y: .037, w: .8535, h: .8517 }
+      const edge = rotation === 0 ? 0 : 1071
+      if (rotation === 0) {
+        delete edit.softExposure
+        // Simulate an old project before the vibrance/vignette controls.
+        Reflect.deleteProperty(edit.values, 'vibrance')
+        Reflect.deleteProperty(edit.values, 'vignette')
+      }
+      const cpu = renderCpu(source, edit, edge)
+      const gpu = await render(source, edit, edge)
+      if (cpu.width !== gpu.width || cpu.height !== gpu.height) throw Error('Different geometry')
+      let max = 0
+      for (let i = 0; i < cpu.data.length; i++)
+        max = Math.max(max, Math.abs(cpu.data[i] - gpu.data[i]))
+      differences.push(max)
+      if (rotation === 3) {
+        const again = await render(source, edit, edge)
+        if (!again.data.every((v, i) => v === gpu.data[i])) throw Error('Non-deterministic GPU result')
+      }
+    }
+    return differences
+  }, software)
+  console.log('Max RGB16 code difference by quarter-turn', report)
+  expect(Math.max(...report)).toBeLessThanOrEqual(2)
+})
+
+test('WebGPU · local colour, near-boundary pixels, inverted masks and global tile coordinates', async ({ page }) => {
+  const errors = await page.evaluate(async allowSoftware => {
+    const { blank, localDefaults, parseCube, renderCpu, renderWebGpu } = window.precisionTest
+    const width = 3403, height = 67
+    const data = Uint16Array.from({ length: width * height * 3 }, (_, i) => i * 12791 + 43)
+    const source: LinearSurface = { width, height, data, scale: 1, transfer: 'srgb' }
+    const compare = async (input: LinearSurface, local: Partial<LocalAdjust>, rotation = 0, edge = 0) => {
+      const edit = blank()
+      edit.rotation = rotation
+      edit.mirror = !!rotation
+      edit.local = { ...localDefaults, exposure: 1.21, temp: -28, saturation: 35, ...local }
+      if (edge) {
+        edit.crop = { x: .031, y: .021, w: .83, h: .971 }
+        edit.values.temp = 7
+        edit.curves = { red: [[0, 1], [134, 120], [255, 251]] }
+        edit.lut = parseCube('LUT_3D_SIZE 2\n0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1')
+      }
+      const expected = renderCpu(input, edit, edge)
+      const plain = renderCpu(input, { ...edit, local: undefined }, edge)
+      if (!plain.data.some((v, i) => Math.abs(v-expected.data[i]) > 256))
+        throw Error('Fixture must exercise the mask')
+      const gpu = await renderWebGpu(input, edit, edge, { allowSoftware })
+      if ('reason' in gpu) throw Error('WebGPU fallback: ' + gpu.reason)
+      let max = 0
+      const output = gpu.image.data
+      if (output.length !== expected.data.length) throw Error('Local adjustment changed output size')
+      for (let i = 0; i < output.length; i++) max = Math.max(max, Math.abs(output[i]-expected.data[i]))
+      return max
+    }
+    const raw: LinearSurface = { width, height, data, scale: 1, protect: true }
+    // A 1% ramp straddles the x=1534 seam. Rotation swaps the long axis,
+    // and the second ellipse crosses a y seam in a fractional crop.
+    const deltas = [
+      await compare(source, { kind: 'linear', x: 45, angle: 27, feather: 1 }),
+      await compare(source, { kind: 'linear', angle: -90, invert: true, feather: 68 }, 3, 1911),
+      await compare(source, { kind: 'radial', x: 45, rx: 5, ry: 5, angle: 89, feather: 1 }),
+      await compare(raw, { kind: 'radial', y: 47, rx: 61, ry: 4, angle: -33, invert: true }, 1, 1911),
+      await compare(raw, { kind: 'luminance', low: 39, high: 59, invert: true }, 2, 2203),
+    ]
+    // Test every adjacent sRGB16 code through both sides of the narrowest
+    // feather, including exact 40% and 60% levels.
+    const ramp: LinearSurface = {
+      width: 256, height: 256, scale: 1, transfer: 'srgb',
+      data: Uint16Array.from({ length: 65536 * 3 }, (_, i) => Math.floor(i / 3)),
+    }
+    deltas.push(await compare(ramp, { kind: 'luminance', low: 40, high: 60, feather: 1 }))
+    return deltas
+  }, software)
+  console.log('Max RGB16 differences by local mask', errors)
+  expect(Math.max(...errors)).toBeLessThanOrEqual(2)
+})
+
+test('WebGPU workspace · reuse, resized crops, software policy, loss and memory errors', async ({ page }) => {
+  const report = await page.evaluate(async allowSoftware => {
+    const { createGpuSession, renderWebGpu, renderCpu, blank } = window.precisionTest
+    const session = createGpuSession()
+    let device: GPUDevice | undefined
+    let pipelines = 0, buffers = 0, textures = 0, destroyed = 0
+    const proto = GPUDevice.prototype
+    const compile = proto.createComputePipelineAsync
+    proto.createComputePipelineAsync = function (descriptor) {
+      device = this
+      pipelines++
+      return compile.call(this, descriptor)
+    }
+    const buffer = proto.createBuffer
+    proto.createBuffer = function (descriptor) {
+      buffers++
+      return buffer.call(this, descriptor)
+    }
+    const texture = proto.createTexture
+    proto.createTexture = function (descriptor) {
+      textures++
+      return texture.call(this, descriptor)
+    }
+    const destroy = proto.destroy
+    proto.destroy = function () {
+      destroyed++
+      destroy.call(this)
+    }
+    const input: LinearSurface = {
+      width: 501, height: 179, scale: 1,
+      data: Uint16Array.from({ length: 501 * 179 * 3 }, (_, i) => i * 37),
+    }
+    const edit = blank()
+    let max = 0
+    async function compare() {
+      const cpu = renderCpu(input, edit, 0)
+      const result = await renderWebGpu(input, edit, 0, { session, allowSoftware })
+      if ('reason' in result) throw Error(result.reason)
+      if (cpu.data.length !== result.image.data.length) throw Error('Unexpected preview dimensions')
+      for (let i = 0; i < cpu.data.length; i++) max = Math.max(max, Math.abs(cpu.data[i] - result.image.data[i]))
+    }
+    await compare()
+    const first = { pipelines, buffers, textures }
+    edit.values.exposure = -0.7
+    input.data.reverse()
+    await compare()
+    edit.crop = { x: .13, y: .2, w: .4, h: .5 }
+    await compare()
+    const reused = { pipelines, buffers, textures }
+    if (allowSoftware) {
+      const normal = await renderWebGpu(input, edit, 0, { session })
+      if (!('reason' in normal) || normal.reason !== 'software') throw Error('Leaked software opt-in')
+    }
+    // Trigger actual device loss, then inject an out-of-memory scope result
+    // on a fresh session without exhausting the host.
+    const lostDevice = device!
+    lostDevice.destroy()
+    await lostDevice.lost
+    const lost = await renderWebGpu(input, edit, 0, { session, allowSoftware })
+    const other = createGpuSession()
+    const pop = proto.popErrorScope
+    proto.popErrorScope = async function () {
+      await pop.call(this)
+      return new GPUOutOfMemoryError('simulated')
+    }
+    const oom = await renderWebGpu(input, edit, 0, { session: other, allowSoftware })
+    proto.popErrorScope = pop
+    const retry = await renderWebGpu(input, edit, 0, { session: other, allowSoftware })
+    const before = destroyed
+    other.dispose()
+    session.dispose()
+    return { max, first, reused, lost, oom, retry, before, destroyed, pipelines }
+  }, software)
+  console.log('Workspace WebGPU', report)
+  expect(report.first).toEqual({ pipelines: 2, buffers: 7, textures: 1 })
+  expect(report.reused).toEqual(report.first)
+  expect(report.max).toBeLessThanOrEqual(2)
+  for (const result of [report.lost, report.oom, report.retry]) expect(result).toEqual({ reason: 'device' })
+  expect(report.pipelines).toBe(4)
+  expect(report.before).toBeGreaterThanOrEqual(2)
+  expect(report.destroyed).toBe(report.before)
+})

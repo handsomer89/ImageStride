@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { makeDng } from '../fixtures/dng.mjs'
-import { expect, session, workspace, openSettings } from './session.mjs'
+import { expect, session, workspace, openSettings, useOrdinaryRaw } from './session.mjs'
 
 const ctx = await workspace('raw-import')
 const data = makeDng(6, 1200, 800)
@@ -15,6 +15,7 @@ for (const file of files) await writeFile(file, data)
 const cache = join(ctx.profile, 'last-raw-v1.cache')
 let first
 await session(ctx, async ({ page, btn, choose, digest, canvas }) => {
+  await useOrdinaryRaw(page)
   await choose([unsupported, ...files])
   await btn('返回主页').click()
   await page.keyboard.press('Control+o')

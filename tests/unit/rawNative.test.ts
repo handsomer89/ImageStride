@@ -104,7 +104,10 @@ test('missing native component falls back for PNG only, never promotes 8-bit dat
   const decode = () => fallback.decodeRaw(file, 0, undefined, false, { onVariant: (value: object) => { actual = value } })
   assert.deepEqual(await decode(), expected)
   assert.deepEqual(actual, variant)
-  await assert.rejects(fallback.decodeRawLinear(file), /RAW/)
+  const linear = await fallback.decodeRawLinear(file)
+  assert.equal(linear.variant.decoder, 'libraw-wasm')
+  assert.equal(linear.transfer, 'linear')
+  assert.ok(new Set(new Uint16Array(linear.data)).size > 256)
   if (process.platform === 'linux' && process.arch === 'x64') {
     const location = join(dir, '.cache/native-raw/linux-x64')
     await mkdir(location, { recursive: true })
@@ -145,6 +148,7 @@ test('authorized RGB16 is linear, transferable, isolated from PNG cache and orie
   await assert.rejects(library.readRawLinear(paths[0]), /未找到原片/)
   const original: RawLinearFrame = await library.readRawLinear(entries[0].id)
   await assert.rejects(library.read(entries[0].id, 0, false, true), /缓存不可用/)
+  assert.equal(library.cameraInfo(entries[0].id)?.bayer, true)
   const { data, ...description } = original
   assert.deepEqual(description, {
     width: 120, height: 80, stride: 720, format: 'rgb16', channels: 3, byteOrder: 'le',

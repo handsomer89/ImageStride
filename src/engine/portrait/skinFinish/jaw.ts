@@ -33,8 +33,8 @@ function exclusion(other: Point[], width: number, height: number): Bounds | unde
 }
 
 export function jawFrame(
-  { width, height }: ImageData,
-  area: Area,
+  { width, height }: Pick<ImageData, 'width' | 'height'>,
+  area: Pick<Area, 'size' | 'points' | 'left' | 'top'>,
   original: Point[],
   faces: { points: Point[] }[],
 ) {

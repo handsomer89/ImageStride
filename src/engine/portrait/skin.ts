@@ -1,3 +1,4 @@
+import { copyPortrait, type PortraitData, type PortraitImage } from './pixels.ts'
 import { finishKeys, skinColourKeys, type Point, type Skin } from './types.ts'
 import { separateSkin } from './frequency.ts'
 import {
@@ -67,7 +68,7 @@ function polygon(region: Region, ids: number[], scale: number, label: number) {
   }
 }
 
-function faceRegion(input: ImageData, landmarks: Point[], outline = 0.96): Region | null {
+export function faceBounds(input: Pick<PortraitImage, 'width' | 'height'>, landmarks: Point[]) {
   if (!landmarks || landmarks.length < 468) return null
   const { width, height } = input
   const points = landmarks.map((p) => p && { x: p.x * width, y: p.y * height, visibility: p.visibility })
@@ -87,7 +88,13 @@ function faceRegion(input: ImageData, landmarks: Point[], outline = 0.96): Regio
     p.x -= left
     p.y -= top
   }
-  const region = { points, left, top, w, h, size, mask: new Uint8Array(w * h) }
+  return { points, left, top, w, h, size }
+}
+
+function faceRegion(input: PortraitImage, landmarks: Point[], outline = 0.96): Region | null {
+  const bounds = faceBounds(input, landmarks)
+  if (!bounds) return null
+  const region = { ...bounds, mask: new Uint8Array(bounds.w * bounds.h) }
   polygon(region, oval, outline, SKIN)
   polygon(region, lips, 1.17, 0)
   polygon(region, nostrils, 1.14, 0)
@@ -102,7 +109,7 @@ function faceRegion(input: ImageData, landmarks: Point[], outline = 0.96): Regio
 
 // Restrict learned inpainting to the same protected skin region as the
 // classic repair, even when the detector also proposes hair or makeup.
-export function skinArea(input: ImageData, points: Point[]) {
+export function skinArea(input: PortraitImage, points: Point[]) {
   // The trained map already localizes blemishes. Reach the lower jaw without sampling outside the face.
   const area = faceRegion(input, points, 0.998)
   const mask = new Uint8Array(input.width * input.height)
@@ -117,8 +124,8 @@ export function skinArea(input: ImageData, points: Point[]) {
 // 红色色差和暗色斑点分别检测。八个方向中至少六个必须呈现同向变化，
 // 使明暗交界、脸部阴影与孤立瑕疵得到不同处理。
 function blemishes(
-  input: ImageData,
-  out: Uint8ClampedArray,
+  input: PortraitImage,
+  out: PortraitData,
   region: Region,
   acne: number,
   spots: number,
@@ -267,8 +274,8 @@ function blemishes(
 }
 
 function features(
-  input: ImageData,
-  out: Uint8ClampedArray,
+  input: PortraitImage,
+  out: PortraitData,
   region: Region,
   teeth: number,
   eyesLight: number,
@@ -297,7 +304,7 @@ function features(
 }
 
 // 眼下和双颊区域随头部倾角旋转，淡化眼圈时用下方皮肤估计明暗落差。
-function tint(input: ImageData, out: Uint8ClampedArray, region: Region, darkCircles: number, rosy: number) {
+function tint(input: PortraitImage, out: PortraitData, region: Region, darkCircles: number, rosy: number) {
   const { w, h, left, top, points, mask, size } = region
   const { data, width } = input
   const ux = (points[454].x - points[234].x) / size
@@ -399,7 +406,7 @@ type SkinFace = { points: Point[]; params: Partial<Skin> }
 
 // Keep the same exclusion polygons for texture and colour, including people
 // who have no adjustments of their own.
-function faceProtection(input: ImageData, faces: SkinFace[], face: SkinFace, region: Region) {
+function faceProtection(input: PortraitImage, faces: SkinFace[], face: SkinFace, region: Region) {
   const others: Point[][] = []
   for (const other of faces) {
     if (!other?.points || other.points === face.points || other.points.length < 468) continue
@@ -422,15 +429,15 @@ function faceProtection(input: ImageData, faces: SkinFace[], face: SkinFace, reg
 }
 
 /** 每张脸只分析自己的局部像素。无参数或没有可定位的人脸时复用原图。 */
-export function enhanceSkin(input: ImageData, faces: SkinFace[]): ImageData {
+export function enhanceSkin(input: PortraitImage, faces: SkinFace[]): PortraitImage {
   return finishSkinColour(input, faces, classicSkin(input, faces))
 }
 
 // The repair stage can mix a learned result into the classic pass before
 // colour balancing. A red mark that has already vanished must not be removed
 // a second time by subtracting its original chroma from the healed pixel.
-export function classicSkin(input: ImageData, faces: SkinFace[]): ImageData {
-  let result: ImageData | undefined
+export function classicSkin(input: PortraitImage, faces: SkinFace[]): PortraitImage {
+  let result: PortraitImage | undefined
   for (const face of faces ?? []) {
     if (!face?.params) continue
     const level = (key: keyof Skin) => clamp((face.params[key] || 0) / 100)
@@ -450,8 +457,7 @@ export function classicSkin(input: ImageData, faces: SkinFace[]): ImageData {
     const region = faceRegion(input, face.points)
     if (!region) continue
     if (!result) {
-      result = new ImageData(input.width, input.height)
-      result.data.set(input.data)
+      result = copyPortrait(input)
     }
     if (acne || spots) blemishes(input, result.data, region, acne, spots, level('textureKeep'))
     if (dark || rosy) tint(input, result.data, region, dark, rosy)
@@ -481,7 +487,7 @@ export function classicSkin(input: ImageData, faces: SkinFace[]): ImageData {
   return result ?? input
 }
 
-export function finishSkinColour(input: ImageData, faces: SkinFace[], result: ImageData): ImageData {
+export function finishSkinColour(input: PortraitImage, faces: SkinFace[], result: PortraitImage): PortraitImage {
   for (const face of faces ?? []) {
     if (!face?.params) continue
     const colour = skinColourKeys.some((key) => (face.params[key] || 0) > 0)
@@ -493,8 +499,7 @@ export function finishSkinColour(input: ImageData, faces: SkinFace[], result: Im
     result = retouchNeck(input, result, area, face, faces)
     if (!colour) continue
     if (result === input) {
-      result = new ImageData(input.width, input.height)
-      result.data.set(input.data)
+      result = copyPortrait(input)
     }
     correctColour(result, area, face.params)
   }

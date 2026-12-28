@@ -57,49 +57,58 @@ function sample(src: ImageData, out: Uint8ClampedArray, i: number, x: number, y:
 export function liquify(source: ImageData, warps: Warp[], resample = sample): ImageData {
   if (!warps.length) return source
   const { width, height } = source
-  const strokes = stamps(width, height, warps).reverse()
-  if (!strokes.length) return source
+  const trace = warpField(width, height, warps)
+  if (!trace) return source
   const output = new ImageData(width, height)
   output.data.set(source.data)
+  trace(0, height, (pixel, x, y) => resample(source, output.data, pixel * 4, x, y))
+  return output
+}
+
+// Trace the same inverse field for packed RGB16 stripes and legacy RGBA.
+export function warpField(width: number, height: number, warps: Warp[]) {
+  const strokes = stamps(width, height, warps).reverse()
+  if (!strokes.length) return
   const tile = 32
   const active: Stamp[] = []
-  for (let ty = 0; ty < height; ty += tile) {
-    for (let tx = 0; tx < width; tx += tile) {
-      const stopX = Math.min(width, tx + tile),
-        stopY = Math.min(height, ty + tile)
-      // 逐步扩展可能访问的区域，跳过无关笔触，同时保留跨分块边界的位移。
-      let x0 = tx,
-        y0 = ty,
-        x1 = stopX - 1,
-        y1 = stopY - 1
-      active.length = 0
-      for (const s of strokes) {
-        if (x1 <= s.x - s.r || x0 >= s.x + s.r || y1 <= s.y - s.r || y0 >= s.y + s.r) continue
-        active.push(s)
-        x0 = Math.min(x0, Math.max(x0, s.x - s.r) - s.dx)
-        x1 = Math.max(x1, Math.min(x1, s.x + s.r) - s.dx)
-        y0 = Math.min(y0, Math.max(y0, s.y - s.r) - s.dy)
-        y1 = Math.max(y1, Math.min(y1, s.y + s.r) - s.dy)
-      }
-      if (!active.length) continue
-      for (let y = ty; y < stopY; y++) {
-        for (let x = tx; x < stopX; x++) {
-          let px = x,
-            py = y
-          for (const s of active) {
-            const u = px - s.x,
-              v = py - s.y
-            const inside = s.radius2 - u * u - v * v
-            if (inside <= 0) continue
-            // 终点处权重恰好为 1，圆周处权重和一阶导数均为 0。
-            const t = inside / (s.radius2 + s.shift2 - 2 * (u * s.dx + v * s.dy))
-            px -= s.dx * t * t
-            py -= s.dy * t * t
+  return (start: number, end: number, resample: (pixel: number, sx: number, sy: number) => void) => {
+    for (let ty = start; ty < end; ty += tile) {
+      for (let tx = 0; tx < width; tx += tile) {
+        const stopX = Math.min(width, tx + tile),
+          stopY = Math.min(end, ty + tile)
+        // 逐步扩展可能访问的区域，跳过无关笔触，同时保留跨分块边界的位移。
+        let x0 = tx,
+          y0 = ty,
+          x1 = stopX - 1,
+          y1 = stopY - 1
+        active.length = 0
+        for (const s of strokes) {
+          if (x1 <= s.x - s.r || x0 >= s.x + s.r || y1 <= s.y - s.r || y0 >= s.y + s.r) continue
+          active.push(s)
+          x0 = Math.min(x0, Math.max(x0, s.x - s.r) - s.dx)
+          x1 = Math.max(x1, Math.min(x1, s.x + s.r) - s.dx)
+          y0 = Math.min(y0, Math.max(y0, s.y - s.r) - s.dy)
+          y1 = Math.max(y1, Math.min(y1, s.y + s.r) - s.dy)
+        }
+        if (!active.length) continue
+        for (let y = ty; y < stopY; y++) {
+          for (let x = tx; x < stopX; x++) {
+            let px = x,
+              py = y
+            for (const s of active) {
+              const u = px - s.x,
+                v = py - s.y
+              const inside = s.radius2 - u * u - v * v
+              if (inside <= 0) continue
+              // 终点处权重恰好为 1，圆周处权重和一阶导数均为 0。
+              const t = inside / (s.radius2 + s.shift2 - 2 * (u * s.dx + v * s.dy))
+              px -= s.dx * t * t
+              py -= s.dy * t * t
+            }
+            if (px !== x || py !== y) resample(y * width + x, px, py)
           }
-          if (px !== x || py !== y) resample(source, output.data, (y * width + x) * 4, px, py)
         }
       }
     }
   }
-  return output
 }

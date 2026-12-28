@@ -2,8 +2,9 @@
 // All tiles have the same 16-aligned origin phase. Their 32px halos are
 // discarded; predictions in the remaining 64px intersections cross-fade.
 const { estimateNoise, noiseLevel } = require('./noise.cjs')
-const { denoisePlan, validSize, halo } = require('./grid.mjs')
+const { denoisePlan, validSize, validRgb16Window, halo } = require('./grid.mjs')
 const { estimateFromBin } = require('./sampling.mjs')
+const { display16, code16 } = require('./transfer.mjs')
 const planes = 3
 const ease = (t) => t * t * (3 - 2 * t)
 const range = (value) => Math.max(0, Math.min(1, value))
@@ -55,8 +56,23 @@ function edgeGuard({ w, h, size, input, coverage, distance }) {
       )
 }
 
-function prepare(tile, rgba, width, cols, rows) {
+function prepare(tile, rgba, width, cols, rows, display) {
   const { w, h, size, input, coverage } = tile
+  if (display) {
+    // Planar float32 model input. The transfer table has one entry per
+    // original 16-bit code, including the full reserved highlight range.
+    coverage.fill(8)
+    for (let y = 0, p = 0; y < h; y++) {
+      const line = rows.lookup[y] * width
+      for (let x = 0; x < w; x++, p++) {
+        const i = (line + cols.lookup[x]) * 3
+        input[p] = display[rgba[i]] / 255
+        input[p + size] = display[rgba[i + 1]] / 255
+        input[p + 2 * size] = display[rgba[i + 2]] / 255
+      }
+    }
+    return true
+  }
   let opaque = 0
   for (let y = 0, p = 0; y < h; y++) {
     const line = rows.lookup[y] * width
@@ -75,7 +91,8 @@ function prepare(tile, rgba, width, cols, rows) {
   return true
 }
 
-function addPrediction(tile, cols, rows, roi, band, output, rgba, width) {
+function addPrediction(tile, cols, rows, roi, band, output, rgba, width, display) {
+  const stride = display ? 3 : 4
   const { w, size, coverage } = tile
   if (!(output instanceof Float32Array) || output.length !== size * planes)
     throw Error('降噪模型输出尺寸不符')
@@ -83,14 +100,15 @@ function addPrediction(tile, cols, rows, roi, band, output, rgba, width) {
     const vertical = rows.weights[y]
     let p = (y + halo) * w + cols.from + halo
     let target = (y * roi.w + cols.origin + cols.from - roi.x) * planes
-    let src = ((rows.origin + y) * width + cols.origin + cols.from) * 4
-    for (let x = cols.from; x < cols.end; x++, p++, target += 3, src += 4) {
+    let src = ((rows.origin + y) * width + cols.origin + cols.from) * stride
+    for (let x = cols.from; x < cols.end; x++, p++, target += 3, src += stride) {
       if (coverage[p] <= 2) continue
       const weight = vertical * cols.weights[x] * ease((coverage[p] - 2) / 6)
       for (let k = 0; k < 3; k++) {
         const value = output[p + k * size]
         if (!Number.isFinite(value)) throw Error('降噪模型输出异常')
-        band[target + k] += weight * (255 * range(value) - rgba[src + k])
+        const code = rgba[src + k]
+        band[target + k] += weight * (255 * range(value) - (display ? display[code] : code))
       }
     }
   }
@@ -98,10 +116,18 @@ function addPrediction(tile, cols, rows, roi, band, output, rgba, width) {
 
 // Keep only the current strip of RGB deltas, never a full-size float image.
 // Even if four tiles overlap, each final channel is rounded exactly once.
-function finishRows(rows, last, axes, roi, band, output, rgba, width, amount) {
+function finishRows(rows, last, axes, roi, band, output, rgba, width, amount, display, encode) {
   const end = last ? rows.end : Math.min(rows.end, axes.step)
   for (let y = rows.from; y < end; y++) {
     const absolute = rows.origin + y
+    if (display) {
+      let src = (absolute * width + roi.x) * 3
+      let dst = (absolute - roi.y) * roi.w * 3
+      const stop = (y + 1) * roi.w * 3
+      for (let k = y * roi.w * 3; k < stop; k++)
+        output[dst++] = encode(display[rgba[src++]] + band[k] * amount)
+      continue
+    }
     let i = (absolute * width + roi.x) * 4
     let j = (absolute - roi.y) * roi.w * 4
     let k = y * roi.w * planes
@@ -127,6 +153,8 @@ function makeRunner(session, tensor, tile) {
 
 async function denoise({
   rgba,
+  rgb16,
+  transfer,
   width,
   height,
   strength = 60,
@@ -142,19 +170,24 @@ async function denoise({
 }) {
   signal?.throwIfAborted()
   if (model !== 'denoise' && model !== 'drunet') throw Error('未知降噪模型')
-  if (
-    !validSize(width, height) ||
-    !(rgba instanceof Uint8Array || rgba instanceof Uint8ClampedArray) ||
-    rgba.length !== width * height * 4
-  )
+  const high = rgb16 !== undefined
+  if (!validSize(width, height) || (high
+    ? !validRgb16Window({ width, height, rgba, rgb16, transfer, denoiseWindow })
+    : transfer !== undefined || !(rgba instanceof Uint8Array || rgba instanceof Uint8ClampedArray) ||
+      rgba.length !== width * height * 4))
     throw new RangeError('降噪输入尺寸或像素格式无效')
   if (!Number.isFinite(strength) || strength < 0 || strength > 100) throw new RangeError('降噪强度超出范围')
   const { roi, xs, ys } = denoisePlan({ width, height, compact, rect, model, denoiseWindow })
-  const result = { rgba: new Uint8ClampedArray(roi.w * roi.h * 4), width: roi.w, height: roi.h, tiles: 0 }
+  const display = high ? display16(transfer) : undefined
+  const encode = high ? code16(transfer) : undefined
+  const stride = high ? 3 : 4
+  const pixels = high ? rgb16 : rgba
+  const out = high ? new Uint16Array(roi.w * roi.h * 3) : new Uint8ClampedArray(roi.w * roi.h * 4)
+  const result = { [high ? 'rgb16' : 'rgba']: out, width: roi.w, height: roi.h, tiles: 0 }
   if (!strength) {
     for (let y = 0; y < roi.h; y++) {
-      const i = ((roi.y + y) * width + roi.x) * 4
-      result.rgba.set(rgba.subarray(i, i + roi.w * 4), y * roi.w * 4)
+      const i = ((roi.y + y) * width + roi.x) * stride
+      out.set(pixels.subarray(i, i + roi.w * stride), y * roi.w * stride)
     }
     onProgress?.(1, 1)
     return result
@@ -174,15 +207,15 @@ async function denoise({
   for (const [line, rows] of ys.segments.entries()) {
     for (const cols of xs.segments) {
       signal?.throwIfAborted()
-      if (prepare(tile, rgba, width, cols, rows)) {
+      if (prepare(tile, pixels, width, cols, rows, display)) {
         const output = await invoke(tile.input, tile.w, tile.h)
         signal?.throwIfAborted()
-        addPrediction(tile, cols, rows, roi, band, output, rgba, width)
+        addPrediction(tile, cols, rows, roi, band, output, pixels, width, display)
       }
       result.tiles++
       onProgress?.(result.tiles, total)
     }
-    finishRows(rows, line === ys.segments.length - 1, ys, roi, band, result.rgba, rgba, width, strength / 100)
+    finishRows(rows, line === ys.segments.length - 1, ys, roi, band, out, pixels, width, strength / 100, display, encode)
     await new Promise((resolve) => setImmediate(resolve))
   }
   signal?.throwIfAborted()

@@ -74,9 +74,10 @@ function run(request, signal) {
       signal.removeEventListener('abort', cancel)
       if (signal?.aborted) return reject(cancelled())
       const ms = Math.round(performance.now() - started)
-      if (result?.native || result?.frame) backend = 'libraw-native'
+      if (result?.native) backend = 'libraw-native'
+      else if (result?.frame) backend = result.frame.variant?.decoder ?? backend
       if (code === 0 && (request.linear ? result?.frame : result?.png || (request.thumbnail && result?.fallback))) {
-        report(request, 'raw.done', backend, { ms, fallback: result.variant?.fallback === true })
+        report(request, 'raw.done', backend, { ms, fallback: result.variant?.fallback === true || (request.linear === true && backend === 'libraw-wasm') })
         return resolve(result)
       }
       if (code !== 0 || error) {
@@ -147,4 +148,4 @@ function close() {
   return Promise.all([ready, thumbnails])
 }
 
-module.exports = { expectedRawVariant, decodeRaw, decodeRawLinear, indexRaw, rawExtensions, close }
+module.exports = { linearCamera: true, expectedRawVariant, decodeRaw, decodeRawLinear, indexRaw, rawExtensions, close }

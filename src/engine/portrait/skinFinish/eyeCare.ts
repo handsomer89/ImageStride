@@ -97,9 +97,9 @@ function reference(f: Face, eye: Iris): Reference | undefined {
         bins[light]++
         core++
         if (d > 0.24) {
-          bins[256 + data[i]]++
-          bins[512 + data[i + 1]]++
-          bins[768 + data[i + 2]]++
+          bins[256 + Math.round(data[i])]++
+          bins[512 + Math.round(data[i + 1])]++
+          bins[768 + Math.round(data[i + 2])]++
           rim++
         }
       } else if (d >= 1.32) {

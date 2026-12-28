@@ -90,6 +90,14 @@ export type InferenceResult<T extends VisionTask> = {
   cold?: boolean
   memoryMiB?: number
 } & TaskResult[T]
+export type NoisePacket16 = {
+  width: number
+  height: number
+  rgb16: Uint16Array
+  transfer: 'linear' | 'srgb'
+  rect: PixelRect
+  denoiseWindow: DenoiseWindow
+}
 export type ModelBridge = {
   modelAdapters: () => Promise<GpuAdapter[] | undefined>
   modelList: () => Promise<{
@@ -105,7 +113,14 @@ export type ModelBridge = {
   modelImportFolder: () => Promise<{ imported: number; failed: number; skipped: number } | undefined>
   modelImport: (id: ModelId) => Promise<ModelState | undefined>
   onModelEvent: (fn: (state: ModelState) => void) => () => void
-  inference: <T extends VisionTask>(input: {
+  inference(input: NoisePacket16 & {
+    requestId: string
+    task: 'denoise'
+    variant: 'denoise' | 'drunet'
+    gpu: boolean
+    strength: number
+  }, preferred?: string, sampling?: boolean): Promise<Omit<InferenceResult<'denoise'>, 'rgba'> & { rgb16: Uint16Array }>
+  inference<T extends VisionTask>(input: {
     requestId?: string
     task: T
     width: number
@@ -118,7 +133,7 @@ export type ModelBridge = {
     denoiseWindow?: DenoiseWindow
     variant?: ModelId
     points?: readonly ObjectPoint[]
-  }, preferred?: string, sampling?: boolean) => Promise<InferenceResult<T>>
+  }, preferred?: string, sampling?: boolean): Promise<InferenceResult<T>>
   onDetailProgress: (fn: (event: { done: number; total: number; requestId?: string }) => void) => () => void
   inferenceStop: (requestId?: string) => Promise<void>
 }

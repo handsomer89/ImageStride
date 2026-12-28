@@ -6,16 +6,17 @@ export function lineProbe(
   length: number,
   span: number,
   step: number,
-  source: Uint8ClampedArray,
+  source: (i: number) => number,
   at: (x: number, y: number) => number,
   vertical: boolean,
+  means?: Float64Array,
 ) {
   const colors = new Int32Array(length)
   const start = new Int32Array(length)
   const end = new Int32Array(length)
   const probes = Math.min(103, span)
   const radius = Math.max(3, Math.min(32, Math.round(step * 1.25)))
-  const luma = (i: number) => (3 * source[i] + 6 * source[i + 1] + source[i + 2]) * 0.1
+  const luma = (i: number) => (3 * source(i) + 6 * source(i + 1) + source(i + 2)) * 0.1
   function evaluate(x: number) {
     if (x < radius || x + radius >= length) return -1
     let samples = 0,
@@ -43,9 +44,9 @@ export function lineProbe(
       if (p > 18 && q > 18) dark++
       else if (p < -18 && q < -18) light++
       else continue
-      const r = source[c],
-        g = source[c + 1],
-        bl = source[c + 2]
+      const r = source(c),
+        g = source(c + 1),
+        bl = source(c + 2)
       if (a >= 0 && b >= 0) both++
       red += r
       green += g
@@ -66,6 +67,13 @@ export function lineProbe(
     if (variance > 144) return -1
     start[x] = lo - Math.max(radius, Math.ceil(0.07 * span))
     end[x] = hi + Math.max(radius, Math.ceil(0.07 * span))
+    // The packed colour is only a line identity check on RGB16. Keep
+    // the verified mean itself unrounded for the revealed background.
+    if (means) {
+      means[3 * x] = red / count
+      means[3 * x + 1] = green / count
+      means[3 * x + 2] = blue / count
+    }
     return 1 + ((Math.round(red / count) << 16) | (Math.round(green / count) << 8) | Math.round(blue / count))
   }
   return (x: number, y: number) => {

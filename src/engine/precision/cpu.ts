@@ -1,0 +1,167 @@
+import { blank, type Edit } from '../../core/model.ts'
+import { validProfile } from '../develop/profile.ts'
+import { heal } from '../healing/pixels.ts'
+import { validHealing } from '../healing/stroke.ts'
+import { replayStroke } from '../healing/replay.ts'
+import { validFinish } from '../finishing/settings.ts'
+import type { Raster } from '../masks/raster.ts'
+import { hasGarment } from '../garment/settings.ts'
+import { defaults } from '../imaging.ts'
+import { validLayer } from './composite.ts'
+import { needsSkin, skin16, needsFabric, fabric16 } from './retouch.ts'
+import { applyScene, hasScene, unsupportedScene } from './scene.ts'
+import { developPrecision } from './noise.ts'
+import { validLut } from '../lut.ts'
+import { hasPortrait } from '../portrait/settings.ts'
+import { colorPipeline } from './color.ts'
+import { precisionFinish } from './finish.ts'
+import { inputSteps, outputGeometry, outputRows } from './geometry.ts'
+import { needsShoulder, checkSurface, type LinearSurface, type Rgb16 } from './surface.ts'
+import { prepareWarp, supportsGuard, supportsPortrait } from './warp.ts'
+
+// Explicitly list bookkeeping alongside effects. A new edit field needs an
+// operator or a fallback decision before it can enter either backend.
+const knownFields = new Set<string>([
+  'syncedEffects', 'values', 'softExposure', 'manual', 'rotation', 'mirror', 'spots', 'healing',
+  'crop', 'face', 'individuals', 'warps', 'mixer', 'manualMixer', 'layers', 'curves', 'manualCurves',
+  'local', 'portrait', 'repair', 'complexion', 'garment', 'semantic', 'background', 'lut', 'detail',
+  'develop', 'finish', 'lighting', 'lens', 'guard', 'guardPaused',
+] satisfies (keyof Edit)[])
+
+function invalidMask(map: Raster, custom?: Raster) {
+  return map?.planes !== 2 || !!(custom && (custom.planes !== 1 || custom.w !== map.w || custom.h !== map.h))
+}
+
+// Select the entire renderer before fetching a frame. No step can silently
+// skip an effect, down-convert an AI result or approximate a layer.
+export function unsupportedEdit(edit: Edit, external = true): string | undefined {
+  const { values: a, develop: d } = edit
+  if (Object.keys(edit).some(key => !knownFields.has(key))) return 'unknown'
+  if (Object.entries(a).some(([key, v]) => !Object.hasOwn(defaults, key) || !Number.isFinite(v)))
+    return 'adjustments'
+  if (!external && d?.neural) return 'neural'
+  if (d?.profile && !validProfile(d.profile)) return 'profile'
+  if (edit.portrait && !supportsPortrait(edit.portrait)) return 'portrait'
+  if (edit.repair && (!Array.isArray(edit.repair.patches) ||
+    edit.repair.patches.some(p => p.map?.planes !== 6 || !edit.portrait?.landmarks.faces[p.face]))) return 'repair'
+  if (edit.complexion && (!Array.isArray(edit.complexion.patches) ||
+    edit.complexion.patches.some(p => p.map?.planes !== 3))) return 'complexion'
+  if (edit.lut?.enabled && !validLut(edit.lut)) return 'lut'
+  const { garment, semantic } = edit
+  if (semantic && (invalidMask(semantic.map) || !Array.isArray(semantic.layers) ||
+    semantic.layers.some(layer => invalidMask(semantic.map, layer.custom)))) return 'retouch'
+  if (garment && hasGarment(garment) && invalidMask(garment.map, garment.custom)) return 'garment'
+  const scene = unsupportedScene(edit)
+  if (scene) return scene
+  if (edit.guard?.enabled && edit.guard.strength &&
+    (edit.warps.length || (edit.portrait && hasPortrait(edit.portrait))) && !supportsGuard(edit.guard)) return 'guard'
+  if (edit.spots.some(s => ![s.x, s.y, s.r].every(Number.isFinite) || s.r <= 0 || s.r > 1) ||
+    (edit.healing?.length && !validHealing(edit.healing))) return 'healing'
+  if (edit.finish !== undefined && !validFinish(edit.finish)) return 'finish'
+  if (edit.detail) return 'detail'
+  if (edit.layers?.length && (!external || !edit.layers.every(validLayer))) return 'layers'
+}
+
+export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, tileRows = 64): Rgb16 {
+  checkSurface(input)
+  const reason = unsupportedEdit(edit, false)
+  if (reason) throw Error('Unsupported precision operation: ' + reason)
+  if (!Number.isSafeInteger(tileRows) || tileRows < 1) throw RangeError('Invalid tile height')
+  const geometry = outputGeometry(input, edit, maxEdge)
+  const { width, height, fullWidth, fullHeight } = geometry
+  input = developPrecision(input, edit.develop)
+  const fabric = needsFabric(edit), scene = hasScene(edit)
+  const healing = !!(edit.spots.length || edit.healing?.length)
+  // The face operators run after development and before the global grade.
+  // Preserve the RAW shoulder's upstream EV and WB without applying them
+  // a second time after portrait retouch. Orientation is baked in once.
+  let grade = fabric ? { ...edit, semantic: undefined } : edit
+  if (needsSkin(edit)) {
+    const protectedRaw = needsShoulder(input)
+    const { start, step, row } = inputSteps(input, edit)
+    const values = protectedRaw && !edit.softExposure ? edit.values : { ...edit.values, exposure: 0 }
+    const read = colorPipeline(input, {
+      ...blank(), develop: edit.develop, softExposure: false,
+      values: { ...defaults, ...(protectedRaw && { temp: values.temp, tint: values.tint, exposure: values.exposure }) },
+    }, fullWidth, fullHeight)
+    const data = new Uint16Array(input.data.length), pixel = new Float32Array(3)
+    for (let y = 0, j = 0; y < fullHeight; y++) {
+      for (let x = 0, i = start + y * row; x < fullWidth; x++, i += step) {
+        read(i, pixel, 0, x, y)
+        for (let c = 0; c < 3; c++) data[j++] = Math.round(pixel[c] * 257)
+      }
+    }
+    input = { width: fullWidth, height: fullHeight, transfer: 'srgb', scale: 1, data }
+    skin16(input, edit)
+    grade = { ...grade, develop: undefined, rotation: 0, mirror: false,
+      values: protectedRaw ? { ...edit.values, temp: 0, tint: 0,
+        exposure: edit.softExposure ? edit.values.exposure : 0 } : edit.values }
+  }
+  const { start, step, row } = inputSteps(input, grade)
+  const color = colorPipeline(input, grade, fullWidth, fullHeight)
+  const stride = fullWidth * 3
+  // At most 8 MiB of floating-point tile storage, even for a wide panorama.
+  const rows = Math.min(tileRows, fullHeight, Math.floor((8 * 1024 * 1024) / (4 * stride)))
+  const tile = new Float32Array(rows * stride)
+  const prepare = prepareWarp(fullWidth, fullHeight, edit)
+  const cache = prepare || scene || fabric || healing ? new Uint16Array(fullHeight * stride) : undefined
+  const image = { width, height, data: new Uint16Array(width * height * 3) }
+  const output = outputRows(geometry, image)
+  const finish = precisionFinish(edit)
+  // Grain advances in full-image scan order. Warps can source arbitrary
+  // pixels. Otherwise only the actual crop footprint needs developing.
+  const entire = !!cache || !!edit.values.grain
+  const cropLeft = Math.floor(geometry.left)
+  const cropRight = Math.min(fullWidth, Math.ceil(geometry.left + geometry.stepX * width))
+  const left = entire ? 0 : cropLeft
+  const right = entire ? fullWidth : cropRight
+  const cropTop = Math.floor(geometry.top)
+  const cropBottom = Math.min(fullHeight, Math.ceil(geometry.top + geometry.stepY * height))
+  const first = entire ? 0 : cropTop
+  const stop = entire ? fullHeight : cropBottom
+  // Finish the actual warped RGB values, before area reduction. Empty
+  // margins still participate in the full-image grain/warp passes above.
+  function emit(offset: number, y: number) {
+    if (y < cropTop || y >= cropBottom) return
+    if (finish) finish(tile, offset + 3 * cropLeft, offset + 3 * cropRight)
+    output(tile, offset, y)
+  }
+  for (let top = first; top < stop; top += rows) {
+    const end = Math.min(top + rows, stop)
+    for (let y = top; y < end; y++) {
+      const offset = (y - top) * stride
+      let src = start + y * row + left * step
+      for (let x = left; x < right; x++, src += step) color(src, tile, offset + x * 3, x, y)
+      if (cache) {
+        for (let i = 0; i < stride; i++) cache[y * stride + i] = Math.round(tile[offset + i] * 257)
+      } else emit(offset, y)
+    }
+  }
+  if (!cache) return image
+  const oriented = { width: fullWidth, height: fullHeight, data: cache }
+  if (fabric) fabric16(oriented, edit)
+  if (scene) applyScene(oriented, edit)
+  const warp = prepare?.(cache, tile)
+  // Only combined healing + warp needs the complete, displaced source.
+  // A later clone may read a pixel from anywhere in that image.
+  if (healing) {
+    if (warp) {
+      const displaced = new Uint16Array(cache.length)
+      for (let top = 0; top < fullHeight; top += rows) {
+        const end = Math.min(top + rows, fullHeight)
+        warp(top, end)
+        for (let i = 0; i < (end - top) * stride; i++) displaced[top * stride + i] = Math.round(tile[i] * 257)
+      }
+      oriented.data = displaced
+    }
+    for (const spot of edit.spots) heal(oriented, spot)
+    for (const stroke of edit.healing ?? []) replayStroke(oriented, stroke)
+  }
+  for (let top = cropTop; top < cropBottom; top += rows) {
+    const end = Math.min(top + rows, cropBottom)
+    if (warp && !healing) warp(top, end)
+    else for (let i = 0; i < (end - top) * stride; i++) tile[i] = oriented.data[top * stride + i] / 257
+    for (let y = top; y < end; y++) emit((y - top) * stride, y)
+  }
+  return image
+}

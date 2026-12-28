@@ -1,3 +1,4 @@
+import { type PortraitData } from './pixels.ts'
 import type { Skin } from './types.ts'
 import { blur, expandRow } from './skinFinish/grid.ts'
 
@@ -21,7 +22,7 @@ function feather(grid: Float32Array, w: number, h: number, step: number, radius:
   return d
 }
 
-export function separateSkin(data: Uint8ClampedArray, stride: number, area: Area, settings: Partial<Skin>) {
+export function separateSkin(data: PortraitData, stride: number, area: Area, settings: Partial<Skin>) {
   const master = unit((settings.frequency || 0) / 100)
   const low = 1 - (1 - 0.74 * master) * (1 - 0.88 * unit((settings.lowFrequency || 0) / 100))
   const high = Math.max(-1, Math.min(1, (settings.highFrequency || 0) / 100))

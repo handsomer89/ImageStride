@@ -3,7 +3,7 @@ import { curveLut, type CurvePoint } from '../curves.ts'
 // The source is the immutable sRGB rendering of LibRaw. These are working
 // tone responses, not camera-specific ICC/DCP profiles. All three preserve
 // neutral greys and the endpoints, including on a subsequent local edit.
-const responses = {
+export const responses = {
   balanced: [
     [0, 0],
     [22, 9],

@@ -1,16 +1,16 @@
+import type { Rgb16 } from '../precision/surface.ts'
+import { level } from '../precision/retouchSurface.ts'
 import { fade } from './selection.ts'
 import type { GarmentRange } from './settings.ts'
 
 export const tileSize = 320
 const largestRadius = 72
 const gridLimit = (tileSize + 2 * largestRadius + 1) ** 2
-const luma = (d: Uint8ClampedArray, p: number) => (77 * d[p] + 150 * d[p + 1] + 29 * d[p + 2] + 128) >>> 8
-
-function rangeAmount(range: GarmentRange | undefined, d: Uint8ClampedArray, p: number, y: number) {
+function rangeAmount(range: GarmentRange | undefined, channel: (p: number) => number, p: number, y: number) {
   if (!range || range === 'all') return 1
-  const r = d[p],
-    g = d[p + 1],
-    b = d[p + 2]
+  const r = channel(p),
+    g = channel(p + 1),
+    b = channel(p + 2)
   // A saturated red gown can have the same luminance as a black suit.
   // Crossfade by chroma first so a dark-only adjustment preserves the red.
   const color = fade(Math.max(r, g, b) - Math.min(r, g, b), 30, 72)
@@ -31,7 +31,7 @@ export function radii(longEdge: number) {
 // frame has at most 465² cells per table. Six-bit weights keep all first
 // moments below 2^32; the second moment uses exact integer sums in doubles.
 export function createField(
-  input: ImageData,
+  input: ImageData | Rgb16,
   sample: (x: number, y: number) => number,
   range: GarmentRange | undefined,
   margin: number,
@@ -39,16 +39,25 @@ export function createField(
 ) {
   if (margin < 0 || margin > largestRadius) throw Error('衣物处理范围超限')
   const { width, height, data } = input
+  const packed = data instanceof Uint16Array
+  const channels = packed ? 3 : 4
+  const channel = packed ? (p: number) => level(data[p]) : (p: number) => data[p]
+  const luma = packed
+    ? (p: number) => Math.fround((77 * channel(p) + 150 * channel(p + 1) + 29 * channel(p + 2)) / 256)
+    : (p: number) => (77 * data[p] + 150 * data[p + 1] + 29 * data[p + 2] + 128) >>> 8
   const rows = Math.min(height, tileSize + 2 * margin) + 1
   const columns = Math.min(width, tileSize + 2 * margin) + 1
   const length = rows * columns
   if (length > gridLimit) throw Error('衣物分块尺寸超限')
   const alpha = new Uint8Array(length)
   const count = new Uint32Array(margin ? length : 0)
-  const sum = new Uint32Array(margin ? length : 0)
+  // Byte inputs keep the original integer path. Fractional samples
+  // require floating-point moments even for an entirely opaque matte.
+  const Moments = packed ? Float64Array : Uint32Array
+  const sum = new Moments(margin ? length : 0)
   const square = new Float64Array(margin ? length : 0)
-  const red = stain && margin ? new Uint32Array(length) : undefined
-  const blue = stain && margin ? new Uint32Array(length) : undefined
+  const red = stain && margin ? new Moments(length) : undefined
+  const blue = stain && margin ? new Moments(length) : undefined
   let left = 0,
     top = 0,
     w = 0,
@@ -67,11 +76,11 @@ export function createField(
       let covered = false
       for (let v = 0; v < h; v++) {
         const y = v + top
-        for (let u = 0, j = (v + 1) * stride + 1, p = (y * width + left) * 4; u < w; u++, j++, p += 4) {
+        for (let u = 0, j = (v + 1) * stride + 1, p = (y * width + left) * channels; u < w; u++, j++, p += channels) {
           const value = sample(u + left, y)
           const mask =
-            value && data[p + 3] === 255
-              ? Math.round(255 * value * rangeAmount(range, data, p, luma(data, p)))
+            value && (packed || data[p + 3] === 255)
+              ? Math.round(255 * value * rangeAmount(range, channel, p, luma(p)))
               : 0
           alpha[j] = mask
           if (mask) covered = true
@@ -95,15 +104,15 @@ export function createField(
         r = 0,
         b = 0
       let j = (v + 1) * stride + 1,
-        p = (y * width + left) * 4
+        p = (y * width + left) * channels
       count[j - 1] = sum[j - 1] = square[j - 1] = 0
       if (red && blue) red[j - 1] = blue[j - 1] = 0
-      for (let u = 0; u < w; u++, j++, p += 4) {
+      for (let u = 0; u < w; u++, j++, p += channels) {
         const x = u + left
         const value = sample(x, y)
-        const light = luma(data, p)
+        const light = luma(p)
         const mask =
-          value && data[p + 3] === 255 ? Math.round(255 * value * rangeAmount(range, data, p, light)) : 0
+          value && (packed || data[p + 3] === 255) ? Math.round(255 * value * rangeAmount(range, channel, p, light)) : 0
         alpha[j] = mask
         const k = mask >>> 2
         if (k) {
@@ -112,8 +121,8 @@ export function createField(
           s += k * light
           sq += k * light * light
           if (red && blue) {
-            r += k * data[p]
-            b += k * data[p + 2]
+            r += k * channel(p)
+            b += k * channel(p + 2)
           }
         }
         count[j] = count[j - stride] + n
@@ -144,7 +153,7 @@ export function createField(
     const total = count[tl] + count[br] - count[tr] - count[bl]
     if (!total) {
       stats.support = stats.variance = stats.red = stats.blue = 0
-      stats.mean = luma(data, (y * width + x) * 4)
+      stats.mean = luma((y * width + x) * channels)
       return stats
     }
     const mean = (sum[tl] + sum[br] - sum[tr] - sum[bl]) / total
@@ -173,8 +182,8 @@ export function createField(
     fix.amount = 0
     if (x < radius || y < radius || x + radius >= width || y + radius >= height) return fix
     const j = index(x, y),
-      p = (y * width + x) * 4,
-      center = luma(data, p)
+      p = (y * width + x) * channels,
+      center = luma(p)
     let pos = 0,
       neg = 0,
       along = 0,
@@ -187,25 +196,25 @@ export function createField(
       const dy = dir === 1 ? 0 : dir === 3 ? -radius : radius
       const a = dy * stride + dx
       if (alpha[j - a] < 122 || alpha[j + a] < 122) continue
-      const step = (dy * width + dx) * 4
+      const step = (dy * width + dx) * channels
       const i = p - step,
         k = p + step
-      const first = luma(data, i),
-        last = luma(data, k)
+      const first = luma(i),
+        last = luma(k)
       const delta = (first + last) * 0.5 - center
       if (Math.max(Math.abs(first - center), Math.abs(last - center)) < 10) along++
       if (Math.abs(first - last) > 15 || Math.abs(delta) < 11) continue
       if (
-        Math.abs(data[i] - data[k]) > 28 ||
-        Math.abs(data[i + 1] - data[k + 1]) > 28 ||
-        Math.abs(data[i + 2] - data[k + 2]) > 28
+        Math.abs(channel(i) - channel(k)) > 28 ||
+        Math.abs(channel(i + 1) - channel(k + 1)) > 28 ||
+        Math.abs(channel(i + 2) - channel(k + 2)) > 28
       )
         continue
       if (delta > 0) pos++
       else neg++
-      r += data[i] + data[k]
-      g += data[i + 1] + data[k + 1]
-      b += data[i + 2] + data[k + 2]
+      r += channel(i) + channel(k)
+      g += channel(i + 1) + channel(k + 1)
+      b += channel(i + 2) + channel(k + 2)
       peak = Math.max(peak, Math.abs(delta))
     }
     if ((pos && neg) || pos + neg < 3) return fix

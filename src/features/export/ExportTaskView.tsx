@@ -19,7 +19,7 @@ export function ExportAction({ task, count, onClick }: Action) {
         {count > 1 ? ' (' + count + ')' : ''}
       </button>
     )
-  const { kind, total, finished, failed, percent, incomplete } = task
+  const { kind, total, finished, failed, percent, incomplete, fallbacks } = task
   const status =
     kind === 'running'
       ? '正在导出'
@@ -29,12 +29,13 @@ export function ExportAction({ task, count, onClick }: Action) {
           ? '导出失败'
           : '导出完成'
   const Icon =
-    kind === 'failed' || (kind === 'done' && incomplete)
+    kind === 'failed' || (kind === 'done' && (incomplete || fallbacks))
       ? TriangleAlert
       : kind === 'done'
         ? Check
         : ListChecks
-  const note = incomplete ? tr(' · {0} 张有预设提示', incomplete) : ''
+  const note = (incomplete ? tr(' · {0} 张有预设提示', incomplete) : '') +
+    (fallbacks ? tr(' · {0} 张已切换为普通导出', fallbacks) : '')
   return (
     <button
       className="primary export-action ex-activity"
@@ -49,7 +50,7 @@ export function ExportAction({ task, count, onClick }: Action) {
           ? tr('已暂停')
           : kind === 'failed'
             ? tr('{0} 张失败', failed)
-            : incomplete
+            : incomplete || fallbacks
               ? tr('导出有提示')
               : tr('已导出')}
       {kind === 'running' && <span style={{ width: percent + '%' }} />}
@@ -80,15 +81,17 @@ export default function ExportTaskView({
   folder,
   look,
 }: Props) {
-  const [scope, filter] = useState<'all' | 'failed' | 'partial'>('all')
-  const partial = useMemo(() => {
-    const ids = new Set<string>()
+  const [scope, filter] = useState<'all' | 'failed' | 'partial' | 'fallback'>('all')
+  const { partial, fallback } = useMemo(() => {
+    const partial = new Set<string>()
+    const fallback = new Set<string>()
     written.forEach((result, id) => {
-      if (result.warnings?.length) ids.add(id)
+      if (result.warnings?.length) partial.add(id)
+      if (result.fallback) fallback.add(id)
     })
-    return ids
+    return { partial, fallback }
   }, [written])
-  const matches = scope === 'failed' ? errors : scope === 'partial' ? partial : undefined
+  const matches = { all: undefined, failed: errors, partial, fallback }[scope]
   const rows = useMemo(() => {
     const order = items.map((_, i) => i)
     return matches?.size ? order.filter((i) => matches.has(items[i].id)) : order
@@ -130,6 +133,17 @@ export default function ExportTaskView({
             {tr('预设提示')} {partial.size}
           </button>
         )}
+        {!!fallback.size && (
+          <button
+            aria-pressed={scope === 'fallback'}
+            onClick={() => {
+              filter('fallback')
+              onSelect(items.findIndex((item) => fallback.has(item.id)))
+            }}
+          >
+            {tr('精度回退')} {fallback.size}
+          </button>
+        )}
         <span>
           {tr('已写入')} {written.size} / {items.length}
         </span>
@@ -147,7 +161,7 @@ export default function ExportTaskView({
             <button
               key={id}
               aria-current={i === current}
-              className={reason ? 'failed' : skipped ? 'partial' : writing ? 'writing' : ''}
+              className={reason ? 'failed' : skipped || saved?.fallback ? 'partial' : writing ? 'writing' : ''}
               title={name + ' → ' + filename + (saved ? ' · ' + saved.folder : '')}
               onClick={() => onSelect(i)}
             >
@@ -156,6 +170,7 @@ export default function ExportTaskView({
               <b>{tr(status)}</b>
               {reason && <small>{tr(reason)}</small>}
               {skipped && <small>{skipped}</small>}
+              {saved?.fallback && <small>{tr('已切换为普通导出 · 8 位 · {0}', tr(saved.fallback))}</small>}
               {saved && saved.folder !== folder && <small>{tr('已写入')} {saved.folder}</small>}
             </button>
           )

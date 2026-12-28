@@ -38,32 +38,47 @@ export function mixColors(source: ImageData, mixer: Mixer): ImageData {
   const dst = output.data
   dst.set(source.data)
   for (let i = 0; i < dst.length; i += 4) {
-    const r = dst[i],
-      g = dst[i + 1],
-      b = dst[i + 2]
-    const hi = Math.max(r, g, b),
-      lo = Math.min(r, g, b),
-      range = hi - lo
-    if (range <= 4 || !dst[i + 3]) continue
-    let h = hi === r ? (g - b) / range : hi === g ? 2 + (b - r) / range : 4 + (r - g) / range
-    if (h < 0) h += 6
-    const j = Math.floor(h * resolution) * 3
-    if (!(table[j] || table[j + 1] || table[j + 2])) continue
-
-    // 降低灰阶和近白、近黑区域的权重，避免放大中性色中的色噪。
-    const weight = smooth(clamp((range - 4) / 28))
-    const sat = range / (255 - Math.abs(hi + lo - 255))
-    const lum = (hi + lo) / 2
-    const dl = table[j + 2] * weight * 0.6
-    const light = lum + dl * (dl > 0 ? 255 - lum : lum)
-    const chroma = (255 - Math.abs(2 * light - 255)) * clamp(sat * (1 + table[j + 1] * weight))
-    const base = light - chroma / 2
-    h += table[j] * weight
-    if (h < 0) h += 6
-    if (h >= 6) h -= 6
-    dst[i] = base + chroma * clamp(Math.abs(h - 3) - 1)
-    dst[i + 1] = base + chroma * clamp(2 - Math.abs(h - 2))
-    dst[i + 2] = base + chroma * clamp(2 - Math.abs(h - 4))
+    if (dst[i + 3]) mixPixel(dst, i, table, false)
   }
   return output
+}
+
+// Keep the legacy hue bins for existing edits. Interpolate between bins for
+// floating-point RGB so subtle gradients do not acquire hue steps.
+export function mixPixel(dst: Uint8ClampedArray | Float32Array, i: number, table: Float32Array, precise: boolean) {
+  const r = dst[i],
+    g = dst[i + 1],
+    b = dst[i + 2]
+  const hi = Math.max(r, g, b),
+    lo = Math.min(r, g, b),
+    range = hi - lo
+  if (range <= 4) return
+  let h = hi === r ? (g - b) / range : hi === g ? 2 + (b - r) / range : 4 + (r - g) / range
+  if (h < 0) h += 6
+  const position = h * resolution
+  const j = Math.floor(position) * 3
+  let hueShift = table[j], satShift = table[j + 1], lumShift = table[j + 2]
+  if (precise) {
+    const next = (j + 3) % table.length
+    const fraction = position - Math.floor(position)
+    hueShift += fraction * (table[next] - hueShift)
+    satShift += fraction * (table[next + 1] - satShift)
+    lumShift += fraction * (table[next + 2] - lumShift)
+  }
+  if (!(hueShift || satShift || lumShift)) return
+
+  // 降低灰阶和近白、近黑区域的权重，避免放大中性色中的色噪。
+  const weight = smooth(clamp((range - 4) / 28))
+  const sat = range / (255 - Math.abs(hi + lo - 255))
+  const lum = (hi + lo) / 2
+  const dl = lumShift * weight * 0.6
+  const light = lum + dl * (dl > 0 ? 255 - lum : lum)
+  const chroma = (255 - Math.abs(2 * light - 255)) * clamp(sat * (1 + satShift * weight))
+  const base = light - chroma / 2
+  h += hueShift * weight
+  if (h < 0) h += 6
+  if (h >= 6) h -= 6
+  dst[i] = base + chroma * clamp(Math.abs(h - 3) - 1)
+  dst[i + 1] = base + chroma * clamp(2 - Math.abs(h - 2))
+  dst[i + 2] = base + chroma * clamp(2 - Math.abs(h - 4))
 }

@@ -331,3 +331,32 @@
     margin: 1px 0;
   }
 }
+.ex-precision summary {
+  cursor: pointer;
+  color: var(--ex-sub);
+}
+.ex-precision summary:focus-visible {
+  outline: 1px solid var(--focus);
+}
+.ex-precision label {
+  margin-top: 8px;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.ex-precision input {
+  accent-color: var(--ex-accent);
+}
+.ex-precision small,
+.ex-precision-status {
+  display: block;
+  margin-top: 5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.ex-precision-status {
+  text-align: center;
+}
+.ex-preview .ex-fallback {
+  color: #ffb497;
+}

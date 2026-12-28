@@ -38,7 +38,7 @@ function smooth(t: number) {
 }
 
 // 以像素中心为采样点，避免预览缩放或翻转造成半像素偏移。
-function maskFor(w: number, h: number, local: LocalAdjust) {
+export function maskFor(w: number, h: number, local: LocalAdjust) {
   const feather = local.feather / 100
   const angle = (local.angle * Math.PI) / 180
   const cos = Math.abs(local.angle) === 90 ? 0 : Math.cos(angle)

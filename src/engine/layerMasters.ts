@@ -90,6 +90,15 @@ export async function renderOutputLayers(
     renderLayers(canvas, layers, crop)
     return
   }
+  await visitLayers(layers, load, signal, (layer, bitmap) => {
+    renderLayers(canvas, [layer], crop, bitmap)
+  })
+}
+
+export async function visitLayers(
+  layers: Layer[], load: Load | undefined, signal: AbortSignal | undefined,
+  visit: (layer: Layer, bitmap?: ImageBitmap) => Promise<void> | void,
+) {
   for (const layer of layers) {
     signal?.throwIfAborted()
     if (!layer.visible || !layer.opacity) continue
@@ -97,7 +106,7 @@ export async function renderOutputLayers(
     if (!master || layer.kind !== 'image') {
       await prepareLayers([layer])
       signal?.throwIfAborted()
-      renderLayers(canvas, [layer], crop)
+      await visit(layer)
       continue
     }
     let bitmap: ImageBitmap | undefined
@@ -108,7 +117,7 @@ export async function renderOutputLayers(
       bitmap = await createImageBitmap(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'image/png' }))
       signal?.throwIfAborted()
       if (bitmap.width !== master.width || bitmap.height !== master.height) throw Error('数据尺寸不符')
-      renderLayers(canvas, [layer], crop, bitmap)
+      await visit(layer, bitmap)
     } catch {
       signal?.throwIfAborted()
       throw Error('无法读取高清图层「' + layer.name + '」，请恢复该图层或隐藏后重试。')
