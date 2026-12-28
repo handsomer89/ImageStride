@@ -39,7 +39,7 @@
   "重新下载": "Download again",
   "下载更新": "Download update",
   "自动检查更新": "Automatically check for updates",
-  "仅在手动检查或开启后每次启动时访问 GitHub。不会上传照片或项目，也不会自动下载或安装。": "Checks GitHub on request or at startup if enabled. Photos and projects stay local. Downloads and installs require your approval.",
+  "默认在启动时联网检查 GitHub 正式版。关闭后仍可手动检查。不会上传照片或项目，也不会自动下载或安装。": "By default, ImageStride checks GitHub for stable releases at startup. You can turn this off and check manually. Photos and projects stay local. Downloads and installs require your approval.",
   "官方发布页（联网）": "Official releases (online)",
   "故障诊断": "Diagnostics",
   "返回高级设置": "Back to Advanced settings",

@@ -8,8 +8,10 @@ import { flush } from '../../platform/storage'
 const autoKey = 'imagestride.updates.auto'
 function autoPreference() {
   try {
-    return localStorage.getItem(autoKey) === '1'
+    const saved = localStorage.getItem(autoKey)
+    return saved === null || saved === '1'
   } catch {
+    // If storage is unreadable, an earlier opt-out may still exist.
     return false
   }
 }
@@ -273,7 +275,7 @@ export function Updates({
         />
         {tr('自动检查更新')}
       </label>
-      <p>{tr('仅在手动检查或开启后每次启动时访问 GitHub。不会上传照片或项目，也不会自动下载或安装。')}</p>
+      <p>{tr('默认在启动时联网检查 GitHub 正式版。关闭后仍可手动检查。不会上传照片或项目，也不会自动下载或安装。')}</p>
       <button className="is-release-link" disabled={locked} onClick={() => void run(api.openReleases)}>
         <ExternalLink size={13} />
         {tr('官方发布页（联网）')}
