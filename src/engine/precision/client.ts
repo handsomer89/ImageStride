@@ -4,6 +4,9 @@ import { paintLayers } from './overlay'
 import type { LayerPatch } from './composite'
 import { loadBackgroundMaster } from '../masks/backgroundMaster'
 import { desktop } from '../../platform/desktop'
+import { preferredAdapter } from '../../platform/models'
+import { denoiseKey } from '../develop/settings'
+import { fitsDetailNoise } from './detailNoise'
 import { checkNoiseModel, connectNoise } from './noiseBridge'
 import PrecisionWorker from './worker?worker&inline'
 import type { Job, Compression } from './worker'
@@ -48,11 +51,17 @@ export function preparePrecision(
         ? tr('「{0}」需要普通导出，请关闭高精度处理以保留全部效果', tr(label))
         : tr('部分效果需要普通导出，请关闭高精度处理以保留全部效果'))
     }
-    return withPrecisionBudget(photo, signal, async ({ cache }) => {
+    return withPrecisionBudget(photo, signal, async ({ cache, memory }) => {
       const background = await loadBackgroundMaster(edit.background, desktop?.loadLayerMaster)
-      const { source, restore } = await (original ? original.read(photo, signal, cache) :
-        openInput(photo, signal, { area, refill: fullSize.automatic(signal) && cache && !idle }))
+      const automatic = fullSize.automatic(signal)
+      const adapter = automatic && !maxEdge && !area && photo.raw && edit.develop?.neural &&
+        cache && fitsDetailNoise(memory, width * height * 6) ? preferredAdapter() : undefined
+      const pass = adapter && denoiseKey(edit, hardwareEnabled(), adapter)
+      const { source, restore, denoised, saveNoise } = await (original ? original.read(photo, signal, cache) :
+        openInput(photo, signal, { area, refill: automatic && cache && !idle, noiseKey: pass }))
       signal.throwIfAborted()
+      const matches = () => pass === denoiseKey(edit, hardwareEnabled(), preferredAdapter())
+      if (pass && !matches()) throw Error('当前资源不足')
       const worker = new PrecisionWorker()
       const release = () => worker.terminate()
       function send<T>(data: Job | LayerPatch | Compression | { display: true }, signal: AbortSignal): Promise<T> {
@@ -66,13 +75,14 @@ export function preparePrecision(
             window.clearTimeout(timeout)
             timeout = window.setTimeout(fail, 300_000)
           }
-          const noise = 'source' in data && connectNoise(data.edit, data.hardware, signal, touch)
+          const noise = 'source' in data && connectNoise(data.edit, data.hardware, signal, touch, adapter)
           touch()
           signal.addEventListener('abort', abort, { once: true })
           worker.onerror = fail
           worker.onmessageerror = fail
           worker.onmessage = ({ data }) => {
             if (data.original) restore?.(data.original)
+            if (saveNoise && data.denoised && !data.error && matches()) saveNoise(data.denoised)
             if (data.error) reject(Error(data.error))
             else resolve(data.result)
           }
@@ -93,8 +103,11 @@ export function preparePrecision(
         }).finally(() => teardown())
       }
       try {
+        // A hit supplies the network's exact linear output. Keep every
+        // subsequent filter, grade, geometry and layer in its original order.
+        const develop = denoised && edit.develop ? { ...edit.develop, neural: 0 } : edit.develop
         const info = await send<Pick<PrecisionFrame, 'width' | 'height' | 'backend'>>(
-          { source, edit: { ...edit, layers: undefined }, background, width: area?.w ?? width,
+          { source, edit: { ...edit, develop, layers: undefined }, background, width: area?.w ?? width, saveNoise: !!saveNoise,
             height: area?.h ?? height, maxEdge, returnInput: !!restore, hardware: hardwareEnabled() }, signal,
         )
         if (usesByteAssets(edit)) info.backend.byteAssets = true

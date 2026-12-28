@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { guardDefaults, type GuardEdit } from '../../engine/guard'
 import { changesShape } from '../../engine/guard/automatic'
+import { cutoutLabels } from '../../engine/masks/cutout'
 import { MaskTools, type MaskProps } from '../masks/MaskTools'
 import { Slider } from '../editor/Adjust'
 import type { AutoGuard } from './useAutoGuard'
@@ -239,6 +240,11 @@ export default function GuardPanel(props: Props) {
         <div className="guard-body" id={controls}>
           {settings ? (
             <>
+              {auto.error && (
+                <small className="mask-caption" role="status">
+                  {tr('重新分离失败，已保留原人物选区和冻结区域。')} {tr(auto.error)}
+                </small>
+              )}
               <fieldset disabled={!settings.enabled}>
                 {slider('strength', '保护力度', 0)}
                 {slider('range', '修复范围', -100)}
@@ -252,7 +258,7 @@ export default function GuardPanel(props: Props) {
                 </label>
                 <div className="guard-label">
                   <i />
-                  {tr('人物选区')}
+                  {tr('人物选区')} · {tr(cutoutLabels[settings.quality])}
                 </div>
                 <MaskTools controls={props} layer="guard" />
                 <div className="guard-label freeze">

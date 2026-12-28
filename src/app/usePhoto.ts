@@ -10,17 +10,24 @@ import { pointwise } from '../engine/pointwise'
 import { applyNetwork } from '../engine/develop/neural'
 import { useModels } from '../features/models/ModelCenter'
 import { desktop } from '../platform/desktop'
+import { denoiseFailure } from '../platform/inferenceError'
+import { preferredAdapter } from '../platform/models'
 import { sourceFor, renderPixels, read, resize, pixelsCanvas } from '../engine/render'
 import { renderLook } from '../engine/workerClient'
 import type { Overlay } from '../engine/masks/semantic'
 import type { Edit, Photo } from '../core/model'
 import { classicToneEdit } from '../engine/portrait/toneMode'
 import { classicFor } from '../engine/develop/reference'
-import { decodeVariant, type CameraInfo } from '../engine/develop/settings'
+import { decodeVariant, denoiseKey, type CameraInfo } from '../engine/develop/settings'
 import { needsCamera } from './rawMetadata'
 import { usePrecisionPhoto } from './usePrecisionPhoto'
 import { precisionFallbackReason } from '../engine/precision/policy'
 export type Comparison = 'repair' | 'tone' | 'noise' | 'baseline' | 'guard' | 'light' | null
+
+function previewPass(edit: Edit, hardware: boolean) {
+  return denoiseKey(edit, hardware, hardware && edit.develop?.neural ? preferredAdapter() : undefined)
+}
+
 export function usePhoto(
   current: Photo | undefined,
   edit: Edit,
@@ -38,8 +45,7 @@ export function usePhoto(
   const economy = !!desktop?.limitDetail || (compact && desktop?.memoryProfile !== 'auto')
   const [loaded, setSource] = useState<{ key: string; c: HTMLCanvasElement; pixels?: ImageData } | null>(null)
   const [failedKey, setFailedKey] = useState<string>()
-  // Retain unedited previews only. Re-apply parameters on every switch, so
-  // undo, batch sync and derived copies never reuse a stale processed frame.
+  // Re-apply the current edit to the ungraded input on every switch.
   const [cache] = useState(() => {
     const { bytes, limit } = previewCacheBudget(undefined, compact, economy)
     return new PhotoSources<HTMLCanvasElement>(desktop ? bytes : 0, limit)
@@ -60,11 +66,9 @@ export function usePhoto(
   const hit = visible && !linear.active && loaded?.key !== key ? cache.peek(key) : undefined
   const source = hit ? { key, c: hit, pixels: undefined } : loaded
   const error = failedKey === key && !hit
-  const [network, setNetwork] = useState<{
+  const [lastNetwork, setNetwork] = useState<{
     pixels: ImageData
-    strength: number
-    algorithm: string
-    gpu: boolean
+    pass: string
     output?: ImageData
     error?: string
   }>()
@@ -172,37 +176,43 @@ export function usePhoto(
   const reference = recoverReference ? (recovered?.prefix === prefix ? recovered : undefined) : unedited
   const noiseBase = referenceNeeded ? reference?.c : original
   const pixels = useMemo(() => (original ? (source?.pixels ?? read(original)) : null), [original])
-  const inSync =
-    !!network &&
-    network.pixels === pixels &&
-    network.strength === neural &&
-    network.gpu === hardware &&
-    network.algorithm === algorithm
+  const pass = original && !waiting && prepared ? previewPass(edit, hardware) : ''
+  const network = lastNetwork?.pixels === pixels && lastNetwork.pass === pass ? lastNetwork : undefined
+  const denoised = network?.output ?? (pass && original ? cache.denoised(key, original, pass) : undefined)
+  useLayoutEffect(() => {
+    if (visible && !draft && original && !waiting) cache.rememberNoise(key, original, pass, denoised)
+  }, [cache, visible, draft, key, original, waiting, pass, denoised])
   useEffect(() => {
-    if (!neural || !pixels || !prepared || waiting) {
+    if (!visible) return
+    if (!pass || !pixels) {
       setNetwork(undefined)
       return
     }
-    if (inSync && !network.error) return
-    let live = true
+    if (denoised) {
+      // The visible edit can keep using its input after a pressure eviction.
+      if (!network?.output) setNetwork({ pixels, pass, output: denoised })
+      return
+    }
+    setNetwork(undefined)
+    const controller = new AbortController()
+    const { signal } = controller
     // Keep the loaded network warm. Rapid changes replace the one waiting
     // preview without cloning several full frames into the worker queue.
     const job = previewJob.current
     const render = async () => {
-      const key = { pixels, strength: neural, algorithm, gpu: hardware }
       try {
         const output = await applyNetwork(
           pixels,
           neural,
-          undefined,
+          signal,
           undefined,
           undefined,
           hardware,
           algorithm,
         )
-        if (live) setNetwork({ ...key, output })
+        if (!signal.aborted) setNetwork({ pixels, pass, output })
       } catch (error) {
-        if (live) setNetwork({ ...key, error: error instanceof Error ? error.message : 'AI 降噪失败' })
+        if (!signal.aborted) setNetwork({ pixels, pass, error: denoiseFailure(error) })
       }
     }
     const timer = window.setTimeout(async () => {
@@ -220,20 +230,12 @@ export function usePhoto(
       }
     }, 275)
     return () => {
-      live = false
+      controller.abort()
       window.clearTimeout(timer)
       if (job.next === render) job.next = undefined
     }
-  }, [pixels, neural, prepared, hardware, waiting, algorithm, retryCount])
-  const clean =
-    prepared &&
-    neural &&
-    network?.pixels === pixels &&
-    network?.output &&
-    network.algorithm === algorithm &&
-    network.gpu === hardware
-      ? network.output
-      : pixels
+  }, [visible, pixels, pass, neural, hardware, algorithm, retryCount])
+  const clean = denoised ?? pixels
   const notice =
     waiting && current?.raw
       ? original || !current.thumb
@@ -249,9 +251,9 @@ export function usePhoto(
             ? ''
             : !prepared
               ? 'AI 降噪不可用，请安装模型'
-              : !inSync
-                ? '正在本机降噪…'
-                : (network.error ?? '')
+              : denoised
+                ? ''
+                : (network?.error ?? '正在本机降噪…')
   const pressure = useRef({ workingBytes: 0, background: false })
   const sampleMemory = useCallback(async () => {
     const state = pressure.current
@@ -397,16 +399,13 @@ export function usePhoto(
     const input = canvas === original && pixels ? pixels : read(canvas)
     const strength = target.develop?.neural ?? 0
     const model = target.develop?.model ?? 'denoise'
+    const targetPass = previewPass(target, hardware)
     let output = input
     if (strength) {
-      if (
-        network?.output &&
-        network.pixels === input &&
-        network.strength === strength &&
-        network.gpu === hardware &&
-        network.algorithm === model
-      ) {
-        output = network.output
+      const cached = input === pixels && pass === targetPass ? denoised :
+        models.state[model]?.state === 'ready' ? cache.denoised(nextKey, canvas, targetPass) : undefined
+      if (cached) {
+        output = cached
       } else {
         report('AI 降噪')
         output = await applyNetwork(
@@ -429,7 +428,7 @@ export function usePhoto(
     const rendered = data === input ? canvas : pixelsCanvas(data)
     return () => {
       setSource({ c: canvas, key: nextKey, pixels: input })
-      setNetwork(strength ? { pixels: input, algorithm: model, strength, gpu: hardware, output } : undefined)
+      setNetwork(strength ? { pixels: input, pass: targetPass, output } : undefined)
       setFrame({ edit: target, clean: output, rendered })
     }
   }
@@ -496,8 +495,10 @@ export function usePhoto(
         : null,
       error: false,
       alternative: undefined,
-      notice: frame ? '' : '正在读取高精度原片…',
-      retryNoise: undefined,
+      notice: linear.noiseFailure ?? (linear.restoring ? '' : linear.waiting && neural && !draft &&
+        (!frame || frame.edit.develop?.neural !== neural || frame.edit.develop?.model !== edit.develop?.model)
+        ? '正在本机降噪…' : frame ? '' : linear.reading ? '正在读取高精度原片…' : '正在生成预览'),
+      retryNoise: linear.retryNoise,
     }
   }
   return {
@@ -517,7 +518,7 @@ export function usePhoto(
     alternative,
     notice,
     retryNoise:
-      inSync && network.error
+      network?.error
         ? () => {
             setNetwork(undefined)
             retry((n) => n + 1)

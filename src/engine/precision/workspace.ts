@@ -2,13 +2,13 @@ import { rasters } from '../rasterBudget'
 import { sameEdit } from '../../core/equality'
 import { rememberLinearNoise } from '../develop/reference'
 import type { NoiseMeasurement } from '../develop/meter'
-import { decodeVariant } from '../develop/settings'
+import { decodeVariant, denoiseKey } from '../develop/settings'
 import { connectNoise } from './noiseBridge'
 import PreviewWorker from './previewWorker?worker&inline'
-import type { PreviewJob } from './previewWorker'
+import type { PreviewJob, SavedPixels } from './previewWorker'
 import type { Edit, Photo } from '../../core/model'
 import type { PrecisionBackend } from './pipeline'
-import type { LinearSurface, RawLinearFrame } from './surface'
+import type { RawLinearFrame } from './surface'
 import { fullSize } from '../fullSize'
 import { withPrecisionBudget, budgetFor, openInput, rememberRaw, revisionOf, sourceKey } from './input'
 import { RecentRaw, recentRawBudget } from './recent'
@@ -22,34 +22,51 @@ export type Preview = {
   edit: Edit
   draft: boolean
   hardware: boolean
+  adapter?: string
 }
 type Bitmaps = { original?: ImageBitmap; edited: ImageBitmap; backend: PrecisionBackend }
-type SavedProxy = { ready: Promise<LinearSurface | undefined>; cancel?: () => void }
+type Request = Pick<Preview, 'edit' | 'draft' | 'hardware' | 'adapter'>
+type InFlight = { key: string; draft: boolean; noise?: ReturnType<typeof connectNoise>; cancelled?: boolean }
+type OnError = (error: unknown, noiseKey?: string) => void
+
+type SavedProxy = { ready: Promise<SavedPixels | undefined>; cancel?: () => void }
 type Parked = {
   source?: RawLinearFrame
   revision: string
-  display?: { proxy: SavedProxy; bytes: number; edge: number; noise: NoiseMeasurement; frame: Preview }
+  display?: { proxy: SavedProxy; bytes: number; edge: number; noise: NoiseMeasurement; frame?: Preview }
 }
 
 // Keep the stable RGB16 pixels, not a worker, device or model per photo.
 // The UI can switch immediately. A return during handoff awaits this message.
-function park(worker: Worker): SavedProxy {
+function park(worker: Worker, rendering: boolean): SavedProxy {
   const saved: SavedProxy = { ready: Promise.resolve(undefined) }
   saved.ready = new Promise(resolve => {
     const timer = window.setTimeout(() => finish(), 3000)
-    const finish = (surface?: LinearSurface) => {
+    const finish = (surface?: SavedPixels) => {
       window.clearTimeout(timer)
       saved.cancel = undefined
       worker.onmessage = worker.onmessageerror = worker.onerror = null
       worker.terminate()
       resolve(surface)
     }
+    const transfer = () => {
+      try {
+        worker.postMessage({ park: true } satisfies PreviewJob)
+      } catch { finish() }
+    }
     saved.cancel = () => finish()
-    worker.onmessage = ({ data }) => finish(data.stable)
     worker.onerror = worker.onmessageerror = saved.cancel
-    try {
-      worker.postMessage({ park: true } satisfies PreviewJob)
-    } catch { finish() }
+    worker.onmessage = ({ data }) => {
+      if (!rendering) return finish(data.stable ? data : undefined)
+      // The worker may still be using stable across an async GPU/AI pass.
+      // Wait for its last reply (also sent on cancellation) before moving
+      // that buffer. This result belongs to the photo we just left.
+      data.original?.close()
+      data.edited?.close()
+      rendering = false
+      transfer()
+    }
+    if (!rendering) transfer()
   })
   return saved
 }
@@ -90,15 +107,16 @@ function canvasFor(bitmap: ImageBitmap) {
 // a drag replace the waiting request and still publish frames as they arrive.
 export class PrecisionWorkspace {
   private worker?: Worker
-  private paused?: LinearSurface
+  private paused?: SavedPixels
   private pending?: Parked
-  private active = false
+  private active?: InFlight
   private ready = false
   private measurement?: NoiseMeasurement
-  private next?: Pick<Preview, 'edit' | 'draft' | 'hardware'>
+  private next?: Request
   private last?: Preview
   private controller = new AbortController()
   private releaseProxy?: () => void
+  private releaseNoise?: () => void
   private resident?: ReturnType<typeof rememberRaw>
   private key: string
   private revision?: string
@@ -108,18 +126,19 @@ export class PrecisionWorkspace {
   private check?: number
   private fail?: (reason: unknown) => void
   private onFrame: (frame: Preview) => void
-  private onError: (error: unknown) => void
+  private onError: OnError
 
-  constructor(photo: Photo, recent: WorkspaceHistory, onFrame: (frame: Preview) => void, onError: (error: unknown) => void) {
+  constructor(photo: Photo, recent: WorkspaceHistory, onFrame: (frame: Preview) => void, onError: OnError,
+    onRead?: () => void) {
     this.onFrame = onFrame
     this.onError = onError
     this.key = sourceKey(photo)
     this.pending = recent.take(this.key)
-    void fullSize.run(this.controller.signal, () => this.open(photo, recent),
+    void fullSize.run(this.controller.signal, () => this.open(photo, recent, onRead),
       this.pending?.display ? 0 : photo.width * photo.height * 48).catch(error => this.failed(error))
   }
 
-  private async open(photo: Photo, recent: WorkspaceHistory) {
+  private async open(photo: Photo, recent: WorkspaceHistory, onRead?: () => void) {
     const { signal } = this.controller
     const { width, height } = photo
     const prior = this.pending
@@ -127,16 +146,16 @@ export class PrecisionWorkspace {
     // make a warm hit wait behind a sensor-sized raster reservation.
     const hit = prior && prior.revision === await revisionOf(photo, signal) ? prior : undefined
     signal.throwIfAborted()
-    const stable = await hit?.display?.proxy.ready
+    const pixelsInMemory = await hit?.display?.proxy.ready
     signal.throwIfAborted()
     let original: RawLinearFrame | undefined, revision: string | undefined
-    if (hit?.display && stable) {
+    if (hit?.display && pixelsInMemory) {
       const { cache, memory, draft } = await budgetFor(photo)
       signal.throwIfAborted()
       recent.sample(memory)
       this.edge = hit.display.edge
       this.draftEdge = draft
-      this.paused = stable
+      this.paused = pixelsInMemory
       this.last = hit.display.frame
       this.measurement = hit.display.noise
       if (cache) original = hit.source
@@ -148,6 +167,7 @@ export class PrecisionWorkspace {
         recent.sample(memory)
         this.edge = edge
         this.draftEdge = draft
+        if (!hit?.source) onRead?.()
         const input = hit?.source ? { source: hit.source, revision: hit.revision } :
           await openInput(photo, signal, { reuse: false })
         signal.throwIfAborted()
@@ -164,8 +184,9 @@ export class PrecisionWorkspace {
     signal.throwIfAborted()
     this.pending = undefined
     const pixels = (side: number) => width * height * Math.min(1, side / Math.max(width, height)) ** 2
-    this.proxyBytes = stable?.data.byteLength ?? Math.ceil(6 * pixels(this.edge))
+    this.proxyBytes = pixelsInMemory?.stable.data.byteLength ?? Math.ceil(6 * pixels(this.edge))
     this.releaseProxy = rasters.retain(this.proxyBytes + Math.ceil(6 * pixels(this.draftEdge)))
+    if (pixelsInMemory?.denoised) this.releaseNoise = rasters.retain(pixelsInMemory.denoised.input.data.byteLength)
     if (photo.raw && revision) {
       this.revision = revision
       this.resident = rememberRaw(photo, original, revision)
@@ -179,23 +200,29 @@ export class PrecisionWorkspace {
     if (this.paused) {
       const resume = this.paused
       this.worker = new PreviewWorker()
+      const transfer: Transferable[] = [resume.stable.data.buffer]
+      if (resume.denoised) transfer.push(resume.denoised.input.data.buffer)
       this.worker.postMessage({ resume, edge: this.edge, draft: this.draftEdge } satisfies PreviewJob,
-        [resume.data.buffer])
+        transfer)
       this.paused = undefined
     }
     const worker = this.worker!
     let timer = 0
     let noise: ReturnType<typeof connectNoise>
+    let receive: Worker['onmessage']
     return new Promise<T>((resolve, reject) => {
       this.fail = reject
       const failed = () => reject(Error('无法读取或处理高精度原片'))
       worker.onerror = worker.onmessageerror = failed
-      worker.onmessage = ({ data }) => data.error ? reject(Error(data.error)) : resolve(data)
+      worker.onmessage = receive = ({ data }) => data.error ? reject(Error(data.error)) : resolve(data)
       const touch = () => {
         window.clearTimeout(timer)
         timer = window.setTimeout(failed, 300_000)
       }
-      if ('edit' in data) noise = connectNoise(data.edit, data.hardware, this.controller.signal, touch)
+      if ('edit' in data) {
+        noise = connectNoise(data.edit, data.hardware, this.controller.signal, touch, data.adapter)
+        if (this.active) this.active.noise = noise
+      }
       touch()
       const transfer: Transferable[] = 'source' in data && !(data.source instanceof Blob) ? [data.source.data] : []
       if (noise) transfer.push(noise.link.port)
@@ -204,13 +231,29 @@ export class PrecisionWorkspace {
       noise?.close()
       this.fail = undefined
       window.clearTimeout(timer)
-      worker.onmessage = worker.onmessageerror = worker.onerror = null
+      // dispose() can already have handed this worker to the history cache.
+      if (worker.onmessage === receive) worker.onmessage = worker.onmessageerror = worker.onerror = null
     })
   }
 
-  render(edit: Edit, draft: boolean, hardware: boolean) {
-    this.next = { edit, draft, hardware }
+  render(edit: Edit, draft: boolean, hardware: boolean, adapter?: string) {
+    this.next = { edit, draft, hardware, adapter }
+    const current = this.active
+    // A history jump can remove or replace the model. Colour-only changes
+    // share an in-flight pass, just as they share a completed denoise.
+    if (current?.noise && (current.key !== denoiseKey(edit, hardware, adapter) || (current.draft && !draft))) {
+      current.cancelled = true
+      current.noise.close()
+    }
     this.flush()
+  }
+
+  suspend() {
+    this.next = undefined
+    if (this.active) {
+      this.active.cancelled = true
+      this.active.noise?.close()
+    }
   }
 
   private flush() {
@@ -223,17 +266,25 @@ export class PrecisionWorkspace {
     // neither clone its bitmap into the worker nor reprocess the photograph.
     const previewEdit = (edit: Edit) => ({ ...edit, layers: undefined, crop: null })
     const edit = previewEdit(job.edit)
-    if (last && last.draft === job.draft && last.hardware === job.hardware &&
+    if (last && last.draft === job.draft && last.hardware === job.hardware && last.adapter === job.adapter &&
       (last.edit === job.edit || sameEdit(previewEdit(last.edit), edit))) {
       this.last = { ...last, ...job }
       this.onFrame(this.last)
       return
     }
-    this.active = true
+    const current: InFlight = { key: denoiseKey(job.edit, job.hardware, job.adapter), draft: job.draft }
+    this.active = current
+    if (current.key) this.releaseNoise ??= rasters.retain(this.proxyBytes)
     void this.request<Bitmaps>({ ...job, edit, base }).then(({ original, edited, backend }) => {
-      if (this.controller.signal.aborted) {
+      this.active = undefined
+      if (!current.key) {
+        this.releaseNoise?.()
+        this.releaseNoise = undefined
+      }
+      if (this.controller.signal.aborted || current.cancelled || (this.next && !this.next.draft)) {
         original?.close()
         edited.close()
+        this.flush()
         return
       }
       const frame = {
@@ -244,9 +295,18 @@ export class PrecisionWorkspace {
       if (original && this.measurement) rememberLinearNoise(frame.original, this.measurement, decodeVariant(job.edit.develop))
       this.last = frame
       this.onFrame(frame)
-      this.active = false
       this.flush()
-    }).catch((error) => this.failed(error))
+    }).catch((error) => {
+      this.active = undefined
+      if (this.controller.signal.aborted) return
+      if (current.key && error instanceof Error && error.message === 'AI 降噪失败') {
+        // Closing the per-request port also wakes the waiting worker. A
+        // model failure leaves its RGB16 working pixels intact for retry.
+        if (current.cancelled) return this.flush()
+        this.next = undefined
+        this.onError(current.noise?.failure ? Error(current.noise.failure) : error, current.key)
+      } else this.failed(error)
+    })
   }
 
   private failed(error: unknown) {
@@ -270,6 +330,7 @@ export class PrecisionWorkspace {
     const source = this.resident?.release()
     this.resident = undefined
     this.releaseProxy?.()
+    this.releaseNoise?.()
     const { worker, last, revision, measurement, edge } = this
     if (this.pending) {
       if (recent) recent.store(this.key, this.pending, this.pending.display?.bytes ?? 0)
@@ -278,11 +339,14 @@ export class PrecisionWorkspace {
     } else if (recent && revision) {
       const entry: Parked = { source, revision }
       let displayBytes = 0
-      if ((this.paused || worker) && measurement && last && !last.draft && this.ready && !this.active && !this.next) {
-        const proxy = this.paused ? { ready: Promise.resolve(this.paused) } : park(worker!)
-        const canvases = [last.original, last.processed].reduce((n, c) => n + c.width * c.height * 4, 0)
-        displayBytes = this.proxyBytes + canvases
-        entry.display = { proxy, edge, noise: measurement, frame: last, bytes: displayBytes }
+      if ((this.paused || worker) && measurement && this.ready) {
+        const proxy = this.paused ? { ready: Promise.resolve(this.paused) } : park(worker!, !!this.fail)
+        // Even before the first committed display we can reuse the decoded
+        // pixels. flush() validates the edit before publishing a saved frame.
+        const frame = last?.draft ? undefined : last
+        const canvases = frame ? [frame.original, frame.processed].reduce((n, c) => n + c.width * c.height * 4, 0) : 0
+        displayBytes = this.proxyBytes * (this.releaseNoise ? 2 : 1) + canvases
+        entry.display = { proxy, edge, noise: measurement, frame, bytes: displayBytes }
       } else worker?.terminate()
       recent.store(this.key, entry, displayBytes)
     } else worker?.terminate()

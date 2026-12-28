@@ -1,5 +1,6 @@
 import type { Edit } from '../../core/model'
 import { desktop } from '../../platform/desktop'
+import { inferenceMessage } from '../../platform/inferenceError'
 import { preferredAdapter, samplingEnabled, installed, inferenceStats } from '../../platform/models'
 import type { NoisePacket16 } from '../../platform/modelTypes'
 import { networkCapable } from '../../../desktop/ai/denoise/preview.mjs'
@@ -16,16 +17,17 @@ export function checkNoiseModel(edit: Edit, width: number, height: number) {
     throw Error(tr('AI 降噪支持长边不超过 12000 像素且不超过 6400 万像素的照片'))
 }
 
-export function connectNoise(edit: Edit, gpu: boolean, signal: AbortSignal, touch: () => void) {
+export function connectNoise(edit: Edit, gpu: boolean, signal: AbortSignal, touch: () => void, adapter?: string) {
   const strength = edit.develop?.neural
   if (!strength || !desktop) return
   signal.throwIfAborted()
   const host = desktop
   const variant = edit.develop?.model ?? 'denoise'
   const { port1, port2 } = new MessageChannel()
-  const link: NoiseLink = { port: port2, compact: host.compact }
-  const preferred = preferredAdapter()
+  const preferred = adapter ?? preferredAdapter()
+  const link: NoiseLink = { port: port2, compact: host.compact, adapter: preferred }
   let active: string | undefined
+  let failure: string | undefined
   const progress = host.onDetailProgress(event => {
     if (active && active === event.requestId) touch()
   })
@@ -59,11 +61,14 @@ export function connectNoise(edit: Edit, gpu: boolean, signal: AbortSignal, touc
       inferenceStats.denoise = { backend, deviceId, ms, fallback, variant, selection, cold, memoryMiB }
       touch()
       port1.postMessage(rgb16, [rgb16.buffer])
-    } catch {
-      if (requestId === active) port1.postMessage(null)
+    } catch (error) {
+      if (requestId === active) {
+        failure = inferenceMessage(error)
+        port1.postMessage(null)
+      }
     } finally {
       active = undefined
     }
   }
-  return { link, close }
+  return { link, close, get failure() { return failure } }
 }

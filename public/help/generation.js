@@ -49,6 +49,7 @@ window.ImageStrideHelp.push(
       <li><strong>核对结果。</strong> 看「最近一次推理」的设备和用时。「采集中」表示正在积累本机记录。「按实测选择」表示综合耗时和内存压力后，所选设备有明显优势。此时选择 CPU 也可能是正常结果。显卡不可用而转到 CPU 时会提示已切换后端。</li>
     </ul>
     <p>「首次加载」包括建立会话的时间，「复用会话」可省去这一步。进程内存增量只表示运行前后的变化，不能据此估算峰值或显存用量。DirectML 和 CoreML 表示本次使用的执行器。具体算子可能仍由 CPU 完成。</p>
+    <p>取消正在运行的 AI 任务后，软件可能需要等本机推理进程退出，才能启动下一项任务。若这时提示推理超时，请稍后重试刚才的操作。若多次失败，可在<a href="#diagnostics">故障诊断</a>查看本机记录。</p>
     <ul>
       <li><strong>Windows x64。</strong> NVIDIA、AMD 和 Intel 可以使用兼容的 DirectML 设备及驱动。NVIDIA 还可选装 CUDA。同一张卡可以出现两次，编号由各自的驱动提供。</li>
       <li><strong>Linux x64。</strong> 基础路径为 CPU，可选装 NVIDIA CUDA。AMD 和 Intel 的常规 AI 目前使用 CPU。</li>

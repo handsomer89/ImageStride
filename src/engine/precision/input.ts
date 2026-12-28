@@ -10,6 +10,7 @@ import { decodeVariant } from '../develop/settings'
 import { fullSize } from '../fullSize'
 import { precisionBudget, precisionEnabled } from './policy'
 import { previewInput } from './previewInput'
+import { DetailNoise, fitsDetailNoise } from './detailNoise'
 
 async function rawSource(photo: Photo, signal: AbortSignal, index = false) {
   const { fbdd = 0, recover = false } = photo.edit.develop ?? {}
@@ -26,6 +27,10 @@ async function rawSource(photo: Photo, signal: AbortSignal, index = false) {
 
 export async function budgetFor(photo: Photo) {
   const memory = await desktop?.previewMemory?.().catch(() => undefined)
+  // Also called by the active workspace's pressure check while viewing
+  // the same photo. Drop the optional model pass before its sensor.
+  if (current && !fitsDetailNoise(memory, photo.width * photo.height * 6) && current.key === sourceKey(photo))
+    current.noise.clear()
   return { memory, ...precisionBudget(photo.width * photo.height, memory, desktop?.compact ?? true, desktop?.memoryProfile === 'auto') }
 }
 
@@ -47,7 +52,7 @@ export function sourceKey(photo: Photo) {
 
 type Source = Blob | RawLinearFrame
 type Resident = { key: string; revision: string; source?: RawLinearFrame }
-let current: (Resident & { unpin?: () => void }) | undefined
+let current: (Resident & { unpin?: () => void; noise: DetailNoise }) | undefined
 
 export async function revisionOf(photo: Photo, signal: AbortSignal) {
   const response = await fetch('/linear-revision/' + encodeURIComponent(photo.id), { signal, cache: 'no-store' })
@@ -58,10 +63,12 @@ export async function revisionOf(photo: Photo, signal: AbortSignal) {
 // Only the selected workspace may lend its sensor to a full-size job.
 // A parked workspace can reclaim only a complete, returned buffer.
 export function rememberRaw(photo: Photo, source: RawLinearFrame | undefined, revision: string) {
-  const entry = { key: sourceKey(photo), source, revision,
+  current?.noise.dispose()
+  const entry = { key: sourceKey(photo), source, revision, noise: new DetailNoise(),
     unpin: source && rasters.retain(source.data.byteLength) }
   current = entry
   function trim() {
+    entry.noise.dispose()
     entry.unpin?.()
     entry.unpin = undefined
     entry.source = undefined
@@ -75,12 +82,14 @@ export function rememberRaw(photo: Photo, source: RawLinearFrame | undefined, re
   return { trim, release }
 }
 
-type ReadOptions = { reuse?: boolean; area?: Crop; refill?: boolean }
+type ReadOptions = { reuse?: boolean; area?: Crop; refill?: boolean; noiseKey?: string }
 export async function openInput(photo: Photo, signal: AbortSignal,
-  { reuse = true, area, refill }: ReadOptions = {}): Promise<{
+  { reuse = true, area, refill, noiseKey }: ReadOptions = {}): Promise<{
   source: Source
   revision?: string
   restore?: (source: RawLinearFrame) => void
+  denoised?: boolean
+  saveNoise?: (pixels: Uint16Array) => void
 }> {
   signal.throwIfAborted()
   if (!photo.raw) return { source: await loadFile(photo.id, 0, false, signal) }
@@ -111,9 +120,11 @@ export async function openInput(photo: Photo, signal: AbortSignal,
         return rawSource(photo, signal)
       }
       if (fullSize.automatic(signal)) {
-        const copy = await previewInput(source, signal, area)
+        const noise = noiseKey && !area ? entry.noise.request(noiseKey, source.data.byteLength, signal) : undefined
+        if (!noise) entry.noise.clear()
+        const copy = await previewInput(noise?.data ? { ...source, data: noise.data } : source, signal, area)
         if (entry !== current || entry.source !== source) throw Error('当前资源不足')
-        return { source: copy }
+        return { source: copy, denoised: !!noise?.data, saveNoise: noise?.save }
       }
       entry.source = undefined
       return { source, restore: (frame) => {
@@ -121,6 +132,7 @@ export async function openInput(photo: Photo, signal: AbortSignal,
       } }
     }
     if (entry === current && revision !== entry.revision) {
+      entry.noise.dispose()
       entry.unpin?.()
       entry.source = undefined
       current = undefined

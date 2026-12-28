@@ -3,19 +3,20 @@ import type { Edit } from '../../core/model'
 import {
   changesShape,
   guardSource,
+  prepareGuard,
   toggleGuard,
   withGuard,
   type GuardSource,
 } from '../../engine/guard/automatic'
 import { matteFor } from '../../engine/masks/prepare'
 import { isMatteQuality } from '../../engine/masks/cutout'
-import { unpack, type Raster } from '../../engine/masks/raster'
 import { desktop } from '../../platform/desktop'
-import { installed, preferred } from '../../platform/models'
+import { installed, models, preferred } from '../../platform/models'
 import type { MaskProps } from '../masks/MaskTools'
 
-type Outcome = { matte: Raster } | { error: string }
-type Run = { key: symbol; source: GuardSource; task: Promise<Outcome>; result?: Outcome }
+type Mask = Awaited<ReturnType<typeof prepareGuard>>
+type Outcome = Mask | { error: string }
+type Run = { key: symbol; source: GuardSource; task: Promise<Outcome>; result?: Outcome; report?: (label: string) => void }
 export type AutoGuard = ReturnType<typeof useAutoGuard>
 
 // This hook is mounted with the studio, not the inspector. Hiding the panel
@@ -26,12 +27,19 @@ export function useAutoGuard(props: MaskProps | null, say: (message: string) => 
   const preferredQuality = isMatteQuality(choice.id) ? choice.id : 'matte'
   const precise = installed(preferredQuality === 'semantic' ? 'matte' : preferredQuality)
   const base = props?.base
-  const source = base && guardSource(base, preferredQuality, precise, installed('segment'))
+  const automatic = models().automatic
+  const segment = installed('segment')
+  const source = base && guardSource(base, preferredQuality, precise, segment)
   const key = useMemo(
     () => Symbol(),
     [
       props?.original,
       props?.gpu,
+      automatic,
+      segment,
+      base?.semantic?.map,
+      base?.garment?.map,
+      base?.garment?.manual,
       source?.quality,
       source?.map,
       source?.matte,
@@ -55,14 +63,17 @@ export function useAutoGuard(props: MaskProps | null, say: (message: string) => 
     if (!refresh && pending.current?.key === key) return pending.current
     const load = async (): Promise<Outcome> => {
       try {
-        if (!props) return { error: '没有可用的原图' }
-        if (source.matte) {
-          const data = unpack(source.matte)
-          if (!data.some((x) => x >= 120) || !data.some((x) => x <= 95))
-            return { error: '现有选区无法区分人物与背景' }
-          return { matte: source.matte }
-        }
-        return { matte: await matteFor(props.original, props.gpu, source.quality, source.map) }
+        if (!props || !base) return { error: '没有可用的原图' }
+        return await prepareGuard(source, { edit: base, automatic, segment }, (quality, map) => {
+          if (quality !== source.quality) {
+            // The original task may have been cancelled or superseded while
+            // the model was running. Check before starting another worker.
+            if (active.current?.key !== key || pending.current !== run)
+              throw Error('照片已经变化，请重新调整')
+            run.report?.('液化背景修复 · 改用智能选区')
+          }
+          return matteFor(props.original, props.gpu, quality, map)
+        })
       } catch (error) {
         return { error: error instanceof Error ? error.message : '人物分离失败' }
       }
@@ -88,11 +99,18 @@ export function useAutoGuard(props: MaskProps | null, say: (message: string) => 
     )
   }
 
+  function protectedEdit(next: Edit, run: Run, result: Mask, committed: boolean, explicit = false) {
+    if (committed && result.quality !== run.source.quality)
+      say('首选抠图失败，已用智能选区保护背景。可点「重新分离人物」重试首选算法')
+    return withGuard(next, result.quality, result.matte, !explicit)
+  }
+
   function finish(next: Edit, title: string, run: Run, explicit: boolean) {
     if (!props || !source) return
     // Reuse the same pending segmentation across a whole stroke. Its mask
     // and geometry are written together. Cancel leaves both entirely untouched.
     void props.generate(title, async (report) => {
+      run.report = report
       report('液化背景修复 · 分离人物与背景')
       const result = await run.task
       report('液化背景修复 · 应用形变')
@@ -103,7 +121,7 @@ export function useAutoGuard(props: MaskProps | null, say: (message: string) => 
         warnOnce()
         return next
       }
-      return withGuard(next, run.source.quality, result.matte, !explicit)
+      return protectedEdit(next, run, result, true, explicit)
     })
   }
 
@@ -121,7 +139,7 @@ export function useAutoGuard(props: MaskProps | null, say: (message: string) => 
     }
     const run = start(source)
     if (run.result && 'matte' in run.result)
-      return props.onChange(withGuard(next, run.source.quality, run.result.matte, true), title)
+      return props.onChange(protectedEdit(next, run, run.result, !!title), title)
     if (!run.result && title) return finish(next, title, run, false)
     if (title) warnOnce()
     props.onChange(next, title)
@@ -137,7 +155,7 @@ export function useAutoGuard(props: MaskProps | null, say: (message: string) => 
             { ...base, background: undefined, lighting: undefined, lens: undefined },
             preferredQuality,
             precise,
-            installed('segment'),
+            segment,
           )
         : undefined
     const request = fresh ?? (source?.matte && status?.error ? undefined : source)

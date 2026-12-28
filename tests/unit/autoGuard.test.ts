@@ -6,6 +6,7 @@ import {
   guardMethod,
   guardPaused,
   guardSource,
+  prepareGuard,
   recipeGuardSource,
   toggleGuard,
   withGuard,
@@ -98,4 +99,88 @@ test('只复用同图人物或语义分区，手绘衣物不冒充人物蒙版',
   assert.equal(guardMethod('matte', false, true), 'semantic')
   assert.equal(guardMethod('semantic', true, false), 'matte')
   assert.equal(guardMethod('semantic', true, true), 'semantic')
+})
+
+test('自动保护只在首选推理失败后尝试一次智能选区，记录实际来源且原算法仍可重试', async () => {
+  for (const quality of ['matte', 'biref-lite', 'biref'] as const) {
+    const source = { quality }
+    const calls: string[] = []
+    const options = { edit: blank(), automatic: true, segment: true }
+    const result = await prepareGuard(source, options, async (method, existing) => {
+      calls.push(method)
+      assert.equal(existing, undefined)
+      if (method === quality) throw Error('推理超时')
+      return matte
+    })
+    assert.deepEqual(calls, [quality, 'semantic'])
+    const edit = withGuard(options.edit, result.quality, result.matte, true)
+    assert.equal(edit.guard?.quality, 'semantic')
+    assert.equal(edit.guard?.automatic, true)
+    assert.equal(options.edit.guard, undefined)
+    const retried = await prepareGuard(source, { ...options, edit }, async method => {
+      calls.push(method)
+      return matte
+    })
+    assert.equal(retried.quality, quality)
+    assert.deepEqual(calls, [quality, 'semantic', quality])
+  }
+})
+
+test('未装分割模型时只借用同图智能选区或实际识别的衣物分区', async () => {
+  const source = { quality: 'matte' as const }
+  for (const edit of [{ ...blank(), semantic: { map, layers: [] } }, { ...blank(), garment: { map } }]) {
+    const result = await prepareGuard(source, { edit, automatic: true, segment: false }, async (quality, prior) => {
+      if (quality === 'matte') throw Error('本地模型运行失败')
+      assert.equal(quality, 'semantic')
+      assert.equal(prior, map)
+      return matte
+    })
+    assert.deepEqual(result, { quality: 'semantic', matte })
+  }
+})
+
+test('指定算法、旧保护、暂停、取消、手绘衣物或没有备用模型时均不自动切换', async () => {
+  const initial = blank()
+  const guarded = withGuard(initial, 'semantic', matte)
+  const edited = { ...guarded, guard: { ...guarded.guard!, strength: 36, range: -23, manual: false, freeze: matte } }
+  const original = structuredClone(edited)
+  const timeout = Error('推理超时')
+  const defaults = { edit: initial, automatic: true, segment: true, error: timeout }
+  for (const options of [
+    { ...defaults, automatic: false },
+    { ...defaults, edit: edited },
+    { ...defaults, edit: toggleGuard(initial, false) },
+    { ...defaults, segment: false },
+    { ...defaults, segment: false, edit: { ...initial, garment: { map, manual: true as const } } },
+    { ...defaults, error: new DOMException('cancel', 'AbortError') },
+    { ...defaults, error: Error('已取消') },
+  ]) {
+    const calls: string[] = []
+    await assert.rejects(prepareGuard({ quality: 'matte' }, options, async quality => {
+      calls.push(quality)
+      throw options.error
+    }), error => error === options.error)
+    assert.deepEqual(calls, ['matte'])
+  }
+  assert.deepEqual(edited, original)
+})
+
+test('已有蒙版优先且无效时不静默覆盖，备用分离失败时不循环，下次可同图重试', async () => {
+  const options = { edit: blank(), automatic: true, segment: true }
+  const unexpected = async () => assert.fail('不应启动人物分离')
+  const source = { quality: 'matte' as const, matte }
+  assert.deepEqual(await prepareGuard(source, options, unexpected), source)
+  for (const invalid of [pack(2, 2, 1, new Uint8Array(4)), map])
+    await assert.rejects(prepareGuard({ ...source, matte: invalid }, options, unexpected), /现有选区/)
+  const calls: string[] = []
+  const failed = async (quality: string) => {
+    calls.push(quality)
+    throw Error(quality)
+  }
+  await assert.rejects(prepareGuard({ quality: 'matte' }, options, failed), /semantic/)
+  assert.deepEqual(calls, ['matte', 'semantic'])
+  await assert.rejects(prepareGuard({ quality: 'semantic' }, options, failed), /semantic/)
+  assert.deepEqual(calls, ['matte', 'semantic', 'semantic'])
+  const result = await prepareGuard({ quality: 'matte' }, options, async () => matte)
+  assert.deepEqual(result, source)
 })

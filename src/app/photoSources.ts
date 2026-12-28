@@ -29,10 +29,17 @@ export function sourceBytes(frame: Surface) {
   return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : Infinity
 }
 
-// Keep only immutable, unedited previews. The viewer, comparisons and
+type Entry<T> = {
+  frame: T
+  size: number
+  speculative: boolean
+  noise?: { pass: string; output: ImageData; size: number }
+}
+
+// Keep only immutable inputs to grading. The viewer, comparisons and
 // analysis may still be using a canvas after it leaves this cache.
 export class PhotoSources<T extends Surface> {
-  private ready = new Map<string, { frame: T; size: number; speculative: boolean }>()
+  private ready = new Map<string, Entry<T>>()
   private pending = new Map<string, Promise<T>>()
   private background?: { key: string; controller: AbortController; result: Promise<T | undefined> }
   private exclusive?: { key: string; controller: AbortController }
@@ -56,13 +63,36 @@ export class PhotoSources<T extends Surface> {
   resize(budget: number, limit: number) {
     this.budget = budget
     this.limit = limit
-    if (limit === 1) this.trim()
+    if (limit === 1) {
+      this.trim()
+      if (this.selected) this.dropNoise(this.selected)
+    }
     this.makeRoom()
   }
 
   // Rendering may be interrupted. Only select/get, after commit, change LRU.
   peek(key: string) {
     return this.ready.get(key)?.frame
+  }
+
+  denoised(key: string, frame: T, pass: string) {
+    const entry = this.ready.get(key)
+    return entry?.frame === frame && entry.noise?.pass === pass ? entry.noise.output : undefined
+  }
+
+  // Only the active, committed input can contribute one ungraded result.
+  // A late reply cannot attach to a reloaded source with the same ID.
+  rememberNoise(key: string, frame: T, pass: string, output?: ImageData) {
+    const entry = this.ready.get(key)
+    if (this.selected !== key || entry?.frame !== frame) return
+    this.dropNoise(key)
+    if (!pass || !output || this.limit <= 1 || output.width !== frame.width || output.height !== frame.height ||
+        output.data.byteLength !== frame.width * frame.height * 4) return
+    const size = sourceBytes(output)
+    if (size + entry.size > this.budget) return
+    entry.noise = { pass, output, size }
+    this.used += size
+    this.makeRoom()
   }
 
   select(key: string) {
@@ -112,9 +142,17 @@ export class PhotoSources<T extends Surface> {
   }
 
   private drop(key: string) {
+    this.dropNoise(key)
     this.used -= this.ready.get(key)!.size
     this.ready.delete(key)
     if (key === this.previous) this.previous = undefined
+  }
+
+  private dropNoise(key: string) {
+    const entry = this.ready.get(key)
+    if (!entry?.noise) return
+    this.used -= entry.noise.size
+    entry.noise = undefined
   }
 
   private touch(key: string) {
@@ -133,21 +171,34 @@ export class PhotoSources<T extends Surface> {
     for (const id of [this.selected, speculative && this.previous]) {
       const entry = id && id !== key && this.ready.get(id)
       if (entry) {
-        size += entry.size
+        size += entry.size + (speculative ? entry.noise?.size ?? 0 : 0)
         count++
       }
     }
     return count <= this.limit && size <= this.budget
   }
 
-  private makeRoom(size = 0, count = 0) {
+  private makeRoom(size = 0, count = 0, speculative = false) {
     const fits = () => this.used + size <= this.budget && this.ready.size + count <= this.limit
     if (fits()) return
     // Evict unused preloads first, then in LRU order. Under pressure keep
     // the last viewed image and the active image as long as each fits.
     const rank = (id: string) => id === this.selected ? 3 : id === this.previous ? 2 :
       this.ready.get(id)!.speculative ? 0 : 1
-    for (const id of [...this.ready.keys()].sort((a, b) => rank(a) - rank(b))) {
+    const order = [...this.ready.keys()].sort((a, b) => rank(a) - rank(b))
+    for (const id of order) {
+      if (!this.ready.get(id)!.speculative && this.ready.size + count <= this.limit) break
+      this.drop(id)
+      if (fits()) return
+    }
+    // Reclaim optional denoise buffers before evicting any more sources.
+    for (const id of order) {
+      if (speculative && (id === this.selected || id === this.previous)) continue
+      this.dropNoise(id)
+      if (fits()) return
+    }
+    for (const id of order) {
+      if (!this.ready.has(id)) continue
       this.drop(id)
       if (fits()) break
     }
@@ -156,7 +207,7 @@ export class PhotoSources<T extends Surface> {
   private keep(key: string, frame: T, speculative = false) {
     const size = sourceBytes(frame)
     if (this.ready.has(key) || !this.fits(key, size, speculative)) return
-    this.makeRoom(size, 1)
+    this.makeRoom(size, 1, speculative)
     this.ready.set(key, { frame, size, speculative })
     this.used += size
   }

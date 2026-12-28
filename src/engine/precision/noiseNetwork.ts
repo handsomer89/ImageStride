@@ -7,7 +7,7 @@ import type { NoisePacket16, PixelRect } from '../../platform/modelTypes.ts'
 import type { NoiseModel } from '../develop/settings.ts'
 import type { LinearSurface } from './surface.ts'
 
-export type NoiseLink = { port: MessagePort; compact: boolean }
+export type NoiseLink = { port: MessagePort; compact: boolean; adapter?: string }
 const bins = new WeakMap<LinearSurface, number>()
 type Run = (packet: NoisePacket16) => Promise<Uint16Array>
 

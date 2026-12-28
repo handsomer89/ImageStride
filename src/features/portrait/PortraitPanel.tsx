@@ -501,6 +501,7 @@ export default function PortraitPanel({
   }
   const count = tr('{0} 张脸 · {1} 个姿态', points.faces.length, points.bodies.length)
   const loading = !failed && !backend
+  const retryGroup = !saved && plan.group && analysis?.plan === request && analysis.groupFailed
   return (
     <div className="portrait">
       <div className="portrait-head" ref={head}>
@@ -519,6 +520,7 @@ export default function PortraitPanel({
           )}
           <ModelButton
             requires={!plan.face ? ['face'] : undefined}
+            title={tr('按当前范围一键祛瑕、匀肤和磨皮，可一步撤销。')}
             className="auto" disabled={!facial} onClick={beautify}
           >
             <WandSparkles size={14} />
@@ -540,7 +542,7 @@ export default function PortraitPanel({
           ) : (
             tr('正在本机识别人脸和身体…')
           )}
-          {failed && !saved && <button onClick={() => retry(attempt + 1)}>{tr('重试')}</button>}
+          {failed && !saved && !retryGroup && <button onClick={() => retry(attempt + 1)}>{tr('重试')}</button>}
           <button
             className="pt-filter"
             aria-pressed={filtered}
@@ -573,7 +575,14 @@ export default function PortraitPanel({
             )}
           </div>
         )}
-        {analysis?.groupFailed && !saved && <p className="pt-fallback">{tr('合照增强不可用，已改用基础识别。')}</p>}
+        {retryGroup && (
+          <p className="pt-fallback" role="status">
+            {tr('合照增强的本机推理失败，暂用基础识别。')}
+            <button className="pt-link" disabled={detecting} onClick={() => retry(attempt + 1)}>
+              {tr('重试合照增强')}
+            </button>
+          </p>
+        )}
         {!!people.length && (
           <div className="pt-subjects">
             <div className="pt-persons" ref={strip}>

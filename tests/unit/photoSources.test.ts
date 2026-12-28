@@ -1,7 +1,74 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { PhotoSources, sourceBytes } from '../../src/app/photoSources.ts'
+import { blank } from '../../src/core/model.ts'
+import { denoiseKey, developDefaults } from '../../src/engine/develop/settings.ts'
 const a = { width: 4, height: 5 }
+const pixels = (value: number) => ({ ...a, data: new Uint8ClampedArray(80).fill(value) } as ImageData)
+
+test('普通 JPEG 与 RAW 切回时复用相同参数的 AI 输入，调色不影响命中，变更模型或解码不串图', async () => {
+  const cache = new PhotoSources<typeof a>(400)
+  const load = async () => ({ ...a })
+  const photo = { ...blank(), develop: { ...developDefaults, neural: 65 } }
+  const pass = denoiseKey(photo, true)
+  const first = await cache.focus('jpeg', load, () => true)
+  const clean = pixels(96)
+  cache.rememberNoise('jpeg', first!, pass, clean)
+  const second = await cache.focus('raw:2', load, () => true)
+  const alternate = pixels(150)
+  cache.rememberNoise('raw:2', second!, pass, alternate)
+  assert.equal(cache.bytes, 320)
+  assert.equal(await cache.focus('jpeg', load, () => true), first)
+  const graded = { ...photo, values: { ...photo.values, exposure: 1.11, contrast: 3 } }
+  assert.equal(cache.denoised('jpeg', first!, denoiseKey(graded, true)), clean)
+  assert.equal(cache.denoised('raw:2', second!, pass), alternate)
+  assert.equal(cache.denoised('raw:1', second!, pass), undefined)
+  assert.equal(cache.denoised('jpeg', second!, pass), undefined)
+  assert.equal(cache.denoised('jpeg', first!, denoiseKey(photo, false)), undefined)
+  assert.equal(cache.denoised('jpeg', first!, pass + ':other-adapter'), undefined)
+  for (const change of [{ neural: 52 }, { model: 'drunet' as const }]) {
+    const next = denoiseKey({ develop: { ...photo.develop, ...change } }, true)
+    assert.equal(cache.denoised('jpeg', first!, next), undefined)
+    cache.rememberNoise('jpeg', first!, next, pixels(80))
+    assert.equal(cache.bytes, 320)
+    assert.equal(cache.denoised('jpeg', first!, pass), undefined)
+  }
+  cache.rememberNoise('jpeg', first!, '')
+  assert.equal(cache.bytes, 240)
+})
+
+test('降噪结果按整个缓冲计费，压力先释放结果，过期任务不能回填重载或已离开的工作图', async () => {
+  const cache = new PhotoSources<typeof a>(320)
+  const load = async () => ({ ...a })
+  const select = (key: string) => cache.focus(key, load, () => true)
+  const first = (await select('a'))!
+  const clean = pixels(1)
+  cache.rememberNoise('a', first, 'model', clean)
+  const second = (await select('b'))!
+  cache.rememberNoise('b', second, 'model', pixels(2))
+  cache.rememberNoise('a', first, 'late', pixels(3))
+  await cache.preload('unused', 80, () => assert.fail('预取不应挤掉刚看过的降噪结果'))
+  assert.equal(cache.denoised('a', first, 'model'), clean)
+  cache.resize(160, 4)
+  assert.equal(cache.bytes, 160)
+  assert.equal(cache.peek('a'), first)
+  assert.equal(cache.peek('b'), second)
+  assert.equal(cache.denoised('a', first, 'model'), undefined)
+  assert.equal(cache.denoised('b', second, 'model'), undefined)
+  cache.clear()
+  cache.resize(320, 4)
+  const replacement = (await select('a'))!
+  cache.rememberNoise('a', first, 'model', clean)
+  cache.rememberNoise('a', replacement, 'model', { ...clean, width: 3 })
+  assert.equal(cache.bytes, 80)
+  const padded = { ...clean, data: new Uint8ClampedArray(128).subarray(0, 80) }
+  cache.rememberNoise('a', replacement, 'model', padded)
+  assert.equal(cache.bytes, 208)
+  cache.resize(320, 1)
+  assert.equal(cache.bytes, 80)
+  assert.equal(cache.denoised('a', replacement, 'model'), undefined)
+})
+
 test('连续选 RAW 时跳过已离开的照片，已有缓存不排队，失败后继续下一张', async () => {
   const cache = new PhotoSources<typeof a>(320)
   const seen: string[] = []

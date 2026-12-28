@@ -239,6 +239,42 @@ test('a graded RGB16 preview reuses the real source and model result until denoi
   }
 })
 
+test('切图只交接已完成的未调色降噪，调色复用而强度、设备与模型变化重算', async () => {
+  const { port1, port2 } = new MessageChannel()
+  let calls = 0
+  port1.onmessage = ({ data }) => {
+    calls++
+    data.rgb16.fill(calls * 1000)
+    port1.postMessage(data.rgb16, [data.rgb16.buffer])
+  }
+  try {
+    const link = { port: port2, compact: true, adapter: 'gpu-a' }
+    const source = frame(120, 96)
+    const edit = { ...blank(), develop: { ...developDefaults, neural: 45, amount: 11 } }
+    const prepare = previewNoise()
+    await prepare(source, edit, true, false, link)
+    await prepare(frame(60, 48), { ...edit, develop: { ...edit.develop, neural: 61 } }, true, true, link)
+    const saved = prepare.denoised()!
+    assert.equal(saved.input.data[0], 1000)
+    const data = structuredClone(saved, { transfer: [saved.input.data.buffer] })
+    assert.equal(saved.input.data.byteLength, 0)
+    const resume = previewNoise(data)
+    const next = { ...edit, values: { ...edit.values, exposure: 1.11, contrast: 3, shadows: -38 } }
+    await resume(source, next, true, false, link)
+    assert.equal(calls, 2)
+    await resume(source, next, true, false, { ...link, adapter: 'gpu-b' })
+    assert.equal(calls, 3)
+    await resume(source, { ...edit, develop: { ...edit.develop, neural: 43 } }, true, false, link)
+    await resume(source, { ...edit, develop: { ...edit.develop, model: 'drunet' } }, true, false, link)
+    assert.equal(calls, 5)
+    await resume(source, blank(), true, false)
+    assert.equal(resume.denoised(), undefined)
+  } finally {
+    port1.close()
+    port2.close()
+  }
+})
+
 test('highlights and protected RAW profile are applied once after classic denoise', async () => {
   const { renderCpu } = await import('../../src/engine/precision/cpu.ts')
   const edit = { ...blank(), develop: { ...developDefaults, recover: true as const,

@@ -1,5 +1,5 @@
 import { measureLinearNoise } from './noise.ts'
-import { previewNoise } from './noisePreview.ts'
+import { previewNoise, type CachedNoise } from './noisePreview.ts'
 import type { NoiseLink } from './noiseNetwork.ts'
 import { blank, type Edit } from '../../core/model.ts'
 import { checkSurface, fromRawFrame, type LinearSurface, type RawLinearFrame } from './surface.ts'
@@ -18,8 +18,9 @@ type Init = {
   draft: number
   retain: boolean
 }
-export type PreviewJob = Init | { park: true } | { resume: LinearSurface; draft: number; edge: number } |
-  { edit: Edit; draft: boolean; hardware: boolean; base: boolean; noise?: NoiseLink }
+export type SavedPixels = { stable: LinearSurface; denoised?: CachedNoise }
+export type PreviewJob = Init | { park: true } | { resume: SavedPixels; draft: number; edge: number } |
+  { edit: Edit; draft: boolean; hardware: boolean; adapter?: string; base: boolean; noise?: NoiseLink }
 
 let prepareNoise = previewNoise()
 let skin = [{}, {}]
@@ -35,6 +36,7 @@ async function load({ source, width, height, edge, draft, retain }: Init) {
 }
 
 self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
+  let original: ImageBitmap | undefined
   try {
     // Return ownership of the stable RGB16 source before the workspace
     // terminates this worker. No device or temporary pass survives parking.
@@ -42,15 +44,19 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
       session?.dispose()
       session = undefined
       interactive.reset()
+      const denoised = prepareNoise.denoised()
       prepareNoise = previewNoise()
       skin = [{}, {}]
-      self.postMessage({ stable }, { transfer: [stable.data.buffer] })
+      const transfer: Transferable[] = [stable.data.buffer]
+      if (denoised) transfer.push(denoised.input.data.buffer)
+      self.postMessage({ stable, denoised } satisfies SavedPixels, { transfer })
       return
     }
     // The next edit follows on this same message queue and owns the reply.
     if ('resume' in data) {
-      checkSurface(data.resume)
-      stable = data.resume
+      checkSurface(data.resume.stable)
+      stable = data.resume.stable
+      prepareNoise = previewNoise(data.resume.denoised)
       interactive = interactivePreview(stable, data.draft, data.edge)
       return
     }
@@ -72,7 +78,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     // Viewer applies the crop in display coordinates. The actual output
     // renderer crops once, after all edits in the full oriented domain.
     const { rotation, mirror } = edit
-    const original = base ? displayCanvas((await renderPrecision(
+    original = base ? displayCanvas((await renderPrecision(
       stable, { ...blank(), rotation, mirror }, 0, false,
     )).image).transferToImageBitmap() : undefined
     const input = draft ? interactive.select(edit, hardware) : stable
@@ -86,6 +92,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     interactive.record(draft, input, backend.kind === 'webgpu', performance.now() - start)
     self.postMessage({ original, edited, backend }, { transfer: original ? [original, edited] : [edited] })
   } catch (error) {
+    original?.close()
     const message = error instanceof Error ? error.message : ''
     const safe = ['不支持此 PNG 的色彩信息，请使用普通导出', '可用内存不足', 'AI 降噪失败']
     self.postMessage({ error: safe.includes(message) ? message : '无法读取或处理高精度原片' })

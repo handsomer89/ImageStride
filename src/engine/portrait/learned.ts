@@ -193,7 +193,9 @@ export async function selectRepair(
 export async function detectMissingFaces(src: HTMLCanvasElement, edit: Edit, gpu: boolean): Promise<Edit> {
   const saved = edit.portrait?.landmarks
   if (!saved || saved.faces.length) return edit
-  const { points } = await analyze(src, gpu, { facesOnly: true, refresh: true, poseHints: saved.bodies })
+  const { points } = await analyze(src, gpu, {
+    facesOnly: true, refresh: true, preserveSaved: true, poseHints: saved.bodies,
+  })
   return fillMissingFaces(edit, points)
 }
 
@@ -211,7 +213,7 @@ function aligned(previous: Point[][], current: Point[][], feature: keyof Landmar
 export async function redetect(src: HTMLCanvasElement, edit: Edit, gpu: boolean): Promise<Edit> {
   const prev = edit.portrait
   if (!prev) return edit
-  const { points } = await analyze(src, gpu, { refresh: true })
+  const { points } = await analyze(src, gpu, { refresh: true, preserveSaved: true })
   const ratio = src.width / src.height
   const faces = installed('face')
     ? aligned(prev.landmarks.faces, points.faces, 'faces', ratio)

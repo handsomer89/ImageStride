@@ -1,7 +1,7 @@
 import type { Edit } from '../../core/model.ts'
 import { garmentMask } from '../garment/settings.ts'
 import type { MatteQuality } from '../masks/background.ts'
-import type { Raster } from '../masks/raster.ts'
+import { unpack, type Raster } from '../masks/raster.ts'
 import { valuesFor } from '../portrait/settings.ts'
 import { bodyKeys, shapeKeys } from '../portrait/types.ts'
 import { guardDefaults, type GuardEdit } from './mask.ts'
@@ -57,6 +57,31 @@ export function guardSource(
   if (existing) return { quality, matte: existing }
   if (quality !== 'semantic' && precise) return { quality }
   if (map || quick) return { quality, map }
+}
+
+// Interactive protection only. A recipe or an existing hand-painted guard
+// must never change method just because a local inference job timed out.
+export async function prepareGuard(
+  source: GuardSource,
+  { edit, automatic, segment }: { edit: Edit; automatic: boolean; segment: boolean },
+  separate: (quality: MatteQuality, map?: Raster) => Promise<Raster>,
+) {
+  const { quality, matte } = source
+  if (matte) {
+    const data = unpack(matte)
+    if (matte.planes !== 1 || !data.some(x => x >= 120) || !data.some(x => x <= 95))
+      throw Error('现有选区无法区分人物与背景')
+    return { quality, matte }
+  }
+  try {
+    return { quality, matte: await separate(quality, source.map) }
+  } catch (error) {
+    if (!automatic || edit.guard || edit.guardPaused || quality === 'semantic' ||
+      (error instanceof Error && (error.name === 'AbortError' || error.message === '已取消'))) throw error
+    const map = edit.semantic?.map ?? garmentMask(edit.garment)
+    if (!map && !segment) throw error
+    return { quality: 'semantic' as const, matte: await separate('semantic', map) }
+  }
 }
 
 // A recipe names a specific method. Keep that method if possible, then

@@ -1,5 +1,6 @@
 import { tr } from '../../i18n/index'
-import { toolList } from '../editor/toolLabels'
+import { sameEdit } from '../../core/equality'
+import { skinFailure, skinNotice, type SkinFailure } from './naturalSkin'
 import { useState, useEffect, useCallback, type ComponentProps } from 'react'
 import { Slider } from '../editor/Adjust'
 import {
@@ -66,7 +67,13 @@ export default function PortraitWorkspace({
   const subject = useCallback((who: number | null, points: Landmarks) => {
     setSubject({ who, points })
   }, [])
-  const [notice, warn] = useState('')
+  const [notice, warn] = useState<string | {
+    who: number | null
+    portrait: typeof base.portrait
+    skipped: SkinFailure[]
+  }>('')
+  const message = typeof notice === 'string' ? tr(notice)
+    : notice.who === who && notice.portrait === base.portrait ? skinNotice(notice.skipped) : ''
   const setting = repairFor(repair, who)
   const skin = props.edit.complexion
   const tone = toneFor(skin, who)
@@ -152,25 +159,29 @@ export default function PortraitWorkspace({
     }
     void generate('自然美肤', async (report) => {
       let result = edit
-      const skipped: string[] = []
+      const skipped: SkinFailure[] = []
       if (mode !== 'classic') {
         try {
           result = await selectRepair(original, result, { mode, protect }, gpu, report, who)
         } catch (error) {
-          if (error instanceof Error && error.message === '已取消') throw error
-          skipped.push('AI 祛瑕')
+          skipped.push(skinFailure('AI 祛瑕', error))
         }
       }
       if (neural) {
         try {
           result = await createTone(result, report)
         } catch (error) {
-          if (error instanceof Error && error.message === '已取消') throw error
-          skipped.push('AI 匀肤')
+          skipped.push(skinFailure('AI 匀肤', error))
         }
       }
-      if (skipped.length) warn(tr('{0} 未能更新，已保留原设置并应用基础美肤。', toolList(skipped)))
-      return naturalResult(base, result, who)
+      const next = naturalResult(base, result, who)
+      if (skipped.length) {
+        // Check cancellation after the last model call. Show the warning only
+        // for this subject and committed portrait, including a no-op retry.
+        report('自然美肤')
+        warn({ who, portrait: sameEdit(base, next) ? base.portrait : next.portrait, skipped })
+      }
+      return next
     })
   }
   function panelChange(edit: typeof base, title?: string) {
@@ -392,16 +403,19 @@ export default function PortraitWorkspace({
             {tr('算法·模型选择')}
           </button>
           {saved && ((plan.face && saved.faces.length > 0) || plan.pose) && (
-            <button onClick={() => generate('重新识别', () => redetect(original, base, gpu))}>
+            <button
+              title={plan.group ? tr('重试合照增强') : undefined}
+              onClick={() => generate('重新识别', () => redetect(original, base, gpu))}
+            >
               <ScanLine size={13} />
               {tr('重新识别')}
             </button>
           )}
         </div>
       </div>
-      {notice && (
+      {message && (
         <p role="status" className="pt-notice">
-          {tr(notice)}
+          {message}
         </p>
       )}
       {lib.loaded && (

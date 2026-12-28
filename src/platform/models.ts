@@ -6,6 +6,7 @@ import {
 } from '../core/strategies'
 import { isMatteQuality } from '../engine/masks/cutout'
 import { desktop } from './desktop'
+import { inferenceMessage } from './inferenceError.ts'
 import { fullSize } from '../engine/fullSize.ts'
 import type {
   ModelId,
@@ -263,6 +264,9 @@ export async function infer<T extends VisionTask>(
     const { backend, deviceId, ms, fallback, selection, cold, memoryMiB } = output
     inferenceStats[task] = { backend, deviceId, ms, fallback, variant, selection, cold, memoryMiB }
     return output
+  } catch (error) {
+    signal?.throwIfAborted()
+    throw Error(inferenceMessage(error))
   } finally {
     signal?.removeEventListener('abort', stop)
     release?.()

@@ -118,6 +118,7 @@ export async function analyze(
   flags: {
     facesOnly?: boolean
     refresh?: boolean
+    preserveSaved?: boolean
     plan?: ReturnType<typeof currentPlan>
     poseHints?: Landmarks['bodies']
   } = {},
@@ -138,7 +139,7 @@ export async function analyze(
       (plan.pose && !installed(plan.pose)))
   )
     throw Error('所选识别模型未安装')
-  const key = JSON.stringify([!!flags.plan, gpu, plan.face, plan.pose, plan.group])
+  const key = JSON.stringify([!!flags.plan, gpu, plan.face, plan.pose, plan.group, !!flags.preserveSaved])
   const entries = cache.get(canvas) ?? new Map<string, Promise<Analysis>>()
   const prior = entries.get(key)
   if (!plan.poseHints && !flags.refresh && prior) return prior
@@ -148,6 +149,9 @@ export async function analyze(
       try {
         plan.boxes = await boxes(canvas, gpu)
       } catch (error) {
+        // A user-initiated refresh must keep existing face indices and
+        // adjustments intact if the selected group detector was unavailable.
+        if (flags.preserveSaved) throw Error('合照增强的本机推理失败，已保留原定位和单人设置。请重试。')
         groupFailed = true
         console.warn('合照增强不可用，使用基础识别', error)
       }

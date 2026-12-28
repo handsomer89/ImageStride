@@ -6,6 +6,8 @@ import ts from 'typescript'
 import { developDefaults } from '../../src/engine/develop/settings.ts'
 import { blank } from '../../src/core/model.ts'
 import { networkInput } from '../../src/engine/precision/noiseNetwork.ts'
+import { denoiseFailure, inferenceMessage } from '../../src/platform/inferenceError.ts'
+import { translate } from '../../src/i18n/index.ts'
 import { validRequest } from '../../desktop/ai/client.cjs'
 import { denoise } from '../../desktop/ai/denoise/index.cjs'
 
@@ -22,6 +24,7 @@ function fixture() {
   })
   const bridge = {} as typeof import('../../src/engine/precision/noiseBridge.ts')
   const imports = {
+    inferenceMessage,
     desktop: {
       compact: true,
       onDetailProgress: () => () => { released++ },
@@ -40,8 +43,33 @@ function fixture() {
     networkCapable: (width: number, height: number) => width * height <= 64_000_000 && width <= 12000,
   }
   compileFunction(outputText, ['require', 'exports'])(() => imports, bridge)
-  return { bridge, stopped, entered: entered.promise, released: () => released }
+  return { bridge, stopped, entered: entered.promise, fail: pending.reject, released: () => released }
 }
+
+test('工作区传回已知的超时分类，界面不显示 IPC 方法或内部路径', { timeout: 5000 }, async () => {
+  const { bridge, entered, fail, released, stopped } = fixture()
+  const edit = { ...blank(), develop: { ...developDefaults, neural: 60, model: 'drunet' as const } }
+  const noise = bridge.connectNoise(edit, true, new AbortController().signal, () => {})!
+  const pixels = { width: 30, height: 10, data: new Uint16Array(900), scale: 1 as const }
+  const job = networkInput(pixels, edit, noise.link)
+  await entered
+  const timeout = Error("Error invoking remote method 'studio:inference': Error: 推理超时")
+  fail(timeout)
+  try {
+    await assert.rejects(job, /AI 降噪失败/)
+    assert.equal(noise.failure, '推理超时')
+    assert.equal(denoiseFailure(timeout), denoiseFailure(Error(noise.failure)))
+    assert.match(translate('en-US', denoiseFailure(timeout)), /timed out/)
+    assert.equal(inferenceMessage(Error("Error invoking remote method 'studio:inference': Error: 推理进程意外退出")), '推理进程意外退出')
+    assert.equal(inferenceMessage(Error('模型内部路径 /private/image')), '本地模型运行失败')
+    assert.equal(denoiseFailure(Error('模型内部路径 /private/image')), 'AI 降噪失败，预览尚未更新')
+  } finally {
+    noise.close()
+    noise.link.port.close()
+  }
+  assert.deepEqual(stopped, [])
+  assert.equal(released(), 1)
+})
 
 test('precision model availability reports the recipe model and keeps the 64 MP / 12000 px limit', () => {
   const { bridge } = fixture()

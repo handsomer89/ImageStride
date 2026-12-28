@@ -38,6 +38,10 @@ export type DevelopSettings = typeof developDefaults & {
 // Use one key for the preview, raw loupe and noise measurements.
 export const decodeVariant = (settings?: DevelopSettings) =>
   (settings?.fbdd ?? 0) + (settings?.recover ? 3 : 0)
+// Within one decoded source the network runs before grading and sharpening.
+export function denoiseKey({ develop: d }: { develop?: DevelopSettings }, hardware: boolean, adapter = 'auto') {
+  return d?.neural ? JSON.stringify([d.model ?? 'denoise', d.neural, hardware, hardware ? adapter : 'cpu']) : ''
+}
 export type DevelopKey = keyof typeof developDefaults
 export const developKeys = Object.keys(developDefaults) as DevelopKey[]
 export const detailKeys: DevelopKey[] = ['amount', 'radius', 'sharpenDetail', 'masking']
