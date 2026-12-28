@@ -69,7 +69,17 @@ function createJournal({ dir, storage = logStore(dir), now = Date.now, timer = s
     if (previous) {
       const last = previous.data
       last.repeat = Math.min(1000000, last.repeat + 1)
-      if (ms !== undefined && last.ms !== undefined) last.ms = Math.max(ms, last.ms)
+      // Keep batch totals and peak cost. Re-canonicalize only when a later
+      // observation supplies an optional field missing in the first one.
+      const normalize = (ms !== undefined && last.ms === undefined) ||
+        (count !== undefined && last.count === undefined) || (failed !== undefined && last.failed === undefined) ||
+        (megapixels !== undefined && last.megapixels === undefined)
+      if (ms !== undefined) last.ms = Math.max(ms, last.ms ?? 0)
+      if (megapixels !== undefined) last.megapixels = Math.max(megapixels, last.megapixels ?? 0)
+      if (count !== undefined) last.count = Math.min(1000000, count + (last.count ?? 0))
+      if (failed !== undefined) last.failed = Math.min(1000000, failed + (last.failed ?? 0))
+      if (normalize)
+        previous.data = { at: last.at, event, level, repeat: last.repeat, ...safeFields(last) }
       stats.coalesced++
       return
     }
@@ -91,9 +101,11 @@ function createJournal({ dir, storage = logStore(dir), now = Date.now, timer = s
   function flush() {
     clearTimeout(scheduled)
     scheduled = undefined
+    // An older flush may still be queued when the user clears the log.
+    // It must not consume events recorded after that clear.
+    const epoch = generation
     return sequence(async () => {
-      if (!size) return
-      const epoch = generation
+      if (!size || epoch !== generation) return
       const batch = rows()
       reset()
       try {
@@ -130,6 +142,7 @@ function createJournal({ dir, storage = logStore(dir), now = Date.now, timer = s
     })
   }
   function snapshot(limit = Infinity) {
+    if (!(limit > 0)) return Promise.resolve([])
     return sequence(async () => {
       const memory = rows().slice(-limit).map((row) => JSON.stringify(row.data))
       try {

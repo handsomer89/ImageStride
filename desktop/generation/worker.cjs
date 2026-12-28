@@ -117,7 +117,9 @@ function channel(proc, work, device, integrated) {
     if (!stopping) {
       stopping = true
       // Pressure probes, deliberate release and user cancellation aren't failures.
-      if (code && current && !current.probe && !current.signal?.aborted)
+      if (code === 'ERR_PROCESS_START' && !current)
+        diagnostics.record('generation.failed', { code })
+      else if (code && current && !current.probe && !current.signal?.aborted)
         diagnostics.record('generation.failed', { code, compact: current.compact })
       // The error event travels on stdout, while the diagnostic is a
       // separate pipe. Retain only its opt-in sink until both have drained.

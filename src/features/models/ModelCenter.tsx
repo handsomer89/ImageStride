@@ -407,8 +407,8 @@ export default function ModelCenter({
           {generation
             ? tr('本机推理 · 自动匹配设备')
             : methods
-              ? tr(lib.automatic ? '自动选择 · 可按功能单独调整' : '已自定义 · 可恢复自动')
-              : tr('模型按需安装 · 照片始终留在本机')}
+              ? tr(lib.automatic ? '自动选择' : '已自定义')
+              : tr('照片留在本机')}
         </span>
       </nav>
       {generation ? (
@@ -492,9 +492,9 @@ export default function ModelCenter({
                 {tr(result) ||
                   (errors
                     ? tr('下载失败可续传，或导入与校验值相符的本地文件。')
-                    : tr('优先国内直连，下载完成后校验。推理全程在本机。'))}
+                    : tr('优先国内直连，下载后校验。'))}
                 <br />
-                {tr('关闭此面板后下载继续，照片不会随请求发送。')}
+                {tr('关闭面板不影响下载。')}
               </span>
             </div>
             <button

@@ -20,6 +20,10 @@ async function open(page: Page) {
   const status = page.locator('.isv-meta .isv-precision')
   await expect(status).toHaveAttribute('title', /高精度|High precision/)
   await expect(status).toHaveAttribute('aria-busy', 'false')
+  await status.focus()
+  await expect(status).toBeFocused()
+  await expect(status).toHaveAccessibleName(/高精度|High precision/)
+  await status.blur()
   return status
 }
 

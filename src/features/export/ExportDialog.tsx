@@ -1,4 +1,4 @@
-import { preparePrecision } from '../../engine/precision/client'
+import { prepareOutput } from '../../engine/precision/client'
 import type { PrecisionBackend } from '../../engine/precision/pipeline'
 import { precisionRoute } from '../../engine/precision/policy'
 import { presetTitle } from '../presets/display'
@@ -212,7 +212,7 @@ export default function ExportDialog({
   const regions = zoned ? areas : undefined
   const [review, setReview] = useState<HTMLCanvasElement>()
   const [loadingReview, setPreparing] = useState(false)
-  const [encoder] = useState(() => new OutputEncoder(preparePrecision))
+  const [encoder] = useState(() => new OutputEncoder(prepareOutput))
   const trial = useRef<AbortController | null>(null)
   const reviewTask = useRef<AbortController | null>(null)
   const [trialStage, setTrialStage] = useState('')
@@ -471,8 +471,10 @@ export default function ExportDialog({
       )
       if (!signal.aborted) setProof({ ...meta, file })
     } catch (err) {
-      if (!signal.aborted)
+      if (!signal.aborted) {
+        desktop?.diagnosticEvent?.('export.failed', { failed: 1 })
         setProof({ ...meta, error: err instanceof Error ? err.message : tr('{0}失败', trialName) })
+      }
     } finally {
       if (trial.current === controller) {
         trial.current = null
@@ -489,6 +491,8 @@ export default function ExportDialog({
       name: files[index].name,
     }))
     if (!batch.length) return
+    const started = performance.now()
+    desktop?.diagnosticEvent?.('export.start', { count: batch.length })
     encoder.beginBatch(batch)
     setProof(undefined)
     const controller = new AbortController()
@@ -503,6 +507,7 @@ export default function ExportDialog({
     const saved = new Map(written)
     let incomplete = [...saved.values()].filter((record) => record.warnings?.length).length
     let fallbacks = [...saved.values()].filter((record) => record.fallback).length
+    const previousFallbacks = fallbacks
     const errors = new Map<string, string>()
     let lastRefresh = 0
     let lastPercent = -1
@@ -659,6 +664,10 @@ export default function ExportDialog({
         publish('failed')
       }
     } finally {
+      desktop?.diagnosticEvent?.(errors.size ? 'export.failed' : 'export.done', {
+        count: success.length, failed: errors.size, cancelled: signal.aborted, ms: performance.now() - started,
+        format: format.slice(6), fallback: fallbacks > previousFallbacks,
+      })
       if (job.current === controller) {
         encoder.clear()
         job.current = null
@@ -982,18 +991,12 @@ export default function ExportDialog({
                 />
                 {tr('高精度处理')} · {tr('不允许回退')}
               </label>
-              <small>
-                {transparent
-                  ? tr('含透明区域的照片使用普通 PNG 导出。')
-                  : automatic
-                    ? tr('本张优先使用高精度。遇到不兼容的效果时，自动切换为普通导出以保留效果。')
-                    : tr('适用于相机 RAW 或 RGB 16 位 sRGB PNG。自动选择 WebGPU 或 CPU。')}
-              </small>
-              {precision && (
-                <small>{tr('PNG 和 TIFF 为 16 位，JPEG 为 8 位。部分效果需要普通导出，请先预览。')}</small>
-              )}
-              {precision && source.photos.some(photo => photo.raw) && (
-                <small>{tr('线性 RAW 不自动提亮，亮度可能与工作区不同。请检查预览并按需调整曝光。')}</small>
+              {automatic && !transparent && <small>{tr('遇到不兼容的效果会改用 8 位导出。')}</small>}
+              {precision && !transparent && (
+                <small>
+                  {tr('PNG、TIFF 16 位 · JPEG 8 位')}
+                  {source.photos.some(photo => photo.raw) && ' · ' + tr('线性 RAW 不自动提亮')}
+                </small>
               )}
             </details>
             <div className="ex-field">

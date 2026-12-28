@@ -73,7 +73,7 @@ export default function QuickDownload({
         </strong>
         <small>{tr('已安装 {0} / {1}', items.length - missing.length, items.length)}</small>
       </div>
-      {bundle && !library.automatic && <p>{tr('当前使用手动算法，下载不会改动选择。可在高级设置中恢复自动。')}</p>}
+      {bundle && !library.automatic && <p>{tr('保留手动选择的算法。')}</p>}
       <ul>
         {items.map(({ id, name, bytes: size }) => {
           const state = library.state[id]
@@ -112,14 +112,14 @@ export default function QuickDownload({
       )}
       <p role="status">
         {complete
-          ? tr('模型已就绪，回到工作区即可使用。')
+          ? tr('模型已就绪。')
           : transferring
-            ? tr('关闭窗口后下载继续。可取消任务并保留已下载的部分。')
-            : tr('确认后联网下载并校验。照片留在本机，跳过不影响基础修图。')}
+            ? tr('关闭面板后继续下载。')
+            : tr('确认后联网下载并校验。照片留在本机。')}
         {current && ' ' + tr(current.name)}
       </p>
       {saved > 0 && !transferring && (
-        <p>{tr('已保留 {0}。若来源不支持续传，将重新下载该文件。', bytes(saved))}</p>
+        <p>{tr('已保留 {0}，不支持续传时重新下载。', bytes(saved))}</p>
       )}
       {(library.error || failed.length > 0) && (
         <p role="alert">

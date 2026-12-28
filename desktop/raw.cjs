@@ -77,14 +77,16 @@ function run(request, signal) {
       if (result?.native) backend = 'libraw-native'
       else if (result?.frame) backend = result.frame.variant?.decoder ?? backend
       if (code === 0 && (request.linear ? result?.frame : result?.png || (request.thumbnail && result?.fallback))) {
-        report(request, 'raw.done', backend, { ms, fallback: result.variant?.fallback === true || (request.linear === true && backend === 'libraw-wasm') })
+        report(request, 'raw.done', backend, {
+          ms, fallback: result.variant?.fallback === true || (request.linear === true && backend === 'libraw-wasm'),
+        })
         return resolve(result)
       }
       if (code !== 0 || error) {
         const reason = error?.code === 'ERR_WORKER_OUT_OF_MEMORY' ? error.code : 'ERR_WORKER_UNCAUGHT_EXCEPTION'
         report(request, 'raw.crash', backend, { ms, code: reason, exitCode: code })
       } else {
-        const reason = result?.code ?? 'ERR_INVALID_DATA'
+        const reason = diagnostics?.errorCode({ code: result?.code ?? 'ERR_INVALID_DATA' })
         report(request, reason === 'ERR_CHILD_PROCESS_EXITED' ? 'raw.crash' : 'raw.failed', backend, {
           ms, code: reason,
           ...(Number.isInteger(result?.exitCode) ? { exitCode: result.exitCode } : {}),

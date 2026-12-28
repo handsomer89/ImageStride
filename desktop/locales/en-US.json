@@ -1,4 +1,5 @@
 {
+  "导出诊断包": "Export diagnostic report",
   "更新并重新启动 ImageStride？": "Update ImageStride and restart?",
   "项目已保存。程序将退出，应用已校验的更新后重新打开。": "Your project is saved. ImageStride will close, apply the verified update and reopen.",
   "更新并重启": "Update and restart",

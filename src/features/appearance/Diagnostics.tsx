@@ -8,7 +8,7 @@ const errors: Record<DiagnosticAction, string> = {
   view: '无法读取本地日志，请重试。',
   enable: '无法开启详细日志，请重试。',
   disable: '无法关闭详细日志，请重试。',
-  export: '未能保存诊断包，请检查可用空间和目录权限。',
+  export: '请用新文件名保存，或检查磁盘空间和权限。',
   clear: '未能清除全部日志，请检查本机目录权限。',
   issues: '无法打开 GitHub Issues，请检查默认浏览器设置。',
 }
@@ -98,7 +98,7 @@ export default function Diagnostics({
           <ChevronLeft size={15} /> {tr('返回高级设置')}
         </button>
       </div>
-      <p>{tr('关键日志默认保存在本机，不会自动上传。')}</p>
+      <p>{tr('本机日志 · 不会自动上传')}</p>
       {state?.degraded && (
         <p role="alert">{tr('本地日志可能不完整，请检查可用空间和目录权限。')}</p>
       )}
@@ -116,7 +116,7 @@ export default function Diagnostics({
         <p>
           {until
             ? tr('将在 {0} 或重启后关闭。', new Date(until).toLocaleTimeString(locale()))
-            : tr('到期或重启后自动关闭。')}
+            : tr('重启后关闭')}
         </p>
       </div>
       <div className="is-diag-actions">
@@ -142,7 +142,7 @@ export default function Diagnostics({
       </div>
       {confirming && (
         <div className="is-diag-confirm" role="group" aria-label={tr('清除本地日志')}>
-          <p>{tr('清除本机的所有诊断日志？此操作无法撤销，已导出的诊断包会保留。')}</p>
+          <p>{tr('清除后无法恢复。已导出的 ZIP 会保留。')}</p>
           <div className="is-diag-actions">
             <button autoFocus onClick={cancelClear}>{tr('取消')}</button>
             <button onClick={() => void run('clear')}>{tr('确认清除')}</button>
@@ -156,7 +156,7 @@ export default function Diagnostics({
           <h4>{tr('设备摘要')}</h4>
           <pre>{preview.summary?.join('\n')}</pre>
           <h4>{tr('最近事件')}</h4>
-          <p>{tr('最多显示 100 条脱敏记录。请导出诊断包查看完整报告。')}</p>
+          <p>{tr('最多 100 条脱敏记录')}</p>
           <pre>{preview.events?.join('\n') || tr('暂无日志。')}</pre>
         </div>
       )}
@@ -164,7 +164,7 @@ export default function Diagnostics({
         <button aria-disabled={!!busy} onClick={() => void run('issues')}>
           {tr('打开 GitHub Issues')} <ExternalLink size={14} />
         </button>
-        <p>{tr('将在浏览器中联网打开公开页面，不会自动发送报告。分享前请检查诊断包内容。')}</p>
+        <p>{tr('公开页面（联网）。分享前请检查附件。')}</p>
       </div>
     </section>
   )

@@ -50,12 +50,28 @@ function logStore(profile, limit = fileLimit) {
     if (!info.isFile() || info.nlink !== 1) throw Error('unsafe log file')
     await fs.unlink(file)
   }
+  let knownSize
   async function append(text) {
     const bytes = Buffer.byteLength(text)
     if (bytes > limit) throw Error('oversized log batch')
     await directory(true)
     let current = regular(await stat(files[0]))
-    if (current && current.size + bytes > limit) {
+    // A crash can leave a partial final line. Inspect one byte only when
+    // opening a previous session or recovering from an interrupted write.
+    let separator = ''
+    if (current?.size && current.size !== knownSize && current.size + bytes <= limit) {
+      const reader = await open(files[0], constants.O_RDONLY, current)
+      try {
+        const tail = Buffer.alloc(1)
+        await reader.read(tail, 0, 1, current.size - 1)
+        if (tail[0] !== 10) separator = '\n'
+      } finally {
+        await reader.close()
+      }
+    }
+    knownSize = undefined
+    if (current && current.size + separator.length + bytes > limit) {
+      separator = ''
       await remove(files.at(-1))
       for (let i = files.length - 1; i > 0; i--) {
         if (regular(await stat(files[i - 1]))) await fs.rename(files[i - 1], files[i])
@@ -65,11 +81,12 @@ function logStore(profile, limit = fileLimit) {
     const mode = current ? constants.O_APPEND : constants.O_CREAT | constants.O_EXCL
     const handle = await open(files[0], constants.O_WRONLY | mode, current)
     try {
-      await handle.writeFile(text)
+      await handle.writeFile(separator + text)
     } finally {
       await handle.close()
     }
-    return bytes
+    knownSize = (current?.size ?? 0) + separator.length + bytes
+    return bytes + separator.length
   }
   async function read(maxRows = Infinity) {
     const lines = []
@@ -108,6 +125,7 @@ function logStore(profile, limit = fileLimit) {
     return { lines: lines.reverse(), incomplete }
   }
   async function clear() {
+    knownSize = undefined
     if (await directory()) {
       const results = await Promise.allSettled(files.map(remove))
       if (results.some((entry) => entry.status === 'rejected')) throw Error('log cleanup incomplete')

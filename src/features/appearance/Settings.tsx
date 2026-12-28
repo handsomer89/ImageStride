@@ -38,7 +38,7 @@ function PrecisionSetting() {
           {tr('自动选择精度')}
         </label>
       </div>
-      <p>{tr('新导入的 RAW 和兼容的 16 位 PNG 优先使用高精度。取消勾选可切回普通预览和导出。旧照片沿用原处理方式。')}</p>
+      <p>{tr('新导入的兼容 RAW 和 16 位 PNG 优先使用高精度。旧照片不变。')}</p>
     </details>
   )
 }
@@ -86,7 +86,7 @@ function RawCacheSetting() {
         )}
       </div>
       <p>
-        {tr('默认关闭。启用后正常退出时，可在本机保留一张普通处理的全尺寸 8 位 RAW 解码图，未加密。高精度原片不写入此缓存。重开时需有原片，取消勾选会清除缓存。')}
+        {tr('全尺寸 8 位图像在本机未加密保存。取消勾选即清除。')}
       </p>
       {cache?.retained && (
         <button disabled={busy} onClick={() => void change(false)}>
@@ -189,7 +189,7 @@ function EverydayModels({ open, dismiss }: { open: OpenModels; dismiss?: () => v
         {library.plans?.map(({ tier, bytes: size }) => {
           const light = tier === 'light'
           const title = tr(light ? '轻量模型' : '精细模型')
-          const summary = tr(light ? '轻量姿态和超分，下载量更小' : '精细姿态和超分，另含降噪与匀肤')
+          const summary = tr(light ? '轻量姿态与超分' : '精细姿态与超分、降噪、匀肤')
           return (
             <button
               key={tier}
@@ -216,7 +216,7 @@ function EverydayModels({ open, dismiss }: { open: OpenModels; dismiss?: () => v
         />
       ) : (
         <section className="mc-quick">
-          <p>{tr('选择一组模型查看清单。确认后才会联网下载，已安装的文件会保留。')}</p>
+          <p>{tr('选择一组查看清单，确认后联网下载。')}</p>
           <div className="mc-quick-actions">
             <button type="button" onClick={() => open()}>{tr('自定义或导入')}</button>
             {dismiss && <button type="button" onClick={dismiss}>{tr('暂不下载')}</button>}
@@ -233,7 +233,7 @@ function EverydayModels({ open, dismiss }: { open: OpenModels; dismiss?: () => v
         <span>
           <b>{tr('生成模型')}</b>
           <small>
-            {tr('千问权重约 10.45–16.10 GiB，另需生成引擎。可复用已有权重，两组均不含这些文件。')}
+            {tr('千问约 10.45–16.10 GiB，另需生成引擎。')}
           </small>
         </span>
         <ChevronRight size={15} />

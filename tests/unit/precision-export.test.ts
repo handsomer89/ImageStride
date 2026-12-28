@@ -217,7 +217,7 @@ test('incompatible export look keeps its analysis, every edit and warnings on st
   const spec = { ...automatic, look }
   const proof = await encoder.prepare(spec, render, signal, noop, true)
   assert.equal(proof.backend, undefined)
-  assert.equal(proof.fallback, 'AI 降噪')
+  assert.equal(proof.fallback, 'AI 降噪支持长边不超过 12000 像素且不超过 6400 万像素的照片')
   assert.deepEqual(proof.warnings, ['未识别到衣物'])
   assert.equal(await encoder.prepare(spec, render, signal, noop), proof)
   assert.deepEqual([analyses, renders, precise], [1, 1, 0])

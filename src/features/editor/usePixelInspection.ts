@@ -192,6 +192,10 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
     }
     const fail = (error: unknown) => {
       if (signal.aborted) return
+      const limited = error instanceof Error && error.message === '当前资源不足'
+      desktop?.diagnosticEvent?.(limited ? 'preview.limited' : 'preview.failed', {
+        megapixels: photo.width * photo.height / 1e6,
+      })
       signal.removeEventListener('abort', preempt)
       controller.abort()
       if (owned) release(owned)

@@ -34,7 +34,7 @@ test('帮助可通过 file:// 独立打开，链接完整且不会访问外部�
   expect(audit.chapters).toEqual(expect.arrayContaining([
     'quickstart', 'requirements', 'settings', 'projects', 'workspace', 'raw', 'library', 'culling',
     'tools', 'portrait', 'garment', 'models', 'generation', 'workflows', 'presets', 'hub', 'sync',
-    'export', 'batch', 'shortcuts', 'troubleshooting', 'storage', 'privacy', 'license',
+    'export', 'batch', 'shortcuts', 'troubleshooting', 'diagnostics', 'storage', 'privacy', 'license',
   ]))
   expect(audit.empty).toBe(0)
   expect(audit.duplicates).toEqual([])
@@ -80,6 +80,35 @@ test('全文搜索区分快捷键，支持多词、键盘跳转、高亮与清�
   await expect(page.locator('#results img')).toHaveCount(0)
   await search.press('Escape')
   await expect(page.locator('#results')).toBeHidden()
+})
+
+test('故障诊断可从中英文路径离线检索，说明保留范围、清除与自愿反馈', async ({ page }) => {
+  await page.goto(manual + '#settings')
+  const chapter = page.locator('#diagnostics')
+  await page.locator('#settings a[href="#diagnostics"]').click()
+  await expect(chapter).toBeVisible()
+  await expect(chapter).toContainText('最近最多 100 条脱敏记录')
+  await expect(chapter).toContainText('满 15 分钟或重启应用后，详细模式自动关闭')
+  await page.locator('#outline a[href="#diagnostics-share"]').click()
+  await expect(page.locator('#diagnostics-share')).toBeInViewport()
+  for (const name of ['events.jsonl', 'system.txt', 'README.txt', '诊断包自愿提供', '不会自动提交问题或上传文件'])
+    await expect(chapter).toContainText(name)
+  await chapter.locator('a[href="#privacy"]').click()
+  await page.locator('#privacy a[href="#diagnostics"]').click()
+  await chapter.locator('a[href="#storage"]').click()
+  await page.locator('#storage a[href="#diagnostics-storage"]').click()
+  await expect(page.locator('#diagnostics-storage')).toBeInViewport()
+  for (const text of ['白名单', '最多暂存 256 条', '4 个文件，每个不超过 1 MiB', '不会删除已导出的 ZIP'])
+    await expect(chapter).toContainText(text)
+  const search = page.getByRole('combobox', { name: '搜索帮助文档' })
+  for (const term of ['设置→高级设置→故障诊断', 'Settings → Advanced settings → Diagnostics', '详细日志 诊断包']) {
+    await search.fill(term)
+    await expect(page.getByRole('option').first()).toContainText('故障诊断、日志与问题反馈')
+    await search.press('Enter')
+    await expect(chapter).toBeVisible()
+    await expect(chapter.locator('mark').first()).toBeVisible()
+    await page.keyboard.press('Escape')
+  }
 })
 
 test('RAW 自动回退可从全文搜索、目录及导入说明找到', async ({ page }) => {

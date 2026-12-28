@@ -170,6 +170,8 @@ export function useStudio(initial: Library, persistent: boolean) {
     }
     const run = { stop: false }
     importRun.current = run
+    const started = performance.now()
+    desktop?.diagnosticEvent?.('import.start', { count: files.length })
     const progressive = files.length > 1 && files.some((file) => 'raw' in file && file.raw)
     const pending: Photo[] = []
     let target = project.id,
@@ -226,6 +228,9 @@ export function useStudio(initial: Library, persistent: boolean) {
       if (!count) setImporting('')
       setBackgroundImport('')
       importRun.current = null
+      desktop?.diagnosticEvent?.(checked > count ? 'import.failed' : 'import.done', {
+        count, failed: checked - count, cancelled: run.stop, ms: performance.now() - started,
+      })
     }
     const invalid = checked - count
     say(

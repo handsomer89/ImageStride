@@ -142,7 +142,10 @@ function createInference({ utilityProcess, store, compact, progress, devices, ad
     return true
   }
   function context(job) {
-    return { task: job.task, model: job.model, compact: compact === true }
+    return {
+      task: job.task, model: job.model, compact: compact === true,
+      ...(job.linear !== undefined ? { linear: job.linear } : {}),
+    }
   }
   function finish(job, error, result, failureCode) {
     if (active !== job) return
@@ -169,14 +172,17 @@ function createInference({ utilityProcess, store, compact, progress, devices, ad
         delete result.failed
         delete result.sampleMs
       } else if (job.selection) result.selection = job.selection
+      // A high-precision export streams many windows. Record one origin sample
+      // and transitions to CPU fallback, never every window or progress tick.
+      if (job.linear === undefined || job.origin || (result.fallback && !last?.fallback)) {
+        diagnostics.record('inference.done', {
+          ...context(job),
+          ...(['CPU', 'DirectML'].includes(result.backend) ? { backend: result.backend } : {}),
+          ...(Number.isFinite(result.ms) ? { ms: result.ms } : {}),
+          fallback: result.fallback === true,
+        })
+      }
       last = { task: job.task, backend: result.backend, ms: result.ms, fallback: result.fallback }
-      // The utility already measures the full call, including provider retries.
-      diagnostics.record('inference.done', {
-        ...context(job),
-        ...(['CPU', 'DirectML'].includes(result.backend) ? { backend: result.backend } : {}),
-        ...(Number.isFinite(result.ms) ? { ms: result.ms } : {}),
-        fallback: result.fallback === true,
-      })
       job.resolve(result)
     }
     advance()
@@ -232,6 +238,10 @@ function createInference({ utilityProcess, store, compact, progress, devices, ad
   async function post(job) {
     const id = job.task === 'object' ? ids.get(job.task) : (job.input.variant ?? ids.get(job.task))
     job.model = id
+    if (job.input.rgb16) {
+      job.linear = job.input.transfer === 'linear'
+      job.origin = job.input.rect.x === 0 && job.input.rect.y === 0
+    }
     // Both components are resolved by the application store. No path or
     // model variant from an object-selection request reaches this worker.
     const encoderLocation = job.task === 'object' ? await store.path('sam-encoder') : undefined
