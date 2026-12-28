@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Edit, Photo } from '../core/model'
 import { decodeVariant } from '../engine/develop/settings'
+import { noiseMode, reportBlocked, reportPrecision } from '../engine/precision/diagnostics'
 import { sourceKey } from '../engine/precision/input'
 import { usesByteAssets, observePrecision, precisionEnabled, precisionFallbackReason, precisionRoute } from '../engine/precision/policy'
 import { PrecisionWorkspace, type Preview } from '../engine/precision/workspace'
@@ -57,9 +58,28 @@ export function usePrecisionPhoto(
     if (original && !decodeVariant(edit.develop)) neutral.current = { id: orientation, canvas: original }
   }, [original, orientation])
   const backend = frame?.backend.kind === 'webgpu' ? 'WebGPU' : 'CPU'
+  // Pointer movement and render completions are not diagnostic events.
+  // Emit only when the source, processing path or noise mode changes.
+  const committed = frame && !frame.draft && frame.edit === edit && frame.hardware === hardware
+  const reason = frame?.backend.kind === 'cpu' ? frame.backend.reason : ''
+  const mode = noiseMode(photo)
+  const network = edit.develop?.neural ? edit.develop.model : undefined
+  const previous = useRef<{ key: string; path: string } | undefined>(undefined)
+  useEffect(() => {
+    if (!key || !photo || draft || comparison || (!blocked && !committed)) return
+    const path = [blocked, backend, reason, mode, network].join(':')
+    if (previous.current?.key === key && previous.current.path === path) return
+    previous.current = { key, path }
+    if (blocked) reportBlocked(photo, blocked)
+    else if (frame) reportPrecision(photo, frame.backend)
+  }, [key, draft, comparison, committed, blocked, backend, reason, mode, network])
+  const warning = !blocked ? '' : blocked === 'AI 降噪不可用，请安装模型'
+    ? tr('缺少 {0}', edit.develop?.model === 'drunet' ? 'DRUNet' : 'NAFNet')
+    : blocked?.startsWith('AI 降噪支持长边') ? tr('超出 AI 降噪尺寸')
+    : blocked?.startsWith('超出 RGB16') ? tr('超出高精度尺寸')
+    : blocked === '无法读取或处理高精度原片' ? tr('原片处理失败') : tr(blocked)
   const status = route === 'off' ? tr('普通处理 · 已关闭自动精度')
-    : blocked ? tr('普通处理 · {0}', tr(blocked) + (blocked === 'AI 降噪不可用，请安装模型'
-      ? ' · ' + (edit.develop?.model === 'drunet' ? 'DRUNet' : 'NAFNet') : ''))
+    : blocked ? tr('普通处理 · {0}', warning)
     : frame ? tr('高精度 · {0}', backend) + (usesByteAssets(edit) ? ' · ' + tr('含 8 位局部素材或修饰图') : '') : undefined
   return {
     active, status, frame,

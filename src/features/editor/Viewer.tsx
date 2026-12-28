@@ -675,7 +675,11 @@ function Workspace(props: ViewerProps) {
             <span title={filename}>{filename}</span>
             <span
               className={props.precisionStatus ? 'isv-precision' : undefined}
+              role={props.precisionStatus ? 'group' : undefined}
+              tabIndex={props.precisionStatus ? 0 : undefined}
+              aria-label={props.precisionStatus ? dimensions + ' · ' + props.precisionStatus : undefined}
               aria-busy={props.precisionPending}
+              data-route={props.precisionWarning ? undefined : props.precisionStatus}
               title={props.precisionStatus}
             >
               {dimensions}{props.precisionWarning && ' · ' + props.precisionStatus}

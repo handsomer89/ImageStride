@@ -83,6 +83,7 @@ Windows 新导入的图层超过长边 2048 或 256 万像素时，工程使用�
 | 位置 | 用途 |
 | --- | --- |
 | `agreement.json`、`window.json` | [同意记录](agreement.md)与窗口、编辑器内存偏好。协议检查在打开数据库之前完成。 |
+| `diagnostics/` | [故障诊断](diagnostics.md)的四个轮换文件，合计最多 4 MiB。无需随项目迁移。诊断包保存在用户另选的位置。 |
 | `last-raw-v1.cache` | 单张 RAW 的解码图与校验摘要。标准模式上限为 128 MiB，节省内存时为 96 MiB。 |
 | `last-raw-v1.cache.on`、`last-raw-v1.cache.off` | 用户明确启用和关闭的标记。缺少启用标记时保持关闭，关闭标记优先。 |
 | `model-selection-seen.txt` | 上次已读取的[安装偏好](agreement.md#首次下载与跳过)批次，防止重复提示。 |

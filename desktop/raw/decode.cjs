@@ -179,6 +179,7 @@ async function decode(request) {
 
   // Only the test harness asks the worker to force a particular backend.
   // During native decoding the child must be reaped before the worker exits.
+  let nativeCrash
   if (backend !== 'wasm') {
     const controller = new AbortController()
     const cancel = () => controller.abort()
@@ -186,8 +187,10 @@ async function decode(request) {
     let bitmap
     try {
       bitmap = await nativeBitmap(request, controller.signal)
-    } catch {
-      if (controller.signal.aborted || backend === 'native') throw Error('RAW 解码器意外退出')
+    } catch (error) {
+      if (controller.signal.aborted || backend === 'native')
+        throw Object.assign(Error('RAW 解码器意外退出'), { native: true, code: error.code, exitCode: error.exitCode })
+      if (error.code === 'ERR_CHILD_PROCESS_EXITED') nativeCrash = { exitCode: error.exitCode }
     } finally {
       parentPort.off('message', cancel)
     }
@@ -206,7 +209,7 @@ async function decode(request) {
       }
     }
   }
-  parentPort.postMessage({ local: true })
+  parentPort.postMessage({ local: true, wasm: true, nativeCrash })
   return wasmDecode(request, info)
 }
 
@@ -217,6 +220,9 @@ decode(workerData).then(
   },
   (err) =>
     parentPort.postMessage({
+      native: err.native === true,
+      code: err.name === 'LibRawError' ? 'LibRawError' : err.code,
+      exitCode: err.exitCode,
       error:
         err.name === 'LibRawError' ? 'RAW 文件损坏或不支持该相机或压缩方式 (' + err.code + ')' : err.message,
     }),

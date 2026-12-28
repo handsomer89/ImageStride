@@ -174,9 +174,9 @@ export default function Strategies({ library, pick, feature, original, gpu, phot
         <div>
           <CircleHelp size={17} />
           <span>
-            {tr('选择即时保存，只影响之后的新操作。已有照片保留原来的效果。')}
+            {tr('选择仅影响新操作。')}
             <br />
-            {tr('缺少首选模型时先用可用方案，不会自动下载。')}
+            {tr('缺少模型时尝试替代方案，不自动下载。')}
           </span>
         </div>
         <button className="primary" disabled={!need.length} onClick={() => pick(need)}>

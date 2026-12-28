@@ -11,6 +11,8 @@ const {
   utilityProcess,
 } = require('electron')
 const path = require('node:path')
+const diagnostics = require('./diagnostics/events.cjs')
+const { diagnosticsBridge, rendererEvent } = require('./diagnostics/bridge.cjs')
 const { createUpdater } = require('./updates.cjs')
 const { updateBridge } = require('./update-bridge.cjs')
 const { setLanguage, tr } = require('./locale.cjs')
@@ -72,6 +74,9 @@ async function openFiles(files) {
   try {
     const sources = await catalog.scan(files)
     if (sources.length) win.webContents.send('studio:open', sources)
+  } catch (error) {
+    diagnostics.record('import.failed', { code: diagnostics.errorCode(error) })
+    throw error
   } finally {
     pending--
   }
@@ -112,6 +117,7 @@ function bridge(setProfile, moveInspector, rawCache) {
   ]
   const handlers = {
     ...updates.handlers,
+    diagnostics: diagnosticsBridge({ app, dialog, shell, win }),
     setLanguage,
     ...models.handlers,
     ...generation.handlers,
@@ -161,6 +167,10 @@ function bridge(setProfile, moveInspector, rawCache) {
     write: (folder, name, bytes) => exporter.writeExport(folder, name, bytes),
     reveal: (folder) => exporter.revealExport(folder),
   }
+  const failures = new Map([
+    ['pick', 'import.failed'], ['drop', 'import.failed'], ['rawIndex', 'import.failed'],
+    ['save', 'project.save.failed'], ['load', 'project.load.failed'], ['write', 'export.write.failed'],
+  ])
   for (const [name, handler] of Object.entries(handlers)) {
     ipcMain.handle('studio:' + name, async (event, ...args) => {
       if (!local(event)) throw new Error(tr('无法识别请求的窗口'))
@@ -168,15 +178,25 @@ function bridge(setProfile, moveInspector, rawCache) {
       if (Object.hasOwn(updates.handlers, name)) return handler(...args)
       pending++
       try {
-        return await handler(...args)
+        const result = await handler(...args)
+        if (name === 'load') diagnostics.record('project.loaded')
+        return result
+      } catch (error) {
+        if (failures.has(name) && error?.name !== 'AbortError')
+          diagnostics.record(failures.get(name), { code: diagnostics.errorCode(error) })
+        throw error
       } finally {
         pending--
       }
     })
   }
+  ipcMain.on('studio:diagnosticEvent', (event, name, fields) => {
+    if (local(event) && !quitting) rendererEvent(name, fields)
+  })
   ipcMain.on('studio:ready', (e) => {
     if (!local(e)) return
     ready = true
+    diagnostics.record('app.ready')
     openFiles(queued.splice(0)).catch(() => dialog.showErrorBox(tr('导入失败'), tr('无法读取指定的照片。')))
   })
   ipcMain.on('studio:closed', (e, ok) => {
@@ -293,7 +313,8 @@ async function boot() {
           if (revision !== await linearRevision(catalog, route[1])) return new Response(null, { status: 409 })
         }
         return frameResponse(frame, revision)
-      } catch {
+      } catch (error) {
+        if (!request.signal.aborted) diagnostics.record('precision.source.failed', { code: diagnostics.errorCode(error) })
         return new Response(null, { status: 422 })
       } finally {
         pending--
@@ -309,7 +330,9 @@ async function boot() {
           return new Response(bytes, {
             headers: { 'Cache-Control': 'no-store', 'Content-Type': 'application/octet-stream' },
           })
-        } catch {
+        } catch (error) {
+          if (!route[4] && !request.signal.aborted)
+            diagnostics.record('photo.failed', { code: diagnostics.errorCode(error) })
           return new Response(null, { status: 422 })
         }
     }
@@ -400,6 +423,26 @@ async function boot() {
     win.show()
   })
   if (!(await agreement.require(win, ipcMain)) || quitting || win.isDestroyed()) return
+  diagnostics.start({
+    dir, version: app.isPackaged ? app.getVersion() : require('../package.json').version,
+    compact: lowMemory, profile,
+  })
+  // Observe fatal exceptions without changing Electron's handling or saving stacks.
+  process.on('uncaughtExceptionMonitor', (error) => {
+    diagnostics.record('main.crash', { code: diagnostics.errorCode(error) })
+  })
+  app.on('render-process-gone', (_event, _contents, details) => {
+    if (!quitting && details.reason !== 'clean-exit')
+      diagnostics.record('renderer.crash', { code: details.reason, exitCode: details.exitCode })
+  })
+  app.on('child-process-gone', (_event, details) => {
+    if (quitting || details.reason === 'clean-exit' || details.reason === 'killed') return
+    // Our inference client already handles its worker's exit with model context.
+    if (details.type === 'Utility' && details.name === 'ImageStride · 本地推理') return
+    if (details.type === 'GPU' || details.type === 'Utility')
+      diagnostics.record(details.type === 'GPU' ? 'gpu.crash' : 'utility.crash',
+        { code: details.reason, exitCode: details.exitCode })
+  })
   html = fs.readFileSync(path.join(__dirname, '../dist/windows/index.html'))
   const rawCache = createRawCache(dir, lowMemory)
   catalog = openLibrary(path.join(dir, 'library.sqlite3'), raw, lowMemory, rawCache)
@@ -434,7 +477,9 @@ if (primary) {
   app
     .whenReady()
     .then(boot)
-    .catch((e) => {
+    .catch(async (e) => {
+      diagnostics.record('app.failed', { code: diagnostics.errorCode(e) })
+      await Promise.race([diagnostics.flush(), new Promise((resolve) => setTimeout(resolve, 250))])
       dialog.showErrorBox(tr('ImageStride 启动失败'), e.message)
       app.exit(1)
     })
@@ -458,7 +503,7 @@ if (primary) {
         ...[generation, models, raw, catalog].map((owner) => Promise.resolve().then(() => owner?.close())),
         updater?.cancel(),
       ],
-    ).finally(() => {
+    ).then(() => diagnostics.close()).finally(() => {
       clearTimeout(timeout)
       finish()
     })

@@ -88,16 +88,29 @@ function enqueue<T>(fn: () => Promise<T>) {
 }
 async function withFallback<T>(canvas: HTMLCanvasElement, gpu: boolean, plan?: Plan) {
   const task = plan ? (plan.pose ?? 'face') : 'segment'
+  const started = performance.now()
+  const report = (ok: boolean, accelerated: boolean) => desktop?.diagnosticEvent?.(ok ? 'vision.done' : 'vision.failed', {
+    model: task, backend: accelerated ? 'WebGL' : 'CPU', ms: performance.now() - started, fallback: gpu && !accelerated,
+  })
   if (gpu && !unsupported && Date.now() >= (gpuRetry.get(task) ?? 0)) {
     try {
-      return { result: await run<T>(canvas, true, plan), engine: 'GPU' as const }
+      const result = await run<T>(canvas, true, plan)
+      report(true, true)
+      return { result, engine: 'GPU' as const }
     } catch (error) {
       release()
       gpuRetry.set(task, Date.now() + 15 * 60 * 1000)
       if (!unsupported) console.warn('显卡识别失败，正在重试 CPU', error)
     }
   }
-  return { result: await run<T>(canvas, false, plan), engine: 'CPU' as const }
+  try {
+    const result = await run<T>(canvas, false, plan)
+    report(true, false)
+    return { result, engine: 'CPU' as const }
+  } catch (error) {
+    report(false, false)
+    throw error
+  }
 }
 export async function analyze(
   canvas: HTMLCanvasElement,

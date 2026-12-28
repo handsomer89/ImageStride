@@ -224,3 +224,87 @@
 .is-preferences:lang(en) > nav button {
   font-size: 12px;
 }
+
+.is-settings-actions .is-diagnostic-entry {
+  grid-column: 1 / -1;
+}
+.is-diagnostics {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.is-diagnostics h3,
+.is-diagnostics h4,
+.is-diagnostics pre,
+.is-diagnostics p {
+  margin: 0;
+  line-height: 1.55;
+}
+.is-diagnostics h3 {
+  font-size: 14px;
+}
+.is-diagnostics p[role='alert'] {
+  color: #ffb497;
+}
+.is-diagnostics p[role='status']:empty {
+  display: none;
+}
+.is-diag-head,
+.is-diag-detail,
+.is-diag-actions,
+.is-diag-detail label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.is-diag-head,
+.is-diag-detail {
+  justify-content: space-between;
+}
+.is-diagnostics button {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+.is-diagnostics [aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: wait;
+}
+.is-diag-head button,
+.is-diag-share button {
+  padding: 3px 0;
+  color: var(--accent);
+}
+.is-diag-detail,
+.is-diag-preview,
+.is-diag-confirm {
+  background: var(--bar);
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+.is-diag-detail input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.is-diag-actions button:not(.primary) {
+  border: 1px solid var(--line);
+  min-height: 34px;
+}
+.is-diag-confirm .is-diag-actions {
+  justify-content: flex-end;
+  margin-top: 7px;
+}
+.is-diag-preview {
+  max-height: min(210px, 25vh);
+  overflow: auto;
+}
+.is-diag-preview pre {
+  margin-top: 5px;
+}
+.is-diag-preview h4:not(:first-child) {
+  margin: 12px 0 4px;
+}
+.is-diag-share {
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+}

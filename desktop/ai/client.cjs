@@ -2,6 +2,7 @@ const { join } = require('node:path')
 const { denoisePlan, validRect, validSize, validRgb16Window } = require('./denoise/grid.mjs')
 const { validObjectRequest } = require('./sam/request.cjs')
 const { createSelector } = require('./selection.cjs')
+const diagnostics = require('../diagnostics/events.cjs')
 const ids = new Map([
   ['faces', 'yunet'],
   ['matte', 'matte'],
@@ -140,7 +141,13 @@ function createInference({ utilityProcess, store, compact, progress, devices, ad
     retire()
     return true
   }
-  function finish(job, error, result) {
+  function context(job) {
+    return {
+      task: job.task, model: job.model, compact: compact === true,
+      ...(job.linear !== undefined ? { linear: job.linear } : {}),
+    }
+  }
+  function finish(job, error, result, failureCode) {
     if (active !== job) return
     clearTimeout(deadline)
     job.input = undefined
@@ -151,8 +158,11 @@ function createInference({ utilityProcess, store, compact, progress, devices, ad
       idle = setTimeout(retire, job.task === 'object' ? (compact ? 12000 : 30000) : compact ? 20000 : 60000)
       idle.unref()
     }
-    if (error) job.reject(error)
-    else {
+    if (error) {
+      // Stops, cancellations and app shutdown have no failure code.
+      if (failureCode) diagnostics.record('inference.failed', { ...context(job), code: failureCode })
+      job.reject(error)
+    } else {
       if (job.plan) {
         try {
           result.selection = job.plan.record(result)
@@ -162,6 +172,16 @@ function createInference({ utilityProcess, store, compact, progress, devices, ad
         delete result.failed
         delete result.sampleMs
       } else if (job.selection) result.selection = job.selection
+      // A high-precision export streams many windows. Record one origin sample
+      // and transitions to CPU fallback, never every window or progress tick.
+      if (job.linear === undefined || job.origin || (result.fallback && !last?.fallback)) {
+        diagnostics.record('inference.done', {
+          ...context(job),
+          ...(['CPU', 'DirectML'].includes(result.backend) ? { backend: result.backend } : {}),
+          ...(Number.isFinite(result.ms) ? { ms: result.ms } : {}),
+          fallback: result.fallback === true,
+        })
+      }
       last = { task: job.task, backend: result.backend, ms: result.ms, fallback: result.fallback }
       job.resolve(result)
     }
@@ -196,18 +216,32 @@ function createInference({ utilityProcess, store, compact, progress, devices, ad
         progress?.({ ...msg.progress, requestId: active.requestId })
         return
       }
-      finish(active, msg.error ? Error(msg.error) : null, msg)
+      if (msg.error) finish(active, Error(msg.error), undefined, 'ERR_INFERENCE')
+      else finish(active, null, msg)
     })
-    proc.once('exit', () => {
+    proc.once('exit', (exitCode) => {
       if (child !== proc) return
       clearTimeout(idle)
       child = undefined
+      // retire() detaches the child before intentional kills, including timeouts.
+      if (active?.posted || exitCode !== 0) {
+        diagnostics.record('inference.crash', {
+          ...(active?.posted ? context(active) : {}),
+          code: 'ERR_CHILD_PROCESS_EXITED',
+          ...(Number.isInteger(exitCode) ? { exitCode } : {}),
+        })
+      }
       if (active?.posted) finish(active, Error('推理进程意外退出'))
     })
     return proc
   }
   async function post(job) {
     const id = job.task === 'object' ? ids.get(job.task) : (job.input.variant ?? ids.get(job.task))
+    job.model = id
+    if (job.input.rgb16) {
+      job.linear = job.input.transfer === 'linear'
+      job.origin = job.input.rect.x === 0 && job.input.rect.y === 0
+    }
     // Both components are resolved by the application store. No path or
     // model variant from an object-selection request reaches this worker.
     const encoderLocation = job.task === 'object' ? await store.path('sam-encoder') : undefined
@@ -266,12 +300,15 @@ function createInference({ utilityProcess, store, compact, progress, devices, ad
     deadline = setTimeout(() => {
       if (active !== job) return
       if (job.posted) retire()
-      finish(job, Error('推理超时'))
+      finish(job, Error('推理超时'), undefined, 'TimeoutError')
     }, 180000)
     post(job).catch((error) => {
       if (active !== job) return
       if (job.posted) retire()
-      finish(job, error)
+      const code = ['ENOENT', 'EACCES', 'ENOMEM', 'EIO', 'EPIPE'].includes(error?.code)
+        ? error.code
+        : 'ERR_INFERENCE'
+      finish(job, error, undefined, code)
     })
   }
   function infer(input, preferred, sampling = true) {
