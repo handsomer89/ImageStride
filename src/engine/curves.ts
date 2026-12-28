@@ -23,6 +23,16 @@ export function orderedPoints(points?: CurvePoint[]): CurvePoint[] {
 // Monotone cubic Hermite interpolation. Adjacent secants of opposite signs
 // produce a horizontal tangent, so a peak or plateau cannot overshoot.
 export function curveLut(points?: CurvePoint[]) {
+  return fillCurve(points, new Uint8Array(256), 1)
+}
+
+// Keep the same knots and tangents for both renderers. The coordinates saved
+// in a preset are in 0…255 units, even when sampling the spline at 16 bits.
+export function floatCurve(points?: CurvePoint[]) {
+  return fillCurve(points, new Float32Array(65536), 257)
+}
+
+function fillCurve<T extends Uint8Array | Float32Array>(points: CurvePoint[] | undefined, table: T, step: number) {
   const nodes = orderedPoints(points)
   const last = nodes.length - 1
   const spans = nodes.slice(1).map(([x], i) => x - nodes[i][0])
@@ -37,18 +47,18 @@ export function curveLut(points?: CurvePoint[]) {
     const wb = spans[i] + 2 * spans[i - 1]
     return (wa + wb) / (wa / a + wb / b)
   })
-  const table = new Uint8Array(256)
-  table.fill(nodes[0][1], 0, nodes[0][0])
-  table.fill(nodes[last][1], nodes[last][0])
+  table.fill(nodes[0][1], 0, step * nodes[0][0])
+  table.fill(nodes[last][1], step * nodes[last][0])
   for (let i = 0; i < last; i++) {
     const [x, y] = nodes[i]
     const span = spans[i]
     const dy = nodes[i + 1][1] - y
     const a = span * tangent[i]
     const b = span * tangent[i + 1]
-    for (let j = 0; j < span; j++) {
-      const t = j / span
-      table[x + j] = byte(y + t * (a + t * (3 * dy - 2 * a - b + t * (a + b - 2 * dy))))
+    for (let j = 0; j < span * step; j++) {
+      const t = j / (span * step)
+      const value = y + t * (a + t * (3 * dy - 2 * a - b + t * (a + b - 2 * dy)))
+      table[x * step + j] = step === 1 ? byte(value) : value
     }
   }
   return table

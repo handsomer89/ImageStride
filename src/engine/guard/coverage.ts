@@ -24,8 +24,16 @@ export function alphaReader(map: Raster, width: number, height: number, bytes = 
   }
 }
 
-export function coverageFor(input: ImageData, map: Raster, data: Uint8Array, refine: boolean): ReadAlpha {
-  const { width, height, data: pixels } = input
+// Guard math uses RGBA channel offsets in the 0…255 domain. A packed
+// surface can provide fractional channel values without a full RGBA copy.
+export type GuardPlate = ImageData | { width: number; height: number; read: (i: number) => number }
+export function plateReader(input: GuardPlate) {
+  return 'read' in input ? input.read : (i: number) => input.data[i]
+}
+
+export function coverageFor(input: GuardPlate, map: Raster, data: Uint8Array, refine: boolean): ReadAlpha {
+  const { width, height } = input
+  const pixels = plateReader(input)
   const raw = alphaReader(map, width, height, data)
   const stepX = width / map.w,
     stepY = height / map.h
@@ -60,15 +68,15 @@ export function coverageFor(input: ImageData, map: Raster, data: Uint8Array, ref
     const f = 4 * (fy * width + fx),
       b = 4 * (by * width + bx)
     const i = 4 * (Math.round(y) * width + Math.round(x))
-    if (pixels[i + 3] !== 255 || pixels[f + 3] !== 255 || pixels[b + 3] !== 255) return a
-    const dr = pixels[f] - pixels[b],
-      dg = pixels[f + 1] - pixels[b + 1],
-      db = pixels[f + 2] - pixels[b + 2]
+    if (pixels(i + 3) !== 255 || pixels(f + 3) !== 255 || pixels(b + 3) !== 255) return a
+    const dr = pixels(f) - pixels(b),
+      dg = pixels(f + 1) - pixels(b + 1),
+      db = pixels(f + 2) - pixels(b + 2)
     const norm = dr * dr + dg * dg + db * db
     if (norm < 900) return a
-    const r = pixels[i] - pixels[b],
-      g = pixels[i + 1] - pixels[b + 1],
-      blue = pixels[i + 2] - pixels[b + 2]
+    const r = pixels(i) - pixels(b),
+      g = pixels(i + 1) - pixels(b + 1),
+      blue = pixels(i + 2) - pixels(b + 2)
     const t = unit((r * dr + g * dg + blue * db) / norm)
     const residual = (r - t * dr) ** 2 + (g - t * dg) ** 2 + (blue - t * db) ** 2
     const trust = unit((norm - 900) / 3200) * unit(1 - residual / 1600)

@@ -55,6 +55,7 @@ test('移除、重新关联或切换透明状态后不为不同原片增加导�
     [{ ...a, width: 641 }],
     [{ ...a, thumb: 'changed' }],
     [{ ...a, transparent: true }],
+    [{ ...a, precisionSource: 'png16' as const }],
   ]) {
     const active = library(next)
     assert.equal(markExported(active, 'original', [a]), active)

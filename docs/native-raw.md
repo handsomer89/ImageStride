@@ -4,7 +4,7 @@
 
 - [desktop/raw.cjs](../desktop/raw.cjs) 保留 `decodeRaw(file, fbdd = 0, onCamera, recover = false, { signal } = {})` → `Promise<Buffer>`（8 位 sRGB PNG），以及 `indexRaw(file, compact = false, { signal } = {})`。默认自动选择本机解码器，缺失或失败时由原有 WebAssembly 路径接手。沿用相机白平衡、自动亮度、sRGB gamma、FBDD、相机方向和高光保护算法。未改旧项目的影调、预设或显示管线。不同 LibRaw 补丁版本和浮点实现可能产生像素差异。
 - 新增同模块 `decodeRawLinear(file, { fbdd = 0, recover = false, signal } = {})` → `Promise<RawLinearFrame>`。仅供受信任的主进程使用。图库通过 [desktop/library.cjs](../desktop/library.cjs) 的 `library.readRawLinear(id, options)` 按已授权照片 ID 读取。没有向渲染进程开放任意文件读取。后台任务取消用 `AbortSignal`，共享请求由上层在全部消费者退出后取消。
-- 高精度引擎按需读取。缺少原生组件、格式不适用或解码失败时线性调用会拒绝，请使用现有 `library.read(id, fbdd, recover)` 和完整旧引擎。取消错误 `AbortError` 不重试。切勿把 8 位 PNG 扩位当作线性数据。未将线性帧写入启动缓存或项目。若后续缓存，请区分原片标识及修订、像素格式、解码版本和完整 variant，按字节预算淘汰，转移后不可重用已分离的缓冲区。
+- 高精度引擎按需读取。原生解码不可用时同一队列尝试 LibRaw WASM 的 RGB16 输出。两者都不可用时自动模式使用 `library.read(id, fbdd, recover)` 和原有普通引擎，严格模式报错。取消错误 `AbortError` 不重试。切勿把 8 位 PNG 扩位当作线性数据。未将线性帧写入启动缓存或项目。若后续缓存，请区分原片标识及修订、像素格式、解码版本和完整 variant，按字节预算淘汰，转移后不可重用已分离的缓冲区。
 
 类型见 [src/engine/rawLinear.ts](../src/engine/rawLinear.ts)。一个帧是一张完整的、按相机方向摆正、从左上角逐行存储的照片。仍须由编辑管线应用用户的旋转、镜像和裁切。没有 Alpha 或行尾填充。
 
@@ -16,7 +16,7 @@
 | `colorSpace`, `transfer` | `'linear-srgb'`, `'linear'`。sRGB/Rec.709 原色，D65 白点，LibRaw 已应用相机到工作空间的矩阵，无需再应用相机矩阵、白平衡或逆 sRGB 曲线 |
 | `blackLevel`, `whiteLevel` | `0`, `65535`，归一化为 `sample / 65535`。相对白点，场景线性，无绝对亮度标定 |
 | `orientation` | `1`，相机方向已应用一次 |
-| `variant` | `{ decoder: 'libraw-native', version: '0.22.3-Release', fbdd: 0 \| 1 \| 2, recover: boolean }`，version 取运行时实际值 |
+| `variant` | `{ decoder: 'libraw-native', version: '0.22.3-Release', fbdd: 0 \| 1 \| 2, recover: boolean }`，decoder 也可为 `libraw-wasm`，version 取运行时实际值 |
 
 线性入口使用相机白平衡、LibRaw 去马赛克及色彩转换（`output_color=1`），固定 `no_auto_bright=1`、`bright=1`、`gamm=(1,1)`。recover 仅选择 LibRaw 的 `highlight=2`（默认 0）。不套用旧 PNG 的自动亮度、半亮度补偿、肩部压缩或显示编码。高精度引擎需要独立曝光和显示变换，直接显示与旧版亮度可能不同。工作空间边界外的负值及超白可能被 LibRaw 裁切，这不是传感器马赛克、无界浮点 HDR 或相机 ICC 流程。
 
@@ -24,7 +24,7 @@
 
 [调度器](../desktop/raw.cjs)串行处理所有完整帧。节省模式下缩略图共享队列，标准模式可另外执行一项缩略图任务。根据可用 CPU 和内存为全图选 1 至 4 个 OpenMP 线程，缩略图固定为 1 个。每次用独立 Node Worker 调用一次 [C++ 辅助进程](../native/raw/main.cpp)。只从已知应用目录定位程序，不搜索 PATH，不依赖系统 LibRaw。辅助进程以当前用户身份运行，隔离崩溃和内存生命周期，不具备额外的权限沙箱。
 
-[Worker](../desktop/raw/decode.cjs)检查普通文件和 512 MiB 上限，以只读方式打开原片，把已打开的句柄交给子进程的标准输入。这样不会在命令行中暴露路径，也不需要转换 Windows 文件名编码。辅助进程要求输入可定位，重新检查大小并在内存中调用 LibRaw。参数依次为模式（`p` 传统 PNG 的像素、`t` 半尺寸、`l` 线性）、FBDD、是否恢复高光、线程数。标准输出只传一帧二进制数据。进程返回码 0 表示完整，4 表示略过快速缩略图，其他非零、异常退出、超时（120 秒）或协议错误都会拒绝本次原生结果。PNG 请求再尝试 WASM。对 X-Trans 保留原 PNG 插值路径。解码错误不缓存。
+[Worker](../desktop/raw/decode.cjs)检查普通文件和 512 MiB 上限，以只读方式打开原片，把已打开的句柄交给子进程的标准输入。这样不会在命令行中暴露路径，也不需要转换 Windows 文件名编码。辅助进程要求输入可定位，重新检查大小并在内存中调用 LibRaw。参数依次为模式（`p` 传统 PNG 的像素、`t` 半尺寸、`l` 线性）、FBDD、是否恢复高光、线程数。标准输出只传一帧二进制数据。进程返回码 0 表示完整，4 表示略过快速缩略图，其他非零、异常退出、超时（120 秒）或协议错误都会拒绝本次原生结果。PNG 和线性帧请求均可再尝试 WASM。对 X-Trans 保留原 PNG 插值路径。解码错误不缓存。
 
 [启动缓存](raw-info.md#解码缓存)默认关闭。旧版未明确启用时不复用或覆盖残留的 PNG，可在「设置 → 高级设置」单独清除。主动开启后，缓存摘要绑定实际解码后端、LibRaw 版本、是否回退、FBDD 档位、高光保护及返回格式（PNG、8 位、sRGB）。同一会话内，原生解码失败后已生成的兼容图仍驻留时，相同请求直接复用，以免显示与导出重复解码。重启时按当前可用后端检查，版本或格式不匹配会重新解码。16 位线性帧不读写这份缓存。
 
@@ -44,7 +44,7 @@
 | 64–127、128–191 | 厂商和型号的有界字节串，仅由已有的拍摄字段过滤器处理 |
 | 192 起 | 紧密像素，每次最多写 256 KiB，单帧无尾随数据 |
 
-协议两端都限制尺寸，原生全幅最多 1.6 亿像素，快速索引最多 6400 万传感器像素。Worker 校验头、解码参数、精确长度和退出状态。传统接口的高光保护继续在 [highlights.cjs](../desktop/raw/highlights.cjs) 处理，缩略图继续由原算法缩至最长边 340 像素。线性接口直接把管道分块复制到一块独立的目标内存，通过 Worker 转移所有权，不生成 PNG、不落盘。仍有子进程内的输入和 LibRaw 工作内存、完整输出、管道及接收帧的开销。96 MP RGB16 的单帧约为 550 MiB，调用方应尽快释放，不能把多张这样的帧长期放入普通预览缓存。
+协议两端都限制尺寸，原生全幅最多 1.6 亿像素，线性帧还限制为 576 MiB 即 100,663,296 像素，快速索引最多 6400 万传感器像素。Worker 校验头、解码参数、精确长度和退出状态。传统接口的高光保护继续在 [highlights.cjs](../desktop/raw/highlights.cjs) 处理，缩略图继续由原算法缩至最长边 340 像素。线性接口直接把管道分块复制到一块独立的目标内存，通过 Worker 转移所有权，不生成 PNG、不落盘。仍有子进程内的输入和 LibRaw 工作内存、完整输出、管道及接收帧的开销。96 MP RGB16 的单帧约为 550 MiB，调用方应尽快释放，不能把多张这样的帧长期放入普通预览缓存。
 
 排队期间可立即取消。进行中的取消会终止原生进程，等管道关闭和 Worker 退出后才允许下一张开始。退出编辑器时也会取消未完成的任务。启动缓存只保留已完成的传统 PNG。
 

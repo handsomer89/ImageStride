@@ -104,6 +104,28 @@ export function sculpt(
   sample = sampleWarp,
 ): ImageData {
   const { width, height } = input
+  const trace = sculptField(width, height, faces, bodies)
+  if (!trace) return input
+  let result: ImageData | undefined
+  trace(0, height, (pixel, x, y) => {
+    if (!result) {
+      result = new ImageData(width, height)
+      result.data.set(input.data)
+    }
+    sample(input, result.data, pixel * 4, x, y)
+  })
+  return result ?? input
+}
+
+// Share the exact inverse coordinates and overlap protection with RGB16.
+// The displacement mesh stays aligned to the full, oriented photograph even
+// when a stripe starts inside a mesh cell.
+export function sculptField(
+  width: number,
+  height: number,
+  faces: Portrait<Shape>[],
+  bodies: Portrait<Body>[],
+) {
   const subjects: Subject[] = []
   for (const f of faces) {
     const s = face(pixels(f.points, width, height), f.params)
@@ -126,7 +148,7 @@ export function sculpt(
       fields.push(f)
     }
   }
-  if (!fields.length) return input
+  if (!fields.length) return
   // Stream two rows of the deformation mesh instead of allocating full-size
   // displacement maps. Small eyes/lips need closer samples than a whole torso.
   const step = Math.max(1, Math.min(12, Math.floor(Math.min(...fields.map((f) => Math.min(f.rx, f.ry))) / 8)))
@@ -138,46 +160,45 @@ export function sculpt(
   const last = Math.min(height, y0 + Math.ceil((Math.max(...fields.map((f) => f.bottom)) - y0) / step) * step)
   let row = new Float32Array((Math.ceil((width - x0) / step) + 1) * 2)
   let next = new Float32Array(row.length)
-  let result: ImageData | undefined
-  displacements(row, first, step, x0, fields)
-  for (let y = first; y < last; y += step) {
-    displacements(next, y + step, step, x0, fields)
-    for (let x = x0, k = 0; x < width; x += step, k += 2) {
-      if (
-        !(
-          row[k] ||
-          row[k + 1] ||
-          row[k + 2] ||
-          row[k + 3] ||
-          next[k] ||
-          next[k + 1] ||
-          next[k + 2] ||
-          next[k + 3]
+  return (start: number, end: number, sample: (pixel: number, x: number, y: number) => void) => {
+    const begin = first + Math.max(0, Math.floor((start - first) / step)) * step
+    const stop = Math.min(end, last)
+    if (begin >= stop) return
+    displacements(row, begin, step, x0, fields)
+    for (let y = begin; y < stop; y += step) {
+      displacements(next, y + step, step, x0, fields)
+      for (let x = x0, k = 0; x < width; x += step, k += 2) {
+        if (
+          !(
+            row[k] ||
+            row[k + 1] ||
+            row[k + 2] ||
+            row[k + 3] ||
+            next[k] ||
+            next[k + 1] ||
+            next[k + 2] ||
+            next[k + 3]
+          )
         )
-      )
-        continue
-      if (!result) {
-        result = new ImageData(width, height)
-        result.data.set(input.data)
-      }
-      const right = Math.min(x + step, width),
-        bottom = Math.min(y + step, height)
-      for (let py = Math.max(0, Math.ceil(y)); py < bottom; py++) {
-        const s = (py - y) / step
-        const dx = row[k] + (next[k] - row[k]) * s
-        const dy = row[k + 1] + (next[k + 1] - row[k + 1]) * s
-        const slopeX = (row[k + 2] + (next[k + 2] - row[k + 2]) * s - dx) / step
-        const slopeY = (row[k + 3] + (next[k + 3] - row[k + 3]) * s - dy) / step
-        for (let px = Math.max(0, Math.ceil(x)); px < right; px++) {
-          const u = dx + slopeX * (px - x),
-            v = dy + slopeY * (px - x)
-          if (u || v) sample(input, result.data, (py * width + px) * 4, px - u, py - v)
+          continue
+        const right = Math.min(x + step, width),
+          bottom = Math.min(y + step, stop)
+        for (let py = Math.max(start, Math.ceil(y)); py < bottom; py++) {
+          const s = (py - y) / step
+          const dx = row[k] + (next[k] - row[k]) * s
+          const dy = row[k + 1] + (next[k + 1] - row[k + 1]) * s
+          const slopeX = (row[k + 2] + (next[k + 2] - row[k + 2]) * s - dx) / step
+          const slopeY = (row[k + 3] + (next[k + 3] - row[k + 3]) * s - dy) / step
+          for (let px = Math.max(0, Math.ceil(x)); px < right; px++) {
+            const u = dx + slopeX * (px - x),
+              v = dy + slopeY * (px - x)
+            if (u || v) sample(py * width + px, px - u, py - v)
+          }
         }
       }
+      const old = row
+      row = next
+      next = old
     }
-    const old = row
-    row = next
-    next = old
   }
-  return result ?? input
 }

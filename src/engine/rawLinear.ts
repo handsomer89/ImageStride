@@ -14,7 +14,7 @@ export interface RawLinearFrame {
   whiteLevel: 65535
   orientation: 1
   variant: {
-    decoder: 'libraw-native'
+    decoder: 'libraw-native' | 'libraw-wasm'
     version: string
     fbdd: 0 | 1 | 2
     recover: boolean

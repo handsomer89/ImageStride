@@ -1,0 +1,57 @@
+import type { Edit } from '../../core/model.ts'
+import { fromRawFrame, type RawLinearFrame, type Rgb16 } from './surface.ts'
+import { readPng16 } from './png.ts'
+import { renderPrecision } from './pipeline.ts'
+import { displayCanvas } from './display.ts'
+import { embedJpegSrgb, encodeRgb16 } from './encode.ts'
+
+export type Job = {
+  source: RawLinearFrame | Blob
+  edit: Edit
+  width: number
+  height: number
+  maxEdge: number
+  hardware: boolean
+  returnInput?: boolean
+}
+export type Compression = { format: 'image/png' | 'image/jpeg' | 'image/tiff'; quality: number }
+
+// One worker per active output frame. Keep only the packed RGB16 result for
+// subsequent proof formats. No input or full floating-point raster is pinned.
+let output: Rgb16 | undefined
+let jpeg: OffscreenCanvas | undefined
+async function prepare({ source, edit, width, height, maxEdge, hardware }: Job) {
+  const input = source instanceof Blob ? await readPng16(source, width, height) : fromRawFrame(source)
+  if (input.width !== width || input.height !== height) throw Error('原片尺寸已变化')
+  const { image, backend } = await renderPrecision(input, edit, maxEdge, hardware)
+  output = image
+  return { width: image.width, height: image.height, backend }
+}
+
+async function compress({ format, quality }: Compression) {
+  if (!output) throw Error('高精度像素格式无效')
+  if (format === 'image/jpeg') {
+    jpeg ??= displayCanvas(output)
+    return embedJpegSrgb(await jpeg.convertToBlob({ type: format, quality: quality / 100 }))
+  }
+  jpeg = undefined
+  return encodeRgb16(output, format === 'image/png' ? 'png' : 'tiff')
+}
+
+self.onmessage = async ({ data }: { data: Job | Compression | { display: true } }) => {
+  try {
+    if ('display' in data) {
+      if (!output) throw Error('高精度像素格式无效')
+      const result = displayCanvas(output).transferToImageBitmap()
+      self.postMessage({ result }, { transfer: [result] })
+    } else if ('source' in data) {
+      const result = await prepare(data)
+      const original = data.returnInput && !(data.source instanceof Blob) ? data.source : undefined
+      self.postMessage({ result, original }, { transfer: original ? [original.data] : [] })
+    } else self.postMessage({ result: await compress(data) })
+  } catch (error) {
+    // Do not leak backend messages, paths or untranslated browser diagnostics.
+    const message = error instanceof Error ? error.message : ''
+    self.postMessage({ error: /[\u4e00-\u9fff]/.test(message) ? message : '高精度处理失败，请检查原片或使用普通导出' })
+  }
+}

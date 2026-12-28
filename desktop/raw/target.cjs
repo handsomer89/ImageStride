@@ -1,7 +1,7 @@
 'use strict'
 
 // Share the allow-list between the worker, development build and packager.
-// Unsupported targets have no native executable and use the WASM PNG path.
+// Unsupported targets have no native executable and use the WASM decoder.
 function rawTarget(platform = process.platform, arch = process.arch) {
   const id = platform + '-' + arch
   switch (id) {

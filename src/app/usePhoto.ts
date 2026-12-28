@@ -15,6 +15,8 @@ import { classicToneEdit } from '../engine/portrait/toneMode'
 import { classicFor } from '../engine/develop/reference'
 import { decodeVariant, type CameraInfo } from '../engine/develop/settings'
 import { needsCamera } from './rawMetadata'
+import { usePrecisionPhoto } from './usePrecisionPhoto'
+import { precisionFallbackReason } from '../engine/precision/policy'
 export type Comparison = 'repair' | 'tone' | 'noise' | 'baseline' | 'guard' | 'light' | null
 export function usePhoto(
   current: Photo | undefined,
@@ -37,6 +39,7 @@ export function usePhoto(
   const [cache] = useState(
     () => new PhotoSources<HTMLCanvasElement>(desktop ? (compact ? 48 : 112) * 1024 * 1024 : 0, compact ? 3 : 4),
   )
+  const linear = usePrecisionPhoto(current, edit, draft, hardware, reload, visible, !!overlay || !!compare)
   const variant = current?.raw ? decodeVariant(edit.develop) : 0
   const prefix = previewPrefix(current, reload, compact)
   const key = prefix + variant
@@ -71,7 +74,7 @@ export function usePhoto(
   useLayoutEffect(() => cache.select(key), [key, cache])
   useEffect(() => {
     setError(false)
-    if (!current || !visible) {
+    if (!current || !visible || linear.active) {
       if (source?.key !== key) setSource(null)
       cache.trim()
       return
@@ -89,16 +92,17 @@ export function usePhoto(
     return () => {
       live = false
     }
-  }, [key, visible])
+  }, [key, visible, linear.active])
   // Keep the same picture visible during a RAW development switch. Never
   // display the previous photo or orientation under another one's controls.
-  const original = source?.key.startsWith(prefix) && !error ? source.c : null
+  const original = !linear.active && source?.key.startsWith(prefix) && !error ? source.c : null
   const waiting = source?.key !== key
   // The main process fills its metadata cache during RAW decoding. Query it
   // only once the correct preview is ready, without a second file read.
+  const cameraReady = linear.active ? !!linear.frame : !!original && !waiting
   const missingCamera = needsCamera(current)
   useEffect(() => {
-    if (!desktop || !current || !missingCamera || !original || waiting || !onCameraReady) return
+    if (!desktop || !current || !missingCamera || !cameraReady || !onCameraReady) return
     let active = true
     void desktop
       .cameraInfo(current.id)
@@ -109,7 +113,7 @@ export function usePhoto(
     return () => {
       active = false
     }
-  }, [id, missingCamera, original, waiting, onCameraReady])
+  }, [id, missingCamera, cameraReady, onCameraReady])
   useEffect(() => {
     if (!current || !variant || !original) {
       setBase(undefined)
@@ -352,6 +356,11 @@ export function usePhoto(
   async function prepareFrame(target: Edit, signal: AbortSignal, report: (label: string) => void) {
     const nextKey = prefix + (current?.raw ? decodeVariant(target.develop) : 0)
     signal.throwIfAborted()
+    if (linear.active && current && !precisionFallbackReason({ ...current, edit: target })) {
+      // The workspace renders the committed recipe from its resident proxy.
+      // A preliminary RGBA8 render would waste time and change the colour.
+      return () => {}
+    }
     const canvas = original && nextKey === source?.key ? original : await previewSource(target)
     signal.throwIfAborted()
     const input = canvas === original && pixels ? pixels : read(canvas)
@@ -442,7 +451,33 @@ export function usePhoto(
     compare,
     current?.camera?.iso,
   ])
+  if (linear.active) {
+    const frame = linear.frame
+    return {
+      original: frame?.original ?? null,
+      before: linear.before ?? frame?.original ?? null,
+      processed: frame?.processed ?? null,
+      precisionStatus: linear.status, precisionWarning: linear.warning,
+      precisionPending: linear.waiting,
+      precisionFailed: false,
+      prepareFrame,
+      previewSource: (target: Edit) => frame && target.rotation === edit.rotation &&
+        target.mirror === edit.mirror && decodeVariant(target.develop) === variant
+        ? Promise.resolve(frame.original) : previewSource(target),
+      // Healing belongs to the standard pipeline and precedes finishing.
+      healingInput: () => frame
+        ? pixelsCanvas(renderPixels(read(frame.original), { ...edit, healing: undefined, finish: undefined }))
+        : null,
+      error: false,
+      alternative: undefined,
+      notice: frame ? '' : '正在读取高精度原片…',
+      retryNoise: undefined,
+    }
+  }
   return {
+    precisionStatus: linear.status, precisionWarning: linear.warning,
+    precisionPending: false,
+    precisionFailed: linear.failed,
     original,
     prepareFrame,
     previewSource,

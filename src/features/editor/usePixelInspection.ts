@@ -1,6 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Crop, Photo } from '../../core/model'
 import { fullSize } from '../../engine/fullSize'
+import { preparePrecision } from '../../engine/precision/client'
+import { hasResident } from '../../engine/precision/input'
+import { precisionFallbackReason, precisionRoute } from '../../engine/precision/policy'
 import { windowRenderer } from '../../engine/workerClient'
 import { originalFile, outputFor, sourceFor } from '../../engine/render'
 import { desktop } from '../../platform/desktop'
@@ -26,6 +29,34 @@ function release(frame: Frame) {
   else clearFrame(frame)
 }
 
+function precisionInspection(photo: Photo) {
+  return precisionRoute(photo) === 'auto' && !precisionFallbackReason(photo)
+}
+
+async function inspectPrecision(photo: Photo, automatic: boolean, signal: AbortSignal) {
+  // Gestures must not start a fresh RAW decode. Bound speculative PNG
+  // inflation to the same 25 MP limit used for browser previews.
+  if (automatic && (photo.raw ? !hasResident(photo) : photo.width * photo.height > 25_000_000))
+    throw Error('当前资源不足')
+  const frame = await preparePrecision(photo, 0, signal)
+  try {
+    signal.throwIfAborted()
+    return await frame.display(signal)
+  } finally {
+    frame.release()
+  }
+}
+
+// usefulRegion admits only pointwise, unrotated, uncropped edits. The
+// precision backends develop exactly this native rectangle while retaining
+// the whole image coordinate system for the sample locations.
+function precisionWindow(photo: Photo, signal: AbortSignal) {
+  return ({ x, y, w, h }: Crop) => {
+    const crop = { x: x / photo.width, y: y / photo.height, w: w / photo.width, h: h / photo.height }
+    return inspectPrecision({ ...photo, edit: { ...photo.edit, crop } }, true, signal)
+  }
+}
+
 const failure = (reason: unknown) =>
   reason instanceof Error && reason.message ? reason.message : '检查原片位置和可用内存后重试'
 
@@ -43,7 +74,8 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
   // Ratings and labels do not change pixels. A reload or compute change does.
   const photo = useMemo(
     () => current && { ...current },
-    [current?.id, current?.edit, current?.width, current?.height, current?.raw, current?.sample, revision, settings],
+    [current?.id, current?.edit, current?.width, current?.height, current?.raw, current?.sample,
+      current?.precisionSource, current?.transparent, revision, settings],
   )
   const [request, setRequest] = useState<Request>()
   const [check, setCheck] = useState<Check>()
@@ -87,8 +119,11 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
   useLayoutEffect(() => {
     if (!photo || request || moving || !wanted || dismissed) return
     const timer = window.setTimeout(() => {
-      if (!document.hidden && !document.querySelector('dialog[open]'))
-        setRequest({ photo, automatic: true, view, region: usefulRegion(photo, tile) })
+      if (!document.hidden && !document.querySelector('dialog[open]')) {
+        // PNG has no resident decoded raster. Never reinflate a whole file per pan.
+        const region = !photo.raw && precisionInspection(photo) ? undefined : usefulRegion(photo, tile)
+        setRequest({ photo, automatic: true, view, region })
+      }
     }, 320)
     return () => window.clearTimeout(timer)
   }, [photo, request, moving, wanted, dismissed, view])
@@ -125,11 +160,14 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
         signal.throwIfAborted()
         report('加载高清…')
         if (region) {
-          render = windowRenderer(photo, await originalFile(photo, signal), signal)
+          render = precisionInspection(photo)
+            ? precisionWindow(photo, signal)
+            : windowRenderer(photo, await originalFile(photo, signal), signal)
           return render(region)
         }
-        return outputFor(photo, 0, false, undefined, { signal })
       }
+      if (precisionInspection(photo)) return inspectPrecision(photo, automatic, signal)
+      if (automatic) return outputFor(photo, 0, false, undefined, { signal })
       const source = await sourceFor(photo, 0, signal)
       report(photo.edit.develop?.neural ? '正在原尺寸降噪' : '正在合成原尺寸画面')
       return outputFor(

@@ -128,4 +128,4 @@ function close() {
   return Promise.all([ready, thumbnails])
 }
 
-module.exports = { expectedRawVariant, decodeRaw, decodeRawLinear, indexRaw, rawExtensions, close }
+module.exports = { linearCamera: true, expectedRawVariant, decodeRaw, decodeRawLinear, indexRaw, rawExtensions, close }

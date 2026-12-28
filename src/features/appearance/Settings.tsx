@@ -1,5 +1,5 @@
 import { tr } from '../../i18n/index'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   Box,
   ChevronRight,
@@ -22,7 +22,24 @@ import { ModelButton, useModels, type OpenModels } from '../models/ModelCenter'
 import { LanguagePicker, Updates, type Preferences } from './Updates'
 import AppearanceSettings from './AppearanceSettings'
 import HubSettings from './HubSettings'
+import { observePrecision, precisionEnabled, setPrecisionEnabled } from '../../engine/precision/policy'
 import './settings.css'
+
+function PrecisionSetting() {
+  const automatic = useSyncExternalStore(observePrecision, precisionEnabled)
+  return (
+    <details className="is-raw-startup">
+      <summary>{tr('高级 · 图像处理精度')}</summary>
+      <div className="is-raw-cache">
+        <label>
+          <input type="checkbox" checked={automatic} onChange={e => setPrecisionEnabled(e.target.checked)} />
+          {tr('自动选择精度')}
+        </label>
+      </div>
+      <p>{tr('新导入的 RAW 和兼容的 16 位 PNG 优先使用高精度。取消勾选可切回普通预览和导出。旧照片沿用原处理方式。')}</p>
+    </details>
+  )
+}
 
 export const resourceNames = { auto: '自动', economy: '节省资源', balanced: '均衡', fast: '连续精修' }
 function RawCacheSetting() {
@@ -280,6 +297,7 @@ export default function Settings({
         <>
           {prefs && <LanguagePicker prefs={prefs} />}
           <AppearanceSettings />
+          {!desktop && <PrecisionSetting />}
         </>
       ) : page === '常用模型' ? (
         <EverydayModels open={openModels} dismiss={dismiss} />
@@ -313,6 +331,7 @@ export default function Settings({
           )}
           <RawCacheSetting />
           <GenerationPerformance />
+          <PrecisionSetting />
         </>
       ) : (
         <HubSettings />

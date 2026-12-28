@@ -20,6 +20,7 @@ const { openLibrary } = require('./library.cjs')
 const { thumbnailBase } = require('./thumbnail-url.mjs')
 const { createExporter } = require('./exports.cjs')
 const raw = require('./raw.cjs')
+const { readPrecisionRaw, frameResponse, linearRevision } = require('./raw/linear.cjs')
 const { createRawCache } = require('./raw/startup-cache.cjs')
 const { createModelService } = require('./models/service.cjs')
 const { createGeneration } = require('./generation/service.cjs')
@@ -263,6 +264,40 @@ async function boot() {
         // A failed local read must not expose catalog details to the page.
       }
       return new Response(null, { status: 404 })
+    }
+    if (request.url.startsWith(site + 'linear-revision/')) {
+      const id = request.url.slice((site + 'linear-revision/').length)
+      if (/^[0-9a-f-]{36}$/i.test(id) && !updates?.locked && !quitting) {
+        try {
+          return new Response(await linearRevision(catalog, id), { headers: { 'Cache-Control': 'no-store' } })
+        } catch { /* No paths or filesystem errors in the renderer. */ }
+      }
+      return new Response(null, { status: 404 })
+    }
+    if (request.url.startsWith(site + 'linear/')) {
+      const route = /^([0-9a-f-]{36})\?fbdd=([012])(&recover=1)?(&index=1)?$/i.exec(request.url.slice((site + 'linear/').length))
+      if (!route || updates?.locked || quitting) return new Response(null, { status: 403 })
+      pending++
+      try {
+        // Older catalogue providers do not yet attach the camera summary.
+        // Do not run a speculative decode that would have to be repeated.
+        if (route[4] && catalog.readRawLinear && !raw.linearCamera)
+          return new Response(null, { status: 409 })
+        const revision = await linearRevision(catalog, route[1])
+        const { camera, ...frame } = await readPrecisionRaw(catalog, route[1], {
+          fbdd: Number(route[2]), recover: !!route[3], signal: request.signal,
+        })
+        if (revision !== await linearRevision(catalog, route[1])) return new Response(null, { status: 409 })
+        if (route[4]) {
+          await catalog.captureLinearImport(route[1], camera)
+          if (revision !== await linearRevision(catalog, route[1])) return new Response(null, { status: 409 })
+        }
+        return frameResponse(frame, revision)
+      } catch {
+        return new Response(null, { status: 422 })
+      } finally {
+        pending--
+      }
     }
     if (request.url.startsWith(site + 'photo/')) {
       const route = /^([0-9a-f-]{36})(?:\?fbdd=([012])(&recover=1)?(&cacheOnly=1)?)?$/i.exec(

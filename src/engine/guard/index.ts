@@ -3,7 +3,7 @@ import { liquify, type Warp } from '../liquify.ts'
 import { sculpt, sampleWarp, type Portrait } from '../portrait/shape.ts'
 import type { Body, Shape } from '../portrait/types.ts'
 import { contour, unit, type GuardEdit } from './mask.ts'
-import { alphaReader, coverageFor, movedContour, type ReadAlpha } from './coverage.ts'
+import { alphaReader, coverageFor, movedContour, type GuardPlate, type ReadAlpha } from './coverage.ts'
 import { revealBackground } from './reveal.ts'
 
 export {
@@ -30,7 +30,33 @@ export function reshape(
   if (!guard?.enabled || !(guard.strength > 0) || (!guard.manual && !faces.length && !bodies.length)) {
     return liquify(sculpt(input, faces, bodies), warps)
   }
+  const passes = guardPasses<ImageData, Uint8ClampedArray>(
+    input, guard, !!warps.length && !!(faces.length || bodies.length),
+    (source: ImageData, i) => source.data[i], sampleWarp, new Uint8ClampedArray(4), background,
+  )
+  const shaped = sculpt(input, faces, bodies, passes.portrait)
+  return liquify(shaped, warps, passes.manual)
+}
+
+// Separate the plate used to infer missing background from each pass's
+// source. A manual drag following portrait shaping must use the moved
+// foreground but still read the original plate for refinements and donors.
+export function guardPasses<Source, Pixel extends Uint8ClampedArray | Float64Array>(
+  input: GuardPlate,
+  guard: GuardEdit,
+  combined: boolean,
+  read: (source: Source, i: number) => number,
+  sample: (source: Source, dst: Pixel, i: number, x: number, y: number) => void,
+  pixel: Pixel,
+  background?: BackgroundEdit,
+) {
   const { width, height } = input
+  const epsilon = 'read' in input ? 1 / 131072 : 1 / 512
+  // The edge classifier was calibrated in 8-bit steps. Quantize only its
+  // evidence, never the colour supplied to the compositing equation.
+  const difference = 'read' in input
+    ? (a: number, b: number) => Math.abs(Math.round(a) - Math.round(b))
+    : (a: number, b: number) => Math.abs(a - b)
   const strength = unit(guard.strength / 100)
   const raster = guard.matte
   const mask = contour(guard)
@@ -38,25 +64,24 @@ export function reshape(
   const frozen = guard.freeze && alphaReader(guard.freeze, width, height)
   const backgroundAt = revealBackground(input, raster, mask, alpha, background)
   const sparse =
-    guard.manual && warps.length && (faces.length || bodies.length)
+    guard.manual && combined
       ? movedContour(width, height, alpha)
       : undefined
   const behind = new Float64Array(3),
     prior = new Float64Array(3)
-  const pixel = new Uint8ClampedArray(4)
   const foreground = new Float64Array(3)
   const cutout = background?.mode === 'transparent'
   const natural = !background || background.mode === 'blur'
   const coarse = Math.max(0, Math.min(width / raster.w, height / raster.h) - 4)
-  function pass(coverage: ReadAlpha, track: boolean): typeof sampleWarp {
+  function pass(coverage: ReadAlpha, track: boolean) {
     // Weight each tap independently: an opaque strand crossing a high-contrast
     // rail should carry its own colour, never a sample of the old rail.
     let revealed = 0,
       translucent = false
-    function tap(src: ImageData, px: number, py: number, w: number, target: number) {
+    function tap(src: Source, px: number, py: number, w: number, target: number) {
       if (!w) return 0
       const at = (py * width + px) * 4
-      if (src.data[at + 3] !== 255) {
+      if (read(src, at + 3) !== 255) {
         translucent = true
         return 0
       }
@@ -65,14 +90,14 @@ export function reshape(
         // A soft matte on a photograph is a confidence estimate. When the
         // colour actually crosses a garment seam, use its original sample.
         const change = Math.max(
-          Math.abs(src.data[at] - pixel[0]),
-          Math.abs(src.data[at + 1] - pixel[1]),
-          Math.abs(src.data[at + 2] - pixel[2]),
+          difference(read(src, at), pixel[0]),
+          difference(read(src, at + 1), pixel[1]),
+          difference(read(src, at + 2), pixel[2]),
         )
         const uncovered = !a && target > 0 && (target >= 0.12 || change > 32)
         if (uncovered || (coarse > 0 && a < 0.08 && target > 0.5)) {
           if (!revealed) prior.fill(0)
-          for (let c = 0; c < 3; c++) prior[c] += w * src.data[at + c]
+          for (let c = 0; c < 3; c++) prior[c] += w * read(src, at + c)
           revealed += w
           return 0
         }
@@ -85,12 +110,12 @@ export function reshape(
       if (!a) return 0
       const known = !natural && a < 1 && backgroundAt(px, py, prior)
       for (let c = 0; c < 3; c++) {
-        const value = src.data[at + c]
+        const value = read(src, at + c)
         foreground[c] += w * (known ? value - (1 - a) * prior[c] : a * value)
       }
       return w * a
     }
-    return (src, dst, i, sx, sy) => {
+    return (src: Source, dst: Pixel, i: number, sx: number, sy: number, out = i) => {
       const x = (i / 4) % width,
         y = (i / 4 / width) | 0
       if (frozen) {
@@ -104,11 +129,11 @@ export function reshape(
       sx = Math.max(0, Math.min(width - 1, sx))
       sy = Math.max(0, Math.min(height - 1, sy))
       if (cutout) {
-        sampleWarp(src, dst, i, sx, sy)
+        sample(src, dst, out, sx, sy)
         return
       }
-      // At this distance even a 255-level opaque edge changes by less than 0.5.
-      if (src.data[i + 3] === 255 && Math.abs(x - sx) + Math.abs(y - sy) < 1 / 512) return
+      // Skip only displacements below half a code at the source precision.
+      if (read(src, i + 3) === 255 && Math.abs(x - sx) + Math.abs(y - sy) < epsilon) return
       const moved = coverage(sx, sy)
       const old = coverage(x, y)
       if (track && Math.abs(moved - old) > 1 / 65534) sparse!.remember(x, y, moved)
@@ -116,7 +141,7 @@ export function reshape(
       // are on visible background, so 100% protection is bit-exact.
       if (!moved && !old && strength === 1) return
       if (moved === 1) {
-        sampleWarp(src, dst, i, sx, sy)
+        sample(src, dst, out, sx, sy)
         return
       }
       // At partial strength interpolate the background coordinate, not two
@@ -126,25 +151,25 @@ export function reshape(
       const target = strength === 1 ? old : coverage(bx, by)
       const visible = !target
       if (!moved && visible) {
-        sampleWarp(src, dst, i, bx, by)
+        sample(src, dst, out, bx, by)
         return
       }
-      sampleWarp(src, dst, i, sx, sy)
+      sample(src, dst, out, sx, sy)
       // The source's alpha is authoritative for a cutout. Hidden colours
       // must not contribute to the filled border of a transparent image.
-      if (dst[i + 3] !== 255) return
+      if (dst[out + 3] !== 255) return
       // Both samples can occupy the same bilinear footprint at a very low
       // guard strength. Fade the residual, so disabling protection is continuous.
       const blend =
         strength === 1 ? 1 : Math.min(1, Math.max(strength, Math.abs(sx - bx) + Math.abs(sy - by)))
-      if (blend < 1 / 512) return
+      if (blend < epsilon) return
       if (visible || natural) {
         if (strength === 1) {
-          pixel[0] = src.data[i]
-          pixel[1] = src.data[i + 1]
-          pixel[2] = src.data[i + 2]
-          pixel[3] = src.data[i + 3]
-        } else sampleWarp(src, pixel, 0, bx, by)
+          pixel[0] = read(src, i)
+          pixel[1] = read(src, i + 1)
+          pixel[2] = read(src, i + 2)
+          pixel[3] = read(src, i + 3)
+        } else sample(src, pixel, 0, bx, by)
         if (pixel[3] !== 255) return
         behind[0] = pixel[0]
         behind[1] = pixel[1]
@@ -179,11 +204,12 @@ export function reshape(
       }
       for (let k = 0; k < 3; k++) {
         const value = foreground[k] + (support - revealed) * behind[k] + revealed * prior[k]
-        dst[i + k] = blend === 1 ? value : dst[i + k] + (value - dst[i + k]) * blend
+        dst[out + k] = blend === 1 ? value : dst[out + k] + (value - dst[out + k]) * blend
       }
     }
   }
-  const shaped = sculpt(input, faces, bodies, pass(alpha, !!sparse))
-  if (!guard.manual || !warps.length) return liquify(shaped, warps)
-  return liquify(shaped, warps, pass(sparse?.sample ?? alpha, false))
+  return {
+    portrait: pass(alpha, !!sparse),
+    manual: guard.manual ? pass(sparse?.sample ?? alpha, false) : undefined,
+  }
 }

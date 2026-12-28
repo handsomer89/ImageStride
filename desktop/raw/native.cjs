@@ -8,6 +8,7 @@ const { availableParallelism, freemem, totalmem } = require('node:os')
 const { dirname, join } = require('node:path')
 const { cameraSummary } = require('./camera.cjs')
 
+const { maxLinearBytes } = require('./linear-limit.mjs')
 const { rawTarget } = require('./target.cjs')
 const target = rawTarget()
 function nativePath(compare = false) {
@@ -60,7 +61,7 @@ function parseHeader(h, { mode, fbdd, recover, threads, compare }) {
       !width || !height || width > 65535 || height > 65535 ||
       width * height > (mode === 't' ? 16_000_000 : 160_000_000) ||
       (colors !== 3 && (mode !== 'p' || colors !== 1)) || bits !== (mode === 'l' || recover ? 16 : 8) ||
-      stride !== width * colors * (bits / 8) || bytes !== stride * height) throw invalid()
+      (mode === 'l' && bytes > maxLinearBytes) || stride !== width * colors * (bits / 8) || bytes !== stride * height) throw invalid()
 
   const camera = cameraSummary({
     getIParams: () => ({
@@ -161,11 +162,11 @@ async function nativeBitmap({ file, thumbnail, linear, fbdd, recover, compare = 
   }
 }
 
-function linearFrame({ width, height, stride, version, data }, { fbdd, recover }) {
+function linearFrame({ width, height, stride, version, data }, { fbdd, recover }, decoder = 'libraw-native') {
   return {
     width, height, stride, format: 'rgb16', channels: 3, byteOrder: 'le',
     colorSpace: 'linear-srgb', transfer: 'linear', blackLevel: 0, whiteLevel: 65535,
-    orientation: 1, data: data.buffer, variant: { decoder: 'libraw-native', version, fbdd, recover },
+    orientation: 1, data: data.buffer, variant: { decoder, version, fbdd, recover },
   }
 }
 

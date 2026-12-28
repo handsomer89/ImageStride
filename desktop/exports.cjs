@@ -1,11 +1,11 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
-const { isUint8Array } = require('node:util/types')
+const { isArrayBuffer, isUint8Array } = require('node:util/types')
 const { crc32 } = require('node:zlib')
 
 const pngMagic = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
 
-// Check the structure of the two formats produced by canvas.toBlob(), including
+// Check the structure of PNG and JPEG exports, including
 // their end markers. The main process never needs to decode the full raster.
 function isPng(data) {
   if (!data.subarray(0, 8).equals(pngMagic)) return false
@@ -51,7 +51,7 @@ function checkedName(name) {
   const stem = name.slice(0, -ext.length)
   const device = stem.split('.')[0].trim()
   if (
-    !/^\.(jpe?g|png)$/i.test(ext) ||
+    !/^\.(jpe?g|png|tiff?)$/i.test(ext) ||
     !device ||
     /[ .]$/.test(stem) ||
     /^(con|conin\$|conout\$|aux|nul|prn|clock\$|com[\d¹²³]|lpt[\d¹²³])$/i.test(device)
@@ -95,9 +95,16 @@ function createExporter({ dialog, shell, window }) {
   async function writeExport(folder, name, bytes) {
     const { ext, stem } = checkedName(name)
     if (!isUint8Array(bytes)) throw new Error('需要图像字节数据')
-    const data = Buffer.from(bytes)
-    if (!(ext.toLowerCase() === '.png' ? isPng(data) : isJpeg(data)))
-      throw new Error('图像数据不完整或与文件格式不符')
+    // IPC already cloned the buffer. Never borrow shared memory that could
+    // change between validation and the exclusive write.
+    const data = isArrayBuffer(bytes.buffer)
+      ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      : Buffer.from(bytes)
+    // Unpacked workers use isPng alone and don't load the TIFF writer.
+    const valid = /^\.tiff?$/i.test(ext)
+      ? require('./export-color.mjs').inspectOwnTiff(data)
+      : ext.toLowerCase() === '.png' ? isPng(data) : isJpeg(data)
+    if (!valid) throw new Error('图像数据不完整或与文件格式不符')
 
     for (let n = 1; ; n++) {
       await requireFolder(folder)

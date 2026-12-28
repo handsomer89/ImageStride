@@ -24,6 +24,9 @@ export type ViewCommand = 'in' | 'out' | 'fit' | 'actual'
 type ViewerProps = {
   /** Only supplied while the visible frame is the current, committed edit. */
   photo?: Photo
+  precisionStatus?: string
+  precisionWarning?: boolean
+  precisionPending?: boolean
   renderSettings?: object
   backgroundBusy?: boolean
   faceBoxes?: FaceBoxLayer
@@ -670,7 +673,13 @@ function Workspace(props: ViewerProps) {
         <div className="isv-footer">
           <div className="isv-meta">
             <span title={filename}>{filename}</span>
-            <span>{dimensions}</span>
+            <span
+              className={props.precisionStatus ? 'isv-precision' : undefined}
+              aria-busy={props.precisionPending}
+              title={props.precisionStatus}
+            >
+              {dimensions}{props.precisionWarning && ' · ' + props.precisionStatus}
+            </span>
           </div>
           <div className="isv-options">
             <button type="button" title={tr('缩小')} onClick={() => zoom(0.8)}>
