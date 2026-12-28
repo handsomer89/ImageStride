@@ -13,6 +13,7 @@ export type ExportTask = {
 }
 
 export type Receipt = {
+  backend?: import('../../engine/precision/pipeline').PrecisionBackend
   name: string
   folder: string
   width: number

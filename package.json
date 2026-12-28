@@ -50,6 +50,7 @@
     "@playwright/test": "^1.57.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "@webgpu/types": "^0.1.74",
     "electron": "45.8.2",
     "electron-builder": "26.18.0",
     "pngjs": "7.0.0",

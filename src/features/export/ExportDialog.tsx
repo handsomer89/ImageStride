@@ -1,3 +1,5 @@
+import { preparePrecision } from '../../engine/precision/client'
+import type { PrecisionBackend } from '../../engine/precision/pipeline'
 import { presetTitle } from '../presets/display'
 import { recipeWarnings } from '../presets/feedback'
 import { tr } from '../../i18n/index'
@@ -110,6 +112,18 @@ function archive() {
   }
 }
 
+function backendLabel(backend: PrecisionBackend) {
+  if (backend.kind === 'webgpu') return 'WebGPU · ' + tr('16F 纹理与精度补偿')
+  const reasons: Record<string, string> = {
+    disabled: '已关闭硬件加速',
+    software: '仅有软件适配器',
+    limits: '显卡资源或能力不足',
+    effects: '由 CPU 处理所选效果',
+    device: 'WebGPU 任务中断',
+  }
+  return 'CPU FP32 · ' + tr(reasons[backend.reason] ?? 'WebGPU 不可用')
+}
+
 function download(blob: Blob, name: string) {
   const link = document.createElement('a')
   link.href = URL.createObjectURL(blob)
@@ -197,7 +211,7 @@ export default function ExportDialog({
   const regions = zoned ? areas : undefined
   const [review, setReview] = useState<HTMLCanvasElement>()
   const [loadingReview, setPreparing] = useState(false)
-  const [encoder] = useState(() => new OutputEncoder())
+  const [encoder] = useState(() => new OutputEncoder(preparePrecision))
   const trial = useRef<AbortController | null>(null)
   const reviewTask = useRef<AbortController | null>(null)
   const [trialStage, setTrialStage] = useState('')
@@ -210,6 +224,8 @@ export default function ExportDialog({
   const [index, setIndex] = useState(0)
   const transparent = items.some((item) => keepsAlpha(item, look))
   const [selectedFormat, setFormat] = useState<OutputFormat>('image/jpeg')
+  const [highDepth, setHighDepth] = useState(false)
+  const precision = highDepth ? true : undefined
   const format = transparent ? 'image/png' : selectedFormat
   const [quality, setQuality] = useState(95)
   const [limit, setLimit] = useState<LimitInput>(noLimit)
@@ -264,11 +280,16 @@ export default function ExportDialog({
   const filename = receipt?.name ?? files[current]?.name
   const maxEdge = resize ? Number(edge) : 0
   const validEdge = !resize || (Number.isInteger(maxEdge) && maxEdge >= 1 && maxEdge <= 65535)
-  const validSize = !enlarge || (capable && (!enhance || (ready && (!zoned || zoneReady))))
+  const precisionError = !precision ? undefined
+    : transparent ? '含透明区域，请在高级输出中关闭高精度处理'
+    : enlarge || savedSize ? '高精度处理仅支持原尺寸和限制长边，请切换输出尺寸'
+    : undefined
+  const validSize = !precisionError && (!enlarge || (capable && (!enhance || (ready && (!zoned || zoneReady)))))
   const settings =
     validEdge && validSequence && validLimit && validSize
       ? settingsForExport({
           format,
+          precision,
           quality,
           jpegLimit,
           size: sizeMode,
@@ -287,6 +308,7 @@ export default function ExportDialog({
   }
   function applySettings(value: ExportSettings) {
     setFormat(value.format)
+    setHighDepth(!!value.precision)
     setQuality(value.quality)
     setLimit(
       value.jpegLimit && !transparent
@@ -321,6 +343,7 @@ export default function ExportDialog({
     detail: settingsFor(photo),
     maxEdge,
     format,
+    precision,
     quality,
     jpegLimit,
     look: recipe,
@@ -330,6 +353,7 @@ export default function ExportDialog({
     valid && sample && proof?.photo === sample && proof.key === outputKey(requestFor(sample))
       ? proof
       : undefined
+  const backend = receipt?.backend ?? currentProof?.file?.backend
   const fileBytes = receipt?.bytes ?? currentProof?.file?.blob.size
   const fileQuality = receipt?.quality ?? currentProof?.file?.quality
   // Only retain the id in a long-running batch. The encoder releases the proof
@@ -555,6 +579,7 @@ export default function ExportDialog({
               bytes: file.quality || look || previewedId === id ? blob.size : undefined,
               quality: file.quality,
               warnings: file.warnings,
+              backend: file.backend,
             })
           }
         } catch (err) {
@@ -790,6 +815,11 @@ export default function ExportDialog({
               {fileQuality !== undefined && tr(' · 质量 {0}%', fileQuality)}
             </small>
           )}
+          {backend && (
+            <small role="status" className="ex-precision-status">
+              {backendLabel(backend)}
+            </small>
+          )}
           {currentProof?.error && (
             <small role="alert" className="ex-proof">
               {tr(currentProof.error)}
@@ -907,8 +937,36 @@ export default function ExportDialog({
                 <button aria-pressed={format === 'image/png'} onClick={() => setFormat('image/png')}>
                   PNG
                 </button>
+                {precision && !transparent && (
+                  <button aria-pressed={format === 'image/tiff'} onClick={() => setFormat('image/tiff')}>
+                    TIFF
+                  </button>
+                )}
               </div>
             </div>
+            <details className="ex-precision">
+              <summary>{tr('高级输出')}{precision && ' · ' + tr('高精度处理')}</summary>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!!precision}
+                  disabled={transparent && !highDepth}
+                  onChange={(e) => {
+                    setHighDepth(e.target.checked)
+                    if (!e.target.checked && selectedFormat === 'image/tiff') setFormat('image/png')
+                  }}
+                />
+                {tr('高精度处理')}
+              </label>
+              <small>
+                {transparent
+                  ? tr('含透明区域的照片使用普通 PNG 导出。')
+                  : tr('适用于相机 RAW 或 RGB 16 位 sRGB PNG。自动选择 WebGPU 或 CPU。')}
+              </small>
+              {precision && (
+                <small>{tr('PNG 和 TIFF 为 16 位，JPEG 为 8 位。部分效果需要普通导出，请先预览。')}</small>
+              )}
+            </details>
             <div className="ex-field">
               <span>{limited ? tr('质量上限') : tr('图片质量')}</span>
               {format === 'image/jpeg' ? (
@@ -924,7 +982,9 @@ export default function ExportDialog({
                   <output>{quality}%</output>
                 </div>
               ) : (
-                <small>{tr('无损压缩 · 不限制文件大小')}</small>
+                <small>{precision && !transparent
+                  ? format === 'image/tiff' ? tr('16 位 sRGB · 无压缩') : tr('16 位 sRGB · 无损压缩')
+                  : tr('无损压缩 · 不限制文件大小')}</small>
               )}
             </div>
             {format === 'image/jpeg' && (
@@ -1169,6 +1229,7 @@ export default function ExportDialog({
                   ? tr('长边须为 1 至 65535 的整数')
                   : !validSequence
                     ? tr('起始序号须为 1 至 999999 的整数')
+                    : precisionError ? tr(precisionError)
                     : !validSize
                       ? capable
                         ? tr('超清模型不可用，请检查模型或选择经典放大')

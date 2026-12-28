@@ -43,15 +43,21 @@ const workerEntry = join(
   'decode.cjs',
 )
 
-function run(file, fbdd, recover, { thumbnail, linear }) {
+function run(file, fbdd, recover, { thumbnail, linear, signal }) {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted()
     const worker = new Worker(workerEntry, { workerData: { file, fbdd, recover, thumbnail, linear } })
+    // Do not advance the serial queue until the previous WASM heap exits.
+    const abort = () => { void worker.terminate() }
+    signal?.addEventListener('abort', abort, { once: true })
     let result
     worker.once('message', (message) => {
       result = message
     })
     worker.once('error', reject)
     worker.once('exit', (code) => {
+      signal?.removeEventListener('abort', abort)
+      if (signal?.aborted) return reject(signal.reason)
       if (code === 0 && (linear ? result?.linear : result?.png || (thumbnail && result?.fallback))) resolve(result)
       else reject(new Error(result?.error || 'RAW 解码器意外退出'))
     })
@@ -85,12 +91,12 @@ async function indexRaw(file, compact = false) {
   if (!result.fallback) return result
 }
 
-async function decodeLinear(file, fbdd = 0, recover = false) {
+async function decodeLinear(file, fbdd = 0, recover = false, signal) {
   checkFbdd(fbdd)
   if (typeof recover !== 'boolean' || typeof file !== 'string' ||
     !rawExtensions.includes(extname(file).slice(1).toLowerCase()))
     throw TypeError('需要本地 RAW 文件路径')
-  const { linear } = await schedule(file, fbdd, recover, { linear: true })
+  const { linear } = await schedule(file, fbdd, recover, { linear: true, signal })
   return linear
 }
 

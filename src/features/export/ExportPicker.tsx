@@ -59,7 +59,9 @@ export default function ExportPicker({
     setUnusable('')
   }
   function choose(value: ExportSettings, label = '') {
-    const reason = unavailable(value, options)
+    const reason = transparent && value.precision
+      ? '高精度方案不支持透明区域'
+      : unavailable(value, options)
     if (reason) {
       setUnusable(presets.find((p) => p.name === label)?.name ?? '')
       setWarning(tr('{0}，当前参数未更改', tr(reason)))

@@ -246,7 +246,7 @@ function unpack(size: number, data: string) {
     }
   }
   const map = (c: number) => axis(size, 3 * size ** c, limits[c], limits[c + 3])
-  return { size, table, identity, red: map(0), green: map(1), blue: map(2) }
+  return { size, table, limits, identity, red: map(0), green: map(1), blue: map(2) }
 }
 
 const tables = new Map<string, NonNullable<ReturnType<typeof unpack>>>()
@@ -264,6 +264,8 @@ function prepared(lut: LutEdit) {
     return undefined
   }
 }
+
+export { prepared as preparedLutTable }
 
 export function validLut(lut: LutEdit) {
   return (
@@ -285,6 +287,30 @@ function activeTable(lut?: LutEdit) {
 }
 
 export const hasLut = (lut?: LutEdit) => !!activeTable(lut)
+
+// A saved Cube uses a 16-bit table with floating-point domain bounds. Keep
+// fractional coordinates through trilinear lookup, including strength blends.
+export function floatLut(lut?: LutEdit) {
+  if (!lut?.enabled || !lut.strength) return
+  const cube = prepared(lut)
+  if (!cube) throw Error('Invalid Cube')
+  const { size, table, limits } = cube
+  const weight = lut.strength / 100
+  const dy = 3 * size, dz = dy * size
+  const coord = (v: number, c: number) =>
+    clamp((v / 255 - limits[c]) / (limits[c + 3] - limits[c])) * (size - 1)
+  return (pixels: Float32Array, i: number) => {
+    const x = coord(pixels[i], 0), y = coord(pixels[i + 1], 1), z = coord(pixels[i + 2], 2)
+    const ix = Math.min(size - 2, Math.floor(x))
+    const iy = Math.min(size - 2, Math.floor(y))
+    const iz = Math.min(size - 2, Math.floor(z))
+    const pos = 3 * ix + dy * iy + dz * iz
+    for (let c = 0; c < 3; c++) {
+      const color = interpolate(table, pos + c, dy, dz, x - ix, y - iy, z - iz)
+      pixels[i + c] += (Math.min(255, Math.max(0, color)) - pixels[i + c]) * weight
+    }
+  }
+}
 
 export function applyLut(input: ImageData, lut: LutEdit): ImageData {
   const preparedLut = activeTable(lut)

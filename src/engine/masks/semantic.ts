@@ -156,7 +156,7 @@ export function startPartialRegion({ w, h }: Raster, layer: RegionLayer): Region
   if (layer.invert) data.fill(255)
   return { ...layer, custom: pack(w, h, 1, data) }
 }
-function feather(data: Uint8Array, w: number, h: number, r: number) {
+export function feather(data: Uint8Array, w: number, h: number, r: number) {
   if (!r) return data
   const out = new Uint8Array(w * h),
     tmp = new Uint8Array(w * h)

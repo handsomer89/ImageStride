@@ -1,3 +1,4 @@
+import { proofBitmap } from '../../engine/precision/display'
 import { tr } from '../../i18n/index'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
@@ -45,6 +46,7 @@ function Inspector({ file, name, quality, look, close }: Props & { close: () => 
   const [center, setCenter] = useState<Point | null>(null)
   const { width, height, blob } = file
   const png = blob.type === 'image/png'
+  const tiff = blob.type === 'image/tiff'
 
   useLayoutEffect(() => {
     const node = dialog.current!
@@ -73,12 +75,13 @@ function Inspector({ file, name, quality, look, close }: Props & { close: () => 
   }, [])
 
   useEffect(() => {
+    const controller = new AbortController()
     let disposed = false
     let decoded: ImageBitmap | undefined
     const surface = canvas.current!
     // Decode the actual compressed bytes, never the catalog thumbnail or
     // uncompressed renderer cache. No URL or second full-size canvas is needed.
-    createImageBitmap(blob).then(
+    proofBitmap({ blob, width, height }, controller.signal).then(
       (image) => {
         if (disposed || image.width !== width || image.height !== height) {
           image.close()
@@ -94,6 +97,7 @@ function Inspector({ file, name, quality, look, close }: Props & { close: () => 
     )
     return () => {
       disposed = true
+      controller.abort()
       decoded?.close()
       surface.width = surface.height = 1
     }
@@ -183,7 +187,7 @@ function Inspector({ file, name, quality, look, close }: Props & { close: () => 
           {name}
         </span>
         <span className="ep-spec" title={tr('{0} 字节', blob.size)}>
-          {width} × {height} px · {png ? 'PNG' : 'JPEG ' + (file.quality ?? quality) + '%'} ·{' '}
+          {width} × {height} px · {tiff ? 'TIFF 16' : png ? (file.backend ? 'PNG 16' : 'PNG') : 'JPEG ' + (file.quality ?? quality) + '%'} ·{' '}
           {fileSize(blob.size)}
         </span>
         <button type="button" aria-label={tr('关闭成片检查')} title={tr('返回导出设置（Esc）')} onClick={close}>
@@ -196,7 +200,7 @@ function Inspector({ file, name, quality, look, close }: Props & { close: () => 
           hidden={!bitmap}
           width={w}
           height={h}
-          aria-label={png ? tr('PNG 成片') : tr('JPEG 成片')}
+          aria-label={tiff ? tr('TIFF 成片') : png ? tr('PNG 成片') : tr('JPEG 成片')}
           data-actual={actual}
           data-pan={canPan}
           className={png ? 'is-png' : undefined}

@@ -1,0 +1,261 @@
+import type { Edit } from '../../core/model.ts'
+import { responses, type RawProfile } from '../develop/profile.ts'
+import { defaults, tonalDelta } from '../imaging.ts'
+import { floatCurve } from '../curves.ts'
+import { floatLut } from '../lut.ts'
+import { buildTable, mixPixel } from '../mixer.ts'
+import { maskFor } from '../localAdjust.ts'
+import { feather, hasRegion, regionWeights } from '../masks/semantic.ts'
+import { sampleMap, unpack } from '../masks/raster.ts'
+import type { LinearSurface } from './surface.ts'
+
+export function colorParameters(edit: Edit) {
+  const { exposure = 0, temp = 0, tint = 0 } = edit.values
+  const ev = edit.softExposure ? 0 : exposure
+  return {
+    red: Math.fround(2 ** (ev + temp * 0.006 + tint * 0.003)),
+    green: Math.fround(2 ** (ev - tint * 0.004)),
+    blue: Math.fround(2 ** (ev - temp * 0.008 + tint * 0.003)),
+    softGain: Math.fround(edit.softExposure ? 2 ** (1.6 * exposure) : 1),
+  }
+}
+
+// Existing grading controls use display RGB in 0…255 coordinates. Keep
+// fractional values in that domain, with a single conversion to integer
+// codes at the surface boundary. Transfer tables are shared by all tiles.
+const f = Math.fround
+const bound = (v: number) => Math.max(0, Math.min(255, v))
+const luma = (r: number, g: number, b: number) => f(0.299 * r + 0.587 * g + 0.114 * b)
+let inverse: Float32Array, display: Float32Array
+function prepareTransfer() {
+  if (inverse) return
+  inverse = new Float32Array(65536)
+  display = new Float32Array(65536)
+  for (let i = 0; i < 65536; i++) {
+    const v = i / 65535
+    inverse[i] = v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+    display[i] = 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)
+  }
+}
+function lookup(table: Float32Array, i: number) {
+  const left = Math.min(65534, Math.floor(i))
+  return f(table[left] + (table[left + 1] - table[left]) * (i - left))
+}
+export const fromDisplay = (v: number) => lookup(inverse, v * 257)
+export const toDisplay = (v: number) => lookup(display, Math.min(65535, v * 65535))
+const shoulder = (v: number) => v > 0.48 ? f(1 - 0.52 * Math.exp((0.48 - v) / 0.52)) : v
+
+// A RAW profile is explicitly defined on the camera rendering before
+// global controls. Preserve that order, including the portrait hue guard.
+function profileStage({ kind, amount }: RawProfile) {
+  const tone = floatCurve(responses[kind])
+  const strength = amount / 100
+  const sample = (v: number) => v + (lookup(tone, v * 257) - v) * strength
+  return (dst: Float32Array, i: number) => {
+    const r = dst[i], g = dst[i + 1], b = dst[i + 2]
+    const y = (77 * r + 150 * g + 29 * b) / 256
+    const blend = kind === 'portrait' && y > 104 ? strength * Math.min(0.78, (y - 104) * 0.011) : 0
+    const change = blend ? Math.max(-Math.min(r, g, b), Math.min(255 - Math.max(r, g, b), sample(y) - y)) : 0
+    for (let c = 0; c < 3; c++) {
+      const value = sample(dst[i + c])
+      dst[i + c] = value + blend * (dst[i + c] + change - value)
+    }
+  }
+}
+
+// Unclipped linear exposure and WB precede the optional RAW shoulder. The
+// soft exposure slider works on display values, as in colorGains().
+function makeInput(input: LinearSurface, edit: Edit, rawOnly = false) {
+  // For protected RAW apply linear gains before compressing the reserved
+  // stop, even at 1% profile strength. Switching this order at 0% would
+  // introduce a discontinuity. Soft EV still acts on the profiled result.
+  const { red, green, blue, softGain } = colorParameters(edit)
+  const { data, scale, transfer } = input
+  const soft = (v: number) => softGain === 1 ? v :
+    f(v * Math.sqrt(softGain / (1 + (softGain - 1) * (v / 255) ** 2)))
+  const profile = edit.develop?.profile
+  if (!rawOnly && profile?.amount) {
+    const protectedRaw = scale === 2
+    const values = protectedRaw
+      ? { ...edit.values, exposure: edit.softExposure ? 0 : edit.values.exposure }
+      : { ...edit.values, exposure: 0, temp: 0, tint: 0 }
+    const read = makeInput(input, { ...edit, values }, true)
+    const apply = profileStage(profile)
+    return (src: number, dst: Float32Array, i: number) => {
+      read(src, dst, i)
+      apply(dst, i)
+      if (protectedRaw) {
+        dst[i] = soft(dst[i])
+        dst[i + 1] = soft(dst[i + 1])
+        dst[i + 2] = soft(dst[i + 2])
+        return
+      }
+      dst[i] = soft(toDisplay(fromDisplay(dst[i]) * red))
+      dst[i + 1] = soft(toDisplay(fromDisplay(dst[i + 1]) * green))
+      dst[i + 2] = soft(toDisplay(fromDisplay(dst[i + 2]) * blue))
+    }
+  }
+  if (scale === 1) {
+    const channel = (gain: number) => {
+      if (!transfer && gain === 1 && softGain === 1) return display
+      const table = new Float32Array(65536)
+      for (let i = 0; i < 65536; i++) {
+        const value = transfer ? inverse[i] : i / 65535
+        table[i] = soft(toDisplay(f(value * gain)))
+      }
+      return table
+    }
+    const r = channel(red)
+    const g = green === red ? r : channel(green)
+    const b = blue === red ? r : blue === green ? g : channel(blue)
+    return (src: number, dst: Float32Array, i: number) => {
+      dst[i] = r[data[src]]
+      dst[i + 1] = g[data[src + 1]]
+      dst[i + 2] = b[data[src + 2]]
+    }
+  }
+  // Precompute the shoulder only once per possible 16-bit sample. The
+  // shared gain still depends on the brightest channel of each pixel.
+  const shoulderTable = (multiplier: number) => {
+    const gain = new Float32Array(65536)
+    const rolled = new Float32Array(65536)
+    for (let i = 0; i < 65536; i++) {
+      const v = f(i * multiplier * 2 / 65535)
+      const y = shoulder(v)
+      gain[i] = v > 0.48 ? f(y / v) : 1
+      rolled[i] = toDisplay(y)
+    }
+    return { gain, rolled }
+  }
+  const rt = shoulderTable(red)
+  const gt = green === red ? rt : shoulderTable(green)
+  const bt = blue === red ? rt : blue === green ? gt : shoulderTable(blue)
+  const channel = (v: number, gain: number, rolled: number) =>
+    soft(gain === 1 ? rolled : f(0.75 * toDisplay(v * gain) + 0.25 * rolled))
+  return (src: number, dst: Float32Array, i: number) => {
+    const ri = data[src], gi = data[src + 1], bi = data[src + 2]
+    const r = f(ri * red * 2 / 65535)
+    const g = f(gi * green * 2 / 65535)
+    const b = f(bi * blue * 2 / 65535)
+    const gain = r >= g && r >= b ? rt.gain[ri] : g >= b ? gt.gain[gi] : bt.gain[bi]
+    dst[i] = channel(r, gain, rt.rolled[ri])
+    dst[i + 1] = channel(g, gain, gt.rolled[gi])
+    dst[i + 2] = channel(b, gain, bt.rolled[bi])
+  }
+}
+
+type Mask = (x: number, y: number, r: number, g: number, b: number) => number
+function masked(mask: Mask, exposure: number, temp: number, saturation: number, tint = 0, contrast = 0, region = false) {
+  const red = f(2 ** (exposure + temp * 0.006 + tint * 0.003))
+  const green = f(2 ** (exposure - tint * 0.004))
+  const blue = f(2 ** (exposure - temp * (region ? 0.006 : 0.008) + tint * 0.003))
+  const k = f(2 ** (contrast / 100)), sat = f(k * (1 + saturation / 100))
+  return (dst: Float32Array, i: number, x: number, y: number) => {
+    const alpha = mask(x, y, dst[i], dst[i + 1], dst[i + 2])
+    if (alpha <= 0) return
+    const r = toDisplay(fromDisplay(dst[i]) * red)
+    const g = toDisplay(fromDisplay(dst[i + 1]) * green)
+    const b = toDisplay(fromDisplay(dst[i + 2]) * blue)
+    const lum = luma(r, g, b)
+    const tone = 128 + (lum - 128) * k
+    dst[i] += alpha * (bound(tone + (r - lum) * sat) - dst[i])
+    dst[i + 1] += alpha * (bound(tone + (g - lum) * sat) - dst[i + 1])
+    dst[i + 2] += alpha * (bound(tone + (b - lum) * sat) - dst[i + 2])
+  }
+}
+
+function maskStages({ local, semantic }: Edit, width: number, height: number) {
+  const stages = []
+  if (local && (local.exposure || local.temp || local.saturation)) {
+    const get = maskFor(width, height, local)
+    const weight: Mask = local.invert ? (x, y, r, g, b) => 1 - get(x, y, r, g, b) : get
+    stages.push(masked(weight, local.exposure, local.temp, local.saturation))
+  }
+  if (semantic) {
+    const { w, h } = semantic.map
+    for (const layer of semantic.layers) {
+      if (!hasRegion(layer)) continue
+      const weights = layer.custom ? unpack(layer.custom) : regionWeights(semantic.map, layer.bits)
+      const soft = feather(weights, w, h, Math.round(layer.feather * Math.max(w, h) * 0.00032))
+      const get = sampleMap(soft, w, h, width, height)
+      const weight = (x: number, y: number) =>
+        (layer.invert ? 1 - get(x, y) / 255 : get(x, y) / 255) * layer.opacity / 100
+      stages.push(masked(weight, layer.exposure, layer.temp, layer.saturation, layer.tint, layer.contrast, true))
+    }
+  }
+  return stages
+}
+
+export function colorPipeline(input: LinearSurface, edit: Edit, width: number, height: number) {
+  prepareTransfer()
+  const read = makeInput(input, edit)
+  const a = { ...defaults, ...edit.values }
+  const tone = a.shadows || a.highlights || a.contrast || a.whites || a.blacks ? tonalDelta(a) : null
+  const sat = 1 + a.saturation / 100, vibrance = a.vibrance / 100
+  const vignette = a.vignette * 0.0065, grain = a.grain * 0.0012
+  const global = tone || a.saturation || vibrance || vignette || grain || a.sharpness
+  const mixer = edit.mixer && buildTable(edit.mixer)
+  const curves = edit.curves
+  const master = curves?.rgb?.length ? floatCurve(curves.rgb) : null
+  const single = curves && [curves.red, curves.green, curves.blue].map(c => c?.length ? floatCurve(c) : null)
+  const cube = floatLut(edit.lut)
+  const masks = maskStages(edit, width, height)
+  if (!global && !mixer && !single && !cube && !masks.length) return read
+  let noise = 0x7a61bcd
+  // Four neighbouring taps use the original, ungraded image. Their indices
+  // are independent of orientation and can safely straddle tile boundaries.
+  const raw = input.data, row = input.width * 3
+  const original = a.sharpness && (input.scale === 2 || edit.develop?.profile?.amount)
+    ? makeInput(input, { ...edit, values: { ...a, exposure: 0, temp: 0, tint: 0 } })
+    : null
+  const rgb = new Float32Array(3)
+  const gray = (i: number) => {
+    if (original) {
+      original(i, rgb, 0)
+      return luma(rgb[0], rgb[1], rgb[2])
+    }
+    return input.transfer
+      ? luma(raw[i], raw[i + 1], raw[i + 2]) / 257
+      : luma(display[raw[i]], display[raw[i + 1]], display[raw[i + 2]])
+  }
+  return (src: number, dst: Float32Array, i: number, x: number, y: number) => {
+    read(src, dst, i)
+    if (global) {
+      const r = dst[i], g = dst[i + 1], b = dst[i + 2]
+      const lum = luma(r, g, b)
+      const pos = lum * 16, j = Math.floor(pos)
+      let light = tone ? lum + tone[j] + (tone[j + 1] - tone[j]) * (pos - j) : lum
+      let saturation = sat
+      if (vibrance) saturation *= 1 + vibrance * (1 - (Math.max(r, g, b) - Math.min(r, g, b)) / 255) ** 2
+      if (a.sharpness && x && y && x + 1 < width && y + 1 < height) {
+        const detail = gray(src) - (gray(src - 3) + gray(src + 3) + gray(src - row) + gray(src + row)) * 0.25
+        light += (a.sharpness * 0.018 * detail) / (1 + Math.abs(detail) / 24)
+      }
+      if (vignette) {
+        const d2 = ((2 * y + 1) / height - 1) ** 2 + ((2 * x + 1) / width - 1) ** 2
+        const shade = 1 - vignette * d2 * (0.24 + d2 * 0.13)
+        light *= shade
+        saturation *= shade
+      }
+      if (grain) {
+        noise ^= noise << 13
+        noise ^= noise >>> 17
+        noise ^= noise << 5
+        light += ((noise & 255) - ((noise >>> 8) & 255)) * grain
+      }
+      dst[i] = bound(light + (r - lum) * saturation)
+      dst[i + 1] = bound(light + (g - lum) * saturation)
+      dst[i + 2] = bound(light + (b - lum) * saturation)
+    }
+    if (mixer) mixPixel(dst, i, mixer, true)
+    if (single) {
+      for (let c = 0; c < 3; c++) {
+        const v = master ? lookup(master, dst[i + c] * 257) : dst[i + c]
+        const curve = single[c]
+        dst[i + c] = curve ? lookup(curve, v * 257) : v
+      }
+    }
+    if (cube) cube(dst, i)
+    for (let m = 0; m < masks.length; m++) masks[m](dst, i, x, y)
+  }
+}

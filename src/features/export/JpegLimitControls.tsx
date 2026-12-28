@@ -1,3 +1,4 @@
+import { proofBitmap } from '../../engine/precision/display'
 import { tr } from '../../i18n/index'
 import { useEffect, useRef, useState } from 'react'
 import type { EncodedPhoto } from './encodeOutput'
@@ -83,10 +84,11 @@ export function EncodedThumbnail({ file }: { file: EncodedPhoto }) {
   const height = Math.max(1, Math.round(file.height * scale))
   useEffect(() => {
     const canvas = ref.current!
+    const controller = new AbortController()
     let live = true
     setFailed(false)
     canvas.hidden = true
-    createImageBitmap(file.blob, { resizeWidth: width, resizeHeight: height, resizeQuality: 'high' })
+    proofBitmap(file, controller.signal, { resizeWidth: width, resizeHeight: height, resizeQuality: 'high' })
       .then((image) => {
         try {
           if (live) {
@@ -102,6 +104,7 @@ export function EncodedThumbnail({ file }: { file: EncodedPhoto }) {
       })
     return () => {
       live = false
+      controller.abort()
     }
   }, [file, width, height])
   return (
@@ -111,7 +114,7 @@ export function EncodedThumbnail({ file }: { file: EncodedPhoto }) {
         className={png ? 'ex-png-thumbnail' : 'ex-jpeg-thumbnail'}
         width={width}
         height={height}
-        aria-label={png ? tr('PNG 成片预览') : file.quality ? 'JPEG 试算预览' : 'JPEG 成片预览'}
+        aria-label={file.blob.type === 'image/tiff' ? tr('TIFF 成片预览') : png ? tr('PNG 成片预览') : file.quality ? 'JPEG 试算预览' : 'JPEG 成片预览'}
       />
       {failed && (
         <small role="alert" className="ex-look-thumb">

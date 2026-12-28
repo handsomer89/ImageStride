@@ -1,0 +1,247 @@
+/// <reference types="@webgpu/types" />
+import type { Edit } from '../../core/model.ts'
+import { channels, floatCurve } from '../curves.ts'
+import { defaults, tonalDelta } from '../imaging.ts'
+import { preparedLutTable } from '../lut.ts'
+import { unsupportedEdit } from './cpu.ts'
+import { colorParameters } from './color.ts'
+import { outputGeometry } from './geometry.ts'
+import { checkSurface, type LinearSurface, type Rgb16 } from './surface.ts'
+import { precisionShader } from './webgpuShader.ts'
+
+type Fallback = { reason: 'unavailable' | 'software' | 'limits' | 'effects' | 'device' }
+type Rendered = { image: Rgb16; adapter: string; intermediate: string }
+type Geometry = ReturnType<typeof outputGeometry>
+
+// Do not partially accelerate a stack. The caller replays the whole edit on
+// CPU if even one enabled operator is not represented in the shader.
+function supported(edit: Edit) {
+  return !(
+    unsupportedEdit(edit) || edit.develop?.profile?.amount || edit.warps.length || edit.local ||
+    edit.mixer || edit.semantic || edit.values.grain || edit.values.sharpness
+  )
+}
+
+// At most 70 MiB of GPU allocations (including staging) plus one <14 MiB
+// CPU upload tile. A 45 MP frame need never fit a single GPU buffer.
+const edge = 1536
+function fits(limits: GPUSupportedLimits) {
+  const bytes = edge * edge * 6
+  return limits.maxTextureDimension2D >= edge &&
+    limits.maxBufferSize >= bytes && limits.maxStorageBufferBindingSize >= bytes &&
+    limits.maxStorageBuffersPerShaderStage >= 3 && limits.maxStorageTexturesPerShaderStage >= 1 &&
+    limits.maxSampledTexturesPerShaderStage >= 1 && limits.maxComputeInvocationsPerWorkgroup >= 64 &&
+    limits.maxComputeWorkgroupSizeX >= 64 && limits.maxComputeWorkgroupsPerDimension >= edge * edge / 64
+}
+
+// Store integer bounds and fractional pixel coverage separately. Deriving
+// these from absolute output coordinates in double precision avoids changing
+// border weights at tile boundaries or losing subpixels on wide photographs.
+function axis(
+  table: Float32Array, offset: number, pos: number, count: number, origin: number, step: number,
+  full: number,
+) {
+  const start = Math.floor(origin + pos * step)
+  let last = start
+  for (let i = 0; i < count; i++) {
+    const a = origin + (pos + i) * step
+    const b = origin + (pos + i + 1) * step
+    const first = Math.floor(a)
+    last = Math.min(full - 1, Math.max(first, Math.ceil(b) - 1))
+    table[offset++] = first - start
+    table[offset++] = last - start
+    table[offset++] = first === last ? 1 : first + 1 - a
+    table[offset++] = b - last
+  }
+  return { start, length: last - start + 1 }
+}
+
+// Only the rectangle changes on CPU. Apply the rotation and mirror to all
+// samples during the first compute pass, before any resampling.
+function upload(
+  input: LinearSurface, edit: Edit, scratch: Uint16Array<ArrayBuffer>,
+  x: number, y: number, w: number, h: number,
+) {
+  const turn = edit.rotation
+  const u = edit.mirror ? (turn % 2 ? input.height : input.width) - x - w : x
+  const sx = [u, y, input.width - u - w, input.width - y - h][turn]
+  const sy = [y, input.height - u - w, input.height - y - h, u][turn]
+  const rows = turn % 2 ? w : h
+  const stride = (turn % 2 ? h : w) * 3
+  const start = 3 * (sy * input.width + sx)
+  const size = stride * rows
+  if (stride === input.width * 3 && size % 2 === 0 && input.data.buffer instanceof ArrayBuffer)
+    return new Uint16Array(input.data.buffer, input.data.byteOffset + start * 2, size)
+  for (let i = 0; i < rows; i++) {
+    const at = start + i * input.width * 3
+    scratch.set(input.data.subarray(at, at + stride), i * stride)
+  }
+  return scratch.subarray(0, size + size % 2)
+}
+
+async function draw(
+  device: GPUDevice, input: LinearSurface, edit: Edit, g: Geometry,
+  allocations: (GPUBuffer | GPUTexture)[],
+): Promise<Rgb16> {
+  const module = device.createShaderModule({ code: precisionShader })
+  const [develop, resize] = await Promise.all(['develop', 'resize'].map((entryPoint) =>
+    device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint } }),
+  ))
+  const { width, height, fullWidth, fullHeight, stepX, stepY } = g
+  // Leave room for partial pixels at both ends of a non-integral crop.
+  const cols = Math.min(width, Math.floor((edge - 2) / Math.max(1, stepX)))
+  const rows = Math.min(height, Math.floor((edge - 2) / Math.max(1, stepY)))
+  const w = Math.min(fullWidth, Math.ceil(cols * stepX) + 2)
+  const h = Math.min(fullHeight, Math.ceil(rows * stepY) + 2)
+  const align = (n: number) => Math.ceil(n / 4) * 4
+  const buffer = (size: number, usage: GPUBufferUsageFlags) => {
+    const b = device.createBuffer({ size: align(size), usage })
+    allocations.push(b)
+    return b
+  }
+  const usage = GPUBufferUsage
+  const params = buffer(128, usage.UNIFORM | usage.COPY_DST)
+  // Share the CPU splines and tone response. Keep master and channel
+  // curves separate so neither lookup rounds to a byte or integer node.
+  const a = edit.values
+  const hasTone = !!(a.contrast || a.shadows || a.highlights || a.whites || a.blacks)
+  const curves = channels.map(c => edit.curves?.[c])
+  const points = curves.filter(c => c?.length).length * 65536
+  const lut = edit.lut
+  const cube = lut?.enabled && lut.strength ? preparedLutTable(lut) : undefined
+  const tables = buffer((4096 + points + (cube?.table.length ?? 0)) * 4, usage.STORAGE | usage.COPY_DST)
+  if (hasTone) device.queue.writeBuffer(tables, 0, tonalDelta(a))
+  const info = new Uint32Array(32)
+  let offset = 4096
+  if (cube && lut) {
+    const [r, g, b, r1, g1, b1] = cube.limits
+    new Float32Array(info.buffer, 96).set([r, g, b, lut.strength / 100, r1, g1, b1, cube.size])
+    device.queue.writeBuffer(tables, 4 * offset, cube.table)
+    offset += cube.table.length
+  }
+  curves.forEach((curve, index) => {
+    if (!curve?.length) return
+    info[20 + index] = offset
+    device.queue.writeBuffer(tables, 4 * offset, floatCurve(curve))
+    offset += 65536
+  })
+  const source = buffer(w * h * 6, usage.STORAGE | usage.COPY_DST)
+  const axes = buffer((cols + rows) * 16, usage.STORAGE | usage.COPY_DST)
+  const low = buffer(w * h * 4, usage.STORAGE)
+  const high = device.createTexture({
+    format: 'rgba16float', size: [w, h],
+    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+  })
+  allocations.push(high)
+  const view = high.createView()
+  const output = buffer(cols * rows * 6, usage.STORAGE | usage.COPY_SRC)
+  const readback = buffer(cols * rows * 6, usage.COPY_DST | usage.MAP_READ)
+  const first = device.createBindGroup({
+    layout: develop.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: params } }, { binding: 1, resource: { buffer: source } },
+      { binding: 2, resource: view }, { binding: 3, resource: { buffer: low } },
+      { binding: 7, resource: { buffer: tables } },
+    ],
+  })
+  const second = device.createBindGroup({
+    layout: resize.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: params } }, { binding: 3, resource: { buffer: low } },
+      { binding: 4, resource: view }, { binding: 5, resource: { buffer: axes } },
+      { binding: 6, resource: { buffer: output } },
+    ],
+  })
+  const { red, green, blue, softGain } = colorParameters(edit)
+  info.set([edit.rotation, Number(edit.mirror), input.scale, Number(input.transfer === 'srgb')], 4)
+  new Float32Array(info.buffer, 32).set([
+    red, green, blue, softGain,
+    1 + a.saturation / 100, a.vibrance / 100, a.vignette * 0.0065, Number(hasTone),
+  ])
+  const table = new Float32Array((cols + rows) * 4)
+  const scratch = new Uint16Array(align(w * h * 6) / 2)
+  const data = new Uint16Array(width * height * 3)
+  for (let y = 0; y < height; y += rows) {
+    const dy = Math.min(rows, height - y)
+    for (let x = 0; x < width; x += cols) {
+      const dx = Math.min(cols, width - x)
+      const a = axis(table, 0, x, dx, g.left, stepX, fullWidth)
+      const b = axis(table, dx * 4, y, dy, g.top, stepY, fullHeight)
+      const tile = upload(input, edit, scratch, a.start, b.start, a.length, b.length)
+      info.set([a.length, b.length, dx, dy])
+      info.set([a.start, b.start, fullWidth, fullHeight], 16)
+      device.queue.writeBuffer(params, 0, info)
+      device.queue.writeBuffer(axes, 0, table)
+      device.queue.writeBuffer(source, 0, tile)
+      const commands = device.createCommandEncoder()
+      const run = (pipeline: GPUComputePipeline, bindings: GPUBindGroup, count: number) => {
+        const pass = commands.beginComputePass()
+        pass.setPipeline(pipeline)
+        pass.setBindGroup(0, bindings)
+        pass.dispatchWorkgroups(Math.ceil(count / 64))
+        pass.end()
+      }
+      run(develop, first, a.length * b.length)
+      run(resize, second, Math.ceil(dx * dy / 2))
+      const size = align(dx * dy * 6)
+      commands.copyBufferToBuffer(output, 0, readback, 0, size)
+      device.queue.submit([commands.finish()])
+      await readback.mapAsync(GPUMapMode.READ, 0, size)
+      try {
+        const result = new Uint16Array(readback.getMappedRange(0, size))
+        for (let row = 0; row < dy; row++)
+          data.set(result.subarray(row * dx * 3, (row + 1) * dx * 3), ((y + row) * width + x) * 3)
+      } finally {
+        readback.unmap()
+      }
+    }
+  }
+  return { width, height, data }
+}
+
+export async function renderWebGpu(
+  input: LinearSurface, edit: Edit, maxEdge: number, options: { allowSoftware?: boolean } = {},
+): Promise<Rendered | Fallback> {
+  checkSurface(input)
+  // Legacy projects can omit newer slider values. Keep a missing
+  // softExposure flag unchanged so those edits still use linear EV.
+  edit = { ...edit, values: { ...defaults, ...edit.values } }
+  if (!supported(edit)) return { reason: 'effects' }
+  if (edit.lut?.enabled && edit.lut.strength) {
+    // Narrow domains may collapse in f32. Preserve the CPU's f64 domain
+    // arithmetic instead of dividing by zero or using the wrong Cube cell.
+    const cube = preparedLutTable(edit.lut)
+    if (!cube || [0, 1, 2].some(i => cube.limits[i + 3] - cube.limits[i] < 1e-4))
+      return { reason: 'limits' }
+  }
+  const g = outputGeometry(input, edit, maxEdge)
+  if (Math.max(g.stepX, g.stepY) > 32 || new Uint8Array(Uint16Array.of(1).buffer)[0] !== 1)
+    return { reason: 'limits' }
+  const allocations: (GPUBuffer | GPUTexture)[] = []
+  let device: GPUDevice | undefined
+  try {
+    const gpu = globalThis.navigator?.gpu
+    const adapter = await gpu?.requestAdapter({ powerPreference: 'high-performance' })
+    if (!adapter) return { reason: 'unavailable' }
+    const info = adapter.info
+    const name = [info.vendor, info.architecture, info.description].filter(Boolean).join(' ')
+    if (!options.allowSoftware &&
+      (info.isFallbackAdapter || /swiftshader|llvmpipe|softpipe|warp\b|software|basic render|lavapipe/i.test(name)))
+      return { reason: 'software' }
+    if (!adapter.features.has('core-features-and-limits') || !fits(adapter.limits)) return { reason: 'limits' }
+    device = await adapter.requestDevice()
+    if (!fits(device.limits)) return { reason: 'limits' }
+    let lost = false
+    void device.lost.then(() => { lost = true })
+    for (const filter of ['internal', 'out-of-memory', 'validation'] as const) device.pushErrorScope(filter)
+    const image = await draw(device, input, edit, g, allocations)
+    const errors = await Promise.all([device.popErrorScope(), device.popErrorScope(), device.popErrorScope()])
+    if (lost || errors.some(Boolean)) return { reason: 'device' }
+    return { image, adapter: name || 'WebGPU', intermediate: 'rgba16float + residual' }
+  } catch {
+    return { reason: 'device' }
+  } finally {
+    for (const resource of allocations) resource.destroy()
+    device?.destroy()
+  }
+}

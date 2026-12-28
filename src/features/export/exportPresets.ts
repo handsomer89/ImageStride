@@ -2,12 +2,13 @@ import type { DetailRegions } from '../../engine/masks/detail'
 import { readLimit, type JpegLimit } from './jpegLimit.ts'
 
 export type OutputSize = 'full' | 'edge' | 'saved' | 'classic' | 'detail'
-export type OutputFormat = 'image/jpeg' | 'image/png'
+export type OutputFormat = 'image/jpeg' | 'image/png' | 'image/tiff'
 export type Naming =
   | { kind: 'suffix'; text: string }
   | { kind: 'base'; text: string; start: number; digits: number }
 export type ExportSettings = {
   format: OutputFormat
+  precision?: true
   quality: number
   jpegLimit?: JpegLimit
   size: OutputSize
@@ -53,7 +54,8 @@ const portable = (text: string) => text.normalize('NFC').replace(/[\x00-\x1f<>:"
 export function settingsForExport(input: unknown): ExportSettings | undefined {
   if (!object(input)) return
   const { format, quality, size, naming, edge, strength, regions } = input
-  if (format !== 'image/jpeg' && format !== 'image/png') return
+  if (input.precision !== undefined && (input.precision !== true || (size !== 'full' && size !== 'edge'))) return
+  if (format !== 'image/jpeg' && format !== 'image/png' && !(format === 'image/tiff' && input.precision)) return
   if (!integer(quality, 1, 100) || !sizes.has(size as OutputSize)) return
   if (!object(naming) || typeof naming.text !== 'string' || naming.text.length > 48) return
   const text = portable(naming.text)
@@ -63,6 +65,7 @@ export function settingsForExport(input: unknown): ExportSettings | undefined {
     checked = { kind: 'base', text, start: naming.start, digits: naming.digits }
   else return
   const out: ExportSettings = { format, quality, size: size as OutputSize, naming: checked }
+  if (input.precision) out.precision = true
   if (format === 'image/jpeg' && input.jpegLimit !== undefined) {
     const limit = readLimit(input.jpegLimit)
     if (!limit) return
@@ -152,7 +155,7 @@ export function planFiles(
 ): PlannedFile[] {
   const used = new Set<string>()
   const next = new Map<string, number>()
-  const ext = format === 'image/png' ? '.png' : '.jpg'
+  const ext = format === 'image/tiff' ? '.tiff' : format === 'image/png' ? '.png' : '.jpg'
   const text = portable(naming.text)
   const suffix = naming.kind === 'suffix' ? text : ''
   const room = Math.max(1, 80 - Array.from(suffix).length)

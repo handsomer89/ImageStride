@@ -269,7 +269,9 @@ async function boot() {
       if (!route || updates?.locked || quitting) return new Response(null, { status: 403 })
       pending++
       try {
-        const { data, ...metadata } = await raw.decodeLinear(catalog.original(route[1]), Number(route[2]), !!route[3])
+        const { data, ...metadata } = await raw.decodeLinear(
+          catalog.original(route[1]), Number(route[2]), !!route[3], request.signal,
+        )
         return new Response(data, {
           headers: {
             'Content-Type': 'application/octet-stream',

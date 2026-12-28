@@ -48,3 +48,18 @@ test('surface validation rejects wrong white point, transfer, orientation, row l
   ]) assert.throws(() => fromRawFrame({ ...frame, ...override } as RawLinearFrame))
   assert.throws(() => checkSurface({ ...surface, transfer: 'srgb', scale: 2 }))
 })
+
+test('cancelled active and queued RAW frames cannot delay or corrupt the next export', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'imagestride-cancel-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'cancel.dng')
+  await writeFile(file, makeDng())
+  const active = new AbortController()
+  const queued = new AbortController()
+  const a = decodeLinear(file, 0, false, active.signal)
+  const b = decodeLinear(file, 0, false, queued.signal)
+  queued.abort()
+  queueMicrotask(() => active.abort())
+  await Promise.all([assert.rejects(a, { name: 'AbortError' }), assert.rejects(b, { name: 'AbortError' })])
+  assert.equal(fromRawFrame(await decodeLinear(file)).width, 120)
+})
