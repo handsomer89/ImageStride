@@ -10,12 +10,12 @@ A desktop photo editor for photographers who want natural-looking portraits, pre
 
 ## Features
 
-- **Photo editing:** RAW and common image formats, exposure, white balance, color mixing, RGB and luminance curves, LUTs, and high-precision processing.
+- **Photo editing:** RAW and common image formats, exposure, white balance, color mixing, RGB and luminance curves, LUTs, native RAW decoding, and high-precision 16-bit processing with PNG/TIFF export.
 - **Portrait retouching:** AI face and pose detection, skin retouching, face and body reshaping, and individual adjustments in group photos.
 - **Local adjustments:** masking, background replacement, clothing, lighting, depth of field, healing, and AI image generation.
 - **Batch workflow:** browse and select photos, save presets, synchronize edits across a shoot, and export in batches.
-- **Performance:** adaptive preview resolution, automatic hardware selection, and high-resolution image processing.
-- **Desktop experience:** Chinese and English interfaces, optional model downloads, update checking, and local diagnostics.
+- **Performance:** adaptive high-resolution previews and automatic AI acceleration based on the available hardware and models.
+- **Desktop experience:** Chinese and English interfaces, lightweight or detailed model presets, update checking, and local diagnostics.
 
 ## Download and use
 
