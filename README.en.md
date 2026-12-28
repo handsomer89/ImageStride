@@ -25,6 +25,8 @@ Basic editing needs no model downloads. For AI tools, choose Lightweight models 
 
 Recommended: 16 GB RAM and an SSD for basic editing. Large RAW files and demanding AI features benefit from more memory and GPU resources. See the [hardware and models guide](docs/algorithms.md) for details.
 
+Author-tested hardware: Intel Core Ultra 7 265K, RTX 5070 Ti, and 32 GB DDR5 RAM; other hardware configurations have not been tested on physical machines.
+
 ## Documentation and development
 
 - [User guide](public/help/index.html) (Chinese)
