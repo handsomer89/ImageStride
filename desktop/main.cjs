@@ -264,6 +264,25 @@ async function boot() {
       }
       return new Response(null, { status: 404 })
     }
+    if (request.url.startsWith(site + 'linear/')) {
+      const route = /^([0-9a-f-]{36})\?fbdd=([012])(&recover=1)?$/i.exec(request.url.slice((site + 'linear/').length))
+      if (!route || updates?.locked || quitting) return new Response(null, { status: 403 })
+      pending++
+      try {
+        const { data, ...metadata } = await raw.decodeLinear(catalog.original(route[1]), Number(route[2]), !!route[3])
+        return new Response(data, {
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'Cache-Control': 'no-store',
+            'X-ImageStride-Frame': JSON.stringify(metadata),
+          },
+        })
+      } catch {
+        return new Response(null, { status: 422 })
+      } finally {
+        pending--
+      }
+    }
     if (request.url.startsWith(site + 'photo/')) {
       const route = /^([0-9a-f-]{36})(?:\?fbdd=([012])(&recover=1)?(&cacheOnly=1)?)?$/i.exec(
         request.url.slice((site + 'photo/').length),

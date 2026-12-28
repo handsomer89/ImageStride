@@ -1,6 +1,6 @@
 'use strict'
 
-const { join } = require('node:path')
+const { join, extname } = require('node:path')
 const { Worker } = require('node:worker_threads')
 const { checkFbdd } = require('./raw/camera.cjs')
 
@@ -43,16 +43,16 @@ const workerEntry = join(
   'decode.cjs',
 )
 
-function run(file, fbdd, recover, thumbnail = false) {
+function run(file, fbdd, recover, { thumbnail, linear }) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(workerEntry, { workerData: { file, fbdd, recover, thumbnail } })
+    const worker = new Worker(workerEntry, { workerData: { file, fbdd, recover, thumbnail, linear } })
     let result
     worker.once('message', (message) => {
       result = message
     })
     worker.once('error', reject)
     worker.once('exit', (code) => {
-      if (code === 0 && (result?.png || (thumbnail && result?.fallback))) resolve(result)
+      if (code === 0 && (linear ? result?.linear : result?.png || (thumbnail && result?.fallback))) resolve(result)
       else reject(new Error(result?.error || 'RAW 解码器意外退出'))
     })
   })
@@ -63,9 +63,9 @@ function run(file, fbdd, recover, thumbnail = false) {
 // Low-memory mode shares this queue even for the small indexing pass.
 let ready = Promise.resolve()
 let thumbnails = Promise.resolve()
-function schedule(file, fbdd, recover, thumbnail = false, compact = false) {
-  const separate = thumbnail && !compact
-  const job = (separate ? thumbnails : ready).then(() => run(file, fbdd, recover, thumbnail))
+function schedule(file, fbdd, recover, options = {}) {
+  const separate = options.thumbnail && !options.compact
+  const job = (separate ? thumbnails : ready).then(() => run(file, fbdd, recover, options))
   const next = job.then(() => undefined, () => undefined)
   if (separate) thumbnails = next
   else ready = next
@@ -81,8 +81,17 @@ async function decodeRaw(file, fbdd = 0, onCamera, recover = false) {
 }
 
 async function indexRaw(file, compact = false) {
-  const result = await schedule(file, 0, false, true, compact)
+  const result = await schedule(file, 0, false, { thumbnail: true, compact })
   if (!result.fallback) return result
 }
 
-module.exports = { decodeRaw, indexRaw, rawExtensions }
+async function decodeLinear(file, fbdd = 0, recover = false) {
+  checkFbdd(fbdd)
+  if (typeof recover !== 'boolean' || typeof file !== 'string' ||
+    !rawExtensions.includes(extname(file).slice(1).toLowerCase()))
+    throw TypeError('需要本地 RAW 文件路径')
+  const { linear } = await schedule(file, fbdd, recover, { linear: true })
+  return linear
+}
+
+module.exports = { decodeRaw, decodeLinear, indexRaw, rawExtensions }
