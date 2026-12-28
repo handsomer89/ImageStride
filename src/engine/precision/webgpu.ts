@@ -150,8 +150,8 @@ type Resources = {
 }
 
 // At most one buffer per binding and one high plane, even when switching
-// between draft and full previews. All live ranges are rewritten on every
-// dispatch. Never rely on an input object identity to detect changed pixels.
+// between draft and full previews. Rewrite input pixels on every dispatch.
+// Only the immutable, knot-keyed Luma table can reuse its uploaded range.
 async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: Geometry): Promise<Rgb16> {
   const { device, buffers } = resources
   if (!resources.pipelines) {

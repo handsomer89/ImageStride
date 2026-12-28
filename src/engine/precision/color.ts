@@ -267,7 +267,17 @@ export function colorPipeline(input: LinearSurface, edit: Edit, width: number, h
       dst[i + 1] = bound(light + (g - lum) * saturation)
       dst[i + 2] = bound(light + (b - lum) * saturation)
     }
-    if (mixer) mixPixel(dst, i, mixer, true)
+    if (mixer) {
+      mixPixel(dst, i, mixer, true)
+      // HSL subtraction at full saturation can yield e.g. -1e-15
+      // instead of zero. Keep it out of both curve and transfer lookups.
+      // Leave the old stacks unchanged when Luma is not in use.
+      if (lightCurve) {
+        dst[i] = bound(dst[i])
+        dst[i + 1] = bound(dst[i + 1])
+        dst[i + 2] = bound(dst[i + 2])
+      }
+    }
     if (single) {
       for (let c = 0; c < 3; c++) {
         const v = master ? lookup(master, dst[i + c] * 257) : dst[i + c]

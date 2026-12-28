@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { blank } from '../../src/core/model.ts'
 import { floatCurve, channels, applyCurves, type CurvePoint, type Curves } from '../../src/engine/curves.ts'
 import { lumaCode, lumaCurve, mapLuma } from '../../src/engine/luma.ts'
+import { mixPixel, buildTable } from '../../src/engine/mixer.ts'
 import { renderCpu } from '../../src/engine/precision/cpu.ts'
 import type { LinearSurface } from '../../src/engine/precision/surface.ts'
 
@@ -132,4 +133,27 @@ test('linear RAW, sRGB16, rotated inspection crop and reduced strips use the sam
   assert.ok(max <= 1)
   assert.notDeepEqual(actual, render({ ...input, data: render(input, warm) }, { luma: s }))
   assert.notDeepEqual(actual, render({ ...input, data: render(input, { luma: s }) }, warm))
+})
+
+test('HSL fully saturated shadows at the black boundary survive Luma with or without an RGB curve', () => {
+  const mixer = [{ lum: -37, sat: 31, hue: 0 }]
+  const data = Uint16Array.from({ length: 255 * 3 }, (_, i) => i % 3 === 0 ? (1 + i / 3) * 257 : 0)
+  const src = { ...image(255, 1), data }
+  const lut = buildTable(mixer)
+  const mixed = new Float32Array(3)
+  const luma: CurvePoint[] = [[0, 0], [128, 148], [255, 255]]
+  const tone = lumaCurve(luma)!
+  const identity: CurvePoint[] = [[0, 0], [255, 255]]
+  for (const rgb of [undefined, identity]) {
+    const out = renderCpu(src, { ...blank(), mixer, curves: { rgb, luma } }, 0).data
+    for (let i = 0; i < 255; i++) {
+      mixed.set([i + 1, 0, 0])
+      mixPixel(mixed, 0, lut, true)
+      // Example: for red 5, both zero channels can round to -1.33e-15.
+      mapLuma(tone, mixed[0], 0, 0, mixed, 0)
+      for (let c = 0; c < 3; c++)
+        assert.ok(Math.abs(out[3*i+c] - Math.round(mixed[c] * 257)) <= 1, 'red ' + (i+1))
+    }
+    assert.ok(out[12] > 1200)
+  }
 })

@@ -136,3 +136,36 @@ test('明度曲线保留 PNG16 精度，导出逐像素匹配高精度工作区�
   expect(image.data.some((v, i) => i % 4 !== 3 && Math.abs(v - data[i - Math.floor(i / 4)]) > 1000)).toBe(true)
   expect(pixels.every((v, i) => v === Math.round(image.data[i] / 257))).toBe(true)
 })
+
+test('HSL 饱和红色暗部经明度曲线后在工作区和 PNG16 中保留', async ({ page }) => {
+  const width = 256, height = 64
+  const data = Uint16Array.from({ length: 3 * width * height }, (_, i) => i % 3 ? 0 : (i / 3 % 256) * 257)
+  const source = encodeRgb16({ width, height, data }, 'png')
+  const { panel } = await openLuma(page, Buffer.from(await source.arrayBuffer()))
+  await panel.getByRole('button', { name: '对比', exact: true }).click()
+  await page.locator('.panel-rail button[data-panel="混色"]').click()
+  await page.getByLabel('红色', { exact: true }).click()
+  for (const [name, value] of [['饱和度数值', '31'], ['明度数值', '-37']]) {
+    const input = page.getByLabel(name, { exact: true })
+    await input.fill(value)
+    await input.press('Enter')
+    expect(Number(await input.inputValue())).toBe(Number(value))
+  }
+  const status = page.locator('.isv-meta .isv-precision')
+  await expect(status).toHaveAttribute('title', /高精度/)
+  await expect(status).toHaveAttribute('aria-busy', 'false')
+  const pixels = await page.locator('.isv-photo canvas').evaluate((c: HTMLCanvasElement) =>
+    [...c.getContext('2d')!.getImageData(0, 0, c.width, 1).data])
+  // Source red 5, zero G/B previously exposed a tiny negative HSL
+  // rounding error at the lower edge of the transfer lookup table.
+  expect(pixels.slice(20, 24)).toEqual([3, 0, 0, 255])
+  await page.keyboard.press('Control+e')
+  const dialog = page.locator('.ex-dialog')
+  await dialog.getByRole('button', { name: 'PNG', exact: true }).click()
+  const event = page.waitForEvent('download')
+  await dialog.getByRole('button', { name: '导出 1 张', exact: true }).click()
+  const image = PNG.sync.read(await readFile(await (await event).path()), { skipRescale: true })
+  expect(image.depth).toBe(16)
+  for (let x = 1; x < width; x++) expect(image.data[4*x]).toBeGreaterThan(0)
+  expect(pixels.every((v, i) => v === Math.round(image.data[i] / 257))).toBe(true)
+})

@@ -204,6 +204,18 @@ async function run(external) {
     console.log('export', { linear: reads.length, ordinary, revisions })
     assert.equal(ordinary, 0)
     assert.equal(reads.length, 1, 'One application linear decode for edits, inspection, proofs and files')
+    // Reset and reapply keep the same source, backend and noise mode.
+    // The diagnostics bridge should log that route once, never the knots.
+    const { events } = await page.evaluate(() => window.imageStride.diagnostics('view'))
+    const records = events.map(line => JSON.parse(line))
+    const previews = records.filter(r => r.event === 'precision.preview' && r.format === 'raw')
+    assert.equal(previews.length, 1)
+    assert.equal(previews[0].repeat, 1)
+    assert.ok(records.some(r => r.event === 'precision.output' && r.format === 'raw'))
+    assert.ok(records.some(r => r.event === 'export.done'))
+    assert.ok(!events.join('').includes(basename(source)))
+    assert.ok(!records.some(r => Object.hasOwn(r, 'curves') || Object.hasOwn(r, 'luma')))
+    console.log('RAW preview route events', previews.length, previews[0].backend)
   })
   assert.deepEqual(await fingerprint(source), before)
   const entries = await readdir(ctx.profile, { recursive: true })
