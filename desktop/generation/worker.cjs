@@ -3,6 +3,7 @@ const { spawn } = require('node:child_process')
 const { join } = require('node:path')
 const { mkdtemp, rmdir, mkdir, readdir } = require('node:fs/promises')
 const { workerPool } = require('./worker-pool.cjs')
+const diagnostics = require('../diagnostics/events.cjs')
 
 const messages = {
   device: '推理引擎与所选设备不匹配。请在生成模型设置中检查设备和引擎版本。',
@@ -31,6 +32,12 @@ const packageSetting = /^(?:PYTHON|HF_|HUGGINGFACE|COMFY_|TORCH_|IMAGESTRIDE_|HS
 const gpuSetting =
   /^(?:(?:CUDA|HIP|ROCR)_VISIBLE_DEVICES|ONEAPI_DEVICE_SELECTOR|SYCL_DEVICE_FILTER|ZE_AFFINITY_MASK)$/i
 const cancelled = () => Error('本次生成已取消')
+function engineCode(code) {
+  if (['nvidia', 'amd', 'intel', 'device'].includes(code)) return 'ERR_DEVICE'
+  if (['ram', 'memory'].includes(code)) return 'ERR_MEMORY'
+  if (['int4', 'int8', 'operator'].includes(code)) return 'ERR_OPERATOR'
+  return code === 'dependencies' ? 'ERR_DEPENDENCIES' : 'ERR_RUNTIME'
+}
 const components = (state) => ({
   encoder: state?.encoder === true,
   diffusion: state?.diffusion === true,
@@ -68,6 +75,7 @@ async function openSession({ runtime, script, folder, signal, debug }, launch = 
     })
     return channel(child, work, device, runtime.integrated === true)
   } catch (error) {
+    if (!signal.aborted) diagnostics.record('generation.failed', { code: 'ERR_PROCESS_START' })
     await cleanup(work)
     throw error
   }
@@ -105,9 +113,12 @@ function channel(proc, work, device, integrated) {
     job.resolve({ result, mode })
   }
 
-  function stop(reason = cancelled()) {
+  function stop(reason = cancelled(), code) {
     if (!stopping) {
       stopping = true
+      // Pressure probes, deliberate release and user cancellation aren't failures.
+      if (code && current && !current.probe && !current.signal?.aborted)
+        diagnostics.record('generation.failed', { code, compact: current.compact })
       // The error event travels on stdout, while the diagnostic is a
       // separate pipe. Retain only its opt-in sink until both have drained.
       closingDebug = current?.debug
@@ -122,10 +133,18 @@ function channel(proc, work, device, integrated) {
     clearTimeout(job.timer)
     const delay = job.probe ? 10000 : job.checkRuntime ? 120000 : 30 * 60 * 1000
     const message = job.probe || job.checkRuntime ? '引擎状态检查超时' : '本次推理已超过 30 分钟没有进展，已停止'
-    job.timer = setTimeout(() => stop(Error(message)), delay)
+    job.timer = setTimeout(() => stop(Error(message), 'TimeoutError'), delay)
   }
-  proc.once('error', () => stop(Error('无法启动本地推理进程，请检查所选环境。')))
+  proc.once('error', () => stop(Error('无法启动本地推理进程，请检查所选环境。'), 'ERR_PROCESS_START'))
   proc.once('close', (code) => {
+    // stop() already handled both explicit kills and protocol failures.
+    if (!stopping && code !== 0 && !current?.signal?.aborted && !current?.probe) {
+      diagnostics.record('generation.crash', {
+        code: 'ERR_CHILD_PROCESS_EXITED',
+        ...(Number.isInteger(code) ? { exitCode: code } : {}),
+        ...(current ? { compact: current.compact } : {}),
+      })
+    }
     stopping = true
     closingDebug = undefined
     const job = current
@@ -133,18 +152,23 @@ function channel(proc, work, device, integrated) {
       if (job.signal?.aborted) finish(cancelled())
       else if (code === 0 && job.checkRuntime && job.capabilities && !job.text.length) finish()
       else if (code === 0 && !job.resident && job.pixels && job.offset === job.pixels.length) finish()
-      else finish(Error('推理进程提前退出，请检查可用内存、显存和引擎安装。'))
+      else {
+        if (code === 0 && !job.probe)
+          diagnostics.record('generation.failed', { code: 'ERR_INVALID_DATA', compact: job.compact })
+        finish(Error('推理进程提前退出，请检查可用内存、显存和引擎安装。'))
+      }
     }
     cleanup(work).then(exited.resolve, exited.resolve)
   })
   proc.stderr.setEncoding('utf8')
   proc.stderr.on('data', (text) => (current?.debug ?? closingDebug)?.(text))
-  proc.stdin.on('error', () => stop(Error('本地引擎连接已关闭，请重试。')))
-  proc.stdout.on('error', () => stop(Error('读取生成图失败，请重试。')))
+  proc.stdin.on('error', () => stop(Error('本地引擎连接已关闭，请重试。'), 'EPIPE'))
+  proc.stdout.on('error', () => stop(Error('读取生成图失败，请重试。'), 'EIO'))
   proc.stdout.on('data', (bytes) => {
     if (stopping) return
     const job = current
     if (!job) return void stop()
+    let code = 'ERR_INVALID_DATA'
     try {
       let data = bytes
       while (data.length > 0) {
@@ -164,13 +188,15 @@ function channel(proc, work, device, integrated) {
         const msg = JSON.parse(job.text.toString('utf8'))
         data = data.subarray(eol + 1)
         job.text = Buffer.alloc(0)
-        if (msg?.stage === 'error')
+        if (msg?.stage === 'error') {
+          code = engineCode(msg.code)
           throw Error(
             (Object.hasOwn(messages, msg.code) ? messages[msg.code] : messages.engine) +
               '（' +
               job.stage +
               '）',
           )
+        }
         if (job.checkRuntime) {
           if (
             msg?.stage !== 'capabilities' ||
@@ -223,7 +249,7 @@ function channel(proc, work, device, integrated) {
         })
       }
     } catch (e) {
-      stop(e instanceof SyntaxError ? Error('本机引擎返回了无法识别的数据') : e)
+      stop(e instanceof SyntaxError ? Error('本机引擎返回了无法识别的数据') : e, code)
     }
   })
 
@@ -241,6 +267,7 @@ function channel(proc, work, device, integrated) {
       debug,
       width: plan?.width,
       height: plan?.height,
+      compact: plan?.compact === true,
       resident: !!cache,
       stage: 'runtime',
       text: Buffer.alloc(0),
@@ -263,7 +290,7 @@ function channel(proc, work, device, integrated) {
         for (const frame of frames) proc.stdin.write(frame.rgba)
       }
     } catch {
-      stop(Error('无法向本地引擎传递数据，请重试。'))
+      stop(Error('无法向本地引擎传递数据，请重试。'), 'EPIPE')
     }
     return job.promise
   }

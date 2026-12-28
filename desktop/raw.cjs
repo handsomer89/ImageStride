@@ -1,41 +1,16 @@
 'use strict'
 
-const { join } = require('node:path')
+const { extname, join } = require('node:path')
+const { existsSync } = require('node:fs')
 const { Worker } = require('node:worker_threads')
 const { expectedRawVariant } = require('./raw/native.cjs')
 const { checkFbdd } = require('./raw/camera.cjs')
-
-// File chooser hints only. LibRaw determines support from the actual stream.
-const rawExtensions = [
-  '3fr',
-  'arq',
-  'arw',
-  'cr2',
-  'cr3',
-  'crw',
-  'dcr',
-  'dng',
-  'erf',
-  'fff',
-  'iiq',
-  'k25',
-  'kdc',
-  'mef',
-  'mos',
-  'mrw',
-  'nef',
-  'nrw',
-  'orf',
-  'pef',
-  'raf',
-  'raw',
-  'rw2',
-  'rwl',
-  'sr2',
-  'srf',
-  'srw',
-  'x3f',
-]
+const { nativeVersion, wasmVersion } = require('./raw/variant.cjs')
+const { rawExtensions } = require('./raw/extensions.cjs')
+// The standalone decoder fixture contains only raw.cjs and the raw/ directory.
+const diagnostics = existsSync(join(__dirname, 'diagnostics', 'events.cjs'))
+  ? require('./diagnostics/events.cjs')
+  : undefined
 
 // Avoid resolving the worker's ESM and WebAssembly files via the ASAR virtual FS.
 const workerEntry = join(
@@ -48,10 +23,31 @@ function cancelled() {
   return new DOMException('RAW decode cancelled', 'AbortError')
 }
 
+function report(request, event, backend, fields) {
+  // Indexing a folder can create hundreds of thumbnail jobs. Only report an
+  // actual decoder crash from that path, not ordinary skips or small previews.
+  if (!diagnostics || (request.thumbnail && event !== 'raw.crash')) return
+  const extension = extname(request.file).slice(1).toLowerCase()
+  diagnostics.record(event, {
+    ...(rawExtensions.includes(extension) ? { format: extension } : {}),
+    fbdd: request.fbdd,
+    recover: request.recover,
+    linear: request.linear === true,
+    ...(backend ? { backend, version: backend === 'libraw-native' ? nativeVersion : wasmVersion } : {}),
+    ...fields,
+  })
+}
+
 function run(request, signal) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(workerEntry, { workerData: request })
-    let result, error, local = false
+    const started = performance.now()
+    let worker, result, error, backend, local = false
+    try {
+      worker = new Worker(workerEntry, { workerData: request })
+    } catch (cause) {
+      report(request, 'raw.failed', undefined, { code: 'ERR_PROCESS_START' })
+      return reject(cause)
+    }
     function cancel() {
       if (local) void worker.terminate()
       else worker.postMessage('cancel')
@@ -61,6 +57,15 @@ function run(request, signal) {
       if (message.local) {
         // No child remains. WASM and synchronous PNG work can be terminated.
         local = true
+        backend = message.wasm ? 'libraw-wasm' : 'libraw-native'
+        if (message.nativeCrash && !signal.aborted) {
+          // A native crash and a successful WASM recovery are distinct events.
+          const { exitCode } = message.nativeCrash
+          report(request, 'raw.crash', 'libraw-native', {
+            code: 'ERR_CHILD_PROCESS_EXITED',
+            ...(Number.isInteger(exitCode) ? { exitCode } : {}),
+          })
+        }
         if (signal?.aborted) cancel()
       } else result = message
     })
@@ -68,9 +73,23 @@ function run(request, signal) {
     worker.once('exit', (code) => {
       signal.removeEventListener('abort', cancel)
       if (signal?.aborted) return reject(cancelled())
-      if (code === 0 && (request.linear ? result?.frame : result?.png || (request.thumbnail && result?.fallback)))
-        resolve(result)
-      else reject(error || new Error(result?.error || 'RAW 解码器意外退出'))
+      const ms = Math.round(performance.now() - started)
+      if (result?.native || result?.frame) backend = 'libraw-native'
+      if (code === 0 && (request.linear ? result?.frame : result?.png || (request.thumbnail && result?.fallback))) {
+        report(request, 'raw.done', backend, { ms, fallback: result.variant?.fallback === true })
+        return resolve(result)
+      }
+      if (code !== 0 || error) {
+        const reason = error?.code === 'ERR_WORKER_OUT_OF_MEMORY' ? error.code : 'ERR_WORKER_UNCAUGHT_EXCEPTION'
+        report(request, 'raw.crash', backend, { ms, code: reason, exitCode: code })
+      } else {
+        const reason = result?.code ?? 'ERR_INVALID_DATA'
+        report(request, reason === 'ERR_CHILD_PROCESS_EXITED' ? 'raw.crash' : 'raw.failed', backend, {
+          ms, code: reason,
+          ...(Number.isInteger(result?.exitCode) ? { exitCode: result.exitCode } : {}),
+        })
+      }
+      reject(error || new Error(result?.error || 'RAW 解码器意外退出'))
     })
   })
 }

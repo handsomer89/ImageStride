@@ -148,7 +148,13 @@ async function nativeBitmap({ file, thumbnail, linear, fbdd, recover, compare = 
         signal.removeEventListener('abort', stop)
         if (signal.aborted || failure) return reject(signal.reason || failure)
         if (code === 4 && thumbnail) return resolve({ fallback: true })
-        if (code !== 0) return reject(Error('RAW 解码器意外退出'))
+        if (code !== 0) {
+          // Native Status values (main.cpp) are ordinary decode failures.
+          // A signal or an unknown exit status indicates an abnormal exit.
+          const status = [null, 'EINVAL', 'ERR_UNSUPPORTED', 'LibRawError', 'ERR_INVALID_DATA', 'EIO']
+          const reason = child.killed ? 'TimeoutError' : status[code] ?? 'ERR_CHILD_PROCESS_EXITED'
+          return reject(Object.assign(Error('RAW 解码器意外退出'), { code: reason, exitCode: code }))
+        }
         try {
           resolve(reader.finish())
         } catch (error) {

@@ -11,6 +11,7 @@ import {
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
+  Stethoscope,
 } from 'lucide-react'
 import { desktop, type RawCacheState } from '../../platform/desktop'
 import type { PerformanceProfile } from '../../platform/generation'
@@ -21,6 +22,7 @@ import QuickDownload, { bytes } from '../models/QuickDownload'
 import { ModelButton, useModels, type OpenModels } from '../models/ModelCenter'
 import { LanguagePicker, Updates, type Preferences } from './Updates'
 import AppearanceSettings from './AppearanceSettings'
+import Diagnostics from './Diagnostics'
 import HubSettings from './HubSettings'
 import './settings.css'
 
@@ -248,6 +250,7 @@ export default function Settings({
   accelerated: boolean
   renderer?: string
 }) {
+  const [detail, setDetail] = useState<'diagnostics' | 'back'>()
   return (
     <div className="is-preferences">
       {desktop && (
@@ -265,7 +268,10 @@ export default function Settings({
               disabled={prefs?.locked}
               key={name}
               aria-pressed={page === name}
-              onClick={() => onPage(name)}
+              onClick={() => {
+                setDetail(undefined)
+                onPage(name)
+              }}
             >
               <Icon size={15} />
               {tr(name === '性能' ? '高级设置' : name)}
@@ -285,6 +291,8 @@ export default function Settings({
         <EverydayModels open={openModels} dismiss={dismiss} />
       ) : page === '更新' && prefs ? (
         <Updates prefs={prefs} blocked={!!blocked} unsaved={!!unsaved} />
+      ) : page === '性能' && detail === 'diagnostics' && desktop?.diagnostics ? (
+        <Diagnostics request={desktop.diagnostics} back={() => setDetail('back')} />
       ) : page === '性能' ? (
         <>
           {desktop && (
@@ -309,6 +317,18 @@ export default function Settings({
                 </span>
                 <ChevronRight size={15} />
               </button>
+              {desktop.diagnostics && (
+                <button
+                  className="is-diagnostic-entry"
+                  aria-label={tr('故障诊断')}
+                  autoFocus={detail === 'back'}
+                  onClick={() => setDetail('diagnostics')}
+                >
+                  <Stethoscope size={18} />
+                  <b>{tr('故障诊断')}</b>
+                  <ChevronRight size={15} />
+                </button>
+              )}
             </div>
           )}
           <RawCacheSetting />
