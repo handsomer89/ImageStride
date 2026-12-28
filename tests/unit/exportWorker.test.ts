@@ -237,3 +237,13 @@ test('预设与整图导出独立，保留编辑像素和背景代理，取消�
   assert.equal(exportStats.total - before.total, 1)
   assert.equal(exportStats.gpu - before.gpu, 1)
 })
+
+test('自动高清工作线程失败不在主线程重试，不计入导出，并允许下一张正式导出', async () => {
+  const start = freshReads.length
+  const before = { ...exportStats }
+  const edit = { offset: 4, fault: 'worker' } as unknown as Edit
+  await assert.rejects(renderExport(frame(191), edit, undefined, { untouched: false }), /像素处理失败/)
+  assert.deepEqual(freshReads.slice(start), [191])
+  assert.deepEqual(exportStats, before)
+  assert.equal(await render(192, { offset: 4 }), 196)
+})

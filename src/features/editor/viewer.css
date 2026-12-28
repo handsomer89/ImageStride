@@ -186,6 +186,20 @@
   background: var(--accent-quiet);
   color: var(--isv-accent);
 }
+.isv-quality {
+  pointer-events: none;
+  position: absolute;
+  right: 14px;
+  bottom: 46px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  color: #dddfe3;
+  background: #16171ac9;
+  font-size: 11px;
+}
+.isv-viewer[data-preview='ready'] .isv-quality {
+  color: var(--isv-accent);
+}
 .isv-inspection {
   position: absolute;
   bottom: 45px;

@@ -185,4 +185,5 @@ test('空白参数窗没有预加载桥接，原生移屏命令仅在编辑器�
   assert.deepEqual(preload('stride://editor/other.html'), {})
   assert.deepEqual(Object.keys(preload('stride://editor/agreement.html')), ['imageStrideAgreement'])
   assert.equal(preload('stride://editor/index.html').imageStride.moveInspector(), 'studio:moveInspector')
+  assert.equal(preload('stride://editor/index.html').imageStride.previewMemory(), 'studio:previewMemory')
 })

@@ -82,17 +82,21 @@ export async function renderOutputLayers(
   layers: Layer[],
   crop: Crop | null,
   load?: Load,
+  signal?: AbortSignal,
 ) {
   if (!layers.some((l) => l.master && l.visible && l.opacity)) {
     await prepareLayers(layers)
+    signal?.throwIfAborted()
     renderLayers(canvas, layers, crop)
     return
   }
   for (const layer of layers) {
+    signal?.throwIfAborted()
     if (!layer.visible || !layer.opacity) continue
     const master = layer.master
     if (!master || layer.kind !== 'image') {
       await prepareLayers([layer])
+      signal?.throwIfAborted()
       renderLayers(canvas, [layer], crop)
       continue
     }
@@ -100,10 +104,13 @@ export async function renderOutputLayers(
     try {
       if (!load || !canComposite(master)) throw Error('高清数据不可用')
       const bytes = await load(master.id)
+      signal?.throwIfAborted()
       bitmap = await createImageBitmap(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'image/png' }))
+      signal?.throwIfAborted()
       if (bitmap.width !== master.width || bitmap.height !== master.height) throw Error('数据尺寸不符')
       renderLayers(canvas, [layer], crop, bitmap)
     } catch {
+      signal?.throwIfAborted()
       throw Error('无法读取高清图层「' + layer.name + '」，请恢复该图层或隐藏后重试。')
     } finally {
       bitmap?.close()

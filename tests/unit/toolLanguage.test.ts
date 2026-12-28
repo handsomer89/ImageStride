@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { changeLanguage } from '../../src/i18n/index.ts'
-import { toolHistory, toolLabel, toolList } from '../../src/features/editor/toolLabels.ts'
+import { inspectionLabel, toolHistory, toolLabel, toolList } from '../../src/features/editor/toolLabels.ts'
 
 test('历史记录 · 语言切换保留操作名、用户预设名和复数', (t) => {
   t.after(() => changeLanguage('zh-CN'))
@@ -44,4 +44,20 @@ test('编辑面板 · 复合部位、通道与分组标题按控件语义显示'
   assert.equal(toolHistory('后调色曝光'), 'Finishing · Exposure')
   assert.equal(toolHistory('从空白涂抹皮肤 + 头发'), 'Paint Skin + Hair from scratch')
   assert.equal(toolHistory('ASCII ' + '$&{}'), 'ASCII $&{}')
+})
+
+test('高清预览 · 动态进度和检查错误跟随语言，错误中的用户图层名保持原样', (t) => {
+  t.after(() => changeLanguage('zh-CN'))
+  const name = '原尺寸 · 曝光 + 对比「设置」$&{0}'
+  const message = '原片检查失败 · 无法读取高清图层「' + name + '」，请恢复该图层或隐藏后重试。'
+  changeLanguage('en-US')
+  assert.equal(inspectionLabel('正在原尺寸降噪 · 42%'), 'Denoising at full resolution · 42%')
+  assert.equal(
+    inspectionLabel(message),
+    'Original inspection failed · Couldn’t read full-resolution layer “' + name + '”. Restore or hide the layer and try again.',
+  )
+  assert.equal(inspectionLabel('无法读取原图 · 原片尺寸已变化'),
+    'Couldn’t read the original · The original image dimensions have changed')
+  changeLanguage('zh-CN')
+  assert.equal(inspectionLabel(message), message)
 })

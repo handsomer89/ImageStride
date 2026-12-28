@@ -52,3 +52,54 @@ test('离线界面 · 即时切换语言，保留项目名、照片、撤销栈�
   await expect(project).toHaveText('设置')
   expect(external).toEqual([])
 })
+
+test('在实际工作区切换中英文后，高清状态、100% 位置与手动原片检查保持可用', async ({ page }) => {
+  await page.goto(new URL('../../dist/index.html', import.meta.url).href)
+  const viewer = page.locator('.isv-viewer')
+  const quality = viewer.locator('.isv-quality')
+  const tile = viewer.locator('.isv-pixel-tile[data-side="edited"]')
+  const actual = viewer.getByRole('button', { name: '100%', exact: true })
+  const selectLanguage = async (lang: string) => {
+    await page.locator('button.is-settings').click()
+    await page.locator('.is-language select').selectOption(lang)
+    await expect(page.locator('html')).toHaveAttribute('lang', lang)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  }
+  // Wider than both proxies and small enough for the lowest browser budget.
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 3600
+    canvas.height = 900
+    const ctx = canvas.getContext('2d')!
+    for (let x = 0; x < canvas.width; x += 2) ctx.fillRect(x, 0, 1, canvas.height)
+    return canvas.toDataURL().split(',')[1]
+  })
+  const name = '代理预览 · 原尺寸.png'
+  await page.locator('input[type=file][accept*="image/avif"]').first().setInputFiles({
+    name, mimeType: 'image/png', buffer: Buffer.from(png, 'base64'),
+  })
+  await expect(viewer.locator('.isv-meta')).toContainText(name)
+  await expect(quality).toHaveText('代理预览')
+  await selectLanguage('en-US')
+  await expect(quality).toHaveText('Proxy preview')
+  await expect(quality).toHaveAttribute('title', /Inspect Original/)
+  await expect(actual).toHaveAttribute('title', /View at 1:1/)
+  await actual.click()
+  await expect(quality).toHaveText('Original size')
+  await expect(quality).toHaveAttribute('title', /before export upscaling/)
+  await expect(tile).toHaveAttribute('data-image-width', '3600')
+  const offset = await tile.getAttribute('data-offset-x')
+  await selectLanguage('zh-CN')
+  await expect(quality).toHaveText('原尺寸')
+  await expect(viewer.locator('output')).toHaveText('100%')
+  await expect(tile).toHaveAttribute('data-offset-x', offset!)
+  await selectLanguage('en-US')
+  await expect(quality).toHaveText('Original size')
+  await viewer.getByRole('button', { name: 'Inspect Original', exact: true }).click()
+  await expect(viewer).toHaveAttribute('data-inspection', 'ready')
+  await expect(viewer.locator('.isv-inspection')).toContainText('Inspect Original')
+  await expect(viewer.locator('.isv-meta')).toContainText(name)
+  await page.keyboard.press('Escape')
+  await expect(quality).toHaveText('Proxy preview')
+})

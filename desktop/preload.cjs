@@ -36,6 +36,7 @@ else if (location.href === 'stride://editor/index.html')
     version: process.argv.find((v) => v.startsWith('--studio-version='))?.split('=')[1],
     compact: process.argv.includes('--studio-memory=compact'),
     memoryProfile: process.argv.find((a) => a.startsWith('--studio-profile='))?.split('=')[1] ?? 'auto',
+    previewMemory: () => call('previewMemory'),
     setMemoryProfile: (profile) => call('setMemoryProfile', profile),
     modelList: () => call('modelList'),
     modelInstall: (ids, proxy) => call('modelInstall', ids, proxy),

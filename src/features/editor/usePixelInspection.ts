@@ -1,44 +1,105 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Photo } from '../../core/model'
+import { fullSize } from '../../engine/fullSize'
 import { outputFor, sourceFor } from '../../engine/render'
+import { desktop } from '../../platform/desktop'
 import { loadFile } from '../../platform/storage'
 import { clearFrame, InspectionQueue } from './inspectionQueue'
 import { covers, patchFor, type OriginalWindow } from './pixelWindow'
+import { fitsPreview, needsDetail } from './previewQuality'
 
 const jobs = new InspectionQueue()
-type Request = { photo: Photo }
+type Request = { photo: Photo; automatic: boolean; view?: object }
 type Check = { request: Request; message: string; frame?: HTMLCanvasElement; failed?: boolean }
 const failure = (reason: unknown) =>
   reason instanceof Error && reason.message ? reason.message : '检查原片位置和可用内存后重试'
 
-export function usePixelInspection(photo?: Photo) {
+type Options = {
+  revision: number
+  settings?: object
+  view: object
+  ratio: number
+  moving: boolean
+}
+
+export function usePixelInspection(current: Photo | undefined, options: Options) {
+  const { revision, settings, view, ratio, moving } = options
+  // Ratings and labels do not change pixels. A reload or compute change does.
+  const photo = useMemo(
+    () => current && { ...current },
+    [current?.id, current?.edit, current?.width, current?.height, current?.raw, current?.sample, revision, settings],
+  )
   const [request, setRequest] = useState<Request>()
   const [check, setCheck] = useState<Check>()
-  // Marking or rating a photo need not invalidate its pixels. A new edit,
-  // draft, source, tool or overlay must never briefly display a stale proof.
-  const active =
-    request && photo?.id === request.photo.id && photo.edit === request.photo.edit ? request : undefined
-  const current = check?.request === active ? check : undefined
+  const [pinned, setPinned] = useState(false)
+  const [dismissed, setDismissed] = useState(false)
+  const [visible, setVisible] = useState(!document.hidden)
+  const manual = !!request && (!request.automatic || pinned)
+  const valid = request && request.photo === photo
+  const wanted = visible && !desktop?.compact && needsDetail(ratio, !!valid)
+  const ready = check?.request === request && check?.frame
+  // A settled frame is independent of the viewport. An unfinished job gives
+  // way to the next gesture; only the final position starts a fresh timer.
+  const active = valid && (manual || (wanted && (ready || (!moving && request.view === view))))
+    ? request
+    : undefined
+  const result = active && check?.request === active ? check : undefined
   const start = () => {
-    if (photo) setRequest({ photo })
+    if (!photo) return
+    if (result?.frame) setPinned(true)
+    else setRequest({ photo, automatic: false })
   }
-  const close = () => setRequest(undefined)
+  const close = () => {
+    setDismissed(true)
+    setRequest(undefined)
+    setPinned(false)
+  }
+  useEffect(() => {
+    const update = () => setVisible(!document.hidden)
+    document.addEventListener('visibilitychange', update)
+    return () => document.removeEventListener('visibilitychange', update)
+  }, [])
+  useLayoutEffect(() => setDismissed(false), [view, photo])
+  useLayoutEffect(() => {
+    if (!photo || request || moving || !wanted || dismissed) return
+    const timer = window.setTimeout(() => {
+      if (!document.hidden && !document.querySelector('dialog[open]'))
+        setRequest({ photo, automatic: true, view })
+    }, 320)
+    return () => window.clearTimeout(timer)
+  }, [photo, request, moving, wanted, dismissed, view])
 
   useLayoutEffect(() => {
     if (!active) {
       setRequest(undefined)
       setCheck(undefined)
+      setPinned(false)
       return
     }
-    const { photo } = active
+    const { photo, automatic } = active
     const controller = new AbortController()
     const { signal } = controller
     let owned: HTMLCanvasElement | undefined
     const report = (message: string) => {
       if (!signal.aborted) setCheck({ request: active, message })
     }
-    report('正在读取原片')
+    const preempt = () => {
+      if (owned) clearFrame(owned)
+      owned = undefined
+      close()
+    }
+    if (!automatic) report('正在读取原片')
     const prepare = async () => {
+      if (automatic) {
+        // This check is inside the serial queue. No file, canvas or AI job
+        // has been allocated yet, even if a prior inspection finished late.
+        const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+        if (!fullSize.reserve(controller) || !(await fitsPreview(photo, desktop, memory)))
+          throw Error('当前资源不足')
+        signal.throwIfAborted()
+        report('加载高清…')
+        return outputFor(photo, 0, false, undefined, { signal })
+      }
       const source = await sourceFor(photo, 0, signal)
       report(photo.edit.develop?.neural ? '正在原尺寸降噪' : '正在合成原尺寸画面')
       return outputFor(
@@ -60,6 +121,7 @@ export function usePixelInspection(photo?: Photo) {
         source,
       )
     }
+    if (automatic) signal.addEventListener('abort', preempt)
     jobs.run(signal, prepare, clearFrame).then(
       (frame) => {
         if (signal.aborted) return clearFrame(frame)
@@ -67,10 +129,21 @@ export function usePixelInspection(photo?: Photo) {
         setCheck({ request: active, frame, message: '原片检查' })
       },
       (error) => {
-        if (!signal.aborted)
-          setCheck({ request: active, message: '原片检查失败 · ' + failure(error), failed: true })
+        if (signal.aborted) return
+        signal.removeEventListener('abort', preempt)
+        controller.abort()
+        setCheck({ request: active, message: '原片检查失败 · ' + failure(error), failed: true })
       },
     )
+    return () => {
+      signal.removeEventListener('abort', preempt)
+      controller.abort()
+      if (owned) clearFrame(owned)
+    }
+  }, [active, request])
+
+  useLayoutEffect(() => {
+    if (!active || !manual) return
     const escape = (event: KeyboardEvent) => {
       if (
         event.key === 'Escape' &&
@@ -86,19 +159,16 @@ export function usePixelInspection(photo?: Photo) {
       }
     }
     window.addEventListener('keydown', escape, true)
-    return () => {
-      window.removeEventListener('keydown', escape, true)
-      controller.abort()
-      if (owned) clearFrame(owned)
-    }
-  }, [active])
+    return () => window.removeEventListener('keydown', escape, true)
+  }, [active, manual])
   return {
     start,
     close,
-    active: !!active,
-    frame: current?.frame,
-    failed: current?.failed,
-    message: current?.message,
+    active: !!active && manual,
+    loading: !!result && !result.failed && !result.frame,
+    frame: result?.frame,
+    failed: result?.failed,
+    message: result?.message,
   }
 }
 

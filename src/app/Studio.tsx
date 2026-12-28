@@ -171,7 +171,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const [presetScopeEmpty, setPresetScopeEmpty] = useState(false)
   const [resetFilter, resetFilmFilter] = useState(0)
   const [panel, setPanel] = useState<Panel>('调色')
-  useModels()
+  const models = useModels()
   const [showGuard, requestGuard] = useState(false)
   const [revealTerm, setRevealTerm] = useState<string>()
   const [lightTab, setLightTab] = useState<'lighting' | 'lens'>('lighting')
@@ -274,6 +274,9 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const device = gpuInfo()
   // DirectML runs in the native worker independently of the preview's WebGL context.
   const accelerated = hardware && (!!desktop || device.available)
+  const noise = current?.edit.develop
+  const model = noise?.neural ? models.state[noise.model ?? 'denoise'] : undefined
+  const renderSettings = useMemo(() => ({ hardware, accelerated, model }), [hardware, accelerated, model])
   const [projectName, setName] = useState('')
   const [rename, setRename] = useState(false)
   const [dragging, setDragging] = useState(false)
@@ -1536,7 +1539,9 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     {...sizeOf(current, false)}
                     filename={current.name}
                     crop={tool === 'crop' ? edit.crop : preview.crop}
-                    revision={0}
+                    revision={reload}
+                    renderSettings={renderSettings}
+                    backgroundBusy={!!s.backgroundImport || !!ws.preview || dragging}
                     mode={mode}
                     tool={tool}
                     showOriginal={peek}
@@ -2089,7 +2094,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     ? tr('无法保存设置，请检查本机目录权限。')
                     : memory !== desktop.memoryProfile
                       ? tr('已保存，重新打开软件后生效。')
-                      : tr('节省模式缩小预览并及时释放不用的模型，不降低导出尺寸。')}
+                      : tr('节省模式关闭自动高清，缩小预览并及时释放闲置模型。仍可手动检查原片，导出尺寸不变。')}
                 </small>
               </>
             )}
