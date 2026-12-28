@@ -310,6 +310,23 @@ test('取消、非当前项目、原位置仍在、异名和路径越界都不�
   assert.deepEqual(samples(), original)
 })
 
+test('Windows 选择器返回临时目录的短路径时保存真实长路径', { skip: process.platform !== 'win32' }, async (t) => {
+  const { lib, add, before } = await fixture(t)
+  const image = await add('frame.jpg')
+  lib.save(project([image]))
+  // The Windows runner exposes TEMP via the 8.3 spelling of the user folder.
+  const dir = await fs.mkdtemp(join(tmpdir(), 'stride-short-path-'))
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  const picked = join(dir, image.name)
+  await fs.rename(join(before, image.name), picked)
+  const expected = await fs.realpath(picked)
+  const result = await lib.relocate(image.id, choose(picked))
+  assert.equal(result.status, 'ok', result.message)
+  assert.equal(result.verified, true)
+  assert.equal(lib.original(image.id), expected)
+  assert.deepEqual(await fs.readFile(expected), contents)
+})
+
 test('拒绝目录联接、硬链和选定后换掉的文件，位置不变', async (t) => {
   const { lib, add, before, after, root } = await fixture(t)
   const a = await add('a.jpg')

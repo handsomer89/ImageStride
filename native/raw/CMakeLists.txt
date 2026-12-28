@@ -48,6 +48,9 @@ add_library(raw STATIC ${sources})
 target_include_directories(raw PUBLIC "${libraw_SOURCE_DIR}")
 target_compile_definitions(raw PUBLIC LIBRAW_NODLL)
 if(APPLE)
+  # AppleClang can fuse multiply-adds on arm64. Round each operation as in
+  # the WASM decoder, including the last rounding before integer conversion.
+  target_compile_options(raw PRIVATE -ffp-contract=off)
   target_compile_options(raw PUBLIC -Xpreprocessor -fopenmp)
   target_include_directories(raw PUBLIC "${omp_header}")
   target_link_libraries(raw PUBLIC "${omp_runtime}")

@@ -40,7 +40,7 @@ function localPath(file, platform) {
 
 // Use an ordinary directory chosen through the native picker. A junction or
 // symlink at *any* level would silently widen the scope of a folder search.
-async function folderInfo(folder) {
+async function walkFolder(folder) {
   let cursor = path.parse(folder).root
   let info = await fs.lstat(cursor, { bigint: true })
   for (const part of folder.slice(cursor.length).split(path.sep)) {
@@ -49,8 +49,23 @@ async function folderInfo(folder) {
     info = await fs.lstat(cursor, { bigint: true })
     if (!info.isDirectory() || info.isSymbolicLink()) throw changed()
   }
-  if (!samePath(await fs.realpath(folder), folder)) throw changed()
   return info
+}
+
+async function folderInfo(folder) {
+  const info = await walkFolder(folder)
+  const real = await fs.realpath(folder)
+  if (samePath(real, folder)) return { info, folder }
+  // Windows may spell a parent as RUNNER~1. Only accept 8.3 directory
+  // components, after independently walking both paths without links.
+  if (process.platform !== 'win32' || !localPath(real)) throw changed()
+  const short = folder.split(path.sep)
+  const long = real.split(path.sep)
+  if (short.length !== long.length || short.some((part, i) =>
+    part.toLowerCase() !== long[i].toLowerCase() && !/^[^ .]{1,6}~\d+(?:\.[^ .]{1,3})?$/.test(part)
+  )) throw changed()
+  if (!sameFile(info, await walkFolder(real)) || !samePath(await fs.realpath(real), real)) throw changed()
+  return { info, folder: real }
 }
 
 async function fileInfo(file, exactName = false) {
@@ -63,7 +78,7 @@ async function fileInfo(file, exactName = false) {
 
 async function checkOldFolder(folder) {
   try {
-    await folderInfo(folder)
+    return await folderInfo(folder)
   } catch (err) {
     // A complete drive or parent directory may have been moved. If anything
     // still exists along the old route, do not follow a replacement junction.
@@ -212,17 +227,18 @@ function createRelocator(db, detach) {
       if (!active() || picked.canceled || picked.filePaths?.length !== 1) return cancelled
       const input = picked.filePaths[0]
       if (!localPath(input)) throw new Notice('请选择本机磁盘上的普通照片文件')
-      const selected = path.normalize(input)
-      const pickedName = path.basename(selected)
+      const pickedPath = path.normalize(input)
+      const pickedName = path.basename(pickedPath)
       if (pickedName !== name && (foreign || process.platform !== 'win32' || pickedName.toLowerCase() !== name.toLowerCase()))
         throw new Notice('请选择与原片同名的文件')
-      const destination = path.dirname(selected)
-      const directory = await folderInfo(destination)
-      const checkPrevious = !foreign && !samePath(original, selected)
-      if (checkPrevious) await checkOldFolder(folder)
+      const { info: directory, folder: destination } = await folderInfo(path.dirname(pickedPath))
+      const selected = path.join(destination, pickedName)
+      const previous = !foreign && await checkOldFolder(folder)
+      const sameFolder = previous && samePath(previous.folder, destination) && sameFile(previous.info, directory)
+      const checkPrevious = !foreign && !sameFolder
       if (checkPrevious && !(await missing(original))) throw new Notice('原位置仍有文件或无法访问，请先核对原片')
       const first = await checkedFile(selected, verified ? source : undefined, foreign)
-      const offer = nearby.size > 0 && (foreign || !samePath(folder, destination))
+      const offer = nearby.size > 0 && !sameFolder
       if (!active()) return cancelled
       const choice = await dialog.showMessageBox(win, {
         type: verified ? 'question' : 'warning',
@@ -250,7 +266,7 @@ function createRelocator(db, detach) {
       const current = membership()
       if (current.id !== project) throw changed()
       checkRow(current, source)
-      if (!sameFile(directory, await folderInfo(destination))) throw changed()
+      if (!sameFile(directory, (await folderInfo(destination)).info)) throw changed()
       if (!unchanged(first.info, await fileInfo(selected, foreign))) throw changed()
       if (checkPrevious) await checkOldFolder(folder)
       const batch = offer && choice.checkboxChecked === true
@@ -282,7 +298,7 @@ function createRelocator(db, detach) {
       const final = await checkedFile(selected, first.sample, foreign)
       if (checkPrevious) await checkOldFolder(folder)
       if (!unchanged(first.info, final.info) || (checkPrevious && !(await missing(original)))) throw changed()
-      if (!sameFile(directory, await folderInfo(destination))) throw changed()
+      if (!sameFile(directory, (await folderInfo(destination)).info)) throw changed()
       if (!active()) return cancelled
       const files = [{ ...final, rows: linked }, ...others]
       commit(project, files)

@@ -25,6 +25,20 @@
 
 **AMD 和 Intel。** Windows 继续按 DXGI 和 DirectML 的真实设备能力选择。锁定的 Linux x64 Node 绑定不提供 OpenVINO、ROCm 或 MIGraphX 运行库。Intel OpenVINO 另需插件、设备访问和逐模型算子验证。AMD 的 MIGraphX 另需与 GPU 架构匹配的 ROCm、内核驱动、ORT 构建和算子验证。当前没有经过核验且可隔离分发的这些组件，因此 Linux 上这些设备使用常规 ONNX CPU 路径。图形预览能否使用 GPU 另行检测。不能用品牌、独显内存或 Windows 生成引擎的支持情况推断。
 
+## 在 GitHub 上构建测试包
+
+打开[桌面构建工作流](https://github.com/handsomer89/ImageStride/actions/workflows/desktop.yml)（联网），选择 **Run workflow**，分支保留 `main`，确认运行。Windows x64、Linux x64 和 macOS arm64 分别在对应的构建机上打包。无需创建分支、标签或 Release。
+
+每个平台独立检查应用架构、原生解码器和资源，运行选定的单元测试和桌面测试，最后重算发行文件的 SHA-256。通过后在本次运行的 **Artifacts** 下载该平台的压缩包，保留 **7 天**。解压外层 ZIP 后核对随包校验文件。Linux 上可能需要恢复 AppImage 的执行权限。
+
+| 平台标识 | 下载内容 |
+| --- | --- |
+| `win-x64` | NSIS 安装程序、免安装 ZIP、`SHA256SUMS.txt` |
+| `linux-x64` | AppImage、`SHA256SUMS-linux-x64.txt` |
+| `mac-arm64` | DMG、`SHA256SUMS-mac-arm64.txt` |
+
+测试包名包含版本、平台及运行尝试次数。失败的平台不上传，其他平台继续。修复前若只是网络或构建机异常，可选择 **Re-run failed jobs**。拉取请求只验证，不保存安装包。公开仓库的测试包在保留期内可由有读取权限的登录用户下载。工作流仅有仓库内容读取权限，不导入签名私钥、不创建标签、不发布正式版。Windows 未做发布者签名，Mac 仅做临时签名，测试包未内置生产更新公钥。
+
 ## 在对应系统构建
 
 使用本机原生 Node.js 24、npm、CMake 3.24+、curl 和仓库锁文件。只接受匹配系统与架构的构建。不要在系统间复制 node_modules 或原生缓存。各命令输出到 release 下的当前版本目录，不上传安装包。
@@ -66,7 +80,7 @@ NAFNet SIDD FP16，4 线程，96 × 96 合成 RGBA，160 × 160 单块，强度 
 
 两轮共二十次输出的 SHA-256 均为 `c73ea8d57143d2428e2e7d9df631865156957b1856e9a3460aef1f8cc30293c9`。两轮的暖运行排序有变化。独立进程在两轮的首次、五张合计和峰值内存均较高，应用仍使用内置 Node CPU 路径，独立进程只为 CUDA 而用。
 
-[三平台 CI](../.github/workflows/desktop.yml)只构建和测试，不发布。可用 `node tests/desktop/platform.mjs <解包后的启动程序>` 测首启与重开，`node tests/desktop/precision-export.mjs <启动程序>` 测 RAW 与位深。用已校验的本地模型和相应硬件运行以下对照。设备参数是实际编号。若请求的执行器不可用或回退，测试会失败，不会把 CPU 耗时计作 GPU。Windows 和 Mac 报告的 Node 峰值不包含独立进程和显存，请配合系统工具记录。
+[三平台 CI](../.github/workflows/desktop.yml)手动运行时保存通过验收的测试包。可用 `node tests/desktop/platform.mjs <解包后的启动程序>` 测首启与重开，`node tests/desktop/precision-export.mjs <启动程序>` 测 RAW 与位深。用已校验的本地模型和相应硬件运行以下对照。设备参数是实际编号。若请求的执行器不可用或回退，测试会失败，不会把 CPU 耗时计作 GPU。Windows 和 Mac 报告的 Node 峰值不包含独立进程和显存，请配合系统工具记录。
 
 ```sh
 node tests/desktop/vision-perf.mjs --models <模型目录> --runtime <私有ORT目录>

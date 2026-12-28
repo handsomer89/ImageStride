@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { Worker } from 'node:worker_threads'
+import { PNG } from 'pngjs'
 import type { RawLinearFrame } from '../../src/engine/rawLinear.ts'
 import * as raw from '../../desktop/raw.cjs'
 import { openLibrary } from '../../desktop/library.cjs'
@@ -135,6 +136,18 @@ test('native and WASM agree on full PNG, all six variants, thumbnails and filter
       assert.deepEqual(wasm, { ...png, decoder: 'libraw-wasm', version: '0.22.1-Release' })
       assert.deepEqual(native, { ...png, decoder: 'libraw-native', version: '0.22.3-Release' })
       assert.deepEqual(native, await raw.expectedRawVariant(fbdd, recover))
+      if (!Buffer.from(result.png).equals(Buffer.from(expected.png))) {
+        const a = PNG.sync.read(Buffer.from(result.png))
+        const b = PNG.sync.read(Buffer.from(expected.png))
+        assert.deepEqual([a.width, a.height], [b.width, b.height])
+        let changed = 0, peak = 0
+        for (let i = 0; i < a.data.length; i++) {
+          const delta = Math.abs(a.data[i] - b.data[i])
+          if (delta) changed++
+          peak = Math.max(peak, delta)
+        }
+        assert.fail(`PNG mismatch fbdd=${fbdd} recover=${recover}: ${changed} channels differ, max delta ${peak}/255`)
+      }
       assert.deepEqual(result, expected)
     }
   }

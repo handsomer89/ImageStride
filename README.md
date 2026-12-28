@@ -31,7 +31,7 @@
 
 - [帮助手册](public/help/index.html)
 - [RAW 支持机型与格式](docs/raw-info.md) · 原生 LibRaw 0.22.3，WebAssembly 兼容版 LibRaw 0.22.1
-- [多平台构建](docs/platforms.md) · [技术架构](docs/architecture.md)
+- [多平台构建](docs/platforms.md) · [一键构建测试包（GitHub Actions，联网）](https://github.com/handsomer89/ImageStride/actions/workflows/desktop.yml) · [技术架构](docs/architecture.md)
 - [问题反馈](https://github.com/handsomer89/ImageStride/issues)（请附软件版本、系统和复现步骤，去除私人信息）
 
 ## 许可

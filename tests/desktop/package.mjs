@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtemp, open, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { extractFile, listPackage } from '@electron/asar'
 import { manifest } from '../../desktop/models/manifest.cjs'
@@ -31,7 +31,7 @@ for (const file of [
   'src/i18n/en/models.json',
 ]) {
   assert.ok(files.includes(file), file)
-  assert.deepEqual(extractFile(asar, file), await readFile(join(root, file)), file)
+  assert.deepEqual(extractFile(asar, normalize(file)), await readFile(join(root, file)), file)
 }
 assert.equal(await readFile(join(resources, 'ImageStride-edition'), 'utf16le'), 'portable')
 const installed = (await readdir(dir, { recursive: true })).map((f) => f.replaceAll('\\', '/'))
@@ -147,7 +147,7 @@ assert.deepEqual(
 )
 assert.ok(files.includes('desktop/generation/service.cjs'))
 assert.ok(files.includes('desktop/generation/engine-catalog.cjs'))
-assert.deepEqual(extractFile(asar, 'desktop/hub-endpoint.json'), await readFile('desktop/hub-endpoint.json'))
+assert.deepEqual(extractFile(asar, join('desktop', 'hub-endpoint.json')), await readFile('desktop/hub-endpoint.json'))
 for (const name of [
   'hub.cjs',
   'hub-index.mjs',

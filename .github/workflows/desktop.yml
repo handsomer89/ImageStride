@@ -1,4 +1,5 @@
 name: Desktop builds and tests
+run-name: ImageStride · ${{ github.ref_name }} · ${{ github.event_name }}
 on:
   workflow_dispatch:
   pull_request:
@@ -30,8 +31,8 @@ jobs:
           - runner: ubuntu-22.04
             target: linux
             arch: x64
-            binary: linux-unpacked/imagestride
-          - runner: macos-15
+            binary: squashfs-root/AppRun
+          - runner: macos-26
             target: mac
             arch: arm64
             binary: mac-arm64/ImageStride.app/Contents/MacOS/ImageStride
@@ -43,10 +44,10 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
           cache: npm
@@ -61,15 +62,18 @@ jobs:
             echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           fi
           npm ci
-      - name: Build locally without publishing
+      - name: Build test packages without publishing
+        id: build
         run: |
           npm run dist:${{ matrix.target }}
           version=$(node -p "require('./package.json').version")
           echo "BASE=release/$version" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Verify architecture, inventory and native decoder
+        id: verify
         run: |
           node scripts/check-platform.cjs
-          if [[ "$RUNNER_OS" == Windows ]]; then node tests/desktop/package.mjs; fi
+          # dist:win runs tests/desktop/package.mjs before creating the portable ZIP.
           if [[ "$RUNNER_OS" == macOS ]]; then
             hdiutil verify "$BASE"/ImageStride-*-mac-arm64.dmg
             codesign --verify --deep --strict "$BASE/mac-arm64/ImageStride.app"
@@ -80,17 +84,30 @@ jobs:
           fi
       - name: Model routing, fallback, signing and privacy
         run: |
-          node --experimental-strip-types --test --test-concurrency=2 tests/unit/{platform,i18n,nativeLanguage,installer-locales,onboarding,rawNative,precision-raw,visionBackends,visionWorker,modelStore,platformAI,platformGeneration,library,relocate,exports,updates,update-bridge,update-portable,diagnostics-boundaries}.test.ts
+          node --experimental-strip-types --test --test-concurrency=2 tests/unit/{ciAssets,platform,i18n,nativeLanguage,installer-locales,onboarding,rawNative,precision-raw,visionBackends,visionWorker,modelStore,platformAI,platformGeneration,library,relocate,exports,updates,update-bridge,update-portable,diagnostics-boundaries}.test.ts
       - name: Exercise the packaged editor with synthetic photos
+        if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
         run: |
           run=()
           binary="$BASE/${{ matrix.binary }}"
           if [[ "$RUNNER_OS" == Linux ]]; then
             run=(xvfb-run -a -s "-screen 0 1920x1080x24")
-            binary="$BASE/squashfs-root/AppRun"
             export IMAGESTRIDE_TEST_NO_CUDA=1
           fi
           "${run[@]}" node tests/desktop/startup.mjs "$binary"
           "${run[@]}" node tests/desktop/platform.mjs "$binary"
           "${run[@]}" node tests/desktop/precision-export.mjs "$binary"
           "${run[@]}" node tests/desktop/updates.mjs
+      - name: Check final SHA-256 and select package files
+        id: assets
+        run: |
+          node scripts/ci-assets.cjs ${{ matrix.target }}-${{ matrix.arch }} >> "$GITHUB_OUTPUT"
+      - name: Save tested installers and checksums
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ImageStride-${{ steps.build.outputs.version }}-${{ matrix.target }}-${{ matrix.arch }}-test-${{ github.run_attempt }}
+          path: ${{ steps.assets.outputs.paths }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

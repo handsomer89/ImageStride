@@ -28,10 +28,10 @@ const members = listPackage(archive).map(name => name.replaceAll('\\', '/').repl
 // Catch stale offsets if inputs changed during packing, not just missing
 // paths. Unpacked native components are signed separately on macOS.
 for (const name of members) {
-  const entry = statFile(archive, name, false)
+  const entry = statFile(archive, path.normalize(name), false)
   if (entry.files || entry.link || entry.unpacked) continue
   assert.equal(entry.integrity?.algorithm, 'SHA256', name)
-  assert.equal(hash('sha256', extractFile(archive, name)), entry.integrity.hash, name)
+  assert.equal(hash('sha256', extractFile(archive, path.normalize(name))), entry.integrity.hash, name)
 }
 const disk = fs.readdirSync(resources, { recursive: true })
 for (const name of [...members, ...disk]) {
@@ -41,7 +41,7 @@ for (const name of ['dist/windows/index.html', 'desktop/main.cjs', 'desktop/prel
   'desktop/raw/decode.cjs', 'desktop/ai/providers.cjs', 'desktop/generation/runtime-lock.json',
   'src/i18n/en/platformUpdates.json', 'src/i18n/en/platformAI.json', 'src/i18n/en/platformGeneration.json']) {
   assert.ok(members.includes(name), name)
-  assert.ok(extractFile(archive, name).equals(fs.readFileSync(path.join(root, name))), name)
+  assert.ok(extractFile(archive, path.normalize(name)).equals(fs.readFileSync(path.join(root, name))), name)
 }
 for (const name of ['help/index.html', 'licenses/LICENSE', 'licenses/THIRD_PARTY_NOTICES.md',
   'licenses/USER_AGREEMENT.txt', 'generation/qwen_worker.py',

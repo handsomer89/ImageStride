@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test'
 import { strict as assert } from 'node:assert'
 import { DatabaseSync } from 'node:sqlite'
-import { mkdtemp, writeFile, readFile, rm, rename } from 'node:fs/promises'
+import { mkdtemp, realpath, writeFile, readFile, rm, rename } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openLibrary } from '../../desktop/library.cjs'
@@ -11,7 +11,8 @@ import type { AssetTransfer } from '../../desktop/asset-fields.mjs'
 import { chooseOriginal } from '../fixtures/relocation.ts'
 
 test('desktop catalog uses opaque IDs and keeps virtual copies independent of the source entry', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'ImageStride-sqlite-'))
+  // macOS /var is a symlink. Use the physical directory like a native picker.
+  const dir = await mkdtemp(join(await realpath(tmpdir()), 'ImageStride-sqlite-'))
   const file = join(dir, 'one.png')
   const database = join(dir, 'test.db')
   const bytes = Buffer.from('synthetic input')
@@ -45,7 +46,9 @@ test('desktop catalog uses opaque IDs and keeps virtual copies independent of th
   assert.equal(result.status, 'failed')
   assert.match(result.message, /同名/)
   await rename(moved, file)
-  assert.equal((await lib.relocate(copy.id, chooseOriginal(file))).verified, true)
+  const restored = await lib.relocate(copy.id, chooseOriginal(file))
+  assert.equal(restored.status, 'ok', restored.message)
+  assert.equal(restored.verified, true)
   lib.save(project([]))
   assert.deepEqual(await readFile(file), bytes)
 })
