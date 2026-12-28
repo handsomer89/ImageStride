@@ -23,10 +23,10 @@
   !insertmacro ISLabel Finish "安装完成。首次启动时，请再次确认协议。确认前不会打开项目或下载模型。" "Setup is complete. Confirm the terms at first launch before opening projects or downloading models."
   !insertmacro ISLabel ReadAgain "再次阅读用户协议和软件许可证" "Review the agreement and license"
   !insertmacro ISLabel Models "选择本地 AI 模型" "Choose local AI models"
-  !insertmacro ISLabel When "请选择一项再继续。安装时不下载模型，照片始终保存在本机。" "Select one option to continue. No models are downloaded during setup."
+  !insertmacro ISLabel When "请选择一项。安装时不下载模型，照片留在本机。" "Choose one. Setup does not download models. Photos stay local."
   !insertmacro ISLabel Skip "暂不下载    0 MiB    仅安装软件" "Skip for now    0 MiB    Install the app only"
-  !insertmacro ISLabel Later "以后可在「设置 → 高级设置 → 模型与算法」自选或导入模型。" "Add models later in Settings → Advanced settings → Models && Algorithms."
-  !insertmacro ISLabel Confirm "选择模型后，首次打开软件时需先接受协议，再确认下载。$\r$\n确认后才会联网，优先使用国内直连。" "To get models, accept the terms and confirm the download at first launch. The app then tries sources in China first."
+  !insertmacro ISLabel Later "可在「设置 → 高级设置 → 模型与算法」自选或导入。" "Add models later in Settings → Advanced settings → Models && Algorithms."
+  !insertmacro ISLabel Confirm "首次打开软件时需先接受协议，再确认下载。确认后联网，优先国内直连。" "To get models, accept the terms and confirm the download at first launch. The app tries sources in China first."
   !insertmacro ISLabel PageFailed "无法显示模型选择页，请重新启动安装程序。" "Could not display the model choices. Restart setup."
   !insertmacro ISLabel SaveFailed "未能保存选择。安装后可在「设置 → 常用模型」选择模型。" "Could not save your choice. After setup, choose models in Settings → AI models."
 !endif

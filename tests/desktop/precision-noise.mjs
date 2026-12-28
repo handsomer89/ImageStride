@@ -88,6 +88,14 @@ await session(ctx, async ({ page, btn, choose, openDevelop, numeric, digest }) =
     outputs.add(hash)
     console.log(model, { width, height, samples: codes.size, hash, reads })
   }
+  const { events } = await page.evaluate(() => window.imageStride.diagnostics('view'))
+  const records = events.map(line => JSON.parse(line))
+  for (const noise of ['classic', 'neural', 'combined'])
+    assert.ok(records.some(row => row.event === 'precision.output' && row.noise === noise), noise)
+  for (const model of ['drunet', 'denoise'])
+    assert.ok(records.some(row => row.event === 'inference.done' && row.linear && row.model === model &&
+      row.modelVersion && row.backend && Number.isFinite(row.ms)), model)
+  assert.ok(!events.join('').includes('shadow.dng'))
   assert.equal(outputs.size, 3)
   assert.equal(reads, 1)
   assert.deepEqual(await readFile(source), original)

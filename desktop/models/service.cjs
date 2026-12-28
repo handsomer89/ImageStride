@@ -7,6 +7,7 @@ const { definition, manifest, resolveIds } = require('./manifest.cjs')
 const { installPreference } = require('./selection.cjs')
 const { modelPlan } = require('./recommend.cjs')
 const { createModelStore } = require('./store.cjs')
+const diagnostics = require('../diagnostics/events.cjs')
 
 function createModelService({ app, dialog, utilityProcess, win, compact }) {
   let closed = false
@@ -17,6 +18,7 @@ function createModelService({ app, dialog, utilityProcess, win, compact }) {
     dir,
     manifest,
     onEvent(event) {
+      if (event.state === 'error') diagnostics.record('model.failed', { model: event.id })
       if (!closed && !win.isDestroyed()) win.webContents.send('studio:model-event', event)
     },
   })
@@ -34,10 +36,14 @@ function createModelService({ app, dialog, utilityProcess, win, compact }) {
   })
   const catalog = manifest.map(({ sources, ...info }) => ({ ...info, sources: sources.map((s) => s.label) }))
   let first = app.isPackaged
+  let adaptersRequested = false
   const handlers = {
     modelList: async () => {
       // Start the one-time query alongside the catalog, never block startup.
-      void graphicsAdapters()
+      if (!adaptersRequested) {
+        adaptersRequested = true
+        void graphicsAdapters().then((cards) => diagnostics.adapters(cards))
+      }
       const states = await store.list()
       const plan = first ? installPreference(process.resourcesPath, profile) : undefined
       first = false

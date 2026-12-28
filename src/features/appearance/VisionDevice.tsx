@@ -89,15 +89,15 @@ export default function VisionDevice({ enabled }: { enabled: boolean }) {
         ) : chosen ? (
           <>
             GPU {chosen.deviceId} {tr('· 专用显存')} {memory(chosen.vramGiB)} {tr('· 共享内存上限')}{' '}
-            {memory(chosen.sharedGiB)} · {tr('下次推理使用所选显卡，不支持时转 CPU。')}
+            {memory(chosen.sharedGiB)} · {tr('不支持时用 CPU。')}
           </>
         ) : (
           <>
             {preference !== 'auto' && tr('上次选择的显卡不可用，已转为自动。')}
             {tr(
               sampling
-                ? '自动按模型和设备选择 DirectML 或 CPU，部分轻量任务参考本机实测。失败时尝试其他可用设备或 CPU。'
-                : '按可用性尝试 DirectML 或 CPU，不使用本机性能记录。',
+                ? '自动选择显卡或 CPU。'
+                : '按可用性选择显卡或 CPU。',
             )}
           </>
         )}
@@ -119,7 +119,7 @@ export default function VisionDevice({ enabled }: { enabled: boolean }) {
         />
         {tr('用本机推理记录优化自动选择')}
       </label>
-      <small>{tr('仅在本机记录耗时和内存变化，不保存照片。关闭后停止读取和写入这些记录。')}</small>
+      <small>{tr('仅在本机记录耗时和内存变化。')}</small>
       {stats.length > 0 && (
         <>
           <b>{tr('最近一次推理')}</b>

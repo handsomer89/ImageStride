@@ -1,3 +1,4 @@
+import { reportOutputError, reportPrecision } from './diagnostics'
 import { paintLayers } from './overlay'
 import type { LayerPatch } from './composite'
 import { loadBackgroundMaster } from '../masks/backgroundMaster'
@@ -100,4 +101,19 @@ export function preparePrecision(photo: Photo, maxEdge: number, signal: AbortSig
       throw error
     }
   })
+}
+
+// Only the output encoder takes this path. The same underlying renderer is
+// reused for moving inspection windows, which must never generate log traffic.
+export async function prepareOutput(...args: Parameters<typeof preparePrecision>): Promise<PrecisionFrame> {
+  const [photo, , signal] = args
+  const started = performance.now()
+  try {
+    const frame = await preparePrecision(...args)
+    reportPrecision(photo, frame.backend, performance.now() - started)
+    return frame
+  } catch (error) {
+    if (!signal.aborted) reportOutputError(photo, error)
+    throw error
+  }
 }

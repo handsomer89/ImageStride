@@ -7,6 +7,7 @@
 | 目录 | 职责 |
 | --- | --- |
 | [desktop](../desktop/) | Electron 主进程、预加载、文件授权、原生导出、SQLite 和硬件资源规划。`raw/` 隔离 LibRaw 解码。 |
+| [desktop/diagnostics](../desktop/diagnostics/) | 本机事件白名单、异步批量写入和离线 ZIP。新增事件须同步检查[隐私边界和验证方法](diagnostics.md)。 |
 | [installer](../desktop/installer/) 和 [agreement](../desktop/agreement/) | 安装向导、协议合并与首次启动离线页面。进入项目的条件由 [agreement.cjs](../desktop/agreement.cjs) 核对。 |
 | [models](../desktop/models/) 和 [ai](../desktop/ai/) | 视觉模型清单、直连下载、校验与离线导入，DXGI 设备识别、ONNX Runtime 独立进程、分块推理和计算图模板。 |
 | [desktop/generation](../desktop/generation/) | 自管生成引擎的安装校验、量化兼容性检查、权重目录、请求校验、Python 适配器、复用和结果入库。 |

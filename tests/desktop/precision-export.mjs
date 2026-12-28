@@ -116,5 +116,14 @@ await session(ctx, async ({ page, btn, choose, openDevelop, numeric }) => {
     }
   }
   assert.equal(linear.length, 2, 'One native read per RAW variant across the workspace, proofs and writes')
+  const { events } = await page.evaluate(() => window.imageStride.diagnostics('view'))
+  const records = events.map(line => JSON.parse(line))
+  assert.ok(records.some(row => row.event === 'raw.done' && row.linear && row.format === 'dng'))
+  for (const event of ['precision.preview', 'precision.output']) {
+    assert.ok(records.some(row => row.event === event && row.format === 'raw' &&
+      (row.backend === 'WebGPU' || (row.backend === 'CPU' && row.reason))))
+  }
+  assert.ok(records.some(row => row.event === 'export.done'))
+  assert.ok(!events.join('').includes('gradient.dng'))
   assert.deepEqual(await readFile(source), original)
 })

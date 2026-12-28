@@ -153,6 +153,9 @@
   text-overflow: ellipsis;
   pointer-events: auto;
 }
+.isv-precision[data-route]:focus-visible::after {
+  content: ' · ' attr(data-route);
+}
 .isv-meta span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;

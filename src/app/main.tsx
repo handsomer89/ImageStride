@@ -47,6 +47,12 @@ async function main() {
   }
   root.render(<Studio initial={initial} persistent={persistent} />)
 }
+if (desktop?.diagnosticEvent) {
+  // The browser's message, URL, stack and rejection value may contain private data.
+  window.addEventListener('error', () => desktop?.diagnosticEvent?.('renderer.error'))
+  window.addEventListener('unhandledrejection', () => desktop?.diagnosticEvent?.('renderer.rejection'))
+}
 main().catch((e) => {
+  desktop?.diagnosticEvent?.('app.failed')
   document.getElementById('root')!.textContent = tr('无法加载本地工作区。') + tr(e.message)
 })

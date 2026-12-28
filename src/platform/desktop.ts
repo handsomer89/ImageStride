@@ -7,6 +7,34 @@ export type Source = { id: string; name: string; raw: boolean; camera?: CameraIn
 export type PhotoInfo = { bytes?: number; camera?: CameraInfo; lens?: string; taken?: string }
 export type MemoryProfile = 'auto' | 'compact' | 'standard'
 export type RawCacheState = { enabled: boolean; limitMiB: number; retained?: boolean }
+type DiagnosticEvent =
+  | 'renderer.error' | 'renderer.rejection' | 'app.failed'
+  | 'import.start' | 'import.done' | 'import.failed' | 'export.start' | 'export.done' | 'export.failed'
+  | 'preview.failed' | 'preview.limited' | 'vision.done' | 'vision.failed'
+  | 'precision.preview' | 'precision.output' | 'precision.failed' | 'precision.limited'
+type DiagnosticFields = {
+  code?: string
+  backend?: 'CPU' | 'WebGL' | 'WebGPU'
+  fallback?: boolean
+  model?: string
+  count?: number
+  failed?: number
+  ms?: number
+  megapixels?: number
+  reason?: string
+  noise?: 'classic' | 'neural' | 'combined'
+  cancelled?: boolean
+  format?: string
+}
+
+export type DiagnosticAction = 'status' | 'view' | 'enable' | 'disable' | 'clear' | 'export' | 'issues'
+export type DiagnosticState = {
+  verboseUntil: number
+  degraded: boolean
+  events?: string[]
+  summary?: string[]
+  result?: 'saved' | 'canceled' | 'failed'
+}
 export type LocateResult =
   | { status: 'cancelled' }
   | { status: 'failed'; message: string }
@@ -14,6 +42,8 @@ export type LocateResult =
 export type DesktopBridge = ModelBridge & {
   setLanguage?: (lang: import('../i18n/index').Language) => Promise<void>
   updates?: import('./updates').UpdateBridge
+  diagnosticEvent?: (name: DiagnosticEvent, fields?: DiagnosticFields) => void
+  diagnostics?: (action?: DiagnosticAction) => Promise<DiagnosticState>
   moveInspector: () => Promise<boolean>
   projectPage: () => Promise<void>
   openHelp: () => Promise<void>
