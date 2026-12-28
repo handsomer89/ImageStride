@@ -41,6 +41,7 @@ async function launch(profile, tier, test) {
     await page.locator('.is-settings').waitFor()
     await expect.poll(async () => (await probe()).lists).toBe(1)
     assert.deepEqual((await probe()).requests, [])
+    assert.deepEqual((await probe()).batches, [])
     await test({
       page,
       probe,
@@ -62,15 +63,22 @@ async function launch(profile, tier, test) {
   }
 }
 
-const recommended = await setup('light')
-await launch(recommended, 'light', async ({ page, probe, quick, button, consent }) => {
+const lightProfile = await setup('light')
+await launch(lightProfile, 'light', async ({ page, probe, quick, button, consent }) => {
   assert.ok(consent)
-  await expect(quick).toContainText('推荐 · 轻量')
+  await expect(button('轻量模型')).toHaveAttribute('aria-pressed', 'true')
   await expect(quick.locator('li')).toHaveCount(6)
-  await expect(quick.locator('.primary')).toHaveText('下载推荐模型 · 54.6 MiB')
+  await expect(quick.locator('.primary')).toHaveText('下载所选模型 · 54.6 MiB')
   await expect(button('生成模型')).toContainText('10.45–16.10 GiB')
   await expect(quick.locator('.primary')).toBeInViewport()
-  await page.screenshot({ path: join(recommended, 'initial.png') })
+  await button('自定义或导入').click()
+  await expect(button('模型下载')).toHaveAttribute('aria-pressed', 'true')
+  await expect(button('导入文件夹')).toBeVisible()
+  await expect(button('导入面部精修')).toHaveAttribute('title', '导入本地文件 · face_landmarker.task')
+  await button('返回设置').click()
+  await expect(button('轻量模型')).toHaveAttribute('aria-pressed', 'true')
+  assert.deepEqual((await probe()).batches, [])
+  await page.screenshot({ path: join(lightProfile, 'initial.png') })
   await quick.locator('.primary').click()
   await expect(quick.locator('progress')).toHaveAttribute('value', /^[1-9]/)
   await button('取消下载').click()
@@ -83,8 +91,8 @@ await launch(recommended, 'light', async ({ page, probe, quick, button, consent 
     localStorage.setItem('model-strategies', JSON.stringify({ pose: 'heavy', noise: 'drunet' })),
   )
 })
-assert.equal(await readFile(join(recommended, 'model-selection-seen.txt'), 'utf8'), '1234567890123456')
-await launch(recommended, 'light', async ({ page, quick, probe, set, button, settings, consent }) => {
+assert.equal(await readFile(join(lightProfile, 'model-selection-seen.txt'), 'utf8'), '1234567890123456')
+await launch(lightProfile, 'light', async ({ page, quick, probe, set, button, settings, consent }) => {
   assert.equal(consent, false)
   await expect(page.locator('dialog[open]')).toHaveCount(0)
   await settings.click()
@@ -117,7 +125,7 @@ await launch(recommended, 'light', async ({ page, quick, probe, set, button, set
   await expect(button('NAFNet', methods)).toHaveAttribute('aria-pressed', 'true')
   await expect(button('自动', methods)).toHaveAttribute('aria-pressed', 'true')
 })
-await launch(recommended, 'light', async ({ page, quick, button, settings }) => {
+await launch(lightProfile, 'light', async ({ page, quick, button, settings }) => {
   assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('model-strategies'))), {
     automatic: true,
   })
@@ -125,9 +133,14 @@ await launch(recommended, 'light', async ({ page, quick, button, settings }) => 
   await button('常用模型').click()
   await expect(quick).toContainText('已安装 6 / 6')
   await expect(quick.locator('.primary')).toHaveCount(0)
+  await button('精细模型').click()
+  await expect(quick).toContainText('已安装 4 / 8')
+  for (const id of ['detail', 'pose-heavy']) await expect(quick.locator('[data-model="' + id + '"]')).toBeVisible()
+  await button('轻量模型').click()
+  await expect(quick).toContainText('已安装 6 / 6')
 })
 // Reclaim only the synthetic files we just verified inside this new profile.
-const fixtureDir = join(recommended, 'models')
+const fixtureDir = join(lightProfile, 'models')
 assert.equal(relative(fixtureDir, await realpath(fixtureDir)), '')
 for (const id of modelPlan('light').ids) {
   const { file, bytes } = definition(id)
@@ -137,18 +150,69 @@ for (const id of modelPlan('light').ids) {
   assert.ok(data.every((byte) => byte === 7))
   await unlink(path)
 }
+// High-detail downloads must stay intact even with compact runtime limits.
+const fineProfile = await setup('standard')
+await launch(fineProfile, 'standard', async ({ page, button, quick, probe }) => {
+  const memory = await page.evaluate(async () => ({
+    compact: window.imageStride.compact,
+    ramGiB: (await window.imageStride.previewMemory()).ramGiB,
+  }))
+  assert.deepEqual(memory, { compact: true, ramGiB: 16 })
+  await expect(button('精细模型')).toHaveAttribute('aria-pressed', 'true')
+  await expect(quick.locator('.primary')).toHaveText('下载所选模型 · 185.4 MiB')
+  await expect(quick.locator('.primary')).toBeInViewport()
+  const ids = () => quick.locator('li').evaluateAll((rows) => rows.map((r) => r.dataset.model))
+  assert.deepEqual(await ids(), modelPlan('standard').ids)
+  assert.equal(await page.evaluate(() => localStorage.getItem('model-bundle')), 'standard')
+  await button('轻量模型').click()
+  assert.deepEqual(await ids(), modelPlan('light').ids)
+  await button('精细模型').click()
+  assert.deepEqual((await probe()).requests, [])
+  await quick.locator('.primary').click()
+  await expect(quick.locator('progress')).toHaveAttribute('value', /^[1-9]/)
+  assert.deepEqual((await probe()).batches, [modelPlan('standard').ids])
+  await expect(button('轻量模型')).toBeDisabled()
+  await button('取消下载').click()
+  await expect(quick).toContainText('已保留')
+  await expect(button('轻量模型')).toBeEnabled()
+})
 const skip = await setup('skip')
 await launch(skip, 'standard', async ({ page, quick, button, settings, probe }) => {
   await expect(page.locator('dialog[open]')).toHaveCount(0)
   await button('人像', page.locator('.panel-rail')).click()
+  const natural = button('自然美肤')
+  await expect(natural).toBeDisabled()
+  await natural.hover()
+  const tip = page.getByRole('tooltip').filter({ hasText: '缺少模型 · 面部精修' })
+  await expect(tip).toBeInViewport()
+  await page.mouse.move(4, 4)
+  await expect(tip).toHaveCount(0)
+  await natural.focus()
+  await expect(tip).toBeVisible()
+  await expect(natural).toHaveAccessibleDescription('缺少模型 · 面部精修')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Space')
+  await expect(page.locator('dialog[open]')).toHaveCount(0)
+  await page.keyboard.press('Tab')
+  await expect(tip).toHaveCount(0)
   await button(/启用人脸和五官调整/).click()
   await expect(quick).toContainText('此功能需要的模型')
   await expect(quick.locator('li')).toHaveCount(1)
+  await expect(quick.locator('.primary')).toContainText('3.6 MiB')
   await button('暂不下载').click()
+  await button('算法·模型选择').click()
+  await expect(button('自动', page.locator('.model-center'))).toHaveAttribute('aria-pressed', 'true')
+  await button('返回设置').click()
+  await expect(button('高级设置')).toHaveAttribute('aria-pressed', 'true')
+  await page.keyboard.press('Escape')
   await settings.click()
   await page.getByLabel('界面语言').selectOption('en-US')
   await button('AI models').click()
-  await expect(quick).toContainText('Recommended · Standard')
+  for (const title of ['Lightweight models', 'High-detail models'])
+    await expect(button(title)).toHaveAttribute('aria-pressed', 'false')
+  await expect(quick.locator('.primary')).toHaveCount(0)
+  await button('High-detail models').click()
+  await expect(button('High-detail models')).toHaveAttribute('aria-pressed', 'true')
   await expect(quick.locator('li')).toHaveCount(8)
   await expect(quick.locator('.primary')).toContainText('185.4 MiB')
   await expect(page.locator('.is-preferences')).not.toContainText(/[\u3400-\u9fff]/)
@@ -162,6 +226,12 @@ await launch(skip, 'standard', async ({ page, quick, button, settings, probe }) 
     )
   await page.screenshot({ path: join(skip, 'english.png') })
   assert.deepEqual(overflow, [])
+  await page.keyboard.press('Escape')
+  await button('Natural Skin').focus()
+  await expect(button('Natural Skin')).toHaveAccessibleDescription('Missing model · Facial Retouching')
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Missing model · Facial Retouching' })).toBeInViewport()
+  await settings.click()
+  await button('AI models').click()
   await button('Generation Models').click()
   await expect(button('Generation Models', page.locator('.model-center'))).toHaveAttribute(
     'aria-pressed',
@@ -183,5 +253,5 @@ await launch(skip, 'standard', async ({ page, quick, button, settings, probe }) 
   assert.deepEqual((await probe()).requests, [])
 })
 console.log(
-  '推荐与跳过、单次确认、批量取消、重启续传、离线/校验失败重试、旧算法迁移、中英文和独立生成模型入口通过',
+  '轻量、精细与跳过、单次确认、批量取消、重启续传、离线/校验失败重试、旧算法迁移、中英文和独立生成模型入口通过',
 )

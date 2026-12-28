@@ -61,6 +61,6 @@ node tests/desktop/raw-native.mjs <本机已授权的拜耳原片路径> ...
 
 [构建脚本](../scripts/build-raw.cjs)使用[固定的官方源码与 SHA-256](../native/raw/CMakeLists.txt)，初次配置需联网访问 www.libraw.org。原生默认 0.22.3，另有仅用于对照的 0.22.1，匹配现有 WASM。两者均不启用可选的外部 JPEG、zlib 或 LCMS 解码依赖。许可及源码见[随包声明](../desktop/raw/NOTICE.md)。开发版从 `.cache/native-raw/<platform>-x64` 读取，旧版本仅从独立的 `compare-wasm` 子目录用于对照测试。未构建时原生专项测试会跳过，验收时检查跳过计数。
 
-Windows 的 `pack:win` 和 `build:win` 在打包前自动构建正式组件，静态链接 LibRaw 和 MSVC C/C++ 运行时，在 `resources/native-raw/` 仅放入 `imagestride-raw.exe` 与 `vcomp140.dll`。缺失运行库、版本不匹配或错误平台会阻止打包。随包后用 `node tests/desktop/package.mjs` 核验实际 x64 PE、版本和合成竖拍 DNG 的直接解码，避免 WASM 回退掩盖损坏的辅助程序。安装和便携运行均无需用户另装编译器。未制作 Linux 或 macOS 发行包。
+Windows 的 `pack:win` 和 `build:win` 在打包前自动构建正式组件，静态链接 LibRaw 和 MSVC C/C++ 运行时，在 `resources/native-raw/win32-x64/` 仅放入 `imagestride-raw.exe` 与 `vcomp140.dll`。缺失运行库、版本不匹配或错误平台会阻止打包。随包后用 `node tests/desktop/package.mjs` 核验实际 x64 PE、版本和合成竖拍 DNG 的直接解码，避免 WASM 回退掩盖损坏的辅助程序。安装和便携运行均无需用户另装编译器。未制作 Linux 或 macOS 发行包。
 
 真实桌面入口先执行 `npm run build:editor`，再用 `node tests/desktop/raw-import.mjs` 和 `node tests/desktop/raw-profiles.mjs` 检查合成输入。可将 `IMAGESTRIDE_TEST_RAW` 设为本机有权使用、能装入启动缓存的大幅 Bayer 原片，用 `node tests/desktop/raw-first-photo.mjs` 在独立测试资料库中测量 Ctrl+O 至首图显示、可编辑和重启耗时。首图计时结束后，脚本在测试资料库的高级设置里主动启用 RAW 启动缓存，再测重启。测试使用应用真实入口，仅由脚本代替系统文件选择。测试资料库包含本机原片路径、缩略图和可还原照片的缓存，不要提交。

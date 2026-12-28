@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { inspectionLabel } from './toolLabels'
 import { tr } from '../../i18n/index'
 import type { MouseEvent } from 'react'
-import { Check, ChevronDown, Eye, ImagePlus, Maximize, Minus, Plus, ScanSearch, X } from 'lucide-react'
+import { Check, Eye, ImagePlus, Maximize, Minus, Plus, ScanSearch, X } from 'lucide-react'
 import './viewer.css'
 import { full } from './canvas/crop'
 import CropControls from './canvas/CropControls'
@@ -234,16 +234,9 @@ function Workspace(props: ViewerProps) {
   })
   const visible = cropping ? session.box : crop
   const dimensions = `${Math.max(1, Math.round(visible.w * width))} × ${Math.max(1, Math.round(visible.h * height))}`
-  const inspect = () => {
-    if (inspection.active) inspection.close()
-    else {
-      actualPixels()
-      inspection.start()
-    }
-  }
   const scaleHint =
     !inspection.frame && proxy
-      ? '按原片比例显示 · 停稳后自动尝试加载高清。点右侧箭头可手动检查原片'
+      ? '按原片比例显示 · 可用时自动加载高清，也可点击「原片检查」核对细节'
       : '按实际像素显示 · Ctrl + 1'
   const quality = originalVisible || !inspection.frame
     ? inspection.loading && !originalVisible ? 'loading' : 'proxy'
@@ -581,7 +574,7 @@ function Workspace(props: ViewerProps) {
       }
       onKeyDown={cropping ? session.keyDown : undefined}
     >
-      <div className="isv-viewport" ref={viewport} tabIndex={-1} style={{ gap: divider }}>
+      <div className="isv-viewport" ref={viewport} style={{ gap: divider }}>
         {mode !== 'single' && renderPane('left')}
         {renderPane('right')}
       </div>
@@ -591,14 +584,19 @@ function Workspace(props: ViewerProps) {
           className="isv-quality"
           title={
             inspection.limited
-              ? tr('内存模式、可用资源或原片读取限制了自动高清。可从 100% 旁的箭头选择「原片检查」')
+              ? tr('内存模式、可用资源或原片读取限制了自动高清。可点「原片检查」主动读取完整画面')
               : quality === 'ready'
-              ? tr('当前编辑已按原片尺寸渲染，不含导出放大和压缩')
-              : tr('缩放时先显示缩小的预览。点 100% 旁的箭头，选择「原片检查」可主动读取完整画面')
+                ? tr('当前编辑已按原片尺寸渲染，不含导出放大和压缩')
+                : tr('缩放时先显示缩小的预览，需要核对细节可点「原片检查」')
           }
         >
-          {quality === 'ready' ? tr('原尺寸') : quality === 'loading' ? tr('加载高清…') :
-              inspection.limited ? tr('代理预览 · 高清受限') : tr('代理预览')}
+          {quality === 'ready'
+            ? tr('原尺寸')
+            : quality === 'loading'
+              ? tr('加载高清…')
+              : inspection.limited
+                ? tr('代理预览 · 高清受限')
+                : tr('代理预览')}
         </span>
       )}
       {inspection.active && (
@@ -691,48 +689,30 @@ function Workspace(props: ViewerProps) {
               100%
             </button>
             {'photo' in props && (
-              <details
+              <button
+                type="button"
                 className="isv-check"
-                onBlur={(e) => {
-                  if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Tab' || e.key === ' ' || e.key === 'Enter') e.stopPropagation()
-                  if (e.key !== 'Escape' || !e.currentTarget.open) return
-                  e.preventDefault()
-                  e.stopPropagation()
-                  e.currentTarget.open = false
-                  e.currentTarget.querySelector('summary')?.focus()
+                aria-label={tr('原片检查')}
+                title={
+                  inspection.active
+                    ? tr('关闭原片检查 · Esc')
+                    : photo
+                      ? tr('读取完整原片，按实际像素查看当前编辑与图层')
+                      : tr('请结束当前操作，再检查完整原片')
+                }
+                disabled={!photo}
+                aria-pressed={inspection.active}
+                onClick={() => {
+                  if (inspection.active) inspection.close()
+                  else {
+                    actualPixels()
+                    inspection.start()
+                  }
                 }}
               >
-                <summary aria-label={tr('缩放选项')} title={tr('缩放选项 · 原片检查')}>
-                  <ChevronDown size={14} />
-                </summary>
-                <button
-                  type="button"
-                  aria-label={tr('原片检查')}
-                  title={
-                    inspection.active
-                      ? tr('关闭原片检查 · Esc')
-                      : photo
-                        ? tr('读取完整原片，按实际像素查看当前编辑与图层')
-                        : tr('请结束当前操作，再检查完整原片')
-                  }
-                  disabled={!photo}
-                  aria-pressed={inspection.active}
-                  onClick={(e) => {
-                    const menu = e.currentTarget.closest('details')!
-                    menu.open = false
-                    // Space should compare the original after entering inspection.
-                    if (inspection.active) menu.querySelector('summary')?.focus()
-                    else viewport.current?.focus({ preventScroll: true })
-                    inspect()
-                  }}
-                >
-                  <ScanSearch size={15} />
-                  {inspection.active ? tr('关闭原片检查') : tr('原片检查')}
-                </button>
-              </details>
+                <ScanSearch size={15} />
+                <span>{tr('原片检查')}</span>
+              </button>
             )}
             <i />
             <button

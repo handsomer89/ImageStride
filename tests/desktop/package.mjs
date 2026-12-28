@@ -79,7 +79,8 @@ await checkLicenses('libraw', 'desktop/raw', [
   'LICENSE.CDDL',
   'LICENSE.typed-cstruct',
 ])
-const rawDir = join(resources, 'native-raw')
+assert.deepEqual(await readdir(join(resources, 'native-raw')), ['win32-x64'])
+const rawDir = join(resources, 'native-raw', 'win32-x64')
 const rawFiles = ['imagestride-raw.exe', 'vcomp140.dll']
 assert.deepEqual((await readdir(rawDir)).sort(), rawFiles)
 for (const name of rawFiles) {

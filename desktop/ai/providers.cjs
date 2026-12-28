@@ -19,7 +19,7 @@ function availableProviders(ort) {
 // Any future provider needs an explicit manifest/packaging check, its own
 // mapping of physical adapters to EP options and an output compatibility test.
 function attempts(input, providers) {
-  const cards = input.gpu && providers.directML ? input.deviceIds ?? [undefined] : []
+  const cards = input.gpu && providers.directML ? input.deviceIds ?? [] : []
   const gpu = cards.map((deviceId) => ({ ...directML, deviceId }))
   return input.cpuFirst ? [cpu, ...gpu] : [...gpu, cpu]
 }

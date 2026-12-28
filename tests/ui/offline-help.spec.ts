@@ -101,15 +101,23 @@ test('RAW 自动回退可从全文搜索、目录及导入说明找到', async (
 
 test('常用模型目录可定位首次确认、按需安装、断点续传和离线导入', async ({ page }) => {
   await page.goto(manual + '#settings')
-  await expect(page.locator('#settings')).toContainText('点「下载推荐模型」才会联网')
+  const settings = page.locator('#settings')
+  await expect(settings).toContainText('从「轻量模型」「精细模型」「暂不下载」中选一项才能继续')
+  await expect(settings).toContainText('向导不预选，只记录选择')
+  await expect(settings).toContainText('点「下载所选模型」才会联网')
+  await expect(settings).toContainText('不会连接模型下载源')
   await page.locator('#settings a[href="#models"]').click()
   const models = page.locator('#models')
   await expect(page.locator('#groups [aria-current]')).toContainText('常用模型')
   await expect(models).toContainText('设置 → 常用模型')
-  await expect(models).toContainText('16 GiB')
-  await expect(models).toContainText('20 GiB 及以上')
-  await expect(models).toContainText('54.6 MiB')
-  await expect(models).toContainText('185.4 MiB')
+  await page.locator('#outline a[href="#model-plans"]').click()
+  await expect(page.locator('#model-plans')).toBeInViewport()
+  const plans = models.locator('#model-plans ~ ul').first().locator('li')
+  await expect(plans).toHaveCount(2)
+  await expect(plans.first()).toContainText(/轻量模型.*6 个文件，约 54\.6 MiB/)
+  await expect(plans.last()).toContainText(/精细模型.*8 个文件，约 185\.4 MiB/)
+  await expect(models).toContainText('复用同一模型 ID 且通过校验的文件')
+  await expect(models).toContainText('已装 Lite 姿态不会替代清单中的 Heavy 姿态')
   await page.locator('#outline a[href="#model-resume"]').click()
   await expect(page.locator('#model-resume')).toBeInViewport()
   for (const name of ['下载所需模型', '暂不下载', '取消下载', '继续下载', '重试下载', '自定义或导入'])
@@ -123,6 +131,7 @@ test('常用模型目录可定位首次确认、按需安装、断点续传和�
   await expect(models).toContainText('直连全部失败后允许系统代理')
   await models.locator('a[href="#algorithms"]').click()
   await expect(page.locator('#algorithms')).toContainText('升级保留原有自定义选择')
+  await expect(page.locator('#algorithms')).toContainText('切换档位也不会覆盖手动算法')
   await expect(page.locator('#algorithms')).toContainText('恢复自动时点「自动」')
 })
 
@@ -132,12 +141,21 @@ test('离线检索识别紧凑单位、校验值和设置路径，旧入口不�
   const text = await page.locator('#chapters').textContent()
   expect(text).not.toMatch(/「设置 → (性能|GPU 加速|模型与算法)|「性能」/)
   expect(text).toContain('设置 → 高级设置 → RAW 启动缓存')
+  expect(text).toContain('设置 → 高级设置 → GPU 加速 → 内存模式')
+  expect(text).toContain('解码后端和版本、返回格式及设置相符')
+  expect(text).toContain('9600 万像素的照片超过自动高清上限')
+  expect(text).toContain('119.2 和 72.0 MiB')
+  expect(text).toContain('按 Tab 聚焦，可查看缺少的模型')
+  expect(text).toContain('「算法·模型选择」直接打开同一设置页')
+  expect(text).not.toContain('100% 旁的箭头')
+  expect(text).not.toMatch(/下载推荐模型|按本机内存预选|推荐 · (轻量|标准)/)
   expect(text).toContain('常规 AI 没有随包提供 CUDA')
   expect(text).toContain('检测到软件渲染')
   expect(text).toContain('设置 → 高级设置 → 生成模型资源')
   for (const [query, id, match] of [
-    ['16GiB 常用模型', 'models', '16'],
-    ['20GiB 标准', 'models', '20'],
+    ['54.6MiB 轻量模型', 'models', '轻量模型'],
+    ['185.4MiB 精细模型', 'models', '精细模型'],
+    ['常用模型 下载所选模型', 'models', '下载所选模型'],
     ['模型中心 离线导入', 'models', '离线导入'],
     ['断点续传 SHA256', 'models', 'SHA-256'],
     ['Settings → AI models', 'settings', 'models'],
@@ -199,6 +217,7 @@ test('窄屏目录与深色阅读可用，章节不撑宽页面，打印时只�
   await page.keyboard.press('End')
   await page.getByRole('button', { name: '返回顶部' }).click()
   await expect(page.locator('#export h2')).toBeInViewport()
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0)
   await page.emulateMedia({ media: 'print' })
   await expect(page.locator('article:visible')).toHaveCount(1)
   await expect(page.locator('article:visible')).toHaveId('export')
@@ -211,7 +230,7 @@ test('离线搜索可找到自动高清限制、原片检查、图库缓存与�
   await page.goto(manual)
   const search = page.getByRole('combobox', { name: '搜索帮助文档' })
   for (const [term, id, content] of [
-    ['高清受限', 'tools', '100% 旁的箭头'],
+    ['高清受限', 'tools', '100% 旁的「原片检查」'],
     ['大图库与预览缓存', 'library', '340 像素'],
     ['清除本机保留的旧 RAW 缓存', 'raw', '默认关闭'],
   ]) {

@@ -193,35 +193,19 @@ export type Preferences = Record<string, string>
 export function presetPreferences(fast = false): Preferences {
   return Object.fromEntries(strategies.map((f) => [f.name, fast ? f.fast : f.choices[0].id]))
 }
-// The recommendation is conservative on upgrades. Reuse an equivalent model
-// already on disk instead of pulling the other variant without a need.
-export function reuseModels(ids: ModelId[], ready: (id: ModelId) => boolean): ModelId[] {
-  const alternatives: ModelId[][] = [
-    ['pose-lite', 'pose-heavy'],
-    ['detail', 'quick'],
-    ['denoise', 'drunet'],
-    ['matte', 'biref', 'biref-lite'],
-  ]
-  return [
-    ...new Set(
-      ids.map((id) => {
-        if (ready(id)) return id
-        return alternatives.find((group) => group.includes(id))?.find(ready) ?? id
-      }),
-    ),
-  ]
-}
-
 // Automatic profiles only change defaults for future actions. Existing
 // higher-quality models stay usable, and a stored manual profile always wins.
-export function automaticPreferences(tier: 'light' | 'standard', ready: (id: ModelId) => boolean) {
+export function automaticPreferences(tier: 'light' | 'standard' | undefined, ready: (id: ModelId) => boolean) {
   const result = presetPreferences()
   if (!ready('biref')) result.cutout = ready('biref-lite') && !ready('matte') ? 'biref-lite' : 'matte'
   if (!ready('drunet')) result.noise = 'denoise'
   const light = tier === 'light'
-  if (!ready('pose-heavy') && (light || ready('pose-lite'))) result.pose = 'lite'
+  // Prefer the chosen variant when both are installed. An available
+  // alternative may run while waiting, but never changes the download list.
+  if (light ? ready('pose-lite') || !ready('pose-heavy') : !ready('pose-heavy') && ready('pose-lite'))
+    result.pose = 'lite'
   if (!ready('depth-full') && (light || ready('depth'))) result.depth = 'depth'
-  if (!ready('detail') && (light || ready('quick'))) result.upscale = 'quick'
+  if (light ? ready('quick') || !ready('detail') : !ready('detail') && ready('quick')) result.upscale = 'quick'
   return result
 }
 

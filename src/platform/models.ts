@@ -1,6 +1,5 @@
 import {
   automaticPreferences,
-  reuseModels,
   cleanPreferences,
   resolveChoice,
   type Preferences,
@@ -15,7 +14,7 @@ import type {
   VisionTask,
   StrengthMap,
   ObjectPoint,
-  Recommendation,
+  ModelPlan,
   InferenceResult,
 } from './modelTypes'
 
@@ -26,8 +25,9 @@ export type ModelLibrary = {
   loaded: boolean
   preferences: Preferences
   automatic: boolean
-  recommendation?: Recommendation
-  initialMode?: 'recommend' | 'custom' | 'skip'
+  plans?: ModelPlan[]
+  tier?: ModelPlan['tier']
+  initialMode?: ModelPlan['tier'] | 'custom' | 'skip'
 }
 function readPreferences() {
   const fallback = cleanPreferences({})
@@ -80,6 +80,23 @@ export function setPreferences(next?: Preferences) {
     publish({ error: '无法保存算法选择，请检查本机存储权限。' })
   }
 }
+function savedTier() {
+  try {
+    const tier = localStorage.getItem('model-bundle')
+    if (tier === 'light' || tier === 'standard') return tier
+  } catch {}
+}
+function rememberTier(tier: ModelPlan['tier']) {
+  try {
+    localStorage.setItem('model-bundle', tier)
+    return { tier, error: undefined }
+  } catch {
+    return { tier, error: '无法保存模型选择，请检查本机存储权限。' }
+  }
+}
+export function chooseBundle(tier: ModelPlan['tier']) {
+  publish(rememberTier(tier))
+}
 export function models() {
   return snapshot
 }
@@ -89,8 +106,8 @@ export function observeModels(listener: () => void) {
 }
 function publish(changes: Partial<ModelLibrary>) {
   snapshot = { ...snapshot, ...changes }
-  if (snapshot.automatic && snapshot.recommendation) {
-    const next = automaticPreferences(snapshot.recommendation.tier, installed)
+  if (snapshot.automatic && snapshot.plans) {
+    const next = automaticPreferences(snapshot.tier, installed)
     if (Object.keys(next).some((key) => next[key] !== snapshot.preferences[key])) snapshot.preferences = next
   }
   listeners.forEach((update) => update())
@@ -117,17 +134,20 @@ export function initModels(): Promise<ModelId[]> {
     desktop.onModelEvent(record)
     boot = desktop
       .modelList()
-      .then(({ catalog, states, initial, recommendation, initialMode }) => {
+      .then(({ catalog, states, initial, plans, initialMode }) => {
         publish({
           catalog,
           state: Object.fromEntries(states.map((s) => [s.id, s])),
           loaded: true,
-          recommendation,
+          plans,
           initialMode,
+          ...(initialMode === 'light' || initialMode === 'standard'
+            ? rememberTier(initialMode)
+            : { tier: savedTier() }),
         })
-        const ids =
-          initialMode === 'recommend' && recommendation ? reuseModels(recommendation.ids, installed) : initial
-        return ids.filter((id) => !installed(id))
+        // The exact installer selection wins over RAM, other variants and
+        // algorithm preferences. Only verified copies of the same IDs count.
+        return initial.filter((id) => !installed(id))
       })
       .catch(() => {
         publish({ loaded: true, error: '读取模型目录失败，请检查本机存储空间和权限。' })

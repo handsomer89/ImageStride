@@ -288,7 +288,7 @@ for (const [model, location] of [
           const width = 7 * (compact ? 256 : 384) + 65
           const height = 97
           const { canvas, rgba } = memoryCanvas(width, height)
-          const options = { task: 'denoise', location, id: model, gpu, compact, strength: 60 }
+          const options = { task: 'denoise', location, id: model, gpu, deviceIds: gpu ? [0] : [], compact, strength: 60 }
           const reference = await runtime.infer({ ...options, width, height, rgba })
           assert.equal(reference.backend, gpu ? 'DirectML' : 'CPU')
           let calls = 0

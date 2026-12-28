@@ -336,6 +336,22 @@ function createSources(dir) {
     queues.set(key, tail)
     return result
   }
+  // Simultaneous lookups must reach the shared request map together, even
+  // when a local response finishes faster than the next settings file read.
+  // A queued change in any window invalidates this in-flight snapshot.
+  let reading
+  async function readState() {
+    if (!reading || reading.tail !== queues.get(key)) {
+      const record = sequence(() => load(dir, file))
+      reading = { record, tail: queues.get(key) }
+    }
+    const current = reading
+    try {
+      return (await current.record).state
+    } finally {
+      if (reading === current) reading = undefined
+    }
+  }
   return {
     configure(change) {
       return sequence(async () => {
@@ -347,14 +363,12 @@ function createSources(dir) {
         return record.state
       })
     },
-    resolve(kind, sourceId) {
-      return sequence(async () => {
-        if (kind !== 'model' && !kinds.includes(kind)) throw Error('共享库类型无效。')
-        if (kind === 'model' && sourceId !== undefined && sourceId !== github.id)
-          throw Error('模型共享库仅允许 GitHub 官方来源。')
-        const { state } = await load(dir, file)
-        return lookup(state, sourceId === undefined ? state.active[kind] : sourceId)
-      })
+    async resolve(kind, sourceId) {
+      if (kind !== 'model' && !kinds.includes(kind)) throw Error('共享库类型无效。')
+      if (kind === 'model' && sourceId !== undefined && sourceId !== github.id)
+        throw Error('模型共享库仅允许 GitHub 官方来源。')
+      const state = await readState()
+      return { ...lookup(state, sourceId === undefined ? state.active[kind] : sourceId) }
     },
   }
 }

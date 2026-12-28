@@ -5,6 +5,8 @@ const { publicPem, validVersion } = require('./desktop/update-manifest.cjs')
 const { prepareAgreement } = require('./desktop/installer/agreement.cjs')
 const { prepareLayout } = require('./desktop/installer/layout.cjs')
 const { prepareExtractor } = require('./desktop/generation/extract.cjs')
+const { rawResources } = require('./desktop/raw/target.cjs')
+const winRaw = rawResources('win32', 'x64')
 const { buildRaw, checkRaw } = require('./scripts/build-raw.cjs')
 const { version: release } = require('./package.json')
 if (!validVersion(release)) throw Error('正式版版本号需要主版本、次版本和修订号')
@@ -19,14 +21,14 @@ module.exports = {
   // Explicit build-time trust anchor. No environment or network lookup in the app.
   extraMetadata: { imageStrideUpdateKey: keyPath ? publicPem(readFileSync(keyPath, 'utf8')) : null },
   beforePack: async () => {
-    if (process.platform !== 'win32') throw Error('Windows 原生 RAW 需在 Windows x64 上构建')
+    if (process.platform !== 'win32' || process.arch !== 'x64') throw Error('Windows 原生 RAW 需在 Windows x64 上构建')
     buildRaw()
     await prepareAgreement(__dirname, installerTerms)
   },
   // Matching extraResources are excluded from app.asar. Keep the authoritative
   // originals inside the app and copy the two human-readable files afterwards.
   afterPack: async ({ appOutDir }) => {
-    checkRaw(path.join(appOutDir, 'resources', 'native-raw'))
+    checkRaw(path.join(appOutDir, 'resources', winRaw.to))
     await prepareExtractor(appOutDir)
     for (const name of ['USER_AGREEMENT.txt', 'LICENSE'])
       await copyFile(path.join(__dirname, name), path.join(appOutDir, 'resources', 'licenses', name))
@@ -55,7 +57,7 @@ module.exports = {
     'package.json',
   ],
   extraResources: [
-    { from: '.cache/native-raw/win32-x64', to: 'native-raw', filter: ['imagestride-raw.exe', 'vcomp140.dll'] },
+    winRaw,
     { from: 'public/help', to: 'help', filter: ['**/*.{html,css,js,svg,png,jpg,jpeg,webp,woff2}'] },
     { from: 'desktop/generation/qwen_worker.py', to: 'generation/qwen_worker.py' },
     { from: 'third_party/qwen-image', to: 'licenses/qwen-image', filter: ['LICENSE', 'Notice', 'NOTICE.md'] },

@@ -306,6 +306,24 @@ test('损坏配置不改变官方来源，不采纳伪造标识或来源参数�
   assert.deepEqual(await configure({ action: 'reset', kind: 'preset' }), defaults)
 })
 
+test('并发查源共用一次读取，其他窗口切换来源时不能沿用旧设置', async (t) => {
+  const { configure, resolve, dir, file } = await fixture(t)
+  await configure({ action: 'activate', kind: 'preset', id: 'official' })
+  const open = t.mock.method(fs, 'open')
+  const [a, b] = await Promise.all([resolve('preset'), resolve('preset')])
+  assert.deepEqual(a, official)
+  assert.deepEqual(b, official)
+  assert.notEqual(a, b)
+  assert.equal(open.mock.calls.filter(({ arguments: args }) => args[0] === file).length, 1)
+  const second = createSources(dir)
+  const before = resolve('preset')
+  const change = second.configure({ action: 'activate', kind: 'preset', id: 'cloudflare' })
+  const after = resolve('preset')
+  assert.deepEqual(await before, official)
+  await change
+  assert.deepEqual(await after, mirror)
+})
+
 test('同一资料目录的并发读写依序完成，写入失败不覆盖旧值或遗留临时文件', async (t) => {
   const { configure, dir, file } = await fixture(t)
   const second = createSources(dir)

@@ -22,16 +22,13 @@
   !insertmacro ISLabel Consent "同意条款后方可继续安装。如不同意，请点击「取消」退出。" "Accept the terms to continue or click Cancel to exit."
   !insertmacro ISLabel Finish "安装完成。首次启动时，请再次确认协议。确认前不会打开项目或下载模型。" "Setup is complete. Confirm the terms at first launch before opening projects or downloading models."
   !insertmacro ISLabel ReadAgain "再次阅读用户协议和软件许可证" "Review the agreement and license"
-  !insertmacro ISLabel Models "本地 AI 模型（可选）" "Local AI models (optional)"
-  !insertmacro ISLabel When "安装时不下载模型。照片始终保存在本机。" "Setup does not download models. Photos stay on your device."
-  !insertmacro ISLabel Light "推荐 · 轻量方案" "Recommended · Light"
-  !insertmacro ISLabel Standard "推荐 · 标准方案" "Recommended · Standard"
-  !insertmacro ISLabel LightTools "按本机内存推荐。包含人脸、合照、轻量姿态、智能选区、精细抠图和轻量超清。" "Based on system memory. Includes faces, group photos, lightweight pose detection, smart masks, portrait matting and fast upscaling."
-  !insertmacro ISLabel StandardTools "按本机内存推荐。包含人脸、合照、精细姿态、智能选区、精细抠图、AI 降噪、超清和匀肤。" "Based on system memory. Includes faces, group photos, precise pose detection, smart masks, portrait matting, denoising, upscaling and skin tone correction."
-  !insertmacro ISLabel Skip "暂不下载" "Skip for now"
-  !insertmacro ISLabel Later "只安装软件。以后可到「设置 → 高级设置 → 模型与算法」自选或导入模型。" "Choose or import models later in Settings → Advanced settings → Models && Algorithms."
-  !insertmacro ISLabel Confirm "选择推荐方案后，首次打开软件时需先接受协议，再确认下载。确认后才会联网获取模型，优先使用国内直连。" "For the recommended models, accept the terms and confirm the download at first launch. Only then will the app connect, trying sources in China first."
-  !insertmacro ISLabel SaveFailed "未能保存选择。安装后可在「设置 → 常用模型」下载推荐模型。" "Could not save your choice. After setup, open Settings to download recommended models."
+  !insertmacro ISLabel Models "选择本地 AI 模型" "Choose local AI models"
+  !insertmacro ISLabel When "请选择一项再继续。安装时不下载模型，照片始终保存在本机。" "Select one option to continue. No models are downloaded during setup."
+  !insertmacro ISLabel Skip "暂不下载    0 MiB    仅安装软件" "Skip for now    0 MiB    Install the app only"
+  !insertmacro ISLabel Later "以后可在「设置 → 高级设置 → 模型与算法」自选或导入模型。" "Add models later in Settings → Advanced settings → Models && Algorithms."
+  !insertmacro ISLabel Confirm "选择模型后，首次打开软件时需先接受协议，再确认下载。$\r$\n确认后才会联网，优先使用国内直连。" "To get models, accept the terms and confirm the download at first launch. The app then tries sources in China first."
+  !insertmacro ISLabel PageFailed "无法显示模型选择页，请重新启动安装程序。" "Could not display the model choices. Restart setup."
+  !insertmacro ISLabel SaveFailed "未能保存选择。安装后可在「设置 → 常用模型」选择模型。" "Could not save your choice. After setup, choose models in Settings → AI models."
 !endif
 
 ; electron-builder supplies MUI_PAGE_LICENSE and MUI_PAGE_FINISH. Customize
@@ -73,12 +70,17 @@
 !macro customPageAfterChangeDir
   !include nsDialogs.nsh
   !insertmacro ISLoadLayout
-  Var ISRecommend
+  !insertmacro ISLabel Light "轻量模型    ${IS_LIGHT_COUNT} 项 · 共 ${IS_LIGHT_SIZE}    适合预览和批量处理" "Lightweight models    ${IS_LIGHT_COUNT} models · ${IS_LIGHT_SIZE}    Previews and batches"
+  !insertmacro ISLabel Standard "精细模型    ${IS_STANDARD_COUNT} 项 · 共 ${IS_STANDARD_SIZE}    适合精修，含降噪和匀肤" "High-detail models    ${IS_STANDARD_COUNT} models · ${IS_STANDARD_SIZE}    Denoising and skin retouching"
+  !insertmacro ISLabel LightTools "包含${IS_LIGHT_MODELS_ZH}。" "Includes ${IS_LIGHT_MODELS_EN}."
+  !insertmacro ISLabel StandardTools "包含${IS_STANDARD_MODELS_ZH}。" "Includes ${IS_STANDARD_MODELS_EN}."
+  Var ISLight
+  Var ISStandard
   Var ISSkip
-  Var ISTier
   Var ISModelChoice
+  Var ISModelFont
 
-  Page custom ISModelPage
+  Page custom ISModelPage ISModelLeave
 
   Function ISModelPage
     ${If} ${Silent}
@@ -97,61 +99,70 @@
     nsDialogs::Create 1018
     Pop $0
     ${If} $0 == error
-      Abort
+      MessageBox MB_OK|MB_ICONSTOP "$(IS_PageFailed)"
+      SetErrorLevel 1
+      Quit
     ${EndIf}
 
-    ; MEMORYSTATUSEX is 64 bytes. Read ullTotalPhys at offset 8 using a
-    ; 64-bit comparison even in the 32-bit wizard. Fall back to Light.
-    StrCpy $0 0
-    System::Alloc 64
-    Pop $1
-    ${If} $1 != 0
-      System::Call '*$1(i 64)'
-      System::Call 'kernel32::GlobalMemoryStatusEx(p r1)i.r2'
-      ${If} $2 != 0
-        System::Call '*$1(i,i,l .r0)'
-      ${EndIf}
-      System::Free $1
+    ${If} $ISModelFont == ""
+      CreateFont $ISModelFont "$(^Font)" "$(^FontSize)" 700
     ${EndIf}
-    ${If} $0 L>= ${IS_STANDARD_MEMORY}
-      StrCpy $ISTier "standard"
-      StrCpy $1 "$(IS_Standard)   ${IS_STANDARD_SIZE}"
-      StrCpy $2 "$(IS_StandardTools)"
-    ${Else}
-      StrCpy $ISTier "light"
-      StrCpy $1 "$(IS_Light)   ${IS_LIGHT_SIZE}"
-      StrCpy $2 "$(IS_LightTools)"
-    ${EndIf}
-
-    ${NSD_CreateRadioButton} 3u 3u 292u 14u "$1"
-    Pop $ISRecommend
-    ${NSD_OnClick} $ISRecommend ISModelChanged
-    ${NSD_CreateLabel} 15u 20u 280u 33u "$2"
+    ${NSD_CreateRadioButton} 3u 0u 292u 13u "$(IS_Light)"
+    Pop $ISLight
+    SendMessage $ISLight ${WM_SETFONT} $ISModelFont 0
+    ${NSD_OnClick} $ISLight ISModelChanged
+    ${NSD_CreateLabel} 15u 14u 280u 26u "$(IS_LightTools)"
     Pop $0
-    ${NSD_CreateRadioButton} 3u 57u 292u 14u "$(IS_Skip)"
+    ${NSD_CreateRadioButton} 3u 41u 292u 13u "$(IS_Standard)"
+    Pop $ISStandard
+    SendMessage $ISStandard ${WM_SETFONT} $ISModelFont 0
+    ${NSD_OnClick} $ISStandard ISModelChanged
+    ${NSD_CreateLabel} 15u 55u 280u 33u "$(IS_StandardTools)"
+    Pop $0
+    ${NSD_CreateRadioButton} 3u 89u 292u 13u "$(IS_Skip)"
     Pop $ISSkip
+    SendMessage $ISSkip ${WM_SETFONT} $ISModelFont 0
     ${NSD_OnClick} $ISSkip ISModelChanged
-    ${NSD_CreateLabel} 15u 74u 280u 24u "$(IS_Later)"
+    ${NSD_CreateLabel} 15u 103u 280u 17u "$(IS_Later)"
     Pop $0
-    ${NSD_CreateLabel} 3u 104u 292u 35u "$(IS_Confirm)"
+    ${NSD_CreateLabel} 3u 122u 292u 18u "$(IS_Confirm)"
     Pop $0
 
-    ; Preserve a previous choice if the user navigates back a page.
-    ${If} $ISModelChoice == "skip"
+    ; Only restore an explicit choice after Back. On first entry all
+    ; three buttons remain unchecked, including Skip.
+    GetDlgItem $0 $HWNDPARENT 1
+    ${If} $ISModelChoice == "light"
+      ${NSD_Check} $ISLight
+    ${ElseIf} $ISModelChoice == "standard"
+      ${NSD_Check} $ISStandard
+    ${ElseIf} $ISModelChoice == "skip"
       ${NSD_Check} $ISSkip
     ${Else}
-      ${NSD_Check} $ISRecommend
-      StrCpy $ISModelChoice "$ISTier"
+      EnableWindow $0 0
     ${EndIf}
     nsDialogs::Show
   FunctionEnd
 
   Function ISModelChanged
     Pop $0
-    ${If} $0 == $ISRecommend
-      StrCpy $ISModelChoice "$ISTier"
-    ${Else}
+    ${If} $0 == $ISLight
+      StrCpy $ISModelChoice "light"
+    ${ElseIf} $0 == $ISStandard
+      StrCpy $ISModelChoice "standard"
+    ${ElseIf} $0 == $ISSkip
       StrCpy $ISModelChoice "skip"
+    ${Else}
+      Return
+    ${EndIf}
+    GetDlgItem $0 $HWNDPARENT 1
+    EnableWindow $0 1
+  FunctionEnd
+
+  Function ISModelLeave
+    ; A keyboard shortcut or an explicit Next command must not bypass
+    ; the requirement to choose, even when the button is disabled.
+    ${If} $ISModelChoice == ""
+      Abort
     ${EndIf}
   FunctionEnd
 !macroend

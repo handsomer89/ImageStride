@@ -1,0 +1,111 @@
+// node tests/desktop/preview-tiers.mjs [path/to/ImageStride.exe]
+// Real files, isolated profiles. Run with at least 14 GiB of RAM and 8 GiB
+// free. This exercises a 96 MP manual read, not a routine startup test.
+import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { PNG } from 'pngjs'
+import { expect, session, workspace } from './session.mjs'
+
+const ctx = await workspace('preview-tiers')
+const rows = [[6000, 4000], [8000, 6000], [12000, 8000]]
+const name = (width) => 'grid-' + width + '.png'
+function grid(width, height) {
+  const png = new PNG({ width, height })
+  const words = new Uint32Array(png.data.buffer, png.data.byteOffset, width * height)
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++)
+      words[y * width + x] = 0xff340000 | ((y % 256) << 8) | (x % 256)
+  return PNG.sync.write(png, { filterType: 0, deflateLevel: 1 })
+}
+for (const [w, h] of rows) await writeFile(join(ctx.work, name(w)), grid(w, h))
+
+for (const profile of ['auto', 'standard']) {
+  const target = profile === 'auto' ? ctx : await workspace('preview-standard')
+  if (profile === 'standard') await writeFile(join(target.profile, 'window.json'), JSON.stringify({ memory: profile }))
+  await session(target, async ({ page, btn, canvas, choose, numeric }) => {
+    const { memoryProfile, compact, ramGiB, availableGiB } = await page.evaluate(async () => {
+      const { memoryProfile, compact, previewMemory } = window.imageStride
+      return { memoryProfile, compact, ...await previewMemory() }
+    })
+    assert.equal(memoryProfile, profile)
+    assert.ok(ramGiB >= 14 && availableGiB >= 8, '请在有足够内存的测试环境运行')
+    assert.equal(compact, profile === 'auto' && ramGiB < 20)
+    console.log({ profile, compact, ramGiB, availableGiB })
+    const viewer = page.locator('.isv-viewer')
+    const tile = viewer.locator('.isv-pixel-tile[data-side=edited]')
+    const actual = btn('100%', viewer)
+    const fit = btn('适应', viewer)
+    const read = async (w, h) => {
+      await expect(tile).toBeVisible()
+      const info = await tile.evaluate((c) => {
+        const x = Math.floor(c.width / 2), y = Math.floor(c.height / 2)
+        return {
+          size: [+c.dataset.imageWidth, +c.dataset.imageHeight],
+          x: x + Number(c.dataset.offsetX), y: y + Number(c.dataset.offsetY),
+          pixel: Array.from(c.getContext('2d').getImageData(x, y, 1, 1).data),
+        }
+      })
+      assert.deepEqual(info.size, [w, h])
+      assert.deepEqual(info.pixel, [info.x % 256, info.y % 256, 52, 255])
+    }
+    const timed = async () => {
+      await actual.evaluate((b) => {
+        const viewer = b.closest('.isv-viewer')
+        window.previewTime = null
+        b.addEventListener('click', () => {
+          const start = performance.now()
+          const observer = new MutationObserver(() => {
+            if (viewer.dataset.preview !== 'ready') return
+            observer.disconnect()
+            window.previewTime = performance.now() - start
+          })
+          observer.observe(viewer, { attributes: true, attributeFilter: ['data-preview'] })
+        }, { capture: true, once: true })
+      })
+      await actual.click()
+      await expect(viewer).toHaveAttribute('data-preview', 'ready')
+      const elapsed = await page.evaluate(() => window.previewTime)
+      assert.equal(typeof elapsed, 'number')
+      return Math.round(elapsed * 10) / 10
+    }
+    for (const [w, h] of rows) {
+      if (profile === 'standard' && w === 6000) continue
+      await choose([join(ctx.work, name(w))])
+      await page.keyboard.press('Control+o')
+      await expect(viewer.locator('.isv-meta')).toContainText(name(w))
+      await expect(canvas).toBeVisible()
+      await expect(viewer).toHaveAttribute('data-preview', 'proxy')
+      const proxy = await canvas.evaluate((c) => c.width)
+      assert.ok(proxy <= (compact ? 2048 : 3072))
+      if (w * h > (compact ? 25e6 : 48e6)) {
+        await actual.click()
+        await expect(viewer.locator('.isv-quality')).toHaveText('代理预览 · 高清受限')
+        await expect(tile).toHaveCount(0)
+        console.log({ profile, w, proxy, limited: true })
+        if (profile === 'standard') {
+          await btn('原片检查', viewer).click()
+          await expect(viewer).toHaveAttribute('data-inspection', 'ready')
+          await read(w, h)
+          await page.keyboard.press('Escape')
+          await expect(tile).toHaveCount(0)
+          console.log('96 MP 手动原片检查像素通过')
+        }
+      } else {
+        const firstMs = await timed()
+        await read(w, h)
+        await fit.click()
+        await expect(viewer).toHaveAttribute('data-preview', 'proxy')
+        const warmMs = await timed()
+        await read(w, h)
+        await fit.click()
+        await numeric('曝光', 0.36)
+        await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible()
+        const editedMs = await timed()
+        await expect(tile).toBeVisible()
+        console.log({ profile, w, proxy, firstMs, warmMs, editedMs })
+      }
+      await fit.click()
+    }
+  })
+}

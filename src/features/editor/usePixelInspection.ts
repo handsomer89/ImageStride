@@ -209,7 +209,7 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
         !event.isComposing &&
         !(
           event.target instanceof Element &&
-          event.target.closest('input,textarea,select,dialog,[role="dialog"],.isv-check[open]')
+          event.target.closest('input,textarea,select,dialog,[role="dialog"]')
         )
       ) {
         event.preventDefault()

@@ -8,16 +8,16 @@ const { availableParallelism, freemem, totalmem } = require('node:os')
 const { dirname, join } = require('node:path')
 const { cameraSummary } = require('./camera.cjs')
 
-const target = process.platform + '-' + process.arch
-const binary = process.platform === 'win32' ? 'imagestride-raw.exe' : 'imagestride-raw'
+const { rawTarget } = require('./target.cjs')
+const target = rawTarget()
 function nativePath(compare = false) {
-  if (!['win32-x64', 'linux-x64'].includes(target)) return
+  if (!target) return
   // In Electron this worker lives in resources/app.asar.unpacked/desktop/raw.
   // Never search PATH, a project directory or userData for an executable.
   const root = join(__dirname, '..', '..')
   if (root.endsWith('app.asar.unpacked') || root.endsWith('app.asar'))
-    return join(dirname(root), 'native-raw', binary)
-  return join(root, '.cache', 'native-raw', compare ? 'compare-wasm' : '', target, binary)
+    return join(dirname(root), 'native-raw', target.id, target.binary)
+  return join(root, '.cache', 'native-raw', compare ? 'compare-wasm' : '', target.id, target.binary)
 }
 
 // A cache lookup must not launch the helper. The worker independently
@@ -27,7 +27,7 @@ async function expectedRawVariant(fbdd, recover) {
   if (file) {
     try {
       await access(file, constants.X_OK)
-      if (process.platform === 'win32') await access(join(dirname(file), 'vcomp140.dll'))
+      for (const lib of target.libraries) await access(join(dirname(file), lib))
       return pngVariant('libraw-native', nativeVersion, fbdd, recover)
     } catch {}
   }
@@ -109,7 +109,7 @@ async function nativeBitmap({ file, thumbnail, linear, fbdd, recover, compare = 
   if (!executable) throw invalid()
   // Avoid a loader error dialog or resolving an unrelated OpenMP DLL if
   // the installed copy has been removed.
-  if (process.platform === 'win32') await access(join(dirname(executable), 'vcomp140.dll'))
+  for (const lib of target.libraries) await access(join(dirname(executable), lib))
   const mode = thumbnail ? 't' : linear ? 'l' : 'p'
   const threads = threadCount(thumbnail)
   const reader = frameReader({ mode, fbdd, recover, threads, compare })

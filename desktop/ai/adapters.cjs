@@ -80,8 +80,8 @@ function graphicsAdapters() {
 }
 
 function deviceOrder(adapters, preferred) {
-  // If Windows blocks the probe, still try DirectML's default adapter.
-  if (!adapters) return
+  // Only try validated hardware. A blocked or unsupported probe means CPU.
+  if (!adapters) return []
   const selected = adapters.find((a) => a.key === preferred)
   return selected ? [selected.deviceId] : adapters.map((a) => a.deviceId)
 }

@@ -16,9 +16,8 @@ import { desktop, type RawCacheState } from '../../platform/desktop'
 import type { PerformanceProfile } from '../../platform/generation'
 import { recommendedSize } from '../../engine/generation/quality'
 import { messageOf, useGeneration } from '../generation/GenerationModels'
-import { installed } from '../../platform/models'
-import QuickDownload from '../models/QuickDownload'
-import { reuseModels } from '../../core/strategies'
+import { chooseBundle } from '../../platform/models'
+import QuickDownload, { bytes } from '../models/QuickDownload'
 import { ModelButton, useModels, type OpenModels } from '../models/ModelCenter'
 import { LanguagePicker, Updates, type Preferences } from './Updates'
 import AppearanceSettings from './AppearanceSettings'
@@ -137,7 +136,7 @@ function GenerationPerformance() {
           recommendedSize(plan.resolution, hardware, plan.compact),
         )}
         {tr(plan.reason)}
-        {s.compact ? tr('当前应用采用节省内存模式，限制后台保留权重。') : ''}
+        {s.compact ? tr('为节省内存，当前限制后台保留的模型权重。') : ''}
       </p>
       {plan.recommendInt4 && <p>{tr('建议在生成模型中查看 INT4 轻量方案，需另行安装。')}</p>}
       <div className="is-cache-row">
@@ -161,15 +160,50 @@ function GenerationPerformance() {
 
 function EverydayModels({ open, dismiss }: { open: OpenModels; dismiss?: () => void }) {
   const library = useModels()
+  const selected = library.plans?.find((plan) => plan.tier === library.tier)
+  const transferring = selected?.ids.some((id) =>
+    ['queued', 'downloading', 'checking'].includes(library.state[id]?.state ?? ''),
+  )
   return (
     <>
-      <QuickDownload
-        library={library}
-        ids={reuseModels(library.recommendation?.ids ?? [], installed)}
-        recommended
-        customize={() => open()}
-        dismiss={dismiss}
-      />
+      <div className="mc-bundles" role="group" aria-label={tr('常用模型')}>
+        {library.plans?.map(({ tier, bytes: size }) => {
+          const light = tier === 'light'
+          const title = tr(light ? '轻量模型' : '精细模型')
+          const summary = tr(light ? '轻量姿态和超分，下载量更小' : '精细姿态和超分，另含降噪与匀肤')
+          return (
+            <button
+              key={tier}
+              type="button"
+              aria-label={title}
+              aria-description={bytes(size) + ' · ' + summary}
+              aria-pressed={tier === library.tier}
+              disabled={transferring}
+              onClick={() => chooseBundle(tier)}
+            >
+              <span><strong>{title}</strong> {bytes(size)}</span>
+              <small>{summary}</small>
+            </button>
+          )
+        })}
+      </div>
+      {selected || !library.plans?.length ? (
+        <QuickDownload
+          library={library}
+          ids={selected?.ids ?? []}
+          bundle
+          customize={() => open()}
+          dismiss={dismiss}
+        />
+      ) : (
+        <section className="mc-quick">
+          <p>{tr('选择一组模型查看清单。确认后才会联网下载，已安装的文件会保留。')}</p>
+          <div className="mc-quick-actions">
+            <button type="button" onClick={() => open()}>{tr('自定义或导入')}</button>
+            {dismiss && <button type="button" onClick={dismiss}>{tr('暂不下载')}</button>}
+          </div>
+        </section>
+      )}
       <button
         className="mc-generation-link"
         aria-label={tr('生成模型')}
@@ -180,7 +214,7 @@ function EverydayModels({ open, dismiss }: { open: OpenModels; dismiss?: () => v
         <span>
           <b>{tr('生成模型')}</b>
           <small>
-            {tr('千问权重约 10.45–16.10 GiB，另需生成引擎。可复用已有权重，推荐方案不含这些文件。')}
+            {tr('千问权重约 10.45–16.10 GiB，另需生成引擎。可复用已有权重，两组均不含这些文件。')}
           </small>
         </span>
         <ChevronRight size={15} />
@@ -268,7 +302,9 @@ export default function Settings({
                   <b>{tr('GPU 加速')}</b>
                   <small>
                     {accelerated ? tr('GPU 预览') : tr('CPU 预览')} ·{' '}
-                    {desktop?.compact ? tr('节省内存') : tr('标准模式')}
+                    {desktop.memoryProfile === 'auto' && !desktop.limitDetail
+                      ? tr('自动 · {0} px', desktop.compact ? '2048' : '3072')
+                      : desktop.compact ? tr('节省内存') : tr('标准模式')}
                   </small>
                 </span>
                 <ChevronRight size={15} />

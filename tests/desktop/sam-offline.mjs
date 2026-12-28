@@ -45,6 +45,7 @@ async function predict(frame, points, reused) {
   assert.ok(validRequest(request, compact))
   const result = await runtime.infer({
     ...request,
+    deviceIds: gpu ? [0] : [],
     id: 'sam-decoder',
     location: join(folder, definition('sam-decoder').file),
     encoderLocation: join(folder, definition('sam-encoder').file),

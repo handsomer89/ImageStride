@@ -83,7 +83,7 @@ export default function VisionDevice({ enabled }: { enabled: boolean }) {
         ) : devices === undefined ? (
           tr('正在检测 DirectX 12 设备…')
         ) : devices === null ? (
-          tr('无法读取显卡列表，将尝试默认 DirectML 设备，失败时使用 CPU。')
+          tr('无法读取显卡列表，常规 AI 使用 CPU。')
         ) : !devices.length ? (
           tr('未发现可用的 DirectML 显卡，常规 AI 使用 CPU。')
         ) : chosen ? (

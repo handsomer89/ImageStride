@@ -2,7 +2,47 @@
 
 const { readdir, writeFile } = require('node:fs/promises')
 const { join } = require('node:path')
-const { modelPlan, standardMemory } = require('../models/recommend.cjs')
+const { definition } = require('../models/manifest.cjs')
+const { modelPlan } = require('../models/recommend.cjs')
+
+// Keep both lists in the same order as the download, including dependencies.
+// Short English captions leave room for the actual model names in the wizard.
+const captions = {
+  face: 'Face',
+  yunet: 'Groups',
+  'pose-lite': 'Pose',
+  'pose-heavy': 'Pose',
+  segment: 'Selection',
+  matte: 'Matting',
+  quick: 'Upscale',
+  denoise: 'Denoise',
+  detail: 'Upscale',
+  smooth: 'Skin tone',
+}
+
+function planLabels(tier) {
+  const { ids, bytes } = modelPlan(tier)
+  const zh = []
+  const en = []
+  for (const id of ids) {
+    const { name, model } = definition(id)
+    const network = id === 'smooth' ? 'U-Net' : model
+    // These strings become NSIS literals, then Win32 Static control text.
+    if (!captions[id] || /["$&\r\n]/.test(name + network)) throw Error('无法生成安装页模型说明 ' + id)
+    zh.push(name.split(' · ')[0] + '（' + network + '）')
+    en.push(captions[id] + ' (' + network + ')')
+  }
+  // Two entries per line keep network names intact at common display scales.
+  const list = (items, separator) =>
+    items.map((text, i) => (i && i % 2 === 0 ? '$\\r$\\n' : '') + text).join(separator)
+  const prefix = '!define IS_' + tier.toUpperCase()
+  return [
+    prefix + '_SIZE "' + (bytes / 1024 ** 2).toFixed(1) + ' MiB"',
+    prefix + '_COUNT ' + ids.length,
+    prefix + '_MODELS_ZH "' + list(zh, '、') + '"',
+    prefix + '_MODELS_EN "' + list(en, ', ') + '"',
+  ]
+}
 
 // Build the allow-list into the setup and uninstaller. Never trust a list
 // picked up from the destination directory. The only variable files belong
@@ -31,14 +71,8 @@ async function prepareLayout(appOutDir, output) {
   await collect('')
   if (!files.has('ImageStride.exe') || !files.has('resources\\app.asar'))
     throw Error('应用程序文件不完整，停止生成目录清单。')
-  // Compile the threshold and displayed download sizes alongside the
-  // immutable directory inventory. No model files enter the installer.
-  const size = (tier) => (modelPlan(tier).bytes / 1024 ** 2).toFixed(1) + ' MiB'
-  const lines = [
-    '!define IS_STANDARD_MEMORY ' + standardMemory,
-    '!define IS_LIGHT_SIZE "' + size('light') + '"',
-    '!define IS_STANDARD_SIZE "' + size('standard') + '"',
-  ]
+  // The installer embeds only descriptions. No model files enter the package.
+  const lines = [...planLabels('light'), ...planLabels('standard')]
   for (const [type, paths] of [
     ['File', files],
     ['Directory', folders],

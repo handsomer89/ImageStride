@@ -11,6 +11,7 @@ import type { RawLinearFrame } from '../../src/engine/rawLinear.ts'
 import * as raw from '../../desktop/raw.cjs'
 import { openLibrary } from '../../desktop/library.cjs'
 import { nativePath, frameReader, threadCount } from '../../desktop/raw/native.cjs'
+import { rawResources, rawTarget } from '../../desktop/raw/target.cjs'
 import { makeDng } from '../fixtures/dng.mjs'
 
 const native = { skip: existsSync(nativePath() || '') ? false : 'Run npm run build:raw for native checks' }
@@ -32,6 +33,26 @@ async function workerDecode(file: string, backend: string, fbdd = 0, recover = f
   assert.ok(result?.png, result?.error)
   return result
 }
+
+test('packaging and runtime isolate platform-specific RAW resources and decline unsupported targets', () => {
+  for (const [platform, binary, libs] of [
+    ['win32', 'imagestride-raw.exe', ['vcomp140.dll']],
+    ['linux', 'imagestride-raw', []],
+  ] as const) {
+    const id = platform + '-x64'
+    assert.deepEqual(rawResources(platform, 'x64'), {
+      from: '.cache/native-raw/' + id, to: 'native-raw/' + id, filter: [binary, ...libs],
+    })
+    assert.deepEqual(rawTarget(platform, 'x64'), { id, binary, libraries: libs })
+  }
+  for (const [os, arch] of [['darwin', 'arm64'], ['win32', 'arm64'], ['linux', '../x64']]) {
+    assert.equal(rawTarget(os, arch), undefined)
+    assert.equal(rawResources(os, arch), undefined)
+  }
+  const target = rawTarget()
+  if (target) assert.ok(nativePath().endsWith(join('.cache', 'native-raw', target.id, target.binary)))
+  else assert.equal(nativePath(), undefined)
+})
 
 test('native thread budget respects memory pressure and leaves thumbnails single-threaded', () => {
   const gb = 1024 ** 3

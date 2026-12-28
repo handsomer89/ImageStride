@@ -91,7 +91,7 @@ test('DXGI 识别 AMD、Intel 核显和 NVIDIA，按专用显存择优，不改�
   assert.deepEqual(deviceOrder(cards, second.key), [2])
   assert.equal(cards[0].vendor, 'nvidia')
   assert.deepEqual(deviceOrder([], 'auto'), [])
-  assert.equal(deviceOrder(undefined, 'auto'), undefined)
+  assert.deepEqual(deviceOrder(undefined, 'auto'), [])
   for (const malformed of [null, {}, [intel, intel], [{ ...intel, index: -1 }], [{ ...amd, shared: '10' }]])
     assert.equal(parseAdapters(JSON.stringify(malformed)), undefined)
 })

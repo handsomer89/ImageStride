@@ -289,7 +289,7 @@ for (const [model, location] of [
       const runtime = createRuntime()
       try {
         for (const compact of [false, true]) {
-          const options = { task: 'denoise', location, id: model, gpu, compact, strength: 60 }
+          const options = { task: 'denoise', location, id: model, gpu, deviceIds: gpu ? [0] : [], compact, strength: 60 }
           const full = await runtime.infer({ ...options, ...source })
           assert.equal(full.backend, gpu ? 'DirectML' : 'CPU')
           const data = packet(image, rect, model, compact)

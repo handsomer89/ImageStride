@@ -7,7 +7,8 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { recommendedModels, standardMemory } from '../../desktop/models/recommend.cjs'
+import { definition } from '../../desktop/models/manifest.cjs'
+import { modelPlan } from '../../desktop/models/recommend.cjs'
 import { verifyAgreementWizard } from './installer-agreement.mjs'
 import { verifyDirectoryGuard } from './installer-directory.mjs'
 
@@ -37,44 +38,41 @@ const page = await readFile(join(root, 'desktop/installer/models.nsh'), 'utf8')
 assert.equal(page.match(/nsDialogs::Show/g)?.length, 1)
 // The controls are real Win32 controls. Instead of waiting for a user, exercise
 // the actual callback in the newly created dialog and proceed immediately.
+const state = (label) => String.raw`
+    #{NSD_GetState} $ISLight $1
+    #{NSD_GetState} $ISStandard $2
+    #{NSD_GetState} $ISSkip $3
+    GetDlgItem $4 $HWNDPARENT 1
+    System::Call 'user32::IsWindowEnabled(p r4)i.r5'
+    FileWrite $6 "${label}=$ISModelChoice,$1,$2,$3,$5$\r$\n"`
 const checks = String.raw`
     FileOpen $7 "$EXEDIR\labels.txt" w
-    #{NSD_GetText} $ISRecommend $1
+    #{NSD_GetText} $ISLight $1
+    FileWriteUTF16LE $7 "$1$\r$\n"
+    #{NSD_GetText} $ISStandard $1
     FileWriteUTF16LE $7 "$1$\r$\n"
     #{NSD_GetText} $ISSkip $1
     FileWriteUTF16LE $7 "$1$\r$\n"
+    FileWriteUTF16LE $7 "$(IS_LightTools)$\r$\n$\r$\n$(IS_StandardTools)$\r$\n"
     FileClose $7
     FileOpen $6 "$EXEDIR\choices.txt" w
-    #{NSD_GetState} $ISRecommend $1
-    #{NSD_GetState} $ISSkip $2
-    FileWrite $6 "initial=$ISModelChoice,$1,$2$\r$\n"
+    ${state('initial')}
+    SendMessage $ISLight #{BM_CLICK} 0 0
+    ${state('light')}
+    SendMessage $ISStandard #{BM_CLICK} 0 0
+    ${state('standard')}
     SendMessage $ISSkip #{BM_CLICK} 0 0
-    #{NSD_GetState} $ISRecommend $1
-    #{NSD_GetState} $ISSkip $2
-    FileWrite $6 "skip=$ISModelChoice,$1,$2$\r$\n"
-    #{If} $testMode != "skip"
-      SendMessage $ISRecommend #{BM_CLICK} 0 0
-      #{NSD_GetState} $ISRecommend $1
-      #{NSD_GetState} $ISSkip $2
-      FileWrite $6 "again=$ISModelChoice,$1,$2$\r$\n"
+    ${state('skip')}
+    #{If} $testMode == "standard"
+      SendMessage $ISStandard #{BM_CLICK} 0 0
+    #{ElseIf} $testMode != "skip"
+      SendMessage $ISLight #{BM_CLICK} 0 0
     #{EndIf}
+    ${state('final')}
     FileClose $6
     Abort`.replaceAll('#{', '$' + '{')
-// Exercise both sides of the 64-bit threshold as well as actual system
-// memory. Only this isolated copy receives the two synthetic values.
-const comparison = '${If} $0 L>= ${IS_STANDARD_MEMORY}'
-assert.ok(page.includes(comparison))
-const inject = String.raw`
-    #{If} $testMode == "light"
-      StrCpy $0 "${standardMemory - 1}"
-    #{ElseIf} $testMode == "standard"
-      StrCpy $0 "${standardMemory}"
-    #{EndIf}
-    ${comparison}`.replaceAll('#{', '$' + '{')
-await writeFile(
-  join(work, 'page.nsh'),
-  page.replace(comparison, () => inject).replace('nsDialogs::Show', () => checks),
-)
+assert.doesNotMatch(page, /GlobalMemoryStatusEx|IS_STANDARD_MEMORY|Recommended|推荐/)
+await writeFile(join(work, 'page.nsh'), page.replace('nsDialogs::Show', () => checks))
 const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 const harness = String.raw`Unicode true
 Name "ImageStride 模型选择测试"
@@ -103,6 +101,10 @@ Function .onInit
     StrCpy $LANGUAGE 1033
   #{EndIf}
   StrCpy $INSTDIR "$EXEDIR\fixture"
+  ; Re-entering the page after Back restores only a user's previous selection.
+  #{If} $testMode == "restore"
+    StrCpy $ISModelChoice "standard"
+  #{EndIf}
   #{If} $testMode == "existing"
     StrCpy $PerUserInstallationFolder "$INSTDIR"
   #{ElseIf} $testMode == "existing-system"
@@ -133,19 +135,40 @@ for (const mode of modes) {
   assert.ok(!existsSync(choices), mode)
   assert.ok(!existsSync(marker), mode)
 }
-for (const mode of ['', 'en', 'light', 'standard', 'skip']) {
-  const plan = recommendedModels(
-    mode === 'light' ? standardMemory - 1 : mode === 'standard' ? standardMemory : undefined,
-  )
-  run(mode ? [mode] : [])
-  const labels = await readFile(join(work, 'labels.txt'), 'utf16le')
-  assert.match(labels, mode === 'en' ? /Recommended .*\r\nSkip for now/ : /推荐 .*\r\n暂不下载/)
-  assert.ok(labels.includes((plan.bytes / 1024 ** 2).toFixed(1) + ' MiB'))
-  const expected = ['initial=' + plan.tier + ',1,0', 'skip=skip,0,1']
-  if (mode !== 'skip') expected.push('again=' + plan.tier + ',1,0')
+const states = {
+  light: 'light,1,0,0,1',
+  standard: 'standard,0,1,0,1',
+  skip: 'skip,0,0,1,1',
+}
+for (const mode of ['light', 'standard', 'skip', 'en', 'restore']) {
+  run([mode])
+  const labels = (await readFile(join(work, 'labels.txt'), 'utf16le')).trim().split('\r\n')
+  const names =
+    mode === 'en'
+      ? ['Lightweight models', 'High-detail models', 'Skip for now']
+      : ['轻量模型', '精细模型', '暂不下载']
+  for (const [index, name] of names.entries()) assert.ok(labels[index].startsWith(name), name)
+  for (const [i, tier] of ['light', 'standard'].entries()) {
+    const plan = modelPlan(tier)
+    const list = labels.slice(3).join('\r\n').split('\r\n\r\n')[i]
+    assert.ok(labels[i].includes((plan.bytes / 1024 ** 2).toFixed(1) + ' MiB'))
+    assert.equal(list.split(mode === 'en' ? ', ' : '、').length, plan.ids.length)
+    for (const id of plan.ids) {
+      const model = id === 'smooth' ? 'U-Net' : definition(id).model
+      assert.ok(list.includes(model), model)
+    }
+  }
+  assert.ok(labels[2].includes('0 MiB'))
+  const choice = mode in states ? mode : 'light'
+  const expected = [
+    'initial=' + (mode === 'restore' ? states.standard : ',0,0,0,0'),
+    'light=' + states.light,
+    'standard=' + states.standard,
+    'skip=' + states.skip,
+    'final=' + states[choice],
+  ]
   assert.deepEqual((await readFile(choices, 'utf8')).trim().split('\r\n'), expected)
   const saved = await readFile(marker, 'utf8')
-  const choice = mode === 'skip' ? 'skip' : plan.tier
   assert.match(saved, new RegExp('^\\[models\\]\\r\\nbatch=\\d{18}\\r\\nchoice=' + choice + '\\r\\n$'))
 }
 for (const mode of modes) {
@@ -153,4 +176,4 @@ for (const mode of modes) {
   run([mode])
   assert.ok(!existsSync(marker), mode + ' 升级后不能保留旧选择')
 }
-console.log('模型向导中英文、硬件推荐和大小、暂不下载、首次安装、静默及升级测试全部通过', work)
+console.log('模型向导中英文、无预选、三项互斥和大小、返回恢复、首次安装、静默及升级测试全部通过', work)

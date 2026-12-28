@@ -1,3 +1,4 @@
+import { ModelButton } from '../models/ModelHint'
 import { tr } from '../../i18n/index'
 import { ScanSearch, Settings2, Columns2 } from 'lucide-react'
 import { useSyncExternalStore } from 'react'
@@ -93,9 +94,12 @@ export function AdvancedDetail({ preserve, change, models, start, result, plan, 
       <div className="gw-inline">
         <button onClick={() => models(model)}>{tr('选择超清算法')}</button>
         {result && plan && (
-          <button disabled={disabled || !ready} className="is-intensive" onClick={() => start(model)}>
+          <ModelButton
+            requires={!disabled && !classic ? [model] : undefined}
+            disabled={disabled || !ready} className="is-intensive" onClick={() => start(model)}
+          >
             {tr('重新超分')}
-          </button>
+          </ModelButton>
         )}
       </div>
     </>
@@ -152,7 +156,8 @@ export default function DetailControls({
       {show && needed && (
         <>
           <div className="gw-inline">
-            <button
+            <ModelButton
+              requires={!disabled && !classic ? [model] : undefined}
               className="is-intensive"
               aria-label={tr('原片细节')}
               title={tr('只增强这次的生成内容，不重新运行千问')}
@@ -161,7 +166,7 @@ export default function DetailControls({
             >
               <ScanSearch size={14} />
               {tr('原片细节')}
-            </button>
+            </ModelButton>
             <button className="gw-detail-model" onClick={() => models(model)} title={tr('算法选择 · 二倍超清')} aria-label={tr('查看超清模型')}>
               <Settings2 size={14} />
               {ready ? modelTitle(model) : tr('选择超清算法')}

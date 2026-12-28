@@ -31,7 +31,7 @@ export type ModelInfo = {
   sourcePage: string
   sources: string[]
 }
-export type Recommendation = {
+export type ModelPlan = {
   tier: 'light' | 'standard'
   ids: ModelId[]
   bytes: number
@@ -96,8 +96,8 @@ export type ModelBridge = {
     catalog: ModelInfo[]
     states: ModelState[]
     initial: ModelId[]
-    initialMode?: 'recommend' | 'custom' | 'skip'
-    recommendation?: Recommendation
+    initialMode?: ModelPlan['tier'] | 'custom' | 'skip'
+    plans: ModelPlan[]
   }>
   modelInstall: (ids: ModelId[], proxy: boolean) => Promise<ModelState[]>
   modelCancel: (id: ModelId) => Promise<void>

@@ -285,7 +285,7 @@ function runtimeFixture(t: TestContext) {
   })
   const runtime = require('../../desktop/ai/runtime.cjs').createRuntime()
   read.mock.restore()
-  const infer = (id: string, task: string, compact = false, gpu = true, deviceIds?: number[]) =>
+  const infer = (id: string, task: string, compact = false, gpu = true, deviceIds = [0]) =>
     runtime.infer({ id, task, compact, gpu, deviceIds, width: 1, height: 1, rgba: new Uint8ClampedArray(4) })
   return { rows, infer, runtime, clear: runtime.clear }
 }
@@ -318,11 +318,11 @@ test('损坏的文件不触发 CPU 重试，DirectML 失败只读一次，成功
   assert.equal(rows.reads, 1)
   assert.deepEqual(rows.created, [])
   rows.invalid = false
-  rows.failed.add('dml')
+  rows.failed.add('dml/0')
   const result = await infer('yunet', 'faces')
   assert.ok(result.fallback)
   assert.equal(rows.reads, 2)
-  assert.deepEqual(rows.created, ['dml', 'cpu'])
+  assert.deepEqual(rows.created, ['dml/0', 'cpu'])
   await infer('yunet', 'faces')
   assert.equal(rows.reads, 2)
   await clear()
@@ -357,7 +357,7 @@ test('自动按设备重试，单个模型的失败不影响其他设备和模�
 test('两个后端均失败时不永久把模型标记为 CPU-only', async (t) => {
   const { rows, infer, clear } = runtimeFixture(t)
   t.mock.method(console, 'warn', () => {})
-  rows.failed.add('dml').add('cpu')
+  rows.failed.add('dml/0').add('cpu')
   await assert.rejects(infer('yunet', 'faces'), /backend/)
   rows.failed.clear()
   assert.equal((await infer('yunet', 'faces')).backend, 'DirectML')

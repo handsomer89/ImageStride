@@ -92,6 +92,30 @@ test('temperature, tint, vibrance and saturation have independent effects', () =
   assert.equal(r, b)
 })
 
+test('exposure and white balance lookup matches the full pixel loop byte for byte', () => {
+  const src = new ImageData(1024, 1)
+  for (let x = 0; x < src.width; x++)
+    src.data.set([x % 256, (37 * x) % 256, (253 * x + 19) % 256, [0, 1, 127, 255][x >> 8]], 4 * x)
+  const original = src.data.slice()
+  for (const soft of [false, true]) {
+    for (const values of [
+      { exposure: -5 },
+      { exposure: 0.36 },
+      { exposure: 5 },
+      { tint: -41, temp: 37 },
+      { exposure: -0.83, temp: -29, tint: 83, brighten: 40, even: 12 },
+    ]) {
+      const params = { ...defaults, ...values }
+      // Sharpness selects the general loop but has no interior pixels to
+      // modify on a single row, making it a reference for the same edits.
+      const reference = processImage(src, { ...params, sharpness: 1 }, [], soft)
+      const result = processImage(src, params, [], soft)
+      assert.deepEqual(result.data, reference.data)
+    }
+  }
+  assert.deepEqual(src.data, original)
+})
+
 test('portrait mask lifts warm hues, protects cool colors and handles narrow images', () => {
   for (const [w, h] of [
     [1, 1],

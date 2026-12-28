@@ -73,6 +73,8 @@ test('只用明确随包提供的执行器，未识别或未捆绑时不会报�
   assert.deepEqual(names(providers(false)), ['cpu'])
   assert.deepEqual(names(providers(true)), ['dml', 'dml', 'cpu'])
   assert.deepEqual(names(providers(true), { ...input, gpu: false }), ['cpu'])
+  assert.deepEqual(attempts({ gpu: true }, providers(true)), [{ name: 'cpu', label: 'CPU' }])
+  assert.deepEqual(attempts({ ...input, deviceIds: [] }, providers(true)), [{ name: 'cpu', label: 'CPU' }])
   assert.deepEqual(attempts({ ...input, cpuFirst: true }, providers(true)).map((x: { name: string }) => x.name),
     ['cpu', 'dml', 'dml'])
 })

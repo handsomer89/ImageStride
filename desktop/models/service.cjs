@@ -5,7 +5,7 @@ const { createInference } = require('../ai/client.cjs')
 const { graphicsAdapters, deviceOrder } = require('../ai/adapters.cjs')
 const { definition, manifest, resolveIds } = require('./manifest.cjs')
 const { installPreference } = require('./selection.cjs')
-const { recommendedModels } = require('./recommend.cjs')
+const { modelPlan } = require('./recommend.cjs')
 const { createModelStore } = require('./store.cjs')
 
 function createModelService({ app, dialog, utilityProcess, win, compact }) {
@@ -45,7 +45,7 @@ function createModelService({ app, dialog, utilityProcess, win, compact }) {
       return {
         catalog,
         states,
-        recommendation: recommendedModels(),
+        plans: [modelPlan('light'), modelPlan('standard')],
         initial: plan?.ids ?? [],
         initialMode: plan?.mode,
       }

@@ -1,3 +1,4 @@
+import { ModelButton } from '../models/ModelHint'
 import { tr } from '../../i18n/index'
 import { useEffect, useRef, useState } from 'react'
 import { ScanSearch } from 'lucide-react'
@@ -150,7 +151,8 @@ export default function DetailPanel({ photo, open, onChange }: Props) {
               onCommit={(strength) => change({ ...value, strength }, true)}
             />
           )}
-          <button
+          <ModelButton
+            requires={!pending && value.regions ? ['segment'] : undefined}
             className="detail-open is-intensive"
             title={tr('使用 AI 模型放大局部，计算量较高')}
             disabled={pending || (!!value.regions && !segmented)}
@@ -158,7 +160,7 @@ export default function DetailPanel({ photo, open, onChange }: Props) {
           >
             <ScanSearch size={14} />
             {pending ? tr('正在读取原图…') : tr('预览细节')}
-          </button>
+          </ModelButton>
         </>
       )}
       {error && (

@@ -171,7 +171,12 @@ function display(chapter) {
 window.addEventListener('scroll', trackPosition, { passive: true })
 window.addEventListener('resize', trackPosition)
 window.addEventListener('resize', revealItem)
-byId('top').onclick = () => visit(current.id)
+// Replace an in-flight End-key animation. An immediate jump alone can
+// leave the remaining keyboard scroll delta below the chapter heading.
+byId('top').onclick = () => {
+  const motion = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+  visit(current.id, [], motion)
+}
 
 
 // Highlight only text nodes. Replacing innerHTML here would lose focus, event
@@ -296,11 +301,11 @@ function openResult(index) {
   }
   visit(hit.id, hit.id === 'raw-cameras' ? [] : terms())
 }
-function visit(id, words = []) {
+function visit(id, words = [], behavior = 'instant') {
   if (location.hash !== '#' + id) history.pushState(null, '', '#' + id)
-  navigate(id, words)
+  navigate(id, words, behavior)
 }
-function navigate(id, words = []) {
+function navigate(id, words = [], behavior = 'instant') {
   const target = byId(id)
   const chapter = chapters.find((entry) => entry.article.contains(target)) || chapters[0]
   hideResults()
@@ -312,7 +317,7 @@ function navigate(id, words = []) {
   section.focus({ preventScroll: true })
   const hit = current.article.querySelector('mark')
   if (hit && !current.name.contains(hit)) hit.scrollIntoView({ block: 'center' })
-  else if (section === current.name) window.scrollTo(0, 0)
+  else if (section === current.name) window.scrollTo({ top: 0, left: 0, behavior })
   else section.scrollIntoView()
   trackPosition()
 }

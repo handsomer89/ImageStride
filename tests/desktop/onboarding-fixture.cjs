@@ -13,11 +13,13 @@ app.getAppPath = () => root
 const profile = realpathSync(app.getPath('userData'))
 assert.equal(dirname(profile), realpathSync(join(root, '.local')))
 assert.match(basename(profile), /^onboarding-[\w-]+$/)
-const probe = (global.modelTest = { requests: [], mode: 'stop', lists: 0 })
-const recommendation = require('../../desktop/models/recommend.cjs')
+const probe = (global.modelTest = { requests: [], batches: [], mode: 'stop', lists: 0 })
+// Force the compact automatic runtime profile regardless of the test host.
+// Neither installer tier is allowed to depend on this simulated capacity.
+require('node:os').totalmem = () => 16 * 1024 ** 3
+const { modelPlan } = require('../../desktop/models/recommend.cjs')
 const tier = app.commandLine.getSwitchValue('model-plan')
-const plan = recommendation.modelPlan(tier)
-recommendation.recommendedModels = () => plan
+const plan = modelPlan(tier)
 const marker = require('../../desktop/models/selection.cjs')
 const read = marker.installPreference
 marker.installPreference = () => read(profile, profile)
@@ -64,6 +66,11 @@ service.createModelService = (opts) => {
     ...opts,
     app: { getPath: app.getPath.bind(app), getVersion: app.getVersion.bind(app), isPackaged: true },
   })
+  const install = models.handlers.modelInstall
+  models.handlers.modelInstall = (ids, proxy) => {
+    probe.batches.push([...ids])
+    return install(ids, proxy)
+  }
   const list = models.handlers.modelList
   models.handlers.modelList = async () => {
     const result = await list()

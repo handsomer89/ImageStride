@@ -64,10 +64,11 @@ function fixture(compact = false) {
   }
   const create = async (
     bytes: Buffer,
-    options: { executionProviders: string[]; enableCpuMemArena: boolean },
+    options: { executionProviders: (string | { name: string })[]; enableCpuMemArena: boolean },
   ) => {
     const id = bytes.toString().slice('fixture:'.length)
-    const provider = options.executionProviders[0]
+    const ep = options.executionProviders[0]
+    const provider = typeof ep === 'string' ? ep : ep.name
     assert.equal(options.enableCpuMemArena, !compact)
     state.attempts.push(provider + '/' + id)
     if (state.failDml && provider === 'dml' && id === 'sam-decoder') throw Error('injected backend error')
@@ -185,7 +186,7 @@ test('编码器或解码器校验出错都停止且不走 CPU 重试，异常输
   for (const id of ['sam-encoder', 'sam-decoder']) {
     const { state, infer, clear } = fixture()
     state.corrupt = id
-    await assert.rejects(infer({ gpu: true }), /校验失败/)
+    await assert.rejects(infer({ gpu: true, deviceIds: [0] }), /校验失败/)
     assert.ok(!state.attempts.some((s) => s.startsWith('cpu/')))
     assert.ok(!state.attempts.includes('dml/' + id))
     assert.equal(state.alive, 0)
@@ -202,7 +203,7 @@ test('编码器或解码器校验出错都停止且不走 CPU 重试，异常输
 test('模拟 DirectML 解码失败时释放图特征，再在 CPU 使用同次验证的两个权重', async () => {
   const { state, infer, clear } = fixture()
   state.failDml = true
-  const input = { gpu: true }
+  const input = { gpu: true, deviceIds: [0] }
   const first = await infer(input)
   assert.equal(first.backend, 'CPU')
   assert.equal(first.fallback, true)

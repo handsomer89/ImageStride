@@ -7,12 +7,15 @@ const { join, resolve } = require('node:path')
 
 const root = resolve(__dirname, '..')
 const windows = process.platform === 'win32'
-const binary = windows ? 'imagestride-raw.exe' : 'imagestride-raw'
-const target = process.platform + '-' + process.arch
+const { rawTarget } = require('../desktop/raw/target.cjs')
+const target = rawTarget()
 
 function checkRaw(directory, compareWasm = false) {
-  if (windows && !existsSync(join(directory, 'vcomp140.dll'))) throw Error('缺少原生 RAW 解码器的 OpenMP 运行库')
-  const version = execFileSync(join(directory, binary), ['--version'], {
+  if (!target) throw Error('当前系统尚无原生 RAW 构建')
+  for (const lib of target.libraries) {
+    if (!existsSync(join(directory, lib))) throw Error('缺少原生 RAW 运行库 ' + lib)
+  }
+  const version = execFileSync(join(directory, target.binary), ['--version'], {
     cwd: directory,
     encoding: 'utf8',
     windowsHide: true,
@@ -23,11 +26,11 @@ function checkRaw(directory, compareWasm = false) {
 }
 
 function buildRaw(compareWasm = false) {
-  if (process.arch !== 'x64' || (!windows && process.platform !== 'linux'))
+  if (!target)
     throw Error('原生 RAW 目前仅提供 Windows x64 构建和 Linux x64 开发测试')
   const cache = join(root, '.cache', 'native-raw', compareWasm ? 'compare-wasm' : '')
-  const build = join(cache, 'build-' + target)
-  const out = join(cache, target)
+  const build = join(cache, 'build-' + target.id)
+  const out = join(cache, target.id)
   const cmake = (...args) => execFileSync('cmake', args, { cwd: root, stdio: 'inherit', windowsHide: true })
   cmake(
     '-S', 'native/raw', '-B', build,

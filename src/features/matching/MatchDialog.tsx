@@ -1,3 +1,4 @@
+import { ModelButton } from '../models/ModelHint'
 import { tr } from '../../i18n/index'
 import { toolList } from '../editor/toolLabels'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -505,7 +506,8 @@ export default function MatchDialog({
                 {stopping ? tr('暂停中…') : tr('暂停')}
               </button>
             ) : (
-              <button
+              <ModelButton
+                requires={!locked && !available ? ['face'] : undefined}
                 type="button"
                 className="mt-start"
                 disabled={locked || !ready || !scope.length}
@@ -513,7 +515,7 @@ export default function MatchDialog({
               >
                 <ScanFace size={15} />
                 {rows.size ? (pending ? tr('继续匹配') : tr('重新匹配')) : hand ? tr('载入头像') : tr('开始匹配')}
-              </button>
+              </ModelButton>
             )}
           </div>
           {!!rows.size ? (

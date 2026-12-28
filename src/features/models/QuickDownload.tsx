@@ -13,13 +13,13 @@ export function bytes(count: number) {
 export default function QuickDownload({
   library,
   ids,
-  recommended,
+  bundle,
   customize,
   dismiss,
 }: {
   library: ModelLibrary
   ids: ModelId[]
-  recommended?: boolean
+  bundle?: boolean
   customize: () => void
   dismiss?: () => void
 }) {
@@ -34,8 +34,8 @@ export default function QuickDownload({
     ? '重试下载'
     : saved
       ? '继续下载'
-      : recommended
-        ? '下载推荐模型'
+      : bundle
+        ? '下载所选模型'
         : '下载所需模型'
   if (!library.loaded) return <p role="status">{tr('正在读取模型库')}</p>
   if (!items.length) return <p role="alert">{tr(library.error || '模型清单不可用，请重新打开软件。')}</p>
@@ -69,13 +69,11 @@ export default function QuickDownload({
     <section className="mc-quick">
       <div className="mc-quick-heading">
         <strong>
-          {recommended
-            ? tr(library.recommendation?.tier === 'light' ? '推荐 · 轻量' : '推荐 · 标准')
-            : tr('此功能需要的模型')}
+          {bundle ? tr('模型清单') : tr('此功能需要的模型')}
         </strong>
         <small>{tr('已安装 {0} / {1}', items.length - missing.length, items.length)}</small>
       </div>
-      {recommended && <p>{tr('根据本机内存选择常用模型，优先复用已安装版本。可随时在高级设置中调整。')}</p>}
+      {bundle && !library.automatic && <p>{tr('当前使用手动算法，下载不会改动选择。可在高级设置中恢复自动。')}</p>}
       <ul>
         {items.map(({ id, name, bytes: size }) => {
           const state = library.state[id]

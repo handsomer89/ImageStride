@@ -96,9 +96,10 @@ test('通用和轻量图不共用计算会话，设备回退复用同一份已�
       env: {},
       listSupportedBackends: () => [{ name: 'dml', bundled: true }],
       InferenceSession: {
-        create: async (bytes: Buffer, options: { executionProviders: string[] }) => {
+        create: async (bytes: Buffer, options: { executionProviders: (string | { name: string })[] }) => {
           const model = bytes.toString()
-          const backend = options.executionProviders[0]
+          const ep = options.executionProviders[0]
+          const backend = typeof ep === 'string' ? ep : ep.name
           records.push(backend + ' ' + model)
           assert.equal(sessions, 0)
           if (backend === 'dml' && model === 'biref-lite') throw Error('simulated driver error')
@@ -115,7 +116,7 @@ test('通用和轻量图不共用计算会话，设备回退复用同一份已�
   const run = compileFunction(readFileSync(url, 'utf8'), ['require', 'module', 'process', 'console'])
   run((id: string) => inject[id] ?? require(id), module, { env: {} }, { warn() {} })
   const runtime = module.exports.createRuntime()
-  const infer = (id: string) => runtime.infer({ task: 'matte', id, location: id, gpu: true })
+  const infer = (id: string) => runtime.infer({ task: 'matte', id, location: id, gpu: true, deviceIds: [0] })
   assert.equal((await infer('biref')).model, 'biref')
   assert.equal((await infer('biref')).backend, 'DirectML')
   const fallback = await infer('biref-lite')

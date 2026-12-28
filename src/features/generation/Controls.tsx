@@ -1,3 +1,4 @@
+import { ModelButton } from '../models/ModelHint'
 import { tr } from '../../i18n/index'
 import { useMemo, useRef, type ReactNode } from 'react'
 import {
@@ -221,7 +222,8 @@ export function PaintControls({
                   {foreground ? (
                     <span>{tr('保护范围')}</span>
                   ) : (
-                    <button
+                    <ModelButton
+                      requires={['sam-decoder']}
                       disabled={!object.ready}
                       aria-pressed={isPointTool(brush)}
                       aria-keyshortcuts="W"
@@ -234,7 +236,7 @@ export function PaintControls({
                     >
                       <MousePointerClick size={14} />
                       {tr('点选物件')}
-                    </button>
+                    </ModelButton>
                   )}
                   {!object.ready ? (
                     <button

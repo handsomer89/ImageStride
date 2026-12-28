@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { visionAsset } from '../../desktop/vision.cjs'
 import { manifest, resolveIds } from '../../desktop/models/manifest.cjs'
 import { installPreference, installSelection } from '../../desktop/models/selection.cjs'
-import { recommendedModels, modelPlan, standardMemory } from '../../desktop/models/recommend.cjs'
+import { modelPlan } from '../../desktop/models/recommend.cjs'
 import { prepareLayout } from '../../desktop/installer/layout.cjs'
 import { selectedModels, toggleModel } from '../../src/features/models/downloadPlan.ts'
 import type { ModelId } from '../../src/platform/modelTypes.ts'
@@ -109,7 +109,7 @@ test('点击选物采用同一版本的配套文件，先编码再解码，勾�
   assert.deepEqual(toggleModel(manifest, ['abpn', 'sface', 'sam-decoder'], 'face'), ['sam-decoder'])
   assert.deepEqual(selectedModels(manifest, []), [])
 })
-test('安装向导和模型中心按相同的内存阈值、清单、依赖和总下载量推荐常用模型', async (t) => {
+test('安装向导和常用模型共用两档清单、依赖和总下载量，不按内存代选', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'stride-plan-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const app = join(dir, 'app')
@@ -119,20 +119,10 @@ test('安装向导和模型中心按相同的内存阈值、清单、依赖和�
   const path = join(dir, 'layout.nsh')
   await prepareLayout(app, path)
   const layout = await readFile(path, 'utf8')
-  const GiB = 1024 ** 3
-  assert.equal(standardMemory, 20 * GiB)
-  assert.ok(layout.includes('!define IS_STANDARD_MEMORY ' + standardMemory))
-  for (const [ram, tier] of [
-    [NaN, 'light'],
-    [0, 'light'],
-    [16 * GiB, 'light'],
-    [standardMemory - 1, 'light'],
-    [standardMemory, 'standard'],
-    [32 * GiB, 'standard'],
-  ] as const) {
-    const plan = recommendedModels(ram)
+  assert.doesNotMatch(layout, /IS_STANDARD_MEMORY/)
+  for (const tier of ['light', 'standard'] as const) {
+    const plan = modelPlan(tier)
     assert.equal(plan.tier, tier)
-    assert.deepEqual(plan, modelPlan(tier))
     const selected = selectedModels(manifest, plan.ids)
     assert.deepEqual(
       selected.map((m) => m.id),
@@ -160,7 +150,7 @@ test('安装向导和模型中心按相同的内存阈值、清单、依赖和�
   assert.throws(() => modelPlan('other'))
 })
 
-test('新安装仅传递一次推荐或跳过偏好，旧清单按自定义处理，不接受来源或下载指令', async (t) => {
+test('新安装仅传递一次用户选择或跳过偏好，旧清单按自定义处理，不接受来源或下载指令', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'stride-preference-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const profile = join(dir, 'profile')
@@ -182,7 +172,7 @@ test('新安装仅传递一次推荐或跳过偏好，旧清单按自定义处�
   for (const tier of ['light', 'standard', 'skip']) {
     await write('choice=' + tier)
     const expected =
-      tier === 'skip' ? { mode: 'skip', ids: [] } : { mode: 'recommend', ids: modelPlan(tier).ids }
+      tier === 'skip' ? { mode: 'skip', ids: [] } : { mode: tier, ids: modelPlan(tier).ids }
     assert.deepEqual(installPreference(dir, profile), expected)
     assert.equal(installPreference(dir, profile), undefined)
     batch++

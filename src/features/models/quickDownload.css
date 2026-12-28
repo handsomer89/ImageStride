@@ -132,3 +132,43 @@
     border-top: 0;
   }
 }
+.mc-bundles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.mc-bundles button {
+  display: block;
+  text-align: left;
+  padding: 10px 12px;
+  background: var(--bar);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  white-space: normal;
+}
+.mc-bundles span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px;
+  font-size: 12px;
+}
+.mc-bundles strong {
+  font-size: 14px;
+}
+.mc-bundles small {
+  display: block;
+  margin-top: 4px;
+  color: var(--sub);
+  line-height: 1.45;
+}
+.mc-bundles button:hover,
+.mc-bundles button[aria-pressed='true'] {
+  border-color: var(--accent-border);
+}
+.mc-bundles button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--accent-quiet);
+}

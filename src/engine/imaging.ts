@@ -229,9 +229,10 @@ export function processImage(
   softExposure = false,
 ): ImageData {
   const a = { ...defaults, ...adjustments }
-  const { smooth, even, brighten, ...global } = a
+  const { smooth, even, brighten, exposure, temp, tint, ...effects } = a
   const withSkin = smooth || even || brighten || people.length
-  const withGlobal = Object.values(global).some(Boolean)
+  const withEffects = Object.values(effects).some(Boolean)
+  const withGlobal = exposure || temp || tint || withEffects
   if (!withSkin && !withGlobal) return source
   const { data, width, height } = source
   const result = new ImageData(width, height)
@@ -243,6 +244,21 @@ export function processImage(
   }
   const colors = withSkin ? out : data
   const { red, green, blue } = colorGains(a, softExposure)
+  // 仅曝光和白平衡时三个通道独立。用与写入目标相同的取整规则
+  // 预量化查找表，跳过逐像素的亮度计算。透明像素保留原始 RGB。
+  if (!withEffects) {
+    const r = new Uint8ClampedArray(red)
+    const g = new Uint8ClampedArray(green)
+    const b = new Uint8ClampedArray(blue)
+    for (let i = 0; i < data.length; i += 4) {
+      const alpha = data[i + 3]
+      out[i] = alpha ? r[colors[i]] : data[i]
+      out[i + 1] = alpha ? g[colors[i + 1]] : data[i + 1]
+      out[i + 2] = alpha ? b[colors[i + 2]] : data[i + 2]
+      out[i + 3] = alpha
+    }
+    return result
+  }
   const tone = tonalDelta(a)
   const sat = 1 + a.saturation / 100,
     vibrance = a.vibrance / 100

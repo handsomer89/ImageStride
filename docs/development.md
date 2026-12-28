@@ -60,7 +60,7 @@ Windows x64 打包还需要 Visual Studio 2022 的 C++ 桌面开发工具、MSVC
 | `npm run pack:win` | 生成 Windows x64 独立程序目录。 |
 | `npm run build:win -- --publish never` | 同时生成 NSIS 安装包和独立程序目录，不向外发布。 |
 | `npm run dist:win` | 构建并检查安装资源，打包免安装 ZIP，检查压缩包完整性并写入两份发行资产的 `SHA256SUMS.txt`。只写入本机。 |
-| `npm run test:onboarding` | 构建后用隔离的 Electron 资料库检查推荐、跳过、协议、按需确认、批量取消、重启续传、校验失败重试、语言与旧偏好。使用本地合成响应，不下载或运行模型。 |
+| `npm run test:onboarding` | 构建后用隔离的 Electron 资料库检查两档选择与切换、跳过、协议、按需确认、批量取消、重启续传、校验失败重试、语言与旧偏好。使用本地合成响应，不下载或运行模型。 |
 | `npm run test:win` | 检查打包资源、快速关闭、正常启动、基础编辑、图层、保存重开和空模型中心。 |
 | `npm run test:workflow` | 串行检查桌面流程，包括双屏参数窗、收藏、AI 生成图册、自定义布局、默认背景修复、完整修图预设、RAW 影调、衣物、局部选区和导出。运行本地视觉模型，生成窗口只验收操作和工作流，不执行千问采样。另含[成片检查](../tests/desktop/export-proof.mjs)和[副本命名](../tests/desktop/copy-name.mjs) |
 | `npm run test:catalog` | 在隔离[桌面项目](../tests/desktop/catalog.mjs)中检查保存、重启、滚动与照片移出，核对无变更时的写入次数。 |
@@ -74,13 +74,13 @@ Windows x64 打包还需要 Visual Studio 2022 的 C++ 桌面开发工具、MSVC
 
 ### 安装向导与首次下载
 
-[推荐逻辑](../desktop/models/recommend.cjs)根据系统总内存选择轻量或标准方案，以 20 GiB 为界。依赖和字节数取自[视觉模型清单](../desktop/models/manifest.cjs)。[打包脚本](../desktop/installer/layout.cjs)把阈值和两套总量写入 `ImageStride-layout.nsh`，NSIS 在安装机器上读取物理内存，按 64 位字节数比较。修改推荐时同步核对双语说明和[首次下载表](agreement.md#首次下载与跳过)，重新打包，不在安装器里手写文件列表或体积。
+[两档常用模型](../desktop/models/recommend.cjs)由 `modelPlan(tier)` 给出，依赖和字节数取自[视觉模型清单](../desktop/models/manifest.cjs)。[打包脚本](../desktop/installer/layout.cjs)生成 `ImageStride-layout.nsh`，让安装器和应用显示相同的体积。修改档位时同步核对双语说明和[首次下载表](agreement.md#首次下载与跳过)，重新打包。选包不依赖系统内存。
 
-首次交互安装默认选中「推荐」，另有「暂不下载」。[安装向导](../desktop/installer/models.nsh)只在程序目录的 `resources/model-selection.ini` 记录安装批次和 `choice=light`、`choice=standard` 或 `choice=skip`。静默安装、升级或发现已有安装时跳过该页，清除旧偏好文件。通过首次启动协议检查后，[模型服务](../desktop/models/service.cjs)才读取[本次偏好](../desktop/models/selection.cjs)。每位用户在自己的资料目录用 `model-selection-seen.txt` 记录已处理的批次。兼容旧版 `ids=` 列表，只接受清单内的模型，按自定义选择展示。偏好文件不能指定下载地址、代理或允许自动下载。
+首次交互安装提供「轻量模型」「精细模型」「暂不下载」，不预选。[安装向导](../desktop/installer/models.nsh)只在程序目录的 `resources/model-selection.ini` 记录安装批次和选择。轻量写入 `choice=light`，精细沿用 `choice=standard`，暂不下载写入 `choice=skip`。静默安装、升级或发现已有安装时跳过该页，清除旧偏好文件。通过首次启动协议检查后，[模型服务](../desktop/models/service.cjs)才读取[本次偏好](../desktop/models/selection.cjs)。每位用户在自己的资料目录用 `model-selection-seen.txt` 记录已处理的批次。兼容旧版 `ids=` 列表，只接受清单内的模型，按自定义选择展示。偏好文件不能指定下载地址、代理或允许自动下载。
 
-- 运行 `node --experimental-strip-types --test tests/unit/vision.test.ts tests/unit/installer-locales.test.ts`，核对内存分界、依赖、体积、双语控件、旧版兼容和批次去重。
-- 运行 `node tests/desktop/installer.mjs --compile-only`，用 electron-builder 锁定的 NSIS 编译器隔离编译，不执行向导。Windows 上再运行 `node tests/desktop/installer.mjs <makensis.exe 路径>`，核对真实控件、两种内存方案、推荐与跳过、协议勾选、目录保护、静默安装和升级。
-- 在隔离的桌面资料库中检查首次确认。安装时选「推荐」后，接受协议只能显示清单，点击「下载推荐模型」才开始传输。选「暂不下载」时应直接进入工作区。检查「设置 → 常用模型」的下载量是否扣除已有模型，并从「设置 → 高级设置 → 模型与算法」复验自定义与离线导入。生成引擎及权重通过「设置 → 常用模型 → 生成模型」单独管理。
+- 运行 `node --experimental-strip-types --test tests/unit/vision.test.ts tests/unit/installer-locales.test.ts`，核对两档清单、依赖、体积、双语控件、旧版兼容和批次去重。
+- 运行 `node tests/desktop/installer.mjs --compile-only`，用 electron-builder 锁定的 NSIS 编译器隔离编译，不执行向导。Windows 上再运行 `node tests/desktop/installer.mjs <makensis.exe 路径>`，核对真实控件、未选择时无法继续、两档及跳过的记录、协议勾选、目录保护、静默安装和升级。
+- 在隔离的桌面资料库中分别选择两档，确认协议通过后只显示清单，点击「下载所选模型」才开始传输。选「暂不下载」时应直接进入工作区。切换「设置 → 常用模型」时核对 `model-bundle`，确认只复用同一 ID 且通过校验的文件，保留 `model-strategies` 中已有的手动偏好。从「设置 → 高级设置 → 模型与算法」复验自定义与离线导入。生成引擎及权重通过「设置 → 常用模型 → 生成模型」单独管理。
 
 ## 桌面测试与模型准备
 

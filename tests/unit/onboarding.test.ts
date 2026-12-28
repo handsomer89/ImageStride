@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { manifest, definition } from '../../desktop/models/manifest.cjs'
 import { modelPlan } from '../../desktop/models/recommend.cjs'
-import { automaticPreferences, reuseModels } from '../../src/core/strategies.ts'
+import { automaticPreferences } from '../../src/core/strategies.ts'
 import { planProgress } from '../../src/features/models/downloadPlan.ts'
 import { hardwareDelegate } from '../../src/engine/portrait/visionDevice.ts'
 import type { ModelId, ModelInfo } from '../../src/platform/modelTypes.ts'
@@ -15,7 +15,7 @@ const ready =
     ids.includes(id)
 const catalog = manifest as ModelInfo[]
 
-test('automatic selection keeps installed equivalents and avoids conflicting downloads', () => {
+test('automatic algorithms can fall back to available models but honor the selected tier when both exist', () => {
   const light = automaticPreferences('light', ready())
   const standard = automaticPreferences('standard', ready())
   assert.deepEqual(
@@ -29,9 +29,11 @@ test('automatic selection keeps installed equivalents and avoids conflicting dow
     [upgraded.pose, upgraded.upscale, upgraded.cutout, upgraded.noise],
     ['heavy', 'detail', 'biref-lite', 'drunet'],
   )
-  const reuse = reuseModels(modelPlan('light').ids, installed)
-  assert.ok(reuse.includes('pose-heavy') && reuse.includes('detail') && reuse.includes('biref-lite'))
-  assert.ok(!reuse.some((id) => ['pose-lite', 'quick', 'matte'].includes(id)))
+  const both = ready('pose-heavy', 'pose-lite', 'detail', 'quick')
+  for (const tier of ['light', 'standard'] as const) {
+    const { pose, upscale } = automaticPreferences(tier, both)
+    assert.deepEqual([pose, upscale], tier === 'light' ? ['lite', 'quick'] : ['heavy', 'detail'])
+  }
   const compact = automaticPreferences('standard', ready('pose-lite', 'quick'))
   assert.equal(compact.pose, 'lite')
   assert.equal(compact.upscale, 'quick')
@@ -73,7 +75,7 @@ test('legacy profile preserves opt-outs until explicitly restored and never down
             shortCircuit: true,
             url: 'data:text/javascript,' + encodeURIComponent('export const desktop = globalThis.bridge'),
           }
-        if (name.startsWith('../')) return next(name + '.ts', ctx)
+        if (name.startsWith('../') && !name.endsWith('.ts')) return next(name + '.ts', ctx)
       }
       return next(name, ctx)
     },
@@ -93,10 +95,10 @@ test('legacy profile preserves opt-outs until explicitly restored and never down
     bridge: {
       modelList: async () => ({
         catalog,
-        states: [],
-        recommendation: plan,
+        states: ['face', 'pose-lite', 'quick'].map((id) => ({ id, state: 'ready' })),
+        plans: [modelPlan('light'), plan],
         initial: plan.ids,
-        initialMode: 'recommend',
+        initialMode: 'standard',
       }),
       onModelEvent: () => {},
       modelInstall: () => {
@@ -106,7 +108,12 @@ test('legacy profile preserves opt-outs until explicitly restored and never down
   })
   try {
     const api = await import('../../src/platform/models.ts')
-    assert.deepEqual(await api.initModels(), plan.ids)
+    assert.deepEqual(await api.initModels(), plan.ids.filter((id: string) => id !== 'face'))
+    assert.equal(api.models().tier, 'standard')
+    assert.equal(storage.get('model-bundle'), 'standard')
+    api.chooseBundle('light')
+    assert.equal(storage.get('model-bundle'), 'light')
+    api.chooseBundle('standard')
     assert.equal(installs, 0)
     assert.equal(api.models().automatic, false)
     assert.equal(api.models().preferences.pose, 'lite')
@@ -114,7 +121,7 @@ test('legacy profile preserves opt-outs until explicitly restored and never down
     assert.equal(storage.has('model-strategies'), false)
     api.setPreferences()
     assert.equal(api.models().automatic, true)
-    assert.equal(api.models().preferences.pose, 'heavy')
+    assert.equal(api.models().preferences.pose, 'lite') // only the lightweight variant is installed
     assert.equal(api.preferredAdapter(), 'cpu')
     assert.equal(storage.get('group-detection'), 'off')
     assert.equal(installs, 0)
@@ -162,7 +169,7 @@ test('MediaPipe accepts only an identified hardware renderer and releases the pr
   }
 })
 
-test('recommended totals and entry names agree with the bundled guide and product docs', () => {
+test('user-selected bundle totals and entry names agree with the bundled guide and product docs', () => {
   for (const file of ['README.md', 'docs/model-sources.md', 'public/help/generation.js']) {
     const content = readFileSync(new URL('../../' + file, import.meta.url), 'utf8')
     assert.ok(content.includes('常用模型'), file)

@@ -414,7 +414,7 @@ const quick = {
   settings: ['设置', '主题色 外观 性能 设置 语言 更新'],
   device: ['硬件加速', 'GPU 加速 NVIDIA AMD Intel 独显 核显 集成显卡 显存 内存 CUDA DirectML'],
   models: ['生成模型', '千问 Qwen INT8 INT4 ComfyUI 扩散模型 下载'],
-  recommended: ['常用模型', '一键下载 推荐模型 暂不下载 续传'],
+  recommended: ['常用模型', '一键下载 轻量模型 精细模型 暂不下载 续传'],
   performance: ['高级设置', '内存 释放缓存 节省资源 连续精修 均衡 立即释放'],
   export: ['导出照片', '导出设置 JPEG JPG PNG 文件大小限制 试算 命名 输出尺寸 后台导出'],
   sync: ['批量同步设置', '同步到选中照片 图片参数 配方 同步设置'],

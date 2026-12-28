@@ -200,8 +200,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   }
   const [mode, setMode] = useState<Mode>('single')
   const [modal, show] = useState<Dialog>(null)
-  // A tool can open these dialogs directly. Only offer a way back to settings
-  // when the user came from there, and preserve the selected page.
+  // The editor keeps its existing shortcuts. Model management is the same
+  // settings page whether opened from a tool or from the Settings button.
   const [settingsPage, setSettingsPage] = useState<SettingsPage>()
   function openSettings(page: SettingsPage = '外观') {
     setSettingsPage(page)
@@ -213,6 +213,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const [suggested, suggest] = useState<ModelId[]>([])
   const [modelFeature, setModelFeature] = useState<string>()
   const openModels: OpenModels = (ids = [], feature) => {
+    setSettingsPage((page) => page ?? (feature === 'generation' ? '常用模型' : '性能'))
     setModelFeature(feature)
     suggest(ids)
     show('models')
@@ -223,8 +224,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     void initModels().then((ids) => {
       // Never replace an active task or start a transfer from installer state.
       if (!live || !ids.length || document.querySelector('dialog[open]')) return
-      if (modelLibrary().initialMode === 'recommend') openSettings('常用模型')
-      else openModels(ids)
+      if (modelLibrary().initialMode === 'custom') openModels(ids)
+      else openSettings('常用模型')
     })
     return () => { live = false }
   }, [])
@@ -804,7 +805,13 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           '.ws-grip, .ws-divider, .ws-dock-bar, .ws-shelf-bar, .ws-layout-button, .tb-toggle, .fs-fold, .fs-actions, .fs-heart, .fs-favorite, .fs-modes, .fs-dock-heading',
         )
       if (layoutKey && e.key === ' ' && e.target instanceof HTMLButtonElement) return
-      if (layoutKey && e.key === 'Tab' && document.activeElement?.matches(':focus-visible')) return
+      // Only let the focused inspector controls navigate with Tab. The
+      // canvas and mouse-driven workspace keep the original focus shortcut.
+      if (e.key === 'Tab' && e.target instanceof Element) {
+        if (e.target.matches('[aria-disabled=true][aria-description]')) return
+        if ((layoutKey || e.target.closest('.portrait, .portrait-models')) && e.target.matches(':focus-visible'))
+          return
+      }
       if (e.isComposing || e.defaultPrevented || document.querySelector('.lb-dialog[open], .lb-popover'))
         return
       if (e.key === 'Escape' && looksJob.pending) {
@@ -2079,7 +2086,9 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                 ? desktop.memoryProfile === 'auto' && !desktop.limitDetail
                   ? tr('自动模式 · 2048 像素预览 · 48 MiB 预览缓存')
                   : tr('节省内存 · 2048 像素预览 · 48 MiB 预览缓存')
-                : tr('标准模式 · 3072 像素预览 · 112 MiB 预览缓存')}
+                : desktop?.memoryProfile === 'auto'
+                  ? tr('自动模式 · 3072 像素预览 · 112 MiB 预览缓存')
+                  : tr('标准模式 · 3072 像素预览 · 112 MiB 预览缓存')}
               {tr('。识别按需启动，导出逐张处理。')}
             </p>
             {desktop && (
@@ -2108,7 +2117,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     ? tr('无法保存设置，请检查本机目录权限。')
                     : memory !== desktop.memoryProfile
                       ? tr('已保存，重新打开软件后生效。')
-                      : tr('自动模式会根据可用内存加载高清。选择「节省显存与内存」可关闭自动高清，仍能从 100% 旁的箭头手动检查原片。')}
+                      : tr('自动模式会根据可用内存加载高清。选择「节省显存与内存」可关闭自动高清，仍可点 100% 旁的「原片检查」。')}
                 </small>
               </>
             )}

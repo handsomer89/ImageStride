@@ -1,3 +1,4 @@
+import { ModelButton } from '../models/ModelHint'
 import { tr } from '../../i18n/index'
 import { toolLabel, toolList } from '../editor/toolLabels'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -516,10 +517,13 @@ export default function PortraitPanel({
               <span>{tr('跨照片')}</span>{tr('人物匹配')}
             </button>
           )}
-          <button className="auto" disabled={!facial} onClick={beautify}>
+          <ModelButton
+            requires={!plan.face ? ['face'] : undefined}
+            className="auto" disabled={!facial} onClick={beautify}
+          >
             <WandSparkles size={14} />
             {tr('自然美肤')}
-          </button>
+          </ModelButton>
         </div>
         <div className="pt-status" role="status" aria-description={backend ? count : undefined}>
           {backend ? (

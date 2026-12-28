@@ -26,7 +26,7 @@ function installPreference(resources, profile) {
     let preference
     if (choices) preference = { mode: 'custom', ids: resolveIds(choices.split(',')) }
     else if (tier === 'skip') preference = { mode: 'skip', ids: [] }
-    else preference = { mode: 'recommend', ids: modelPlan(tier).ids }
+    else preference = { mode: tier, ids: modelPlan(tier).ids }
     fs.writeFileSync(remembered, batch)
     return preference
   } catch {

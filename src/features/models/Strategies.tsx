@@ -59,7 +59,7 @@ export default function Strategies({ library, pick, feature, original, gpu, phot
     section.current?.scrollIntoView({ block: 'center' })
   }, [feature])
   const prefs = library.preferences
-  const recommended = automaticPreferences(library.recommendation?.tier ?? 'light', installed)
+  const recommended = automaticPreferences(library.tier, installed)
   const missing = (ids: ModelId[]) => ids.filter((id) => !installed(id) && !busy(id))
   const need = missing(preferenceModels(prefs))
   const size = (ids: ModelId[]) => {

@@ -27,6 +27,7 @@ test('随附许可为 CC BY-NC-SA 4.0 全文，安装器保留两份正文及其
   assert.ok(agreement.includes('CC BY-NC-SA 4.0'))
   assert.ok(agreement.includes('非商业研究或评估'))
   assert.ok(agreement.includes('匹配条目在目录中的位置'))
+  assert.ok(agreement.includes('安装向导只记录模型偏好。确认协议后，仍需在应用内单独确认才会下载模型'))
   assert.ok(agreement.includes('桌面版默认关闭 RAW 启动缓存'))
   assert.ok(agreement.includes('设置 → 高级设置 → RAW 启动缓存'))
   assert.equal(
