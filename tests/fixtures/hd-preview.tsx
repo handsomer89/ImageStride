@@ -21,6 +21,7 @@ import {
   sourceFor,
 } from '../../src/engine/render'
 import Viewer from '../../src/features/editor/Viewer'
+export { fullSize } from '../../src/engine/fullSize'
 export { exportStats } from '../../src/engine/workerClient'
 
 let reference: HTMLCanvasElement
@@ -62,6 +63,19 @@ export async function mount(width: number, height: number, hardware: boolean) {
   const photo: Photo = {
     id: 'grid', name: 'grid.dng', width, height, edit, thumb: '', exported: false, raw: true,
   }
+  reference = await outputFor(photo, 0, false)
+  await show(photo, hardware)
+}
+
+export async function mountRegion(width: number, height: number, hardware: boolean) {
+  setHardware(hardware)
+  const edit = blank()
+  edit.manual = ['exposure']
+  Object.assign(edit.values, {
+    exposure: 0.44, contrast: 12, highlights: -16, shadows: 22, whites: -18, blacks: 10,
+    temp: 17, tint: -8, vibrance: 8, saturation: 6,
+  })
+  const photo = { id: 'grid', name: 'grid.png', width, height, edit, thumb: '', exported: false }
   reference = await outputFor(photo, 0, false)
   await show(photo, hardware)
 }

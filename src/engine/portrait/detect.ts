@@ -1,3 +1,4 @@
+import { fullSize } from '../fullSize.ts'
 import VisionWorker from './visionWorker?worker&inline'
 import { desktop } from '../../platform/desktop.ts'
 import { currentPlan, infer, initModels, installed } from '../../platform/models'
@@ -75,7 +76,7 @@ async function run<T>(canvas: HTMLCanvasElement, gpu: boolean, plan?: Plan): Pro
   }
 }
 function enqueue<T>(fn: () => Promise<T>) {
-  const result = queue.then(fn)
+  const result = queue.then(() => fullSize.run(undefined, fn))
   queue = result.catch(release)
   return result
 }

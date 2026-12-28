@@ -1,6 +1,7 @@
 import { cleanPreferences, resolveChoice, type Preferences } from '../core/strategies'
 import { isMatteQuality } from '../engine/masks/cutout'
 import { desktop } from './desktop'
+import { fullSize } from '../engine/fullSize.ts'
 import type { ModelId, ModelInfo, ModelState, VisionTask, StrengthMap, ObjectPoint } from './modelTypes'
 
 export type ModelLibrary = {
@@ -165,7 +166,7 @@ export async function infer<T extends VisionTask>(
   signal?.addEventListener('abort', stop, { once: true })
   try {
     const preferred = preferredAdapter()
-    const output = await desktop.inference(
+    const output = await fullSize.run(signal, () => desktop!.inference(
       {
         task,
         requestId,
@@ -178,7 +179,7 @@ export async function infer<T extends VisionTask>(
           : { strength, strengthMap, rect, variant, denoiseWindow }),
       },
       preferred,
-    )
+    ))
     signal?.throwIfAborted()
     const { backend, deviceId, ms, fallback } = output
     inferenceStats[task] = { backend, deviceId, ms, fallback, variant }

@@ -150,3 +150,20 @@ test('窄屏目录与深色阅读可用，章节不撑宽页面，打印时只�
   await expect(page.locator('#contents')).toBeHidden()
   await expect(page.locator('#turn')).toBeHidden()
 })
+
+test('离线搜索可找到自动高清限制、原片检查、图库缓存与旧 RAW 清理步骤', async ({ page }) => {
+  await page.goto(manual)
+  const search = page.getByRole('combobox', { name: '搜索帮助文档' })
+  for (const [term, id, content] of [
+    ['高清受限', 'tools', '100% 旁的箭头'],
+    ['大图库与预览缓存', 'library', '340 像素'],
+    ['清除本机保留的旧 RAW 缓存', 'raw', '默认关闭'],
+  ]) {
+    await search.fill(term)
+    await search.press('Enter')
+    await expect(page.locator('article:visible')).toHaveId(id)
+    await expect(page.locator('#' + id)).toContainText(content)
+    await page.keyboard.press('Escape')
+  }
+  await expect(page.locator('#reader')).not.toContainText('默认开启的 RAW 启动缓存')
+})

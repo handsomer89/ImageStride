@@ -9,6 +9,8 @@ import { makeDng } from '../fixtures/dng.mjs'
 import { expect, session, workspace } from './session.mjs'
 
 const ctx = await workspace('pixel-inspection')
+// Isolate explicit inspection from background loading, independently of host RAM.
+await writeFile(join(ctx.profile, 'window.json'), JSON.stringify({ memory: 'compact' }))
 const [width, height] = process.env.IMAGESTRIDE_CHECK_MP === '45' ? [8256, 5504] : [6040, 4032]
 const name = 'pixel-grid.png'
 const file = join(ctx.work, name)
@@ -38,7 +40,12 @@ await session(
     await choose([file])
     await page.keyboard.press('Control+o')
     const viewer = page.locator('.isv-viewer')
-    const open = btn('原片检查', viewer)
+    const options = viewer.getByLabel('缩放选项', { exact: true })
+    const open = viewer.locator('.isv-check button')
+    const inspect = async () => {
+      await options.click()
+      await btn('原片检查', viewer).click()
+    }
     const film = page.locator('.fs-root')
     const edited = viewer.locator('.isv-pixel-tile[data-side=edited]')
     const before = viewer.locator('.isv-pixel-tile[data-side=original]')
@@ -177,8 +184,9 @@ await session(
     await press('Control+1')
     await expect(zoom).toHaveText('100%')
     await off()
-    assert.equal((await stats()).sends, 0, '普通缩放不应触发原尺寸渲染')
-    await open.click()
+    await expect(viewer.locator('.isv-quality')).toHaveText('代理预览 · 高清受限')
+    assert.equal((await stats()).sends, 0, '主动选择节省模式时，普通缩放不应触发原尺寸渲染')
+    await inspect()
     await expect(viewer).toHaveAttribute('data-inspection', 'ready')
     const center = await sample(edited)
     assert.equal((await stats()).frames, 1)
@@ -200,7 +208,7 @@ await session(
     await btn('单图视图', film).click()
     await page.setViewportSize({ width: 1024, height: 650 })
     await expect(zoom).toHaveText('100%')
-    await expect(open).toBeInViewport({ ratio: 1 })
+    await expect(options).toBeInViewport({ ratio: 1 })
     await sample(edited)
     await press('Control+=')
     await expect(zoom).toHaveText('125%')
@@ -214,7 +222,7 @@ await session(
     await page.evaluate(() => {
       window.pixelProbe.offline = true
     })
-    await open.click()
+    await inspect()
     await expect(viewer).toHaveAttribute('data-inspection', 'error')
     await btn('重试', viewer).click()
     await sample(edited)
@@ -225,17 +233,17 @@ await session(
     await page.evaluate(() => {
       window.pixelProbe.hold = true
     })
-    await open.click()
+    await inspect()
     await expect.poll(() => page.evaluate(() => !!window.pixelProbe.held)).toBe(true)
     await btn('关闭原片检查', viewer).click()
     await off()
     assert.equal((await stats()).aborted, 1)
     assert.equal((await stats()).readbacks, old.readbacks + 1, '取消后不应再启动同步回退')
-    await open.click()
+    await inspect()
     await expect(edited).toBeVisible()
     await press('Control+0')
     await off()
-    await open.click()
+    await inspect()
     await expect(edited).toBeVisible()
     await page.setViewportSize({ width: 1440, height: 900 })
     await btn('IMG_3023.JPG', film).click()
@@ -269,7 +277,7 @@ await session(
     const developed = await savePng(join(work, 'edited'), 'native-test_精修')
     const hash = developed.data.reduce((n, b) => (Math.imul(31, n) + b) | 0, 3)
     assert.notEqual(hash, raw)
-    await open.click()
+    await inspect()
     await expect(edited).toBeVisible()
     assert.equal(await digest(), hash)
     await page.keyboard.down('Space')

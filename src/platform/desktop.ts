@@ -6,6 +6,7 @@ import type { Library } from '../core/model'
 export type Source = { id: string; name: string; raw: boolean; camera?: CameraInfo; folderName?: string }
 export type PhotoInfo = { bytes?: number; camera?: CameraInfo; lens?: string; taken?: string }
 export type MemoryProfile = 'auto' | 'compact' | 'standard'
+export type RawCacheState = { enabled: boolean; limitMiB: number; retained?: boolean }
 export type LocateResult =
   | { status: 'cancelled' }
   | { status: 'failed'; message: string }
@@ -23,7 +24,7 @@ export type DesktopBridge = ModelBridge & {
   generation: GenerationBridge
   version: string
   cameraInfo: (id: string) => Promise<CameraInfo | undefined>
-  rawCache: (enabled?: boolean) => Promise<{ enabled: boolean; limitMiB: number }>
+  rawCache: (enabled?: boolean) => Promise<RawCacheState>
   rawIndex: (id: string) => Promise<{
     width: number
     height: number
@@ -32,6 +33,7 @@ export type DesktopBridge = ModelBridge & {
   } | undefined>
   photoInfo: (id: string) => Promise<PhotoInfo>
   compact: boolean
+  limitDetail?: boolean
   memoryProfile: MemoryProfile
   previewMemory: () => Promise<{ ramGiB: number; availableGiB: number }>
   setMemoryProfile: (profile: MemoryProfile) => Promise<MemoryProfile>

@@ -94,8 +94,14 @@ export const Thumbnail = memo(function Thumbnail({
     })
     return () => {
       stop?.()
-      if (image) image.onload = null
+      if (image) {
+        image.onload = null
+        image.removeAttribute('src')
+      }
       cancel?.()
+      // Scrolling can retire many edited cards before the next GC. Keep the
+      // previous pixels only when this same canvas will receive another edit.
+      if (!out.isConnected) out.width = out.height = 0
     }
   }, [thumb, edit, gallery, lazy])
   return edit ? (

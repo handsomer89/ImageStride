@@ -1,7 +1,7 @@
 import { tr } from '../../i18n/index'
 import { useEffect, useState } from 'react'
 import { ChevronRight, Cpu, Gpu, HardDrive, Leaf, Library, RefreshCw } from 'lucide-react'
-import { desktop } from '../../platform/desktop'
+import { desktop, type RawCacheState } from '../../platform/desktop'
 import type { PerformanceProfile } from '../../platform/generation'
 import { recommendedSize } from '../../engine/generation/quality'
 import { messageOf, useGeneration } from '../generation/GenerationModels'
@@ -13,13 +13,28 @@ import './settings.css'
 
 export const resourceNames = { auto: '自动', economy: '节省资源', balanced: '均衡', fast: '连续精修' }
 function RawCacheSetting() {
-  const [cache, setCache] = useState<{ enabled: boolean; limitMiB: number }>()
+  const [cache, setCache] = useState<RawCacheState>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
   useEffect(() => {
     void desktop?.rawCache?.().then(setCache, () => setError(true))
   }, [])
   if (!desktop?.rawCache) return null
+  async function change(enabled: boolean) {
+    if (!cache) return
+    setCache({ ...cache, enabled, retained: false })
+    setBusy(true)
+    setError(false)
+    try {
+      setCache(await desktop!.rawCache(enabled))
+    } catch {
+      // Disabling can succeed even if the filesystem denies deletion.
+      setCache(await desktop!.rawCache().catch(() => undefined))
+      setError(true)
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <section className="is-raw-startup">
       <div className="is-raw-cache">
@@ -28,21 +43,7 @@ function RawCacheSetting() {
             type="checkbox"
             checked={cache?.enabled ?? false}
             disabled={busy || !cache}
-            onChange={async (event) => {
-              if (!cache) return
-              const enabled = event.target.checked
-              setCache({ ...cache, enabled })
-              setBusy(true)
-              setError(false)
-              try {
-                setCache(await desktop!.rawCache(enabled))
-              } catch {
-                setCache(cache)
-                setError(true)
-              } finally {
-                setBusy(false)
-              }
-            }}
+            onChange={(event) => void change(event.target.checked)}
           />
           {tr('RAW 启动缓存')}
         </label>
@@ -53,8 +54,13 @@ function RawCacheSetting() {
         )}
       </div>
       <p>
-        {tr('正常退出时，在本机保留当前 RAW 的全尺寸解码图，未加密。重开时需有原片。取消勾选会清除缓存。')}
+        {tr('默认关闭。启用后正常退出时，在本机保留当前 RAW 的全尺寸解码图，未加密。重开时需有原片。取消勾选会清除缓存。')}
       </p>
+      {cache?.retained && (
+        <button disabled={busy} onClick={() => void change(false)}>
+          {tr('清除本机保留的旧 RAW 缓存')}
+        </button>
+      )}
       {error && <p role="alert">{tr('无法读取或更新 RAW 缓存，请检查本机目录权限。')}</p>}
     </section>
   )

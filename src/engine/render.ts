@@ -73,9 +73,9 @@ export function sourceFor(photo: Photo, edge = 0, signal?: AbortSignal) {
   return edge ? read() : fullSize.run(signal, read)
 }
 
-function originalFile(photo: Photo, signal?: AbortSignal) {
+export function originalFile(photo: Photo, signal?: AbortSignal) {
   const raw = photo.raw ? photo.edit.develop : undefined
-  return photo.raw && fullSize.automatic(signal)
+  return photo.raw && fullSize.speculative(signal)
     ? loadFile(photo.id, raw?.fbdd, raw?.recover, signal, true)
     : loadFile(photo.id, raw?.fbdd, raw?.recover, signal)
 }

@@ -1,14 +1,16 @@
 import type { Edit } from '../core/model'
 import { renderPixels, setHardware } from './pipeline'
 import { gpuInfo } from './gpu'
-import { decodePixels, type EncodedSource } from './sourcePixels'
+import { decodePixels, regionReader, type EncodedSource, type RegionSource } from './sourcePixels'
 import { withBackgroundMaster } from './masks/backgroundMaster'
+
+const readRegion = regionReader()
 
 self.onmessage = async ({
   data,
 }: {
   data: {
-    input: ImageData | EncodedSource
+    input: ImageData | EncodedSource | RegionSource
     edit: Edit
     hardware: boolean
     backgroundPng?: Blob
@@ -18,7 +20,9 @@ self.onmessage = async ({
 }) => {
   try {
     setHardware(data.hardware)
-    const input = 'file' in data.input ? await decodePixels(data.input, data.edit) : data.input
+    const input = 'region' in data.input
+      ? await readRegion(data.input)
+      : 'file' in data.input ? await decodePixels(data.input, data.edit) : data.input
     if ('close' in input) {
       self.postMessage({ image: input, accelerated: false }, { transfer: [input] })
       return

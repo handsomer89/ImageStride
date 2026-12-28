@@ -80,3 +80,26 @@ test('未确认的快照可原样重试，关闭时报告最后一次失败', as
   assert.equal(attempts, 2)
   await queue.flush()
 })
+
+test('桌面连续切图按固定时间窗合并，关闭与移出照片不等待计时器', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const writes: string[] = []
+  const queue = createSaveQueue(async (library) => {
+    writes.push(library.projects[0].name)
+  }, 150)
+  const first = queue.save(snapshot('0'))
+  await Promise.resolve()
+  t.mock.timers.tick(149)
+  for (let i = 1; i <= 60; i++) assert.equal(queue.save(snapshot(String(i))), first)
+  assert.deepEqual(writes, [])
+  t.mock.timers.tick(1)
+  await first
+  assert.deepEqual(writes, ['60'])
+  const before = queue.save(snapshot('61'))
+  await queue.remove(snapshot('62'))
+  await before
+  const last = queue.save(snapshot('63'))
+  await queue.flush()
+  await last
+  assert.deepEqual(writes, ['60', '61', '62', '63'])
+})

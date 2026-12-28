@@ -30,8 +30,9 @@ async function write(key: string, value: unknown) {
   })
 }
 const assets = createAssetSession()
-const queue = createSaveQueue((library) =>
-  desktop ? assets.save(library, desktop.save) : write('library-v1', library),
+const queue = createSaveQueue(
+  (library) => desktop ? assets.save(library, desktop.save) : write('library-v1', library),
+  desktop ? 150 : 0,
 )
 export async function loadLibrary() {
   const snapshot = desktop ? await desktop.load('workspace') : await get<Library | undefined>('library-v1')

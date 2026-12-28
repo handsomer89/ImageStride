@@ -78,10 +78,18 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     focused = owner ? { id: photo.id, owner, mode, camera: photo.camera } : undefined
   }
   async function saveLastRaw() {
-    const source = focused && rawLinks.get(focused.id)
-    const entry = source && raws.get(source + focused.mode)
-    if (entry?.bytes) await startup.save(focused.owner, entry.file, entry.stat, await entry.result)
-    else await startup.idle()
+    const active = focused
+    if (!active || !raws.size) return startup.idle()
+    const setting = await startup.configure().catch(() => undefined)
+    if (!setting?.enabled) return
+    // Cache-only previews never attach a virtual copy to rawLinks. Resolve
+    // only the saved photo's authorized path, without decoding or promoting it.
+    const file = existing.get(active.id)?.original
+    if (!file || !raw.has(suffix(file))) return
+    const stat = await fs.stat(file).catch(() => undefined)
+    if (!stat?.isFile() || focused !== active || existing.get(active.id)?.original !== file) return
+    const entry = raws.get(rawKey(file, stat) + active.mode)
+    if (entry?.bytes) await startup.save(active.owner, file, stat, await entry.result)
   }
   // A virtual copy can reuse the original decode. FBDD is a decode
   // parameter, so each level occupies its own LRU slot.

@@ -5,6 +5,7 @@ import { mkdtemp, writeFile, readFile, rm, rename } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openLibrary } from '../../desktop/library.cjs'
+import { createRawCache } from '../../desktop/raw/startup-cache.cjs'
 import { createAssetSession } from '../../src/platform/assets.ts'
 import type { AssetTransfer } from '../../desktop/asset-fields.mjs'
 import { chooseOriginal } from '../fixtures/relocation.ts'
@@ -82,6 +83,96 @@ const project = (photos: unknown[]) => ({
   active: 'work',
   projects: [{ id: 'work', name: '影集', photos }],
   presets: [{ name: '1', lut: edit.lut }],
+})
+
+test('预取虚拟副本不附着 RAW，退出仅复用焦点已授权原片的同一解码变体', async (t) => {
+  const { dir, db } = await fixture(t)
+  const file = join(dir, 'shared.nef')
+  const cache = join(dir, 'last-raw-v1.cache')
+  await writeFile(file, 'fixture')
+  const camera = { model: 'Test' }
+  let decodes = 0
+  const decoder = {
+    rawExtensions: ['nef'],
+    async decodeRaw(_file: string, _level: number, notify: (info: object) => void) {
+      decodes++
+      notify(camera)
+      return Buffer.from('frame')
+    },
+  }
+  const open = () => openLibrary(join(dir, 'test.db'), decoder, false, createRawCache(dir, false))
+  let lib = open()
+  const [a] = await lib.scan([file])
+  const b = lib.copy(a.id)
+  const edit = { develop: { fbdd: 1, recover: true } }
+  const original = { ...a, camera, thumb, edit }
+  const copy = { ...original, id: b, copyOf: a.id }
+  const save = (current: string, variant = edit) => lib.save({
+    active: 'p',
+    projects: [{ id: 'p', photos: [original, { ...copy, edit: variant }], current }],
+  })
+  save(a.id)
+  await lib.close()
+  await createRawCache(dir, false).configure(true)
+  async function prefetch() {
+    lib = open()
+    lib.loadTransfer()
+    const bytes = await lib.read(a.id, 1, true)
+    assert.equal(await lib.read(b, 1, true, true), bytes)
+    assert.equal(lib.cameraInfo(b), undefined)
+  }
+  async function expectNoSave() {
+    const before = decodes
+    await lib.close()
+    assert.equal(decodes, before)
+    await assert.rejects(readFile(cache), { code: 'ENOENT' })
+  }
+  await prefetch()
+  save(b)
+  await lib.close()
+  lib = open()
+  lib.loadTransfer()
+  assert.equal(String(await lib.read(b, 1, true)), 'frame')
+  assert.equal(decodes, 1)
+  save(a.id)
+  await lib.close()
+  for (const variant of [{ fbdd: 2, recover: true }, { fbdd: 1, recover: false }]) {
+    await prefetch()
+    save(b, { develop: variant })
+    await expectNoSave()
+  }
+  await prefetch()
+  save(b)
+  await writeFile(file, 'changed before exit')
+  await expectNoSave()
+  await prefetch()
+  save(b)
+  db.prepare('DELETE FROM photos WHERE id=?').run(b)
+  await expectNoSave()
+})
+
+test('自动保存复用已有缩略图与素材，切图只修改清单', async (t) => {
+  const { db, open, count } = await fixture(t)
+  const lib = open()
+  const input = {
+    active: 'work',
+    projects: [{
+      ...project([{ id: 'summer-0', edit, thumb }, { id: 'summer-1', edit, thumb }]).projects[0],
+      current: 'summer-0',
+    }],
+  }
+  lib.save(input)
+  db.exec(`
+    CREATE TRIGGER noClone BEFORE INSERT ON photos BEGIN SELECT RAISE(ABORT,'thumbnail'); END;
+    CREATE TRIGGER noThumbnail BEFORE UPDATE ON photos BEGIN SELECT RAISE(ABORT,'thumbnail'); END;
+    CREATE TRIGGER noAsset BEFORE INSERT ON edit_assets BEGIN SELECT RAISE(ABORT,'asset'); END;
+  `)
+  const packet = lib.loadTransfer('workspace')
+  packet.editAssetsV1 = []
+  packet.projects[0].current = 'summer-1'
+  await lib.saveTransfer(packet)
+  assert.equal(count(), 5)
+  assert.equal(lib.load().projects[0].current, 'summer-1')
 })
 
 test('0.3 旧表和内联项目可无损读取，首次成功写入才迁移，目录保留原有布局', async (t) => {

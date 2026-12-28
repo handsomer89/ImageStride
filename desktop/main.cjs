@@ -303,6 +303,7 @@ async function boot() {
         '--studio-version=' + app.getVersion(),
         '--studio-memory=' + (lowMemory ? 'compact' : 'normal'),
         '--studio-profile=' + profile,
+        ...(process.argv.includes('--compact-memory') ? ['--studio-limit-detail'] : []),
       ],
     },
   })
