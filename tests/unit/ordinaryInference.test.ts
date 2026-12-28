@@ -27,6 +27,7 @@ class Utility extends EventEmitter {
   }
   kill() {
     this.killed++
+    this.emit('exit', 0)
   }
   done() {
     this.emit('message', { backend: 'CPU', ms: 5, fallback: false })

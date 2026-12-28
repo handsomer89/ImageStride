@@ -1,59 +1,13 @@
 import { checkSurface, type LinearSurface } from './surface.ts'
 
-// A camera-oriented, uncropped proxy. RGB is linear, including for PNG.
-// transfer and scale specify how to reconstruct the renderer's RGB16 codes.
-// Use portable binary16 bits so older JS hosts need no Float16Array shim.
-export type HalfProxy = Omit<LinearSurface, 'data'> & {
-  half: Uint16Array
-  residual: Uint16Array
-}
-
-type Codec = {
-  encode: Uint32Array
-  first: Uint16Array
-  linear?: Float64Array
-}
-const codecs = new Map<1 | 2 | 'srgb', Codec>()
-
-// Only nonnegative IEEE 754 binary16 values from zero through 2.0 occur.
-function halfValue(bits: number) {
-  const exponent = bits >>> 10
-  return exponent === 0 ? bits * 2 ** -24 : (1024 + (bits & 1023)) * 2 ** (exponent - 25)
-}
-
-// Round towards zero. Even the widest half bin below white contains at
-// most 32 distinct input codes. Five bits per channel recover the exact
-// offset from that bin's first code. Three offsets share one 16-bit word.
-function codec({ scale, transfer }: Pick<LinearSurface, 'scale' | 'transfer'>): Codec {
-  const key = transfer ?? scale
-  const cached = codecs.get(key)
-  if (cached) return cached
-  const encode = new Uint32Array(65536)
-  const first = new Uint16Array((scale === 1 ? 0x3c00 : 0x4000) + 1)
-  const linear = transfer ? new Float64Array(65536) : undefined
-  let bits = 0
-  let next = halfValue(1)
-  for (let i = 0; i < 65536; i++) {
+// The worker owns this uncropped RGB16 raster. Decode sRGB only when
+// reducing an area. GPU textures have a separate representation and lifetime.
+let table: Float64Array | undefined
+function linearLight() {
+  return table ??= Float64Array.from({ length: 65536 }, (_, i) => {
     const u = i / 65535
-    let value = u * scale
-    if (linear) {
-      value = u <= 0.04045 ? u / 12.92 : ((u + 0.055) / 1.055) ** 2.4
-      linear[i] = value
-    }
-    if (value >= next) {
-      do {
-        bits++
-        next = halfValue(bits + 1)
-      } while (value >= next)
-      first[bits] = i
-    }
-    const offset = i - first[bits]
-    if (offset > 31) throw RangeError('Proxy half-bin overflow')
-    encode[i] = (bits << 5) | offset
-  }
-  const result = { encode, first, linear }
-  codecs.set(key, result)
-  return result
+    return u <= 0.04045 ? u / 12.92 : ((u + 0.055) / 1.055) ** 2.4
+  })
 }
 
 function srgbCode(value: number) {
@@ -61,7 +15,7 @@ function srgbCode(value: number) {
   return Math.round(65535 * u)
 }
 
-export function makeProxy(input: LinearSurface, maxEdge: number): HalfProxy {
+export function makeProxy(input: LinearSurface, maxEdge: number): LinearSurface {
   checkSurface(input)
   if (!Number.isSafeInteger(maxEdge) || maxEdge < 1 || maxEdge > 65535)
     throw RangeError('Invalid proxy edge')
@@ -69,20 +23,17 @@ export function makeProxy(input: LinearSurface, maxEdge: number): HalfProxy {
   const ratio = Math.min(1, maxEdge / Math.max(w, h))
   const width = Math.max(1, Math.round(w * ratio))
   const height = Math.max(1, Math.round(h * ratio))
-  const half = new Uint16Array(3 * width * height)
-  const residual = new Uint16Array(width * height)
-  const { encode, linear } = codec(input)
-  let i = 0, pixel = 0
-  function store(r: number, g: number, b: number) {
-    const red = encode[r], green = encode[g], blue = encode[b]
-    half[i++] = red >>> 5
-    half[i++] = green >>> 5
-    half[i++] = blue >>> 5
-    residual[pixel++] = (red & 31) | ((green & 31) << 5) | ((blue & 31) << 10)
-  }
-  if (width === w && height === h) {
-    for (let j = 0; j < data.length; j += 3) store(data[j], data[j + 1], data[j + 2])
-  } else {
+  // The input buffer may be transferred straight back to the workspace.
+  const output = new Uint16Array(3 * width * height)
+  if (width === w && height === h) output.set(data)
+  else {
+    const linear = transfer && linearLight()
+    let i = 0
+    function store(r: number, g: number, b: number) {
+      output[i++] = r
+      output[i++] = g
+      output[i++] = b
+    }
     // Measure overlap on an integer grid. Each destination footprint has
     // area w*h, including at the right and bottom edges. For RAW the linear
     // scale cancels, and even the largest weighted code sum fits in 53 bits.
@@ -108,29 +59,12 @@ export function makeProxy(input: LinearSurface, maxEdge: number): HalfProxy {
       }
     }
   }
-  return { width, height, scale, transfer, protect, half, residual }
+  return { width, height, scale, transfer, protect, data: output }
 }
 
-// Decode into a disposable, renderer-owned proxy. No retained Float32
-// raster, source reference or separate validation scan.
-export function readProxy(proxy: HalfProxy): LinearSurface {
-  const { width, height, scale, transfer, protect, half, residual } = proxy
-  const meta = { width, height, scale, transfer, protect }
-  checkSurface({ ...meta, data: half })
-  if (!(residual instanceof Uint16Array) || residual.length !== width * height)
-    throw RangeError('Invalid proxy layout')
-  const { first, encode } = codec(proxy)
-  const data = new Uint16Array(half.length)
-  for (let p = 0, i = 0; p < residual.length; p++) {
-    const word = residual[p]
-    if (word & 0x8000) throw RangeError('Invalid proxy sample')
-    for (let c = 0; c < 3; c++, i++) {
-      const bits = half[i]
-      const offset = (word >>> (5 * c)) & 31
-      const code = first[bits] + offset
-      if (encode[code] !== (bits << 5) + offset) throw RangeError('Invalid proxy sample')
-      data[i] = code
-    }
-  }
-  return { ...meta, data }
+// Borrowed read-only. Never transfer this buffer or pass it to an in-place
+// operator. A private output or tile is required for destructive operations.
+export function readProxy(proxy: LinearSurface): LinearSurface {
+  checkSurface(proxy)
+  return proxy
 }

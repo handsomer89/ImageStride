@@ -248,7 +248,7 @@ test('推理队列仅将验证过的紧凑数据传给子进程，原图尺寸�
   const image = canvas(frame(1811, 1287))
   const req = packet(image, { x: 1183, y: 817, w: 113, h: 94 }, 'drunet', true)
   class Worker extends EventEmitter {
-    kill() {}
+    kill() { this.emit('exit', 0) }
     postMessage(msg: Record<string, unknown>) {
       assert.equal(msg.id, 'drunet')
       assert.equal(msg.compact, true)

@@ -1,3 +1,4 @@
+import { sameEdit } from '../../core/equality.ts'
 import { blank, type Edit } from '../../core/model.ts'
 import { validProfile } from '../develop/profile.ts'
 import { heal } from '../healing/pixels.ts'
@@ -62,7 +63,11 @@ export function unsupportedEdit(edit: Edit, external = true): string | undefined
   if (edit.layers?.length && (!external || !edit.layers.every(validLayer))) return 'layers'
 }
 
-export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, tileRows = 64): Rgb16 {
+// Only a preview worker owns these slots. Source identity includes the RAW
+// variant, scale, AI and classic noise result. No export caches a full frame.
+export type SkinCache = { last?: { source: WeakRef<LinearSurface>; params: unknown[]; result: LinearSurface } }
+
+export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, tileRows = 64, skin?: SkinCache): Rgb16 {
   checkSurface(input)
   const reason = unsupportedEdit(edit, false)
   if (reason) throw Error('Unsupported precision operation: ' + reason)
@@ -76,23 +81,40 @@ export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, til
   // Preserve the RAW shoulder's upstream EV and WB without applying them
   // a second time after portrait retouch. Orientation is baked in once.
   let grade = fabric ? { ...edit, semantic: undefined } : edit
-  if (needsSkin(edit)) {
+  const retouch = needsSkin(edit)
+  if (!retouch && skin) skin.last = undefined
+  if (retouch) {
     const protectedRaw = needsShoulder(input)
-    const { start, step, row } = inputSteps(input, edit)
-    const values = protectedRaw && !edit.softExposure ? edit.values : { ...edit.values, exposure: 0 }
-    const read = colorPipeline(input, {
-      ...blank(), develop: edit.develop, softExposure: false,
-      values: { ...defaults, ...(protectedRaw && { temp: values.temp, tint: values.tint, exposure: values.exposure }) },
-    }, fullWidth, fullHeight)
-    const data = new Uint16Array(input.data.length), pixel = new Float32Array(3)
-    for (let y = 0, j = 0; y < fullHeight; y++) {
-      for (let x = 0, i = start + y * row; x < fullWidth; x++, i += step) {
-        read(i, pixel, 0, x, y)
-        for (let c = 0; c < 3; c++) data[j++] = Math.round(pixel[c] * 257)
+    // WB and EV affect skin upstream only on protected RAW. All local
+    // masks, grading, warps and repairs after this stage still run in order.
+    const { smooth, even, brighten, temp, tint, exposure } = edit.values
+    const params = [edit.rotation, edit.mirror, edit.develop, edit.portrait, edit.individuals,
+      edit.repair, edit.complexion, smooth, even, brighten,
+      ...(protectedRaw ? [temp, tint, edit.softExposure ? 0 : exposure] : [])]
+    const last = skin?.last
+    if (last && last.source.deref() === input && sameEdit(last.params, params)) {
+      input = last.result
+    } else {
+      const source = input
+      if (skin) skin.last = undefined
+      const { start, step, row } = inputSteps(input, edit)
+      const values = protectedRaw && !edit.softExposure ? edit.values : { ...edit.values, exposure: 0 }
+      const read = colorPipeline(input, {
+        ...blank(), develop: edit.develop, softExposure: false,
+        values: { ...defaults, ...(protectedRaw && { temp: values.temp, tint: values.tint, exposure: values.exposure }) },
+      }, fullWidth, fullHeight)
+      const data = new Uint16Array(input.data.length), pixel = new Float32Array(3)
+      for (let y = 0, j = 0; y < fullHeight; y++) {
+        for (let x = 0, i = start + y * row; x < fullWidth; x++, i += step) {
+          read(i, pixel, 0, x, y)
+          for (let c = 0; c < 3; c++) data[j++] = Math.round(pixel[c] * 257)
+        }
       }
+      input = { width: fullWidth, height: fullHeight, transfer: 'srgb', scale: 1, data }
+      skin16(input, edit)
+      if (skin && input.data.byteLength <= 40 * 1024 * 1024)
+        skin.last = { source: new WeakRef(source), params, result: input }
     }
-    input = { width: fullWidth, height: fullHeight, transfer: 'srgb', scale: 1, data }
-    skin16(input, edit)
     grade = { ...grade, develop: undefined, rotation: 0, mirror: false,
       values: protectedRaw ? { ...edit.values, temp: 0, tint: 0,
         exposure: edit.softExposure ? edit.values.exposure : 0 } : edit.values }

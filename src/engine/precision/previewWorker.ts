@@ -4,7 +4,7 @@ import type { NoiseLink } from './noiseNetwork.ts'
 import { blank, type Edit } from '../../core/model.ts'
 import { fromRawFrame, type LinearSurface, type RawLinearFrame } from './surface.ts'
 import { readPng16 } from './png.ts'
-import { makeProxy, readProxy, type HalfProxy } from './proxy.ts'
+import { makeProxy } from './proxy.ts'
 import { renderPrecision } from './pipeline.ts'
 import { displayCanvas } from './display.ts'
 import { createGpuSession, type GpuSession } from './webgpu.ts'
@@ -20,8 +20,9 @@ type Init = {
 export type PreviewJob = Init | { edit: Edit; draft: boolean; hardware: boolean; base: boolean; noise?: NoiseLink }
 
 const prepareNoise = previewNoise()
+const skin = [{}, {}]
 let session: GpuSession | undefined
-let stable: HalfProxy
+let stable: LinearSurface
 let fast: LinearSurface
 async function load({ source, width, height, edge, draft, retain }: Init) {
   const input = source instanceof Blob ? await readPng16(source, width, height) : fromRawFrame(source)
@@ -29,7 +30,7 @@ async function load({ source, width, height, edge, draft, retain }: Init) {
   stable = makeProxy(input, edge)
   // Reuse a small RGB16 view throughout a drag. Never rescan the full
   // sensor for interactive updates, or use a display bitmap as input.
-  fast = readProxy(makeProxy(readProxy(stable), draft))
+  fast = Math.max(stable.width, stable.height) <= draft ? stable : makeProxy(stable, draft)
   return { original: retain && !(source instanceof Blob) ? source : undefined, noise: measureLinearNoise(input) }
 }
 
@@ -46,7 +47,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
       session.dispose()
       session = undefined
     }
-    const input = !draft || base ? readProxy(stable) : fast
+    const input = !draft || base ? stable : fast
     // Viewer applies the crop in display coordinates. The actual output
     // renderer crops once, after all edits in the full oriented domain.
     const { rotation, mirror } = edit
@@ -55,7 +56,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     )).image).transferToImageBitmap() : undefined
     const ready = await prepareNoise(draft ? fast : input, edit, hardware, draft, data.noise)
     const { image, backend } = await renderPrecision(
-      ready.input, { ...ready.edit, crop: null, layers: undefined }, 0, !draft && hardware, session,
+      ready.input, { ...ready.edit, crop: null, layers: undefined }, 0, !draft && hardware, session, skin[Number(draft)],
     )
     const edited = displayCanvas(image).transferToImageBitmap()
     self.postMessage({ original, edited, backend }, { transfer: original ? [original, edited] : [edited] })

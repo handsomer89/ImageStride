@@ -71,13 +71,19 @@ export type DesktopBridge = ModelBridge & {
   load: (view?: 'workspace') => Promise<Library | undefined>
   storeLayerMaster: (png: Uint8Array) => Promise<{ id: string; width: number; height: number }>
   loadLayerMaster: (id: string) => Promise<Uint8Array>
+  saveDelta?: (change: import('./assets').ChangePacket) => Promise<string>
   save: (library: Library) => Promise<void>
   pickSources: (folder: boolean) => Promise<Source[]>
   dropped: (files: File[]) => Promise<Source[]>
   revealPhoto: (id: string) => Promise<void>
   locate: (id: string) => Promise<LocateResult>
+  discard?: (ids: string[]) => Promise<void>
   copy: (id: string) => Promise<string>
   pickExportFolder: () => Promise<string | null>
+  writePart?: (part:
+    | { op: 'open'; folder: string; name: string; size: number }
+    | { op: 'append'; id: string; bytes: Uint8Array }
+    | { op: 'abort' | 'finish'; id: string }) => Promise<string>
   writeExport: (folder: string, name: string, bytes: Uint8Array) => Promise<string>
   revealExport: (folder: string) => Promise<void>
   onOpen: (handler: (photos: Source[]) => void) => () => void

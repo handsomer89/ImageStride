@@ -2,7 +2,7 @@ import type { Edit } from '../../core/model.ts'
 import { developDefaults, hasNoise, hasMicro } from '../develop/settings.ts'
 import { developPrecision } from './noise.ts'
 import { networkInput, type NoiseLink } from './noiseNetwork.ts'
-import { makeProxy, readProxy } from './proxy.ts'
+import { makeProxy } from './proxy.ts'
 import type { LinearSurface } from './surface.ts'
 
 type Cached = { key: string; input: LinearSurface }
@@ -21,7 +21,7 @@ export function previewNoise() {
       if (network[index]?.key !== key) {
         const stable = network[0]
         if (draft && stable?.key === key) {
-          input = readProxy(makeProxy(stable.input, Math.max(input.width, input.height)))
+          input = makeProxy(stable.input, Math.max(input.width, input.height))
         } else {
           input = (await networkInput(input, edit, link)).input
         }

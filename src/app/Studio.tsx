@@ -73,7 +73,7 @@ import { Grip, Divider, DropPreview } from '../features/workspace/Dock'
 import { LayoutButton, LayoutMenu } from '../features/workspace/LayoutMenu'
 import { useWorkspace } from '../features/workspace/useWorkspace'
 import { isSide } from '../features/workspace/layout'
-import { useStudio } from './useStudio'
+import { discardSources, useStudio } from './useStudio'
 import {
   adjust,
   patchValues,
@@ -536,6 +536,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const onIncoming = useRef<(files: Source[]) => Promise<unknown>>((files) => s.add(files))
   onIncoming.current = async (files) => {
     if (modal || s.importing || s.backgroundImport) {
+      discardSources(files)
       say(tr('请先完成当前操作，再导入照片'))
       return
     }
@@ -662,6 +663,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     if (!sources.length) return
     busy.current = true
     cancelBatch.current = false
+    let adopted = false
     const copies: Photo[] = []
     if (sources.length > 1) show('analyzing')
     try {
@@ -681,17 +683,18 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         copies.push(copy)
       }
       if (cancelBatch.current) return
-      const added = s.addCopies(
+      adopted = s.addCopies(
         sources.map((p) => p.id),
         copies,
       )
-      if (!added) return say(tr('项目或原照片已改变，未创建副本，请重新选择'))
+      if (!adopted) return say(tr('项目或原照片已改变，未创建副本，请重新选择'))
       say(
         copies.length === 1 ? tr('已创建独立编辑的虚拟副本') : tr('已创建 {0} 张副本，可整批撤销', copies.length),
       )
     } catch {
       say(tr('无法创建副本，请检查原片'))
     } finally {
+      if (!adopted) discardSources(copies)
       busy.current = false
       if (sources.length > 1) close()
     }

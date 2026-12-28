@@ -313,6 +313,8 @@
   "图层母版需要 300 MiB 以内的 PNG 字节": "Layer masters require PNG data up to 300 MiB",
   "图层母版引用无效": "Invalid layer master reference",
   "项目无效": "Invalid project",
+  "项目记录不完整或已更改": "The project is incomplete or has changed",
+  "无效的照片引用": "Invalid photo reference",
   "本机图库缺少图层母版或尺寸不符": "Layer master is missing from the local library or has incorrect dimensions",
   "项目照片列表无效": "Invalid project photo list",
   "项目图层列表无效": "Invalid project layer list",

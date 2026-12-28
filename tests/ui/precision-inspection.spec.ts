@@ -93,13 +93,26 @@ for (const mode of ['raw', 'png16'] as const) {
     const sizes = await page.evaluate(() => window.returnedFrames.map(frame => [frame.width, frame.height]))
     if (mode === 'raw') {
       expect(sizes).toHaveLength(2)
-      expect(sizes[0]).toEqual([0, 0])
+      // The first region stays within the byte budget until manual
+      // inspection takes over. Return to it without another worker render.
+      expect(sizes[0][0] * sizes[0][1] * 4).toBeLessThanOrEqual(32 * 1024 ** 2)
+      expect(sizes[0][0]).toBeGreaterThan(0)
+      await page.mouse.down()
+      await page.mouse.move(625, 180, { steps: 5 })
+      await page.mouse.up()
+      await expect(page.locator(tile)).toBeVisible()
+      const restored = await inspect()
+      expect(restored.x).toBe(first.x)
+      expect(restored.error).toBeLessThanOrEqual(1)
+      expect(await page.evaluate(() => window.returnedFrames.length)).toBe(2)
       expect(sizes[1][0]).toBeLessThan(3201)
       expect(sizes[1][1]).toBeLessThan(2201)
     }
     await manual(page)
     await expect(page.locator('.isv-viewer')).toHaveAttribute('data-inspection', 'ready')
-    if (mode === 'raw') expect(await page.evaluate(() => window.returnedFrames.at(-1)?.width)).toBe(3201)
+    if (mode === 'raw') {
+      expect(await page.evaluate(() => window.returnedFrames.map(frame => frame.width))).toEqual([0, 0, 3201])
+    }
     expect((await inspect()).error).toBeLessThanOrEqual(1)
     expect(await page.evaluate(() => window.inspectTest.resident())).toBe(mode === 'raw')
     await page.keyboard.press('Escape')

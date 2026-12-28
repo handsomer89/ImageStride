@@ -140,17 +140,19 @@ function createModelService({ app, dialog, utilityProcess, win, compact }) {
     inference: worker.infer,
     inferenceStop: (requestId) => worker.cancel(requestId),
   }
+  let closing
   function close() {
-    if (closed) return
+    if (closed) return closing
     closed = true
     cuda.close()
-    worker.close()
+    closing = worker.close()
     store.close()
+    return closing
   }
   win.once('closed', close)
   return {
-    handlers, store, close, releaseIdle: worker.releaseIdle,
-    get busy() { return store.busy || cuda.busy },
+    handlers, store, close, releaseIdle: worker.releaseIdle, releaseBeforeGeneration: worker.releaseBeforeGeneration,
+    get busy() { return store.busy || cuda.busy || worker.busy },
   }
 }
 module.exports = { createModelService }

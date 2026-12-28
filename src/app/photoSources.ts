@@ -35,6 +35,7 @@ export class PhotoSources<T extends Surface> {
   private ready = new Map<string, { frame: T; size: number }>()
   private pending = new Map<string, Promise<T>>()
   private background?: { key: string; controller: AbortController; result: Promise<T | undefined> }
+  private exclusive?: { key: string; controller: AbortController }
   private running = false
   private queued?: { run: () => void; skip: () => void }
   private selected?: string
@@ -53,7 +54,16 @@ export class PhotoSources<T extends Surface> {
 
   select(key: string) {
     this.selected = key
+    if (this.exclusive && this.exclusive.key !== key) this.cancelFocus()
     this.cancelPreload()
+  }
+
+  cancelFocus() {
+    const entry = this.exclusive
+    if (!entry) return
+    this.exclusive = undefined
+    this.pending.delete(entry.key)
+    entry.controller.abort()
   }
 
   cancelPreload() {
@@ -67,6 +77,7 @@ export class PhotoSources<T extends Surface> {
   }
 
   clear() {
+    this.cancelFocus()
     this.queued?.skip()
     this.queued = undefined
     this.selected = undefined
@@ -122,18 +133,28 @@ export class PhotoSources<T extends Surface> {
     }
   }
 
-  // Finishing the running RAW request before starting another avoids
-  // leaving a queue of uncancellable native decodes in the main process.
-  focus(key: string, load: () => Promise<T>, current: () => boolean) {
+  // A RAW request belongs to navigation only until an explicit caller joins.
+  // Keep one replaceable slot even when the decoder takes time to drain.
+  focus(key: string, load: (signal?: AbortSignal) => Promise<T>, current: () => boolean, abortable = false) {
     this.select(key)
-    if (this.ready.has(key) || this.pending.has(key)) return this.get(key, load)
+    if (this.ready.has(key)) return this.get(key, load)
+    const pending = this.pending.get(key)
+    if (pending) return pending
     const read = async () => {
       if (!current()) return
       if (this.background?.key === key) {
         const value = await this.background.result
         if (value || !current() || this.selected !== key) return value
       }
-      return this.get(key, load)
+      if (!abortable || this.pending.has(key)) return this.get(key, load)
+      const owner = this.exclusive = { key, controller: new AbortController() }
+      try {
+        return await this.get(key, () => load(owner.controller.signal), true)
+      } catch (error) {
+        if (!owner.controller.signal.aborted) throw error
+      } finally {
+        if (this.exclusive === owner) this.exclusive = undefined
+      }
     }
     // One replaceable waiting slot; a long decode must not retain hundreds
     // of obsolete edit snapshots and callbacks when holding an arrow key.
@@ -155,7 +176,8 @@ export class PhotoSources<T extends Surface> {
     })
   }
 
-  get(key: string, load: () => Promise<T>): Promise<T> {
+  get(key: string, load: () => Promise<T>, navigation = false): Promise<T> {
+    if (!navigation && this.exclusive?.key === key) this.exclusive = undefined
     const hit = this.ready.get(key)
     if (hit) {
       this.ready.delete(key)

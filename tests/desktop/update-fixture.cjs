@@ -92,7 +92,7 @@ dialog.showMessageBoxSync = (_, options) => {
 const handle = ipcMain.handle.bind(ipcMain)
 ipcMain.handle = (channel, fn) =>
   handle(channel, (...args) => {
-    if (channel === 'studio:save') {
+    if (channel === 'studio:save' || channel === 'studio:saveDelta') {
       if (probe.failSave) throw Error('Simulated storage error')
       probe.saves++
     }

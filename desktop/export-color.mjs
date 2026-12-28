@@ -134,13 +134,17 @@ export function tiffHeader(width, height) {
 }
 
 export function inspectOwnTiff(bytes) {
-  if (bytes.length < 34 || bytes.length > 0xffffffff) return
+  return inspectTiffHeader(bytes, bytes.length)
+}
+
+export function inspectTiffHeader(bytes, total) {
+  if (bytes.length < 34 || !Number.isSafeInteger(total) || total < bytes.length || total > 0xffffffff) return
   // Read only the fixed width/height slots. Never follow untrusted offsets.
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length)
   const width = view.getUint32(18, true)
   const height = view.getUint32(30, true)
-  if (!width || !height || width > 65535 || height > 65535 || width * height * 6 >= bytes.length) return
+  if (!width || !height || width > 65535 || height > 65535 || width * height * 6 >= total) return
   const header = tiffHeader(width, height)
-  if (header.length + width * height * 6 !== bytes.length || !header.every((v, i) => bytes[i] === v)) return
+  if (header.length + width * height * 6 !== total || !header.every((v, i) => bytes[i] === v)) return
   return { width, height, offset: header.length }
 }

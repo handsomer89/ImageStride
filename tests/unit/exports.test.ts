@@ -167,3 +167,65 @@ test('原生导出选取器返回网络或外系统路径时不会解析或授�
   real.mock.restore()
   assert.deepEqual(e.opened, [])
 })
+
+import { writeBlob } from '../../src/features/export/writeBlob.ts'
+import { tiffHeader } from '../../desktop/export-color.mjs'
+
+test('分块发布 16 位 TIFF，不覆盖，取消和磁盘写入失败清理临时文件', async t => {
+  const e = await setup(t)
+  const folder = await e.pickExportFolder()
+  const pixels = new Uint16Array(1600 * 1000 * 3)
+  for (let i = 0; i < pixels.length; i++) pixels[i] = i
+  const file = new Blob([tiffHeader(1600, 1000), pixels])
+  const controller = new AbortController()
+  await writeFile(join(folder, 'test.tiff'), 'kept')
+  const blocks: number[] = []
+  const host = { ...e, writePart: async (part: { op: string; bytes?: Uint8Array }) => {
+    if (part.bytes) blocks.push(part.bytes.byteLength)
+    return e.writePart(part)
+  } }
+  const name = await writeBlob(host, folder, 'test.tiff', file, controller.signal)
+  assert.equal(name, 'test_2.tiff')
+  assert.deepEqual(await readFile(join(folder, name)), Buffer.from(await file.arrayBuffer()))
+  assert.equal(await readFile(join(folder, 'test.tiff'), 'utf8'), 'kept')
+  assert.ok(blocks.length === 3 && Math.max(...blocks) <= 4 * 1024 ** 2)
+  const interrupt = { ...host, writePart: async (part: { op: string }) => {
+    const result = await host.writePart(part)
+    if (part.op === 'append') controller.abort()
+    return result
+  } }
+  await assert.rejects(writeBlob(interrupt, folder, 'test.tiff', file, controller.signal), { name: 'AbortError' })
+  const open = fs.open.bind(fs)
+  t.mock.method(fs, 'open', async (path: string, flags: string, mode: number) => {
+    const handle = await open(path, flags, mode)
+    if (path.endsWith('.part')) handle.writeFile = async () => { throw Error('ENOSPC') }
+    return handle
+  })
+  await assert.rejects(writeBlob(host, folder, 'test.tiff', file, new AbortController().signal), /磁盘空间/)
+  assert.deepEqual((await readdir(folder)).sort(), ['test.tiff', 'test_2.tiff'])
+})
+
+test('分块校验跨边界 PNG CRC 和 JPEG 标记，错误序列、截断或进程关闭均不发布', async t => {
+  const e = await setup(t)
+  const folder = await e.pickExportFolder()
+  async function publish(name: string, bytes: Buffer) {
+    const id = await e.writePart({ op: 'open', folder, name, size: bytes.length })
+    for (let at = 0; at < bytes.length; at += 7)
+      await e.writePart({ op: 'append', id, bytes: bytes.subarray(at, at + 7) })
+    return e.writePart({ op: 'finish', id })
+  }
+  assert.equal(await publish('a.png', png), 'a.png')
+  assert.equal(await publish('b.jpg', jpeg), 'b.jpg')
+  const bad = Buffer.from(png)
+  bad[25] ^= 2
+  await assert.rejects(publish('a.png', bad))
+  await assert.rejects(publish('a.png', Buffer.concat([png, png])))
+  await assert.rejects(publish('b.jpg', jpeg.subarray(0, -1)))
+  const start = () => e.writePart({ op: 'open', folder, name: 'a.png', size: png.length })
+  const id = await start()
+  await assert.rejects(e.writePart({ op: 'finish', id: 'wrong' }))
+  await assert.rejects(e.writePart({ op: 'finish', id }))
+  await start()
+  await e.close()
+  assert.deepEqual((await readdir(folder)).sort(), ['a.png', 'b.jpg'])
+})

@@ -17,14 +17,15 @@ function toSrgb(v: number) {
   return Math.round(65535 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055))
 }
 
-test('Half proxy preserves all 65,536 levels per channel and RAW/PNG metadata at 8 bytes per pixel', () => {
+test('Owned proxy preserves all 65,536 levels per channel and RAW/PNG metadata at 6 bytes per pixel', () => {
   // An odd stride visits every possible code on each independent channel.
   const data = Uint16Array.from({ length: 256 * 256 * 3 }, (_, i) => 541 * i + 11)
   for (const format of formats) {
     const input: LinearSurface = { width: 256, height: 256, data, ...format }
     const proxy = makeProxy(input, 512)
-    assert.equal(proxy.half.byteLength + proxy.residual.byteLength, 8 * 256 * 256)
-    assert.equal(proxy.residual.some(v => v & 0x8000), false)
+    assert.equal(proxy.data.byteLength, 6 * 256 * 256)
+    assert.notEqual(proxy.data.buffer, input.data.buffer)
+    assert.equal(readProxy(proxy).data, proxy.data)
     const copy = readProxy(structuredClone(proxy))
     for (const field of ['width', 'height', 'scale', 'transfer', 'protect'] as const)
       assert.equal(copy[field], input[field])
@@ -35,12 +36,17 @@ test('Half proxy preserves all 65,536 levels per channel and RAW/PNG metadata at
   }
 })
 
-test('Linear binary16 planes include subnormals, exact unity and highlight headroom', () => {
-  const ramp = gray([0, 1, 2, 3, 32768, 65534, 65535])
-  const red = (input: LinearSurface) => [...makeProxy(input, 7).half.filter((_, i) => i % 3 === 0)]
-  assert.deepEqual(red(ramp), [0, 0x100, 0x200, 0x300, 0x3800, 0x3bff, 0x3c00])
-  assert.deepEqual(red({ ...ramp, scale: 2 }), [0, 0x200, 0x400, 0x600, 0x3c00, 0x3fff, 0x4000])
-  assert.deepEqual(red({ ...gray([0, 1, 65535]), transfer: 'srgb' }), [0, 19, 0x3c00])
+test('Proxy stays valid after returning the RAW buffer, including highlight headroom', async () => {
+  const input = { ...gray([0, 1, 2, 3, 32768, 65534, 65535]), scale: 2 as const }
+  const proxy = makeProxy(input, 7)
+  const copy = structuredClone(input, { transfer: [input.data.buffer] })
+  assert.equal(input.data.byteLength, 0)
+  for (const smooth of [0, 24, 0]) {
+    const edit = blank()
+    edit.values.smooth = smooth
+    await renderPrecision(readProxy(proxy), edit, 0, false)
+    assert.deepEqual(proxy.data, copy.data)
+  }
 })
 
 test('Linear-light reduction handles exact ties, fractional footprints and one-pixel edges', () => {
@@ -103,17 +109,13 @@ test('Renderer applies EV and shoulder only after reconstructing the linear RAW 
   }
 })
 
-test('Invalid dimensions, formats, corrupted half values and residuals are rejected', () => {
+test('Invalid dimensions, formats, short and detached buffers are rejected', () => {
   const input = gray([0, 65535])
   for (const edge of [0, -1, 1.5, 65536, Infinity, NaN]) assert.throws(() => makeProxy(input, edge))
   assert.throws(() => makeProxy({ ...input, transfer: 'srgb', protect: true }, 1))
   assert.throws(() => makeProxy({ ...input, width: 3 }, 1))
   const proxy = makeProxy(input, 2)
-  assert.throws(() => readProxy({ ...proxy, half: proxy.half.subarray(1) }))
-  assert.throws(() => readProxy({ ...proxy, residual: proxy.residual.subarray(1) }))
-  for (const word of [1, 0x8000]) assert.throws(() => readProxy({ ...proxy, residual: Uint16Array.of(word, 0) }))
-  for (const bits of [0x7c00, 0xfe00, 0x4000]) {
-    proxy.half[0] = bits
-    assert.throws(() => readProxy(proxy))
-  }
+  assert.throws(() => readProxy({ ...proxy, data: proxy.data.subarray(1) }))
+  structuredClone(proxy, { transfer: [proxy.data.buffer] })
+  assert.throws(() => readProxy(proxy))
 })

@@ -170,3 +170,29 @@ test('预载转前台又快速切走，原缓存未命中时不补做旧图的�
   assert.equal(await pending, undefined)
   assert.equal(await latest, a)
 })
+
+test('RAW 快切中止独占的读取，套用或对比已借用时保持原任务', async () => {
+  const cache = new PhotoSources<typeof a>(320)
+  const ready = Promise.withResolvers<AbortSignal>()
+  const first = cache.focus('first', signal => new Promise((_, reject) => {
+    ready.resolve(signal!)
+    signal!.addEventListener('abort', () => reject(signal!.reason))
+  }), () => true, true)
+  const signal = await ready.promise
+  const second = cache.focus('second', async () => a, () => true, true)
+  assert.ok(signal.aborted)
+  assert.equal(await first, undefined)
+  assert.equal(await second, a)
+  const gate = Promise.withResolvers<typeof a>()
+  const shared = Promise.withResolvers<AbortSignal>()
+  const third = cache.focus('third', signal => {
+    shared.resolve(signal!)
+    return gate.promise
+  }, () => true, true)
+  const protectedSignal = await shared.promise
+  const explicit = cache.get('third', async () => assert.fail('should share'))
+  cache.select('fourth')
+  assert.ok(!protectedSignal.aborted)
+  gate.resolve(a)
+  assert.equal(await third, await explicit)
+})

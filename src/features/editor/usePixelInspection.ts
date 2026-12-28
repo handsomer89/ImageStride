@@ -2,13 +2,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { blank, type Crop, type Photo } from '../../core/model'
 import { fullSize } from '../../engine/fullSize'
 import { preparePrecision } from '../../engine/precision/client'
-import { hasResident } from '../../engine/precision/input'
+import { hasResident, originalLoan, residentRevision } from '../../engine/precision/input'
 import { precisionFallbackReason, precisionRoute } from '../../engine/precision/policy'
 import { windowRenderer } from '../../engine/workerClient'
 import { originalFile, outputFor, sourceFor } from '../../engine/render'
 import { desktop } from '../../platform/desktop'
 import { loadFile } from '../../platform/storage'
-import { clearFrame, InspectionQueue } from './inspectionQueue'
+import { clearFrame, InspectionQueue, RecentRegions } from './inspectionQueue'
 import { covers, patchFor, type OriginalWindow, type PixelWindow } from './pixelWindow'
 import { detailRegion, fitsPreview, limitsDetail, needsDetail, usefulRegion } from './previewQuality'
 
@@ -139,12 +139,16 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
     const { photo, automatic, region } = active
     const controller = new AbortController()
     const { signal } = controller
+    const recent = new RecentRegions<Frame>((desktop?.compact === false ? 32 : 16) * 1024 ** 2, release)
+    let lastArea: Crop | undefined
+    const rawRevision = photo.raw && precisionInspection(photo) ? residentRevision(photo) : undefined
     let owned: Frame | undefined
     let render: ReturnType<typeof windowRenderer> | undefined
     const report = (message: string) => {
       if (!signal.aborted) setCheck({ request: active, message })
     }
     const preempt = () => {
+      recent.clear()
       if (owned) release(owned)
       owned = undefined
       setRequest(undefined)
@@ -198,13 +202,16 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
       })
       signal.removeEventListener('abort', preempt)
       controller.abort()
+      recent.clear()
       if (owned) release(owned)
       owned = undefined
       setCheck({ request: active, message: '原片检查失败 · ' + failure(error), failed: true })
     }
     const accept = (frame: Frame, region?: Crop) => {
       if (signal.aborted) return release(frame)
-      if (owned) release(owned)
+      if (owned && lastArea) recent.store(lastArea, owned)
+      else if (owned) release(owned)
+      lastArea = region
       owned = frame
       setCheck({ request: active, frame, region, redraw, claim: () => fullSize.claim(controller), message: '原片检查' })
     }
@@ -217,7 +224,15 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
         if (desktop && !(await fitsPreview(photo, desktop, undefined, next.w * next.h)))
           throw Error('当前资源不足')
         signal.throwIfAborted()
-        return render!(next)
+        const cached = recent.take(next)
+        if (!cached) return render!(next)
+        try {
+          if (rawRevision && !await rawRevision(signal)) throw Error('当前资源不足')
+          return cached
+        } catch (error) {
+          release(cached)
+          throw error
+        }
       }, release).then((frame) => accept(frame, next), fail)
     }
     if (automatic) signal.addEventListener('abort', preempt)
@@ -225,6 +240,7 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
     return () => {
       signal.removeEventListener('abort', preempt)
       controller.abort()
+      recent.clear()
       if (owned) release(owned)
     }
   }, [active, request])
@@ -285,6 +301,7 @@ type PatchState = { patch?: OriginalPatch; error?: string }
 export function useOriginalPatch(photo?: Photo, target?: OriginalWindow) {
   const [state, setState] = useState<PatchState>({})
   const owned = useRef<OriginalPatch>(undefined)
+  const loan = useMemo(originalLoan, [photo?.id, photo?.edit])
   const blob = useRef<{ controller: AbortController; file: Promise<Blob> }>(undefined)
   const [attempt, setAttempt] = useState(0)
   const { region, sample } = target ?? {}
@@ -293,6 +310,7 @@ export function useOriginalPatch(photo?: Photo, target?: OriginalWindow) {
   useLayoutEffect(() => {
     setState({})
     return () => {
+      loan.clear()
       blob.current?.controller.abort()
       blob.current = undefined
       owned.current?.bitmap.close()
@@ -301,6 +319,7 @@ export function useOriginalPatch(photo?: Photo, target?: OriginalWindow) {
   }, [photo?.id, photo?.edit])
   useEffect(() => {
     if (!photo || !target) {
+      loan.clear()
       blob.current?.controller.abort()
       blob.current = undefined
       setState((s) => (s.error ? { patch: s.patch } : s))
@@ -311,16 +330,16 @@ export function useOriginalPatch(photo?: Photo, target?: OriginalWindow) {
     const { signal } = controller
     const { region, sample, resizeWidth, resizeHeight } = patchFor(target, photo.width, photo.height)
     const read = async () => {
-      // A manual inspection has finished rendering and returned the sensor
-      // frame. Borrow it only if it is the unmodified decode. The paired
-      // rotation and mirror are applied by originalWindow when drawing.
+      // Only explicit inspection reaches this path. A developed RAW with
+      // FBDD or recovery needs a fresh neutral linear decode, never the
+      // ordinary 8-bit rendering. originalWindow applies rotation and mirror.
       const original = { ...photo, edit: blank() }
-      if (precisionInspection(photo) && hasResident(original)) {
+      if (photo.raw && precisionInspection(photo)) {
         original.edit.crop = {
           x: region.x / photo.width, y: region.y / photo.height,
           w: region.w / photo.width, h: region.h / photo.height,
         }
-        const frame = await preparePrecision(original, Math.max(resizeWidth, resizeHeight), signal)
+        const frame = await preparePrecision(original, Math.max(resizeWidth, resizeHeight), signal, loan)
         try {
           return { bitmap: await frame.display(signal), region, sample }
         } finally {

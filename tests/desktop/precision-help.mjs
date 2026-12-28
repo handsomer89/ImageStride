@@ -20,11 +20,21 @@ await session(ctx, async ({ app }) => {
   const result = []
   for (const [keyword,id] of [['自动选择精度 TIFF','precision-export'],['原片检查 512 640','precision-preview'],['Automatic precision WebGPU','precision-english'],
     ['8 位局部素材 景深','precision-limits'], ['DRUNet Denoise overlays','precision-english'],
+    ['增量保存','projects'], ['分块写入','batch'], ['按照片存储','storage'],
     ['明度曲线 保色','luma-curve'], ['Luma curve histogram','luma-english']]) {
     await search.fill(keyword)
     await search.press('Enter')
-    await page.locator('#outline a[href="#'+id+'"]').click()
-    await expect(page.locator('#'+id)).toBeInViewport()
+    if (['projects', 'batch', 'storage'].includes(id)) {
+      // Chapter hits open directly. The secondary outline links only to
+      // subheadings, so verify the navigation state and visible text match.
+      await expect(page.locator('#groups a[href="#'+id+'"]')).toHaveAttribute('aria-current', 'page')
+      const hit = page.locator('#'+id+' mark').first()
+      await expect(hit).toHaveText(keyword)
+      await expect(hit).toBeInViewport()
+    } else {
+      await page.locator('#outline a[href="#'+id+'"]').click()
+      await expect(page.locator('#'+id)).toBeInViewport()
+    }
     result.push(id)
   }
   const audit = await page.evaluate(()=> {

@@ -1,10 +1,11 @@
+import { rasters } from '../rasterBudget'
 import NoiseWorker from './noiseReviewWorker?worker&inline'
 import type { ReviewJob } from './noiseReviewWorker'
 import type { NoiseMeasurement } from '../develop/meter'
 import { decodeVariant, type DevelopSettings } from '../develop/settings'
 import type { Photo } from '../../core/model'
 import type { PixelRect } from '../../platform/modelTypes'
-import { budgetFor, openInput } from './input'
+import { withPrecisionBudget, openInput } from './input'
 import { checkNoiseModel, connectNoise } from './noiseBridge'
 import { fullSize } from '../fullSize'
 import { hardwareEnabled } from '../pipeline'
@@ -14,8 +15,6 @@ import { hardwareEnabled } from '../pipeline'
 // Only a small, oriented proof crosses the UI thread during pan and zoom.
 async function openFrame(photo: Photo, signal: AbortSignal) {
   const { width, height } = photo
-  const { allowed } = await budgetFor(photo)
-  if (!allowed) throw Error('可用内存不足')
   const { source, restore } = await openInput(photo, signal)
   if (signal.aborted) {
     if (!(source instanceof Blob)) restore?.(source)
@@ -87,7 +86,8 @@ async function openFrame(photo: Photo, signal: AbortSignal) {
       noise?.close()
     })
   }
-  return { close, render, measurement }
+  const unpin = rasters.retain(width * height * 6)
+  return { close: () => { unpin(); close() }, render, measurement }
 }
 
 export function reviewSession(photo: Photo) {
@@ -107,7 +107,8 @@ export function reviewSession(photo: Photo) {
       signal.throwIfAborted()
     }
     const next = fullSize.run(controller.signal, () =>
-      openFrame({ ...photo, edit: { ...photo.edit, develop: v } }, controller.signal))
+      withPrecisionBudget(photo, controller.signal, () =>
+        openFrame({ ...photo, edit: { ...photo.edit, develop: v } }, controller.signal), true))
     frames.set(level, next)
     try {
       return await next

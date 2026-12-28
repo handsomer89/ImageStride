@@ -512,7 +512,8 @@ function createGeneration({
         throw Error('生成环境已改变，请在生成模型设置中重新检查引擎。')
       const folder = await safeDirectory(base, 'generation-temp')
       job.controller.signal.throwIfAborted()
-      beforeRun?.()
+      await beforeRun?.()
+      job.controller.signal.throwIfAborted()
       hwAvailable()
       const plan = performance()
       const output = await (runner ?? pool.run)({

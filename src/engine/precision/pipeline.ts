@@ -1,6 +1,6 @@
 import type { Edit } from '../../core/model.ts'
 import { checkSurface, type LinearSurface, type Rgb16 } from './surface.ts'
-import { renderCpu, unsupportedEdit } from './cpu.ts'
+import { renderCpu, unsupportedEdit, type SkinCache } from './cpu.ts'
 import { renderWebGpu, type GpuSession } from './webgpu.ts'
 
 export type PrecisionBackend = { byteAssets?: boolean } & (
@@ -19,6 +19,7 @@ export async function renderPrecision(
   maxEdge = 0,
   hardware = true,
   session?: GpuSession,
+  skin?: SkinCache,
 ): Promise<Result> {
   checkSurface(input)
   if (!Number.isInteger(maxEdge) || maxEdge < 0 || maxEdge > 65535) throw Error('高精度像素格式无效')
@@ -32,5 +33,5 @@ export async function renderPrecision(
     }
     reason = result.reason
   }
-  return { image: renderCpu(input, edit, maxEdge), backend: { kind: 'cpu', reason } }
+  return { image: renderCpu(input, edit, maxEdge, 64, skin), backend: { kind: 'cpu', reason } }
 }

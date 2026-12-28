@@ -92,7 +92,7 @@ test('原生 RAW 已知失败与异常退出分开，WASM 成功回退仍保留�
 test('RGB16 多块推理只记录首块和实际回退，后续分块故障不丢失', async (t) => {
   const { createInference } = require('../../desktop/ai/client.cjs')
   const rows = capture(t)
-  const worker = Object.assign(new EventEmitter(), { postMessage() {}, kill() {} })
+  const worker = Object.assign(new EventEmitter(), { postMessage() {}, kill() { this.emit('exit', 0) } })
   const client = createInference({
     utilityProcess: { fork: () => worker },
     store: { path: async () => privateText },

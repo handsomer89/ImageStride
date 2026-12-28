@@ -123,7 +123,7 @@ function payload(input, id, location, compact, encoderLocation) {
 }
 
 function createInference({ utilityProcess, store, compact, progress, devices, adapters, cudaDirectory, profile, version }) {
-  let child, active, deadline, idle, last
+  let child, active, deadline, idle, last, draining
   let closed = false
   const selector = profile && createSelector({ profile, version, compact })
   // Keep actual waiting jobs, not chained callbacks that retain a cancelled
@@ -134,7 +134,26 @@ function createInference({ utilityProcess, store, compact, progress, devices, ad
     clearTimeout(idle)
     const proc = child
     child = undefined
-    proc?.kill()
+    if (!proc) return
+    // kill() acknowledges signalling, not exit. Keep the fence even if a
+    // driver hangs. Fail waiting callers after a bounded delay, then recover
+    // on the real exit notification without ever double-starting a worker.
+    const gate = draining = Promise.withResolvers()
+    const timer = setTimeout(() => {
+      gate.expired = true
+      gate.resolve(false)
+      for (const job of waiting.splice(0)) {
+        job.input = undefined
+        job.reject(Error('推理超时'))
+      }
+    }, 2500)
+    proc.once('exit', () => {
+      clearTimeout(timer)
+      if (draining === gate) draining = undefined
+      gate.resolve(true)
+      advance()
+    })
+    try { proc.kill() } catch {}
   }
   function releaseIdle() {
     if (!child || active || waiting.length) return false
@@ -151,6 +170,14 @@ function createInference({ utilityProcess, store, compact, progress, devices, ad
     if (active !== job) return
     clearTimeout(deadline)
     job.input = undefined
+    // Model/provider probes can outlive a cancelled request. Drop their
+    // references to the backing stores even if a probe is still awaiting I/O.
+    if (job.preparing) {
+      delete job.preparing.rgba
+      delete job.preparing.rgb16
+      delete job.preparing.strengthMap
+      job.preparing = undefined
+    }
     active = undefined
     // Keep this timeout running while the next model's path is checked.
     // A failed or cancelled lookup must never leave a worker resident forever.
@@ -248,7 +275,7 @@ function createInference({ utilityProcess, store, compact, progress, devices, ad
     if (job !== active) return
     const location = await store.path(id)
     if (job !== active) return
-    const message = payload(job.input, id, location, compact, encoderLocation)
+    const message = job.preparing = payload(job.input, id, location, compact, encoderLocation)
     if (job.preferred === 'cpu') message.gpu = false
     job.selection = message.gpu ? 'default' : 'manual'
     if (message.gpu && devices) {
@@ -291,13 +318,17 @@ function createInference({ utilityProcess, store, compact, progress, devices, ad
       message.cudaDirectory = cudaDirectory
     job.input = undefined
     clearTimeout(idle)
+    // Idle eviction may have happened while verifying the model.
+    if (draining && !await draining.promise) throw Error('推理超时')
+    if (job !== active) return
     const proc = (child ??= spawn())
     job.posted = true
     deadline.refresh()
+    job.preparing = undefined
     proc.postMessage(message)
   }
   function advance() {
-    if (active || closed || !waiting.length) return
+    if (active || draining || closed || !waiting.length) return
     const job = (active = waiting.shift())
     deadline = setTimeout(() => {
       if (active !== job) return
@@ -318,7 +349,12 @@ function createInference({ utilityProcess, store, compact, progress, devices, ad
     if (preferred !== undefined && (typeof preferred !== 'string' || preferred.length > 64))
       throw Error('无效的显卡选择')
     if (closed) return Promise.reject(Error('应用正在关闭'))
-    if (waiting.length + Number(!!active) >= 6) throw Error('请稍后重试，当前有多项任务')
+    if (draining?.expired) throw Error('推理超时')
+    // Count backing stores rather than views. Keep one 64 MP RGBA job
+    // possible on compact systems, but never six full-size frames.
+    const bytes = (input.rgba ?? input.rgb16).buffer.byteLength + (input.strengthMap?.data.buffer.byteLength ?? 0)
+    const total = waiting.reduce((n, job) => n + job.bytes, (active?.bytes ?? 0) + bytes)
+    if (total > (compact ? 288 : 512) * 1024 * 1024 || waiting.length + Number(!!active) >= 6) throw Error('请稍后重试，当前有多项任务')
     const { task, requestId } = input
     if (requestId && (active?.requestId === requestId || waiting.some((job) => job.requestId === requestId)))
       throw Error('重复的推理任务')
@@ -327,9 +363,14 @@ function createInference({ utilityProcess, store, compact, progress, devices, ad
       const { width, height, rgba, gpu } = input
       const points = input.points.map(({ x, y, positive }) => ({ x, y, positive }))
       input = { task, width, height, rgba, gpu, points }
+    } else {
+      // Drop unrecognized properties before queueing, including nested
+      // renderer data that are not part of the inference protocol.
+      const variant = input.variant
+      input = { ...payload(input, variant ?? ids.get(task), undefined, compact), variant }
     }
     const { promise, resolve, reject } = Promise.withResolvers()
-    waiting.push({ task, requestId, input, preferred, sampling: sampling === true, resolve, reject })
+    waiting.push({ task, requestId, bytes, input, preferred, sampling: sampling === true, resolve, reject })
     advance()
     return promise
   }
@@ -339,11 +380,19 @@ function createInference({ utilityProcess, store, compact, progress, devices, ad
     last: () => last,
     stop,
     releaseIdle,
+    get busy() { return !!(active || waiting.length || draining) },
+    async releaseBeforeGeneration() {
+      releaseIdle()
+      if (draining && !await draining.promise) throw Error('推理超时')
+    },
     close() {
       closed = true
-      for (const job of waiting.splice(0)) job.reject(Error('应用正在关闭'))
+      for (const job of waiting.splice(0)) {
+        job.input = undefined
+        job.reject(Error('应用正在关闭'))
+      }
       stop()
-      return selector?.flush()
+      return Promise.allSettled([selector?.flush(), draining?.promise])
     },
   }
 }

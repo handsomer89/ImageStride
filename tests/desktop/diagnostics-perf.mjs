@@ -1,5 +1,6 @@
 // After npm run build:editor, run node tests/desktop/diagnostics-perf.mjs
 // Default order is off/default/default/off. --pair runs only the first pair.
+// --single runs the normal editor once for a build-to-build comparison.
 // --reverse swaps the modes to check for order effects.
 // Use an idle host and the same display for each fresh, offline Electron profile.
 import assert from 'node:assert/strict'
@@ -7,6 +8,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { access, mkdir, mkdtemp, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
+import { readCatalog } from '../../desktop/catalog-rows.cjs'
 import { DatabaseSync } from 'node:sqlite'
 import { parseArgs } from 'node:util'
 import { _electron } from '@playwright/test'
@@ -14,9 +16,9 @@ import { PNG } from 'pngjs'
 import { acceptAgreement } from './accept-agreement.mjs'
 import { root, openDevelop, expect } from './session.mjs'
 
-const { values } = parseArgs({ options: { pair: { type: 'boolean' }, reverse: { type: 'boolean' } } })
+const { values } = parseArgs({ options: { single: { type: 'boolean' }, pair: { type: 'boolean' }, reverse: { type: 'boolean' } } })
 const pair = values.reverse ? ['default', 'off'] : ['off', 'default']
-const order = values.pair ? pair : pair.concat(pair.toReversed())
+const order = values.single ? ['default'] : values.pair ? pair : pair.concat(pair.toReversed())
 const count = 500, width = 384, height = 256, steps = 32, intervalMs = 200
 const filename = (i) => 'bench-' + String(i).padStart(3, '0') + '.png'
 const local = join(root, '.local')
@@ -229,7 +231,7 @@ async function drag(app, page) {
 function checkProject(profile, exposure) {
   const db = new DatabaseSync(join(profile, 'library.sqlite3'), { readOnly: true })
   try {
-    const library = JSON.parse(db.prepare('SELECT content FROM catalog WHERE id=1').get().content)
+    const library = readCatalog(db).library
     const project = library.projects.find((p) => p.id === library.active)
     const current = project.photos.find((photo) => photo.id === project.current)
     assert.equal(project.photos.filter((p) => /^bench-\d{3}\.png$/.test(p.name)).length, count)

@@ -113,7 +113,6 @@ async function collect(entries, task, active) {
 function createRelocator(db, detach) {
   let closed = false
   let busy = false
-  const manifest = db.prepare('SELECT content FROM catalog WHERE id=1')
   const lookup = db.prepare(
     'SELECT p.id,p.original,s.size,s.digest,o.platform FROM photos p ' +
     'LEFT JOIN original_samples_v1 s ON p.id=s.id LEFT JOIN original_platform_v1 o ON p.id=o.id WHERE p.id=?',
@@ -123,9 +122,9 @@ function createRelocator(db, detach) {
   const enroll = db.prepare('INSERT INTO original_samples_v1(id,size,digest) VALUES(?,?,?)')
 
   function membership() {
-    const row = manifest.get()
+    const row = require('../catalog-rows.cjs').readCatalog(db)
     if (!row) throw changed()
-    const { active, projects } = JSON.parse(row.content)
+    const { active, projects } = row.library
     const project = projects.find((p) => p.id === active && !p.trashed)
     if (!project) throw changed()
     return { id: active, ids: new Set(project.photos.map((p) => p.id)) }

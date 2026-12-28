@@ -1,3 +1,4 @@
+import { slices, writeBlob } from './writeBlob'
 import { prepareOutput } from '../../engine/precision/client'
 import type { PrecisionBackend } from '../../engine/precision/pipeline'
 import { precisionRoute } from '../../engine/precision/policy'
@@ -97,12 +98,14 @@ function archive() {
     complete = final
   })
   return {
-    add(name: string, data: Uint8Array) {
-      if (bytes + data.length > 0xff000000) throw new Error('ZIP 太大，请分批导出')
+    async add(name: string, blob: Blob, signal: AbortSignal) {
+      if (bytes + blob.size > 0xff000000) throw new Error('ZIP 太大，请分批导出')
       const file = new ZipPassThrough(name)
       zip.add(file)
-      file.push(data, true)
-      if (error) throw error
+      for await (const { bytes, final } of slices(blob, signal)) {
+        file.push(bytes, final)
+        if (error) throw error
+      }
     },
     finish() {
       zip.end()
@@ -576,11 +579,9 @@ export default function ExportDialog({
           blob = file.blob
           let actual = name
           if (desktop) {
-            const bytes = new Uint8Array(await blob.arrayBuffer())
-            if (signal.aborted) break
             networkStage(tr('正在写入 · '))
             // A write already in flight must finish and count towards the saved photos.
-            actual = await desktop.writeExport(folder, name, bytes)
+            actual = await writeBlob(desktop, folder, name, blob, signal)
           }
           if (file.warnings?.length) incomplete++
           if (file.fallback) fallbacks++
@@ -603,8 +604,14 @@ export default function ExportDialog({
           errors.set(id, reason.replace(/^Error invoking remote method .*?: Error: /, ''))
           continue
         }
-        if (zip) zip.add(name, new Uint8Array(await blob.arrayBuffer()))
-        else if (!desktop) single = blob
+        if (zip) {
+          try {
+            await zip.add(name, blob, signal)
+          } catch (err) {
+            if (signal.aborted) break
+            throw err
+          }
+        } else if (!desktop) single = blob
         success.push(entry)
       }
       if (job.current !== controller) return

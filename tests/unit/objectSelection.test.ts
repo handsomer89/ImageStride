@@ -75,6 +75,7 @@ class Utility extends EventEmitter {
   killed = 0
   kill() {
     this.killed++
+    this.emit('exit', 0)
   }
   postMessage(message: Record<string, unknown>) {
     this.posted.push(message)

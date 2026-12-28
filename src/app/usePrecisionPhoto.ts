@@ -37,6 +37,18 @@ export function usePrecisionPhoto(
       session.current = null
     }
   }, [key])
+  // Keep short mask/compare gestures warm. A prolonged fallback should
+  // not pin the alternate sensor and both proxy workers indefinitely.
+  useEffect(() => {
+    if (active || !key) return
+    const timer = window.setTimeout(() => {
+      session.current?.dispose()
+      session.current = null
+      neutral.current = undefined
+      setResult(undefined)
+    }, 8000)
+    return () => window.clearTimeout(timer)
+  }, [active, key])
   useEffect(() => { neutral.current = undefined }, [orientation, visible, route])
   useEffect(() => {
     if (!photo || !active) return

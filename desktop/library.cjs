@@ -1,3 +1,4 @@
+const { createRows, readCatalog } = require('./catalog-rows.cjs')
 const { DatabaseSync } = require('node:sqlite')
 const fs = require('node:fs/promises')
 const path = require('node:path')
@@ -38,6 +39,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     CREATE TEMP TABLE live (id TEXT PRIMARY KEY);
     CREATE TEMP TABLE live_edit_assets (id TEXT PRIMARY KEY);
   `)
+  const rows = createRows(db)
   const pending = new Map()
   const samples = new Map()
   const relocator = createRelocator(db, detach)
@@ -69,10 +71,11 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
   const put = db.prepare(
     'INSERT INTO catalog(id,content) VALUES(1,?) ON CONFLICT DO UPDATE SET content=excluded.content',
   )
-  const masters = createLayerMasters(db)
+  const masters = createLayerMasters(db, () => readCatalog(db)?.library)
   // Cache only successful renders. All originals are still stat'ed on access.
   const raws = new Map()
   const rawLinks = new Map()
+  const decoding = new Set()
   const captures = new Map()
   const variant = (fbdd, recover) => ':' + fbdd + (recover ? ':recover' : '')
   let focused, focusKnown = false
@@ -137,17 +140,18 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     const entry = raws.get(id)
     if (entry) cachedBytes -= entry.bytes
     raws.delete(id)
+    if (entry && !entry.bytes) entry.controller.abort()
   }
   // Catalog callers can still request a self-contained packet. The editor
   // opts into session-local thumbnail URLs to avoid cloning the image table.
   function loadTransfer(view) {
     if (view !== undefined && view !== 'workspace') throw Error('无效的项目读取方式')
-    const record = db.prepare('SELECT content FROM catalog WHERE id=1').get()
+    const record = readCatalog(db)
     if (!record) {
       selectRaw()
       return
     }
-    const lib = JSON.parse(record.content)
+    const lib = record.library
     // Check each referenced row once, including when an older app has removed
     // photos. Do not send stale asset rows left in the DB by a downgraded app.
     const values = new Map()
@@ -171,7 +175,8 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
         }
     }
     selectRaw(manifest)
-    return { ...manifest, editAssetsV1: [...values] }
+    return { ...manifest, editAssetsV1: [...values],
+      ...(view && record.revisionV2 ? { revisionV2: record.revisionV2 } : {}) }
   }
   function load() {
     const packet = loadTransfer()
@@ -204,7 +209,8 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
   }
   // Paths come exclusively from native pickers, drop events or process arguments.
   // The serialized project only contains opaque identifiers and edit operations.
-  function save({ editAssetsV1, ...library }) {
+  function save({ editAssetsV1, revisionV2: ignored, ...library }, change) {
+    const patch = change && !change.full
     if (!library.projects.some((p) => p.id === library.active)) throw new Error('项目无效')
     const supplied = new Map(editAssetsV1)
     if (editAssetsV1 && supplied.size !== editAssetsV1.length) throw new Error('编辑数据引用重复')
@@ -212,13 +218,17 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     const inserted = []
     const kept = new Set()
     const aliases = new Map()
+    let header, focus
     try {
+      const base = change && rows.base(change.revision)
+      if (patch && (!base?.revisionV2 || !change.revision || library.presets?.length))
+        throw Error('项目记录不完整或已更改')
       db.exec('DELETE FROM live; DELETE FROM live_edit_assets;')
       const projects = library.projects.map((project) => ({
         ...project,
         photos: project.photos.map((photo) => {
           const { id, thumb, ...rest } = photo
-          if (!existing.get(id)) {
+          if (!patch && !existing.get(id)) {
             const parent = restored(id)
             if (parent) pending.set(id, parent)
             if (!pending.has(id) && !/^summer-\d+$/.test(id)) throw new Error('缺少已授权的原片引用')
@@ -230,8 +240,10 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
             if (sample) record.run(id, sample.size, sample.digest)
             inserted.push(id)
           }
-          keep.run(id)
-          kept.add(id)
+          if (!patch) {
+            keep.run(id)
+            kept.add(id)
+          }
           const camera = rest.raw && cameraInfo(id)
           if (camera) rest.camera = camera
           return { id, ...rest }
@@ -239,16 +251,23 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
       }))
       const manifest = persistAssets({ ...library, projects }, supplied)
       masters.check(manifest)
-      put.run(JSON.stringify(manifest))
-      db.exec(`
+      if (change) header = rows.store(manifest, patch ? base : undefined)
+      else rows.clear()
+      put.run(JSON.stringify(header ?? manifest))
+      if (!patch) db.exec(`
         DELETE FROM photos WHERE id NOT IN (SELECT id FROM live);
         DELETE FROM edit_assets WHERE id NOT IN (SELECT id FROM live_edit_assets);
-        COMMIT;
       `)
+      if (patch && startup) focus = rows.focus(header)
+      db.exec('COMMIT')
     } catch (error) {
       // A failing trigger or a disk error may already have aborted SQLite's transaction.
       if (db.isTransaction) db.exec('ROLLBACK')
       throw error
+    }
+    if (patch) {
+      if (startup) selectRaw(focus)
+      return header.revisionV2
     }
     thumbnails.committed(kept, aliases)
     for (const id of inserted) {
@@ -257,6 +276,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     }
     for (const id of rawLinks.keys()) if (!kept.has(id) && !pending.has(id)) detach(id)
     selectRaw(library)
+    return header?.revisionV2
   }
   async function scan(paths) {
     const files = new Set()
@@ -300,7 +320,8 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
       return {} // Missing files and stale entries never leak paths to the UI.
     }
   }
-  async function read(id, fbdd = 0, recover = false, cacheOnly = false) {
+  async function read(id, fbdd = 0, recover = false, cacheOnly = false, signal) {
+    signal?.throwIfAborted()
     checkFbdd(fbdd)
     if (typeof recover !== 'boolean') throw new TypeError('高光设置无效')
     const file = original(id)
@@ -312,6 +333,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
       if (!cacheOnly && focused?.id === id) void startup.discard()
       throw new Error('照片过大或不可读')
     }
+    signal?.throwIfAborted()
     const camera = raw.has(suffix(file))
     // An automatic preview may borrow a finished PNG. Never wait on, start
     // or promote a RAW decode ahead of the user's next photo or export.
@@ -322,7 +344,9 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     }
     if (!camera && fbdd) throw Error('Bayer 去噪仅适用于 RAW 原片')
     if (!camera && recover) throw Error('高光保护仅适用于 RAW 原片')
-    const bytes = camera ? await readRaw(id, file, stat, fbdd, recover) : await fs.readFile(file)
+    const bytes = camera ? await readRaw(id, file, stat, fbdd, recover, signal) : await fs.readFile(file, { signal })
+    signal?.throwIfAborted()
+    if (original(id) !== file) throw Error('未找到原片')
     await captureImport(id, file, stat, camera ? undefined : bytes)
     return bytes
   }
@@ -370,6 +394,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     const index = await indexRaw(file, compact).catch(() => undefined)
     if (!index || pending.get(id)?.original !== file) return
     await captureImport(id, file, stat)
+    if (pending.get(id)?.original !== file) return
     const source = rawKey(file, stat)
     attach(id, source)
     captures.get(source).camera = index.camera
@@ -394,10 +419,31 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     }
     return frame
   }
-  async function readRaw(id, file, stat, fbdd, recover) {
+  // The promise belongs to the source+variant. A cancelled consumer never
+  // owns another tab's decode, nor a completed cache entry.
+  function borrow(entry, signal) {
+    if (entry.bytes) return entry.result
+    entry.users++
+    return new Promise((resolve, reject) => {
+      let done = false
+      function finish(callback, value) {
+        if (done) return
+        done = true
+        signal?.removeEventListener('abort', stop)
+        if (!--entry.users && !entry.bytes && raws.get(entry.key) === entry) retire(entry.key)
+        callback(value)
+      }
+      const stop = () => finish(reject, signal.reason)
+      entry.result.then(data => finish(resolve, data), error => finish(reject, error))
+      if (signal?.aborted) stop()
+      else signal?.addEventListener('abort', stop, { once: true })
+    })
+  }
+  async function readRaw(id, file, stat, fbdd, recover, signal) {
     const source = rawKey(file, stat)
     const mode = variant(fbdd, recover)
     const expected = expectedRawVariant && await expectedRawVariant(fbdd, recover)
+    signal?.throwIfAborted()
     if (original(id) !== file) throw Error('原片在导入期间发生了变化，请重新导入')
     attach(id, source)
     const key = source + mode + ':' + pngKey(expected)
@@ -411,9 +457,9 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     if (current) {
       raws.delete(current.key)
       raws.set(current.key, current)
-      return current.result
+      return borrow(current, signal)
     }
-    const entry = { bytes: 0, source, mode, request: key, key }
+    const entry = { bytes: 0, source, mode, request: key, key, controller: new AbortController(), users: 0 }
     // Never label the worker's fallback with the anticipated native backend.
     const onVariant = (actual) => { entry.variant = actual }
     const notify = (camera) => {
@@ -429,11 +475,10 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
           return cached
         }
       }
-      return decodeRaw(file, fbdd, notify, recover, { onVariant })
-    })
-    raws.set(key, entry)
-    try {
-      const bytes = await entry.result
+      entry.controller.signal.throwIfAborted()
+      return decodeRaw(file, fbdd, notify, recover, { onVariant, signal: entry.controller.signal })
+    }).then(bytes => {
+      entry.controller.signal.throwIfAborted()
       if (raws.get(key) === entry) {
         const actual = source + mode + ':' + pngKey(entry.variant)
         // Keep one completed result for this source/mode. A changed helper
@@ -454,9 +499,24 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
         }
       }
       return bytes
-    } catch (error) {
+    }).catch(error => {
       if (raws.get(key) === entry) retire(key)
       throw error
+    }).finally(() => decoding.delete(entry))
+    decoding.add(entry)
+    raws.set(key, entry)
+    return borrow(entry, signal)
+  }
+  // The renderer releases only rejected/unconsumed imports or aliases that
+  // have left undo history. Save and release share the same transaction queue.
+  function discard(ids) {
+    if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string')) throw Error('无效的照片引用')
+    for (const id of ids) {
+      if (!pending.has(id) && !copies.has(id)) continue
+      copies.delete(id)
+      pending.delete(id)
+      samples.delete(id)
+      if (!existing.get(id)) detach(id)
     }
   }
   function copy(id) {
@@ -485,9 +545,15 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     thumbnail: thumbnails.read,
     storeLayerMaster: masters.store,
     loadLayerMaster: masters.load,
+    saveDelta: (change) => masters.enqueue(() => {
+      if (change?.deltaV2 !== true || typeof change.full !== 'boolean') throw Error('项目无效')
+      return save(change.packet, change)
+    }),
     saveTransfer: (library) => masters.enqueue(() => save(library)),
     save,
     scan,
+    discard: ids => masters.enqueue(() => discard(ids)),
+    get decoding() { return decoding.size > 0 },
     original,
     copy,
     read,
@@ -501,8 +567,12 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     close() {
       if (closing || db.isOpen === false) return closing
       const idle = masters.close()
-      if (!idle && !startup) return release()
-      closing = Promise.resolve(idle).then(() => startup && saveLastRaw()).finally(release)
+      if (!idle && !startup && !decoding.size) return release()
+      const drains = [...decoding].map(entry => {
+        entry.controller.abort()
+        return entry.result
+      })
+      closing = Promise.allSettled([idle, ...drains]).then(() => startup && saveLastRaw()).finally(release)
       return closing
     },
   }

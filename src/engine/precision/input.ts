@@ -1,3 +1,4 @@
+import { rasters } from '../rasterBudget'
 import type { Photo } from '../../core/model.ts'
 import { fromRawFrame, type RawLinearFrame } from './surface.ts'
 import { blank } from '../../core/model'
@@ -24,7 +25,19 @@ async function rawSource(photo: Photo, signal: AbortSignal, index = false) {
 
 export async function budgetFor(photo: Photo) {
   const memory = await desktop?.previewMemory?.().catch(() => undefined)
-  return precisionBudget(photo.width * photo.height, memory, desktop?.compact ?? true, desktop?.memoryProfile === 'auto')
+  return { memory, ...precisionBudget(photo.width * photo.height, memory, desktop?.compact ?? true, desktop?.memoryProfile === 'auto') }
+}
+
+export async function withPrecisionBudget<T>(
+  photo: Photo, signal: AbortSignal, task: (budget: Awaited<ReturnType<typeof budgetFor>>) => Promise<T>, priority = false,
+) {
+  const budget = await budgetFor(photo)
+  return rasters.run(photo.width * photo.height * 48, budget.allowed ? budget.memory : undefined, signal, async waited => {
+    const live = waited ? await budgetFor(photo) : budget
+    signal.throwIfAborted()
+    if (!live.allowed) throw Error('可用内存不足')
+    return task(live)
+  }, priority, fullSize.automatic(signal))
 }
 
 export function sourceKey(photo: Photo) {
@@ -76,6 +89,47 @@ export async function openInput(photo: Photo, signal: AbortSignal, reuse = true)
   }
   if (fullSize.automatic(signal)) throw Error('当前资源不足')
   return rawSource(photo, signal)
+}
+
+// A manually opened original may use a different RAW variant from the
+// editor. Temporarily lend its unmodified sensor during one comparison.
+// Do not evict the edited variant or retain a second large camera frame.
+export function originalLoan() {
+  let saved: Resident | undefined
+  let unpin: (() => void) | undefined
+  function clear() {
+    unpin?.()
+    unpin = undefined
+    saved = undefined
+  }
+  async function read(photo: Photo, signal: AbortSignal, cache: boolean): ReturnType<typeof openInput> {
+    const key = sourceKey(photo)
+    const entry = saved
+    clear()
+    const eligible = cache && photo.raw && photo.width * photo.height <= 25_000_000
+    if (!eligible) return openInput(photo, signal)
+    const hold = (revision: string) => (source: RawLinearFrame) => {
+      if (signal.aborted) return
+      clear()
+      saved = { source, revision, key }
+      unpin = rasters.retain(source.data.byteLength)
+    }
+    if (entry?.source && entry.key === key && await revisionOf(photo, signal) === entry.revision)
+      return { source: entry.source, restore: hold(entry.revision) }
+    const input = await openInput(photo, signal)
+    if (input.revision && !input.restore) input.restore = hold(input.revision)
+    return input
+  }
+  return { read, clear }
+}
+
+// A cached inspection rectangle must belong to the same sensor revision
+// as a fresh loan. Never keep the sensor ArrayBuffer alive via this closure.
+export function residentRevision(photo: Photo) {
+  const revision = current?.key === sourceKey(photo) ? current.revision : undefined
+  return async (signal: AbortSignal) => !!revision && hasResident(photo) &&
+    current?.revision === revision && revision === await revisionOf(photo, signal) &&
+    current?.revision === revision && hasResident(photo)
 }
 
 // Advisory only. openInput still checks the revision before lending a buffer.

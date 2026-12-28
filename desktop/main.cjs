@@ -53,7 +53,7 @@ app.commandLine.appendSwitch('force_high_performance_gpu')
 app.commandLine.appendSwitch('disable-background-networking')
 const primary = app.requestSingleInstanceLock()
 if (!primary) app.quit()
-let win, catalog, models, generation, updater, updates
+let win, exporter, catalog, models, generation, updater, updates
 let ready = false,
   quitting = false,
   waiting = false
@@ -91,7 +91,7 @@ function local(e) {
   )
 }
 function bridge(setProfile, moveInspector, rawCache) {
-  const exporter = createExporter({ dialog, shell, window: win })
+  exporter = createExporter({ dialog, shell, window: win })
   const hub = createHub(path.join(app.getPath('userData'), 'hub'), () => session.fromPartition('imagestride-library'))
   updater = createUpdater({
     app,
@@ -105,7 +105,7 @@ function bridge(setProfile, moveInspector, rawCache) {
     updater,
     dialog,
     win,
-    busy: () => !ready || quitting || waiting || pending > 0 || generation.busy || models.busy,
+    busy: () => !ready || quitting || waiting || pending > 0 || exporter.busy || catalog.decoding || generation.busy || models.busy,
     finish() {
       quitting = true
       win.close()
@@ -146,6 +146,7 @@ function bridge(setProfile, moveInspector, rawCache) {
       throw Error(tr('原片无法读取或在导入期间发生了变化'))
     }),
     photoInfo: (id) => catalog.photoInfo(id),
+    saveDelta: (change) => catalog.saveDelta(change),
     save: (lib) => catalog.saveTransfer(lib),
     pick: async (folder) => {
       const result = await dialog.showOpenDialog(
@@ -162,14 +163,16 @@ function bridge(setProfile, moveInspector, rawCache) {
     drop: (files) => catalog.scan(files),
     show: (id) => shell.showItemInFolder(catalog.original(id)),
     copy: (id) => catalog.copy(id),
+    discard: (ids) => catalog.discard(ids),
     locate: (id) => catalog.relocate(id, dialog, win, filters()),
     output: () => exporter.pickExportFolder(),
+    writePart: (part) => exporter.writePart(part),
     write: (folder, name, bytes) => exporter.writeExport(folder, name, bytes),
     reveal: (folder) => exporter.revealExport(folder),
   }
   const failures = new Map([
     ['pick', 'import.failed'], ['drop', 'import.failed'], ['rawIndex', 'import.failed'],
-    ['save', 'project.save.failed'], ['load', 'project.load.failed'], ['write', 'export.write.failed'],
+    ['saveDelta', 'project.save.failed'], ['save', 'project.save.failed'], ['load', 'project.load.failed'], ['write', 'export.write.failed'], ['writePart', 'export.write.failed'],
   ])
   for (const [name, handler] of Object.entries(handlers)) {
     ipcMain.handle('studio:' + name, async (event, ...args) => {
@@ -324,9 +327,10 @@ async function boot() {
       const route = /^([0-9a-f-]{36})(?:\?fbdd=([012])(&recover=1)?(&cacheOnly=1)?)?$/i.exec(
         request.url.slice((site + 'photo/').length),
       )
-      if (route)
+      if (route && !updates?.locked && !quitting) {
+        pending++
         try {
-          const bytes = await catalog.read(route[1], Number(route[2] ?? 0), !!route[3], !!route[4])
+          const bytes = await catalog.read(route[1], Number(route[2] ?? 0), !!route[3], !!route[4], request.signal)
           return new Response(bytes, {
             headers: { 'Cache-Control': 'no-store', 'Content-Type': 'application/octet-stream' },
           })
@@ -334,7 +338,10 @@ async function boot() {
           if (!route[4] && !request.signal.aborted)
             diagnostics.record('photo.failed', { code: diagnostics.errorCode(error) })
           return new Response(null, { status: 422 })
+        } finally {
+          pending--
         }
+      }
     }
     return new Response(null, { status: 404 })
   })
@@ -386,6 +393,7 @@ async function boot() {
   win.webContents.on('render-process-gone', () => {
     ready = false
     waiting = false
+    void exporter?.close()
     void generation?.release()
   })
   win.webContents.on('did-start-loading', () => {
@@ -464,7 +472,7 @@ async function boot() {
     dialog,
     catalog,
     compact: lowMemory,
-    beforeRun: () => models.releaseIdle(),
+    beforeRun: () => models.releaseBeforeGeneration(),
   })
   bridge((next) => {
     if (!profiles.has(next)) throw Error(tr('无效的内存模式'))
@@ -523,7 +531,7 @@ if (primary) {
     const timeout = setTimeout(finish, 5500)
     Promise.allSettled(
       [
-        ...[generation, models, raw, catalog].map((owner) => Promise.resolve().then(() => owner?.close())),
+        ...[generation, models, raw, exporter, catalog].map((owner) => Promise.resolve().then(() => owner?.close())),
         updater?.cancel(),
       ],
     ).then(() => diagnostics.close()).finally(() => {

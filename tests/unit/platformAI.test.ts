@@ -81,7 +81,7 @@ test('渲染层不能提交运行库目录或卡号，手动 CPU 不触发设备
       messages.push(message)
       queueMicrotask(() => this.emit('message', { backend: message.gpu ? 'CUDA' : 'CPU', ms: 10 }))
     }
-    kill() {}
+    kill() { this.emit('exit', 0) }
   }
   const client = createInference({
     utilityProcess: { fork: () => new Worker() }, store: { path: () => 'verified' },

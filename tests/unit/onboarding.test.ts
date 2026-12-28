@@ -170,9 +170,9 @@ test('MediaPipe accepts only an identified hardware renderer and releases the pr
 })
 
 test('user-selected bundle totals and entry names agree with the bundled guide and product docs', () => {
-  for (const file of ['README.md', 'docs/model-sources.md', 'public/help/generation.js']) {
+  for (const file of ['README.md', 'README.en.md', 'docs/model-sources.md', 'public/help/generation.js']) {
     const content = readFileSync(new URL('../../' + file, import.meta.url), 'utf8')
-    assert.ok(content.includes('常用模型'), file)
+    assert.ok(content.includes(file === 'README.en.md' ? 'Settings → AI models' : '常用模型'), file)
     for (const tier of ['light', 'standard']) {
       const plan = modelPlan(tier)
       const size = (plan.bytes / 2 ** 20).toFixed(1) + ' MiB'

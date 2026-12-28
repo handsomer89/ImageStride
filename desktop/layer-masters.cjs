@@ -157,7 +157,7 @@ if (!isMainThread && workerData?.task === 'layer-master-v1') {
     .catch((error) => parentPort.postMessage({ error: error.message || '图层母版读写失败' }))
 }
 
-function createLayerMasters(db) {
+function createLayerMasters(db, readManifest) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS layer_masters_v1 (
       id TEXT NOT NULL PRIMARY KEY CHECK (length(id)=64 AND id NOT GLOB '*[^0-9a-f]*'),
@@ -254,8 +254,8 @@ function createLayerMasters(db) {
     try {
       if (!db.prepare('SELECT 1 FROM layer_masters_v1 LIMIT 1').get()) return
       db.exec('BEGIN IMMEDIATE')
-      const saved = db.prepare('SELECT content FROM catalog WHERE id=1').get()
-      const live = saved ? check(JSON.parse(saved.content)) : new Map()
+      const saved = readManifest ? readManifest() : require('./catalog-rows.cjs').readCatalog(db)?.library
+      const live = saved ? check(saved) : new Map()
       const remove = db.prepare('DELETE FROM layer_masters_v1 WHERE id=?')
       for (const { id } of db.prepare('SELECT id FROM layer_masters_v1').all())
         if (!live.has(id)) remove.run(id)

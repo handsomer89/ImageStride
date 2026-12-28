@@ -222,7 +222,7 @@ test('队列不在创建时探测或推理，单个请求只发一次，主进�
         ...(message.measure ? stats(message.gpu ? 2 : null, true, 5) : {}),
       }))
     }
-    kill() {}
+    kill() { this.emit('exit', 0) }
   }
   const profile = await temporary(t, () => client.close())
   const client = createInference({

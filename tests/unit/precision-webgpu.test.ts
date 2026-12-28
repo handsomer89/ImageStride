@@ -111,13 +111,19 @@ test('Hard masks and finishing replay the complete edit on CPU, never a partial 
   }
 })
 
-test('Presence of a portrait stack routes the entire edit to CPU, even before any sliders move', async () => {
+test('Neutral portrait and mixer metadata leave WebGPU eligibility unchanged', async () => {
   const portrait = { values: {}, people: {}, bodies: {}, manual: [], landmarks: { faces: [], bodies: [] } }
   const request = { ...blank(), portrait }
   request.values.exposure = -.7
-  assert.deepEqual(await renderWebGpu(input, request, 0), { reason: 'effects' })
-  const result = await renderPrecision(input, request)
-  assert.deepEqual(result.backend, { kind: 'cpu', reason: 'effects' })
+  const neutral = { ...request, mixer: [{ hue: 0, sat: 0, lum: 0 }] }
+  const original = structuredClone(neutral)
+  const result = await renderPrecision(input, neutral)
+  const plain = await renderPrecision(input, { ...request, portrait: undefined })
+  assert.deepEqual(result.backend, plain.backend)
+  assert.deepEqual(result.image, plain.image)
+  assert.deepEqual(neutral, original)
+  assert.deepEqual(await renderWebGpu(input, { ...neutral, mixer: [{ hue: 1, sat: 0, lum: 0 }] }, 0),
+    { reason: 'effects' })
   assert.deepEqual(result.image, renderCpu(input, request, 0))
   assert.notDeepEqual(result.image, renderCpu(input, blank(), 0))
 })

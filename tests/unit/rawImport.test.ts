@@ -39,7 +39,7 @@ test('离线帮助和说明文档区分原生解码器与 WASM 兼容版本', as
   assert.ok(native)
   await LibRaw.initialize()
   const wasm = LibRaw.version().split('-')[0]
-  for (const path of ['public/help/guide.js', 'README.md', 'docs/raw-info.md']) {
+  for (const path of ['public/help/guide.js', 'README.md', 'README.en.md', 'docs/raw-info.md']) {
     const body = await text(path)
     assert.ok(body.includes('LibRaw ' + native), path)
     assert.ok(body.includes('LibRaw ' + wasm), path)

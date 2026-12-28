@@ -8,6 +8,8 @@ import type { LocalAdjust } from '../localAdjust.ts'
 import { preparedLutTable } from '../lut.ts'
 import { hasMicro, hasNoise } from '../develop/settings.ts'
 import { needsSkin, needsFabric } from './retouch.ts'
+import { hasPortrait } from '../portrait/settings.ts'
+import { hasRegion } from '../masks/semantic.ts'
 import { hasScene } from './scene.ts'
 import { unsupportedEdit } from './cpu.ts'
 import { colorParameters } from './color.ts'
@@ -36,7 +38,11 @@ function supported(edit: Edit) {
     edit.spots.length || edit.healing?.length ||
     (edit.develop && (hasMicro(edit.develop) || hasNoise(edit.develop) || edit.develop.blotches)) ||
     hasFinish(edit.finish) || edit.develop?.profile?.amount || edit.warps.length ||
-    edit.portrait || edit.mixer || edit.semantic || edit.values.grain || edit.values.sharpness
+    (edit.portrait && hasPortrait(edit.portrait)) ||
+    // Even a flat mixer selects the legacy general Luma curve path on CPU.
+    (edit.mixer && edit.curves?.luma?.length) ||
+    edit.mixer?.some(m => m && (m.hue !== 0 || m.sat !== 0 || m.lum !== 0)) ||
+    edit.semantic?.layers.some(hasRegion) || edit.values.grain || edit.values.sharpness
   )
 }
 

@@ -24,3 +24,31 @@ export class InspectionQueue {
 export function clearFrame(frame: Pick<HTMLCanvasElement, 'width' | 'height'>) {
   frame.width = frame.height = 0
 }
+
+// Owned by one inspection request, so changing photo, source, edit or
+// resolution disposes every frame. Never mosaic or resample prior windows.
+type Rect = { x: number; y: number; w: number; h: number }
+export class RecentRegions<T extends { width: number; height: number }> {
+  private entries: { area: Rect; frame: T; bytes: number }[] = []
+  private limit: number
+  private release: (frame: T) => void
+  constructor(limit: number, release: (frame: T) => void) {
+    this.limit = limit
+    this.release = release
+  }
+  store(area: Rect, frame: T) {
+    const bytes = frame.width * frame.height * 4
+    if (bytes > this.limit || bytes <= 0) return this.release(frame)
+    this.entries.unshift({ area, frame, bytes })
+    let total = 0
+    const end = this.entries.findIndex((item, i) => i >= 2 || (total += item.bytes) > this.limit)
+    if (end >= 0) this.entries.splice(end).forEach(({ frame }) => this.release(frame))
+  }
+  take({ x, y, w, h }: Rect) {
+    const index = this.entries.findIndex(({ area }) => area.x === x && area.y === y && area.w === w && area.h === h)
+    if (index >= 0) return this.entries.splice(index, 1)[0].frame
+  }
+  clear() {
+    this.entries.splice(0).forEach(({ frame }) => this.release(frame))
+  }
+}

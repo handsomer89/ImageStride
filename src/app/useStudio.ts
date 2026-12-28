@@ -19,6 +19,13 @@ import type { CameraInfo } from '../engine/develop/settings'
 import { backfillCamera } from './rawMetadata'
 import { checkCopyName, copyNameContext } from '../core/copyNames'
 
+export function discardSources(items: (File | Source | Photo)[]) {
+  if (desktop?.discard && items.length) {
+    const ids = items.flatMap(item => 'id' in item ? [item.id] : [])
+    if (ids.length) void desktop.discard(ids).catch(() => {})
+  }
+}
+
 type Undo = { actions: Change[]; position: number }
 const empty: Undo = { actions: [], position: 0 }
 export function useStudio(initial: Library, persistent: boolean) {
@@ -32,6 +39,12 @@ export function useStudio(initial: Library, persistent: boolean) {
     displayLibrary(latest.current)
   }, [])
   const [history, setHistory] = useState(empty)
+  // Only retire redo registrations after the corresponding database
+  // commit. Never revoke an in-flight import or an unsaved copy on error.
+  const aliases = useRef(new Set<string>())
+  const published = useRef(new Set<string>())
+  const historyNow = useRef(history)
+  historyNow.current = history
   const [targets, setTargets] = useState<string[]>([])
   const [importing, setImporting] = useState('')
   const [backgroundImport, setBackgroundImport] = useState('')
@@ -60,7 +73,23 @@ export function useStudio(initial: Library, persistent: boolean) {
     setSaved('saving')
     saveLibrary(library)
       .then(() => {
-        if (active) setSaved('saved')
+        if (!active || library !== latest.current) return
+        setSaved('saved')
+        if (published.current.size) {
+          // A newly added project can be removed before the coalesced
+          // snapshot reaches SQLite. Revoke only acknowledged omissions.
+          const committed = new Set(library.projects.flatMap(p => p.photos.map(row => row.id)))
+          const abandoned = [...published.current].filter(id => !committed.has(id))
+          published.current.clear()
+          if (abandoned.length) void desktop?.discard?.(abandoned).catch(() => {})
+        }
+        if (aliases.current.size) {
+          const keep = new Set(historyNow.current.actions.flatMap(action =>
+            action.copies ? action.after.map(p => p.id) : []))
+          const release = [...aliases.current].filter(id => !keep.has(id))
+          for (const id of release) aliases.current.delete(id)
+          if (release.length) void desktop?.discard?.(release).catch(() => {})
+        }
       })
       .catch(() => {
         if (active) {
@@ -163,8 +192,9 @@ export function useStudio(initial: Library, persistent: boolean) {
     setBackgroundImport('正在完成当前照片…')
   }
   async function add(files: (File | Source)[], newProject = false, onReady?: () => void) {
-    if (!files.length || importing) return 0
-    if (importRun.current) {
+    if (!files.length) return 0
+    if (importing || importRun.current) {
+      discardSources(files)
       say('请等待当前导入完成，或先停止后续导入')
       return 0
     }
@@ -202,6 +232,7 @@ export function useStudio(initial: Library, persistent: boolean) {
         }))
         if (first && latest.current.active === target) setTargets([])
       }
+      if (desktop) for (const photo of batch) published.current.add(photo.id)
       count += batch.length
       last = performance.now()
       if (first) {
@@ -225,6 +256,10 @@ export function useStudio(initial: Library, persistent: boolean) {
       }
       publish()
     } finally {
+      if (desktop) {
+        const included = new Set(latest.current.projects.flatMap(p => p.photos.map(row => row.id)))
+        discardSources(files.filter(file => 'id' in file && !included.has(file.id)))
+      }
       if (!count) setImporting('')
       setBackgroundImport('')
       importRun.current = null
@@ -261,6 +296,7 @@ export function useStudio(initial: Library, persistent: boolean) {
   function addCopies(sources: string[], copies: Photo[]) {
     const next = prepareCopies(project, latest.current, sources, copies)
     if (!next) return false
+    if (desktop) for (const photo of copies) aliases.current.add(photo.id)
     record({
       title: copies.length === 1 ? '创建虚拟副本' : '创建 ' + copies.length + ' 张虚拟副本',
       before: [],

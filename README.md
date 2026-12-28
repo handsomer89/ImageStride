@@ -13,7 +13,7 @@
 - **照片调色：** 支持 RAW 和常见照片格式，曝光、白平衡、混色、RGB 与明度曲线、LUT、原生 RAW 解码，以及 16 位高精度处理和 PNG/TIFF 导出。
 - **人像精修：** AI 人脸与姿态识别、美肤、脸部与身形调整、合照逐人精修。
 - **局部修图：** 蒙版、背景替换、衣物精修、光影、景深、修补和 AI 生图。
-- **批量修图：** 选片、保存预设、批量同步调整和批量导出。
+- **批量修图：** 选片、保存预设、批量同步调整和批量导出。桌面版自动增量保存项目。
 - **性能优化：** 动态高清预览、按设备和模型自动选择 AI 加速方式。
 - **使用体验：** 中英文界面、一键选择轻量或精细模型、在线检查更新和本地故障诊断。
 
@@ -21,14 +21,14 @@
 
 在 [Releases](https://github.com/handsomer89/ImageStride/releases) 下载安装版或免安装版。Windows x64 已有正式发行；Linux x64 和 macOS Apple Silicon 已支持[源码构建](docs/platforms.md)。具体可下载的平台以发行页为准。仓库源码功能可能比已发布安装包更新。
 
-基础修图不需要下载 AI 模型，按需安装模型后即可在本地使用。软件内置可搜索的离线帮助手册。
+基础修图无需下载模型。需要 AI 功能时，可在「设置 → 常用模型」选择轻量（54.6 MiB）或精细（185.4 MiB）。软件内置可搜索的离线帮助手册。
 
 基础修图建议 16 GB 内存和固态硬盘。高像素 RAW 和复杂 AI 功能需要更多内存和显卡资源，详见[设备与算法说明](docs/algorithms.md)。
 
 ## 帮助与开发
 
 - [帮助手册](public/help/index.html)
-- [RAW 支持机型与格式](docs/raw-info.md)
+- [RAW 支持机型与格式](docs/raw-info.md) · 原生 LibRaw 0.22.3，WebAssembly 兼容版 LibRaw 0.22.1
 - [多平台构建](docs/platforms.md) · [技术架构](docs/architecture.md)
 - [问题反馈](https://github.com/handsomer89/ImageStride/issues)（请附软件版本、系统和复现步骤，去除私人信息）
 

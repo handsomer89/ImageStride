@@ -1,6 +1,7 @@
 // node tests/desktop/catalog.mjs -   (or the path to the Windows build)
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
+import { readCatalog } from '../../desktop/catalog-rows.cjs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, session, workspace } from './session.mjs'
 
@@ -48,8 +49,7 @@ function snapshot() {
   const db = new DatabaseSync(dbPath, { readOnly: true })
   try {
     const { total } = db.prepare('SELECT total FROM saves').get()
-    const { content } = db.prepare('SELECT content FROM catalog WHERE id=1').get()
-    const { projects, active } = JSON.parse(content)
+    const { projects, active } = readCatalog(db).library
     return { total, photos: projects.find((p) => p.id === active).photos }
   } finally {
     db.close()

@@ -1,3 +1,4 @@
+import { rasters } from '../rasterBudget'
 import { sameEdit } from '../../core/equality'
 import { rememberLinearNoise } from '../develop/reference'
 import type { NoiseMeasurement } from '../develop/meter'
@@ -9,7 +10,7 @@ import type { Edit, Photo } from '../../core/model'
 import type { PrecisionBackend } from './pipeline'
 import type { RawLinearFrame } from './surface'
 import { fullSize } from '../fullSize'
-import { budgetFor, openInput, rememberRaw } from './input'
+import { withPrecisionBudget, budgetFor, openInput, rememberRaw } from './input'
 
 export type Preview = {
   original: HTMLCanvasElement
@@ -44,6 +45,7 @@ export class PrecisionWorkspace {
   private next?: Pick<Preview, 'edit' | 'draft' | 'hardware'>
   private last?: Preview
   private controller = new AbortController()
+  private releaseProxy?: () => void
   private release?: () => void
   private check?: number
   private fail?: (reason: unknown) => void
@@ -54,18 +56,20 @@ export class PrecisionWorkspace {
     this.onFrame = onFrame
     this.onError = onError
     const { signal } = this.controller
-    void fullSize.run(signal, async () => {
+    void fullSize.run(signal, () => withPrecisionBudget(photo, signal, async ({ cache, edge, draft }) => {
       const { width, height } = photo
-      const { allowed, cache, edge, draft } = await budgetFor(photo)
-      if (!allowed) throw Error('可用内存不足')
       const { source, revision } = await openInput(photo, signal, false)
       signal.throwIfAborted()
       const { original, noise } = await this.request<{ original?: RawLinearFrame; noise: NoiseMeasurement }>({
         source, width, height, edge, draft, retain: cache && !!revision,
       })
       signal.throwIfAborted()
+      const pixels = (side: number) => width * height * Math.min(1, side / Math.max(width, height)) ** 2
+      this.releaseProxy = rasters.retain(Math.ceil(6 * (pixels(edge) + pixels(draft))))
       if (original && revision) {
-        this.release = rememberRaw(photo, original, revision)
+        const unpin = rasters.retain(original.data.byteLength)
+        const drop = rememberRaw(photo, original, revision)
+        this.release = () => { drop(); unpin() }
         this.check = window.setInterval(() => {
           void budgetFor(photo).then(({ cache }) => {
             if (!cache) this.dropOriginal()
@@ -75,7 +79,7 @@ export class PrecisionWorkspace {
       this.measurement = noise
       this.ready = true
       this.flush()
-    }).catch((error) => this.failed(error))
+    }, true)).catch((error) => this.failed(error))
   }
 
   private request<T>(data: PreviewJob) {
@@ -160,6 +164,7 @@ export class PrecisionWorkspace {
     this.controller.abort()
     this.fail?.(this.controller.signal.reason)
     this.dropOriginal()
+    this.releaseProxy?.()
     this.worker.terminate()
     this.last = this.next = undefined
   }

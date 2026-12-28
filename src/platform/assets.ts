@@ -1,4 +1,4 @@
-import type { Library } from '../core/model'
+import type { Library, Photo } from '../core/model'
 import { validPreview } from '../core/presets/preview.ts'
 import {
   assetId,
@@ -22,18 +22,65 @@ export function validatePreviews(library: Library) {
   return library
 }
 
+export type ChangePacket = {
+  deltaV2: true
+  revision?: string
+  full: boolean
+  packet: AssetTransfer
+}
+
+// Edits in the queue are immutable. Compare with the last acknowledged
+// snapshot, not the previous render (which batching may have skipped).
+// Membership/order changes require a complete set for thumbnail ownership,
+// orphan collection, redo links and trash. Common edits send only dirty rows.
+function changes(previous: Library, next: Library) {
+  if (previous.presets !== next.presets || previous.projects.length !== next.projects.length) return
+  const removed: Photo[] = []
+  const projects = []
+  for (const [index, project] of next.projects.entries()) {
+    const before = previous.projects[index]
+    if (project.id !== before.id || project.photos.length !== before.photos.length) return
+    const photos = []
+    if (project.photos !== before.photos) {
+      for (let i = 0; i < project.photos.length; ++i) {
+        const photo = project.photos[i], old = before.photos[i]
+        if (photo === old) continue
+        if (photo.id !== old.id) return
+        photos.push(photo)
+        removed.push(old)
+      }
+    }
+    projects.push({ ...project, photos })
+  }
+  return { packet: { ...next, projects, presets: [] }, removed }
+}
+
+function countAssets(library: Library, counts: Map<string, number>, amount: number) {
+  mapAssets(library, payload => {
+    counts.set(payload, (counts.get(payload) ?? 0) + amount)
+    return payload
+  })
+}
+
 // Contents are immutable strings already held by the live editor. Keep a map
 // only for the last acknowledged snapshot, never for the entire undo history.
 export function createAssetSession() {
   let committed = new Map<string, string>()
   let savedPhotos = new Set<string>()
+  let previous: Library | undefined
+  let revision: string | undefined
+  const counts = new Map<string, number>()
 
   function remember(library: Library, live: Map<string, string>) {
+    previous = library
+    counts.clear()
+    if (live.size) countAssets(library, counts, 1)
     committed = live
     savedPhotos = new Set()
     for (const project of library.projects) for (const photo of project.photos) savedPhotos.add(photo.id)
   }
-  function restore(packet: AssetTransfer) {
+  function restore({ revisionV2, ...packet }: AssetTransfer & { revisionV2?: string }) {
+    revision = revisionV2
     const live = new Map<string, string>()
     const library = validatePreviews(expandTransfer(packet, live))
     remember(library, live)
@@ -42,11 +89,15 @@ export function createAssetSession() {
 
   // Called inside the save queue. No subsequent edit may reuse a reference
   // until its transaction succeeds. Re-adding a removed asset sends it again.
-  async function save(library: Library, send: (value: AssetTransfer) => Promise<void>) {
+  async function save(
+    library: Library, send: (value: AssetTransfer) => Promise<void>,
+    sendDelta?: (change: ChangePacket) => Promise<string>,
+  ) {
+    const patch = sendDelta && previous && revision ? changes(previous, library) : undefined
     const live = new Map<string, string>()
     const missing = new Set<string>()
     const compact = mapAssets(
-      library,
+      patch?.packet ?? library,
       (payload) => {
         if (isAssetId(payload)) throw Error('编辑数据尚未还原')
         const id = committed.get(payload)
@@ -67,8 +118,30 @@ export function createAssetSession() {
       editAssetsV1.push([id, payload])
     }
     const manifest = missing.size ? mapAssets(compact, (v) => live.get(v) ?? v) : compact
-    await send({ ...manifest, editAssetsV1 })
-    remember(library, live)
+    const packet = { ...manifest, editAssetsV1 }
+    const diff = new Map<string, number>()
+    if (patch && (committed.size || live.size) && patch.removed.length) {
+      countAssets({ ...patch.packet, projects: [{ ...patch.packet.projects[0], photos: patch.removed }] }, diff, -1)
+      countAssets(patch.packet, diff, 1)
+    }
+    if (sendDelta) revision = await sendDelta({ deltaV2: true, revision, full: !patch, packet })
+    else {
+      await send(packet)
+      revision = undefined
+    }
+    if (!patch) return remember(library, live)
+    for (const [payload, delta] of diff) {
+      const n = (counts.get(payload) ?? 0) + delta
+      if (!n) {
+        counts.delete(payload)
+        committed.delete(payload)
+      } else {
+        counts.set(payload, n)
+        const key = live.get(payload)
+        if (key) committed.set(payload, key)
+      }
+    }
+    previous = library
   }
   return { restore, save }
 }

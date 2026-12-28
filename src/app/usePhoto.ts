@@ -76,13 +76,14 @@ export function usePhoto(
   useEffect(() => {
     setError(false)
     if (!current || !visible || linear.active) {
+      cache.cancelFocus()
       if (source?.key !== key) setSource(null)
       cache.trim()
       return
     }
     if (source?.key === key) return
     let live = true
-    cache.focus(key, () => loadPreview(current, edit), () => live).then(
+    cache.focus(key, signal => loadPreview(current, edit, signal), () => live, !!current.raw).then(
       (c) => {
         if (live && c) setSource({ c, key })
       },

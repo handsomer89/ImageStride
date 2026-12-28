@@ -62,15 +62,31 @@ function elements(dims) {
 function header(...words) {
   return Buffer.from(new Uint32Array(words).buffer)
 }
+let retiring
 async function openSession(library, device, threads, model, compact) {
+  if (retiring) check(await retiring)
   check(device === 'cpu' || (Number.isInteger(device) && device >= 0 && device < 32))
   const child = spawn(helper, args(library, device, threads, compact), {
     ...options(), stdio: ['pipe', 'pipe', 'ignore'],
   })
+  let done = false, closing
+  child.once('exit', () => { done = true })
   const release = () => {
+    if (done || closing) return closing
+    const gate = Promise.withResolvers()
+    closing = retiring = gate.promise
+    const timer = setTimeout(() => gate.resolve(false), 2000)
+    function retired() {
+      clearTimeout(timer)
+      if (retiring === closing) retiring = undefined
+      gate.resolve(true)
+    }
+    child.once('close', retired)
     child.stdin.destroy()
     child.stdout.destroy()
     child.kill()
+    if (!child.pid) retired()
+    return closing
   }
   child.on('error', () => child.stdout.destroy())
   child.stdin.on('error', release)
@@ -131,7 +147,7 @@ async function openSession(library, device, threads, model, compact) {
       },
     }
   } catch (error) {
-    release()
+    await release()
     throw error
   }
 }

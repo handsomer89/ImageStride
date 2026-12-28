@@ -11,10 +11,13 @@ import { expect, session, workspace } from './session.mjs'
 // Optional local copy of the public CC0 S5IIX pair. Do not download
 // automatically or write originals, models or pixel samples to a report.
 const raw = process.env.IMAGESTRIDE_TEST_RW2
-const [width, height] = raw ? basename(raw) === 'P1055419.RW2' ? [12008, 8008] : [6008, 4008] : [12000, 8000]
+const sizes = {24:[6000,4000],48:[8000,6000],96:[12000,8000]}
+const synthetic = sizes[process.env.IMAGESTRIDE_TEST_MP || '96']
+assert.ok(synthetic)
+const [width, height] = raw ? basename(raw) === 'P1055419.RW2' ? [12008, 8008] : [6008, 4008] : synthetic
 if (raw) assert.match(basename(raw), /^P105541[59]\.RW2$/)
 const ctx = await workspace('precision-96mp')
-const source = raw ? resolve(raw) : join(ctx.work, 'gradient-96mp.dng')
+const source = raw ? resolve(raw) : join(ctx.work, 'gradient-' + width + '.dng')
 const folder = join(ctx.work, 'TIFF')
 const report = { ms: {}, peakMiB: {}, samples: 0, errors: [], linear: [] }
 const wait = { timeout: 300000 }
