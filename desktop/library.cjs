@@ -16,7 +16,7 @@ function reference(payload) {
   return assetId(createHash('sha256').update(payload).digest('hex'))
 }
 
-function openLibrary(filename, { rawExtensions, decodeRaw, indexRaw }, compact = false, startup) {
+function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, indexRaw }, compact = false, startup) {
   const db = new DatabaseSync(filename)
   db.exec(`
     PRAGMA journal_mode=WAL;
@@ -334,6 +334,18 @@ function openLibrary(filename, { rawExtensions, decodeRaw, indexRaw }, compact =
     captures.get(source).camera = index.camera
     return index
   }
+  // Internal high-precision source. Keep the ID authorization boundary and
+  // avoid putting large mutable/transferable buffers in the PNG caches.
+  async function readRawLinear(id, options) {
+    const file = original(id)
+    if (!decodeRawLinear || !raw.has(suffix(file))) throw Error('RAW 输出像素格式不支持')
+    const before = await fs.stat(file)
+    if (!before.isFile() || before.size > 512 * 1024 * 1024) throw Error('照片过大或不可读')
+    const frame = await decodeRawLinear(file, options)
+    if (original(id) !== file || rawKey(file, before) !== rawKey(file, await fs.stat(file)))
+      throw Error('原片在导入期间发生了变化，请重新导入')
+    return frame
+  }
   async function readRaw(id, file, stat, fbdd, recover) {
     const source = rawKey(file, stat)
     attach(id, source)
@@ -410,6 +422,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, indexRaw }, compact =
     copy,
     read,
     rawIndex,
+    readRawLinear,
     cameraInfo,
     photoInfo,
     relocate: relocator.run,

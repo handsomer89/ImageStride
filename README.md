@@ -38,7 +38,9 @@
 
 ### RAW 与画质
 
-支持选择 28 种 RAW 后缀。内置 LibRaw 0.22.1 列出 1,274 个机型、别名及通用条目，覆盖佳能、尼康、索尼、富士、松下、奥林巴斯、OM SYSTEM、宾得、理光、徕卡、哈苏、飞思等品牌。具体压缩模式仍影响解码，例如部分尼康机型的 HE、HE* 文件受限。详见[实际测试范围和相机表](docs/raw-info.md)。
+源码中的 Windows x64 构建已加入[原生多线程解码](docs/native-raw.md)，打包和运行仍需 Windows 实机验证。导入时优先使用随包的 LibRaw 0.22.3，按可用资源自动分配 CPU 线程，无需另装编译器。原生组件缺失或解码失败时，自动尝试 WebAssembly 兼容解码器。页首的 1.0.0 仅使用 WebAssembly。
+
+支持选择 28 种 RAW 后缀。离线机型表来自兼容解码器 LibRaw 0.22.1，列出 1,274 个机型、别名及通用条目，覆盖佳能、尼康、索尼、富士、松下、奥林巴斯、OM SYSTEM、宾得、理光、徕卡、哈苏、飞思等品牌。具体压缩模式仍影响解码，例如部分尼康机型的 HE、HE* 文件受限。详见[实际测试范围和相机表](docs/raw-info.md)。
 
 导入 RAW 时先显示已就绪的照片，其他照片在后台继续导入。带「正在解码 RAW」提示时显示的是缩略图，等完整解码完成再判断锐度。默认启用「设置 → 性能 → RAW 启动缓存」，正常退出时最多保留一张完整画面的无损解码图，保存在本机且不另加密。关闭该项会清除缓存。
 
@@ -68,7 +70,7 @@
 
 [工程目录与构建](docs/development.md) · [技术架构](docs/architecture.md) · [交互与快捷键](docs/product.md) · [项目存储](docs/storage.md) · [第三方组件](THIRD_PARTY_NOTICES.md)
 
-在 Windows x64 上使用 Node.js 24 和 npm。以下命令分别安装锁定依赖、运行单元测试并生成本机发行包。构建不会自动发布到 GitHub。
+在 Windows x64 上使用 Node.js 24 和 npm。打包原生 RAW 组件还需 CMake 3.24 或更高版本，以及 Visual Studio 2022 的 C++ 桌面开发工具（MSVC v143 x64、Windows SDK 和 OpenMP 运行库）。以下命令分别安装锁定依赖、运行单元测试并生成本机发行包。构建不会自动发布到 GitHub。
 
 ```powershell
 npm ci

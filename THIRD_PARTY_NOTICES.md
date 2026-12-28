@@ -4,7 +4,7 @@
 
 第三方代码、库、模型、引擎、图标和示例照片等材料仍适用各自的许可。ImageStride 的非商业性使用和相同方式共享条件仅适用于本项目有权许可的自有部分。它们不限制上游独立授予的权利，也不扩大第三方授权。再分发前请按组件核对来源、版权声明、许可副本和对应源码，见[分发核对清单](docs/agreement.md#分发核对清单)。
 
-Windows 桌面版使用 [Electron 45.8.2](https://github.com/electron/electron/tree/v45.8.2)，安装目录随附 Electron 和 Chromium 许可文件。LibRaw 解码器与基于其相机表生成的[离线相机索引](public/help/cameras.js)适用 [CDDL 1.0](desktop/raw/LICENSE.CDDL)，绑定、归属与对应源码见[分发声明](desktop/raw/NOTICE.md)。离线原型内嵌的轻量人脸检测级联文件见 [pico 声明](third_party/pico/NOTICE)。可在应用帮助中查看「第三方组件许可」和「千问 2.1 生成模型与授权」。安装目录的 `resources/licenses/` 提供本声明、用户协议、软件许可证及各组件的随附文件。
+Windows 桌面版使用 [Electron 45.8.2](https://github.com/electron/electron/tree/v45.8.2)，安装目录随附 Electron 和 Chromium 许可文件。原生 LibRaw 0.22.3、兼容解码器 LibRaw 0.22.1 与基于兼容版相机表生成的[离线相机索引](public/help/cameras.js)适用 [CDDL 1.0](desktop/raw/LICENSE.CDDL)，绑定、归属与对应源码见[分发声明](desktop/raw/NOTICE.md)。Windows x64 原生解码器使用微软 Visual C++ 静态运行库和随附的 OpenMP 运行库 `vcomp140.dll`，适用相应 Visual Studio 许可条款，见[微软再分发清单](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution)。离线原型内嵌的轻量人脸检测级联文件见 [pico 声明](third_party/pico/NOTICE)。可在应用帮助中查看「第三方组件许可」和「千问 2.1 生成模型与授权」。安装目录的 `resources/licenses/` 提供本声明、用户协议、软件许可证及各组件的随附文件。
 
 ## Windows 本地推理运行库
 

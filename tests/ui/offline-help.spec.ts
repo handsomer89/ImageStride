@@ -82,6 +82,23 @@ test('全文搜索区分快捷键，支持多词、键盘跳转、高亮与清�
   await expect(page.locator('#results')).toBeHidden()
 })
 
+test('RAW 自动回退可从全文搜索、目录及导入说明找到', async ({ page }) => {
+  await page.goto(manual)
+  const search = page.getByRole('combobox')
+  await search.fill('原生 多线程 WASM')
+  await search.press('Enter')
+  await expect(page.locator('article:visible')).toHaveId('raw')
+  await expect(page.locator('#raw-decoder')).toBeInViewport()
+  await expect(page.locator('#raw')).toContainText('自动回退')
+  await expect(page.locator('#raw')).toContainText('WASM 解码器的堆上限为 2 GiB')
+  await expect(page.locator('#camera-count')).toContainText('WASM LibRaw')
+  await page.locator('#outline a[href="#raw-decoder"]').click()
+  await expect(page).toHaveURL(manual + '#raw-decoder')
+  await page.locator('#groups a[href="#import"]').click()
+  await page.locator('#import a[href="#raw-decoder"]').click()
+  await expect(page.locator('#raw-decoder')).toBeInViewport()
+})
+
 test('机型查询保留 LibRaw 限制，支持中文品牌、别名和不带标点的型号', async ({ page }) => {
   await page.goto(manual)
   const search = page.getByRole('combobox')

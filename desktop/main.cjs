@@ -419,7 +419,7 @@ if (primary) {
     const timeout = setTimeout(finish, 5500)
     Promise.allSettled(
       [
-        ...[generation, models, catalog].map((owner) => Promise.resolve().then(() => owner?.close())),
+        ...[generation, models, raw, catalog].map((owner) => Promise.resolve().then(() => owner?.close())),
         updater?.cancel(),
       ],
     ).finally(() => {

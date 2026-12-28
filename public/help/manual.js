@@ -95,7 +95,7 @@ byId('print').onclick = () => window.print()
 byId('zoom').onclick = () => byId('zoom').close()
 byId('enlarge').onclick = () => byId('zoom').showModal()
 
-// Use the table from the shipped decoder. Preserve its aliases and caveats in
+// Use the table from the bundled WASM fallback. Preserve its aliases and caveats in
 // the results, including qualifiers that may distinguish two compression modes.
 const camera = byId('camera')
 const models = byId('model-list')
@@ -118,7 +118,7 @@ function findCameras(value) {
 function showCameras() {
   const entries = findCameras(camera.value)
   byId('camera-count').textContent = !catalog ? '缺少机型清单，请检查 help 文件夹。'
-    : entries.length ? '匹配 ' + entries.length + ' / ' + cameraIndex.length + ' 个条目 · LibRaw ' + catalog.version
+    : entries.length ? '匹配 ' + entries.length + ' / ' + cameraIndex.length + ' 个条目 · WASM LibRaw ' + catalog.version
     : '未找到条目。请尝试英文品牌、机身型号或较短的型号片段，再用实际文件试导。'
   models.replaceChildren(...entries.map(({label}) => element('li', label)))
   models.scrollTop = 0

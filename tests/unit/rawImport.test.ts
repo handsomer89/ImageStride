@@ -16,7 +16,7 @@ async function folder(t: TestContext) {
   return root
 }
 
-test('离线检索原样列出内置 LibRaw 机型、压缩限制和桌面导入后缀', async () => {
+test('离线检索原样列出 WASM 兼容解码器的机型、压缩限制和桌面导入后缀', async () => {
   const js = await readFile(new URL('../../public/help/cameras.js', import.meta.url), 'utf8')
   const data = JSON.parse(js.split('window.ImageStrideCameras = ')[1])
   await LibRaw.initialize()
@@ -28,6 +28,21 @@ test('离线检索原样列出内置 LibRaw 机型、压缩限制和桌面导入
   assert.equal(new Set(rawExtensions).size, rawExtensions.length)
   for (const ext of ['cr3', 'arw', 'arq', 'nef', 'raf', 'orf', 'rw2', 'dng', 'pef', 'k25'])
     assert.ok(rawExtensions.includes(ext))
+})
+
+test('离线帮助和说明文档区分原生解码器与 WASM 兼容版本', async () => {
+  const text = (path: string) => readFile(new URL('../../' + path, import.meta.url), 'utf8')
+  const notice = await text('desktop/raw/NOTICE.md')
+  const native = notice.match(/libraw\.org\/data\/LibRaw-([0-9.]+)\.tar\.gz/)?.[1]
+  assert.ok(native)
+  await LibRaw.initialize()
+  const wasm = LibRaw.version().split('-')[0]
+  for (const path of ['public/help/guide.js', 'README.md', 'docs/raw-info.md']) {
+    const body = await text(path)
+    assert.ok(body.includes('LibRaw ' + native), path)
+    assert.ok(body.includes('LibRaw ' + wasm), path)
+    assert.match(body, /WebAssembly/, path)
+  }
 })
 
 test('RAW 批量导入只返回缩略图，竖拍尺寸、抽样校验与正式解码独立', async (t) => {

@@ -1,12 +1,16 @@
 // Check the shipped program independently of the model download cache.
 import assert from 'node:assert/strict'
-import { readFile, readdir, stat } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, open, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { extractFile, listPackage } from '@electron/asar'
 import { manifest } from '../../desktop/models/manifest.cjs'
 import { installerText } from '../../desktop/installer/agreement.cjs'
 import { checkExtractor } from '../../desktop/generation/extract.cjs'
+import { checkRaw } from '../../scripts/build-raw.cjs'
+import { makeDng } from '../fixtures/dng.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
@@ -71,6 +75,43 @@ await checkLicenses('libraw', 'desktop/raw', [
   'LICENSE.CDDL',
   'LICENSE.typed-cstruct',
 ])
+const rawDir = join(resources, 'native-raw')
+const rawFiles = ['imagestride-raw.exe', 'vcomp140.dll']
+assert.deepEqual((await readdir(rawDir)).sort(), rawFiles)
+for (const name of rawFiles) {
+  const pe = await readFile(join(rawDir, name))
+  const header = pe.readUInt32LE(0x3c)
+  assert.equal(pe.readUInt32LE(header), 0x4550, name)
+  assert.equal(pe.readUInt16LE(header + 4), 0x8664, name + ' x64')
+}
+checkRaw(rawDir)
+// Exercise the shipped helper directly so WASM fallback cannot mask a broken
+// OpenMP runtime or failure to inherit a seekable, read-only file on Windows.
+const rawTest = await mkdtemp(join(tmpdir(), 'imagestride-raw-'))
+try {
+  const sample = join(rawTest, '原生 竖拍.dng')
+  await writeFile(sample, makeDng(6))
+  const source = await open(sample, 'r')
+  try {
+    const output = execFileSync(join(rawDir, 'imagestride-raw.exe'), ['p', '0', '0', '4'], {
+      stdio: [source.fd, 'pipe', 'pipe'],
+      windowsHide: true,
+      timeout: 10000,
+    })
+    assert.equal(output.toString('ascii', 0, 5), 'ISR1p')
+    assert.equal(output.readUInt32LE(8), 0x1603)
+    assert.equal(output.readUInt32LE(12), 4)
+    assert.equal(output.readUInt32LE(16), 80)
+    assert.equal(output.readUInt32LE(20), 120)
+    assert.equal(output.readUInt32LE(24), 3)
+    assert.equal(output.readUInt32LE(28), 8)
+    assert.equal(output.length, 192 + 80 * 120 * 3)
+  } finally {
+    await source.close()
+  }
+} finally {
+  await rm(rawTest, { recursive: true, force: true })
+}
 await checkLicenses('pico', 'third_party/pico', ['NOTICE', 'LICENSE'])
 await checkLicenses('mediapipe', 'node_modules/@mediapipe/tasks-vision', ['NOTICE', 'LICENSE'])
 await checkLicenses('mediapipe-models', 'third_party/mediapipe', ['NOTICE.md', 'LICENSE'])

@@ -17,6 +17,7 @@
     "dev": "vite",
     "build": "tsc -p tsconfig.json && vite build && vite build --mode desktop --outDir dist/windows",
     "build:editor": "tsc -p tsconfig.json && vite build --mode desktop --outDir dist/windows",
+    "build:raw": "node scripts/build-raw.cjs",
     "start": "npm run build:editor && electron .",
     "build:win": "npm run build:editor && node scripts/icon.cjs && electron-builder --config electron-builder.cjs --win nsis --x64",
     "pack:win": "npm run build:editor && node scripts/icon.cjs && electron-builder --config electron-builder.cjs --win --dir --x64",

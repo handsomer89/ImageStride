@@ -1,12 +1,22 @@
 # RAW 解码、高光保护与拍摄参数
 
-[RAW 解码](../desktop/raw/decode.cjs) · [相机信息字段](../desktop/raw/camera.cjs) · [原片缓存](../desktop/library.cjs) · [许可证和版本](../desktop/raw/NOTICE.md) · [离线测试](../tests/unit/rawInfo.test.ts)
+[RAW 入口](../desktop/raw.cjs) · [原生解码与线性像素接口](native-raw.md) · [相机信息字段](../desktop/raw/camera.cjs) · [原片缓存](../desktop/library.cjs) · [许可证和版本](../desktop/raw/NOTICE.md) · [离线测试](../tests/unit/rawInfo.test.ts)
 
 在「精修 → 调色」里，RAW 有两项设置需要重新解码。**高光保护**用于留住白纱、花瓣等亮部层次，**RAW 降噪**用于兼容的拜耳传感器。两项默认关闭，都在本机 CPU 上处理，原片保持只读。[RAW 影调和降噪对照](develop.md)可在同一面板操作。
 
+## 自动选择解码器
+
+按 Ctrl+O 选择照片即可。源码中的 Windows x64 构建优先调用随包的原生 LibRaw 0.22.3。它在独立进程内工作，完整解码按可用资源分配最多 4 个 CPU 线程，缩略图解码用 1 个线程。可用内存不足 3 GiB 或物理内存不足 8 GiB 时最多用 2 个线程，可用内存不足 1 GiB 时只用 1 个。无需下载模型、安装编译器或调整 GPU 设置。
+
+为保留 X-Trans 的原有插值效果，当前编辑管线对这类原片沿用 WebAssembly（WASM）兼容解码器。原生组件缺失、无法启动、解码超时或失败，以及传感器或输出画面超过 1.6 亿像素时，程序也会自动尝试兼容解码。损坏或不支持的文件仍可能无法读取。
+
+这两种方式都使用相机白平衡和方向，并保留当前高光保护、降噪和影调设置。不同解码版本、浮点运算可能造成细微像素差异。当前编辑入口继续读取 8 位 sRGB PNG。[16 位线性 RGB 接口](native-raw.md)仅供内部调用，不增加导出位深选项。
+
+已发布的 1.0.0 使用 WASM。新增的原生组件以 Windows x64 为打包目标，仍需在 Windows 上验证。Linux x64 只用于开发测试。
+
 ## 相机和文件格式
 
-在「帮助 → 打开帮助文档 → RAW 机型、解码与缓存」输入品牌或型号，可离线检索随包清单。Windows 桌面版使用 [@colorhythm/libraw-wasm 1.1.1](../desktop/raw/NOTICE.md)。实际运行的 LibRaw 返回 `0.22.1-Release`，其 [1,274 个条目](../public/help/cameras.js)含型号、别名和通用 DNG 条目。部分型号一行包含多种地区名称。
+在「帮助 → 打开帮助文档 → RAW 机型、解码与缓存」输入品牌或型号，可离线检索随包清单。清单来自兼容解码器 [@colorhythm/libraw-wasm 1.1.1](../desktop/raw/NOTICE.md) 内置的 LibRaw 0.22.1，其中 [1,274 个条目](../public/help/cameras.js)含型号、别名和通用 DNG 条目。部分型号一行包含多种地区名称。
 
 | 品牌 | 解码器列出的示例 | 文件选取器接受的相关后缀 |
 | --- | --- | --- |
@@ -20,7 +30,7 @@
 
 [文件选取器](../desktop/raw.cjs)共接受 28 种 RAW 后缀。除表中格式，还包括 DCR、ERF、K25、KDC、MEF、MRW、SRW、X3F。1.0.0 补上了 [索尼 ARQ](https://github.com/LibRaw/LibRaw/blob/b860248a89d9082b8e0a1e202e516f46af9adb29/src/metadata/tiff.cpp#L2059-L2065) 和 [柯达 DC25 的 K25](https://github.com/exiftool/exiftool/blob/master/lib/Image/ExifTool.pm#L377)。选文件、导入文件夹和拖放共用同一组后缀。可用 `node scripts/raw-cameras.mjs` 从当前依赖重新生成帮助清单。
 
-**同一型号也要核对压缩方式。** [LibRaw 0.22 官方机型页](https://www.libraw.org/supported-cameras)以启用全部编译选项为前提。[本版本机型表](https://github.com/LibRaw/LibRaw/blob/b860248a89d9082b8e0a1e202e516f46af9adb29/src/tables/cameralist.cpp#L735-L746)明确标注 Nikon Z 6 III、Z 8、Z 9 和 Z f 的 HE、HE* 高效率格式不受支持。单个文件还受 512 MiB 读取上限、解码器 2 GiB 堆上限、压缩和机内处理方式影响。大批拍摄前建议用相同设置试开、放大和导出一张。已有样片验证覆盖 CR2、NEF、KDC 和合成 DNG，其他机型请以实际操作为准。
+**同一型号也要核对压缩方式。** [LibRaw 0.22 官方机型页](https://www.libraw.org/supported-cameras)以启用全部编译选项为前提。[本版本机型表](https://github.com/LibRaw/LibRaw/blob/b860248a89d9082b8e0a1e202e516f46af9adb29/src/tables/cameralist.cpp#L735-L746)明确标注 Nikon Z 6 III、Z 8、Z 9 和 Z f 的 HE、HE* 高效率格式不受支持。单个原片上限为 512 MiB。高像素 RAW 还需大量临时内存，WASM 解码器的堆上限为 2 GiB。大批拍摄前建议用相同设置试开、放大和导出一张。已有样片验证覆盖 RW2、CR2、NEF、KDC 和合成 DNG，其他机型请以实际操作为准。
 
 ## 首次导入与重新打开
 
@@ -36,7 +46,7 @@
 
 - 关闭时，解码器沿用相机白平衡，直接生成 8 位 sRGB 中间图。
 - 开启时，LibRaw 临时输出线性 16 位数据，亮度设为一半，为亮部预留约一档空间。程序恢复中低亮度，平滑压缩高光，并参考最亮的颜色通道尽量保留色相。随后转换为 8 位 sRGB 中间图。详见[高光处理](../desktop/raw/highlights.cjs)。
-- 16 位数据只在解码期间使用。工作区和当前成片导出仍为 8 位。传感器已完全过曝的区域无法补回纹理，局部颜色也可能变化。大图的临时内存需求会增加，若解码失败，可关闭高光保护后再试。
+- 高光保护使用的 16 位中间数据不会写入项目或启动缓存。工作区和当前成片导出仍为 8 位。传感器已完全过曝的区域无法补回纹理，局部颜色也可能变化。大图的临时内存需求会增加，若解码失败，可关闭高光保护后再试。
 
 「RAW 影调」的标准、自然人像、鲜明三种曲线作用于解码后的画面。「柔和曝光」控制后续提亮时对白点的处理。调整这两项都无需重读 RAW。
 
@@ -46,7 +56,7 @@
 
 这里使用 [LibRaw 的 FBDD](https://www.libraw.org/docs/API-datastruct.html)，在去马赛克之前处理传感器数据。三档对应 `fbdd_noiserd` 的 0、1、2，无需额外模型。后续的 AI 降噪、亮度降噪、颜色降噪和减少彩斑基于已解码像素，可分别调节。
 
-按 [LibRaw 0.22.1 的适用条件](https://github.com/LibRaw/LibRaw/blob/b860248a89d9082b8e0a1e202e516f46af9adb29/src/postprocessing/dcraw_process.cpp)判断三色拜耳阵列。已识别的 X-Trans、Foveon、线性 RAW 等不适用。相同的扩展名可能对应不同传感器结构，尤其是 DNG。普通 JPEG 或 PNG 也不能启用传感器降噪。
+按 [LibRaw 0.22.3](https://github.com/LibRaw/LibRaw/blob/cf02d66eb5c19d4e46df7aee0582e47a4918509a/src/postprocessing/dcraw_process.cpp) 和 [0.22.1](https://github.com/LibRaw/LibRaw/blob/b860248a89d9082b8e0a1e202e516f46af9adb29/src/postprocessing/dcraw_process.cpp) 的适用条件判断三色拜耳阵列。已识别的 X-Trans、Foveon、线性 RAW 等不适用。相同的扩展名可能对应不同传感器结构，尤其是 DNG。普通 JPEG 或 PNG 也不能启用传感器降噪。
 
 ## 拍摄参数与解码信息
 
@@ -65,6 +75,33 @@ RAW 第一次解码时读取相机厂商、型号、ISO、实际焦距、快门�
 - [工作区预览](../src/app/usePhoto.ts)另存未编辑的缩放画面，常规模式最长边 3072 像素、缓存预算 112 MiB，紧凑模式最长边 2048 像素、预算 48 MiB。以上是缓存预算，实际内存还包括解码、画面处理和模型运行所需空间。
 
 ## 实测
+
+### 原生分支的 Linux 开发测试
+
+测试环境为 Linux x64 云端虚拟机，Xeon Platinum 8573C，4 核 CPU 配额，16 GiB 内存上限，Node 24.22.3、GCC 14.2、CMake 3.31.10、OpenMP 4.5、Electron 45.8.2。桌面用虚拟 X11 显示，启用 Chromium 沙箱，未使用硬件 GPU。未在目标 i5-12400F、RTX 3060 Ti 或 Windows 上实测，以下结果不代表该配置。
+
+使用 [raw.pixls.us 公开样片索引](https://raw.pixls.us/json/getrepository.php) 的 CC0 文件，校验 SHA-256。原生 0.22.3、对照原生 0.22.1 与现有 WASM 0.22.1 用相同默认参数，逐张比较完整 PNG 的 SHA-256 和筛选后的拍摄参数，以下五张均一致。逐张验证 16 位线性帧的方向后宽高和总字节数，原片的 SHA-256 与修改时间保持不变。
+
+| 索引号与样片 | 完整尺寸 | 线性帧字节数 |
+| --- | --- | --- |
+| 6810、6811 松下 DC-S5M2X 单拍 14 位、连拍 12 位 RW2 | 6008 × 4008 | 144,480,384 |
+| 6812 同机像素位移 RW2 | 12008 × 8008 | 576,960,384 |
+| 1185 佳能 EOS Kiss Digital N 竖拍 CR2 | 2314 × 3474 | 48,233,016 |
+| 3618 尼康 D40 NEF | 3039 × 2014 | 36,723,276 |
+
+单独测量 6810（原片 SHA-256 为 `4a52f1706a69d5d37587bfba70f9e6bf554399ac2123f0be9b30a156b513d446`）。每种接口从新的 Node 进程调用一次，释放结果后再解码一次，每次都新建 Worker。未清系统文件缓存，没有命中应用缓存。耗时包括读文件和交付完整缓冲区。峰值为约每 10 ms 抽样的 Node 与辅助进程 RSS 之和，包含运行时和共享页，可能漏掉短峰值。每列只有一次采样。
+
+| 输出入口 | 首次 | 同进程再读 | 两次期间峰值 RSS |
+| --- | ---: | ---: | ---: |
+| WASM 0.22.1 含 PNG 编码 | 8.65 秒 | 7.50 秒 | 710 MiB |
+| 原生 0.22.3 四线程含 PNG 编码 | 3.96 秒 | 3.24 秒 | 457 MiB |
+| 原生 0.22.3 四线程线性 RGB16 | 2.78 秒 | 2.23 秒 | 520 MiB |
+
+早期同机单独计时原生 0.22.3 辅助进程到 RGB8 管道输出，单线程 3.19 秒，四线程 1.57 秒，不含 PNG 和界面。随后把管道写入改为 256 KiB 一块。用 6812 做大帧复验，保留 PNG 后再取线性帧，两次交付期间 Node 和子进程合计 RSS 峰值约 1886 MiB，PNG 校验值未变。不同机器、版本、负载和计时范围的秒数不能直接相减。
+
+用[首图脚本](../tests/desktop/raw-first-photo.mjs)在全新测试资料库按 Ctrl+O 导入同一张 6810。最后一次复测，1.72 秒看到缩略图，7.01 秒至主画布可精修（节省模式 2048 × 1366）。正常退出后从启动到同一画面 2.57 秒，缓存 47,392,704 字节，画布校验值一致。进程抽样观察到 1 个单线程缩略图进程、1 个四线程完整解码进程，重启无解码进程。测试程序、虚拟显示器及 Electron 整个进程树的 RSS 合计峰值约 1401 MiB，包含重复统计的共享页。
+
+另用同一张 RW2 在启动解码后约 400 ms 取消，正在解码的线性请求在 12 ms 后拒绝，下一张正常读取。全图和缩略图同时工作时发起关闭，15 ms 后两者均已终止。合成 DNG 用例还覆盖 8 种方向、6 组高光和降噪参数、错误头和载荷长度、损坏输入、原生组件缺失或非零退出，以及排队取消。桌面验收包括手动停止批量导入、旋转镜像、100% 降噪对比、高光保护、预设、撤销重做、导出与重开。详见[构建与复验](native-raw.md#构建与复验)。
 
 ### 1.0.0 导入和启动
 
