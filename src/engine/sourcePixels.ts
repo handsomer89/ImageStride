@@ -1,4 +1,4 @@
-import type { Edit } from '../core/model'
+import type { Crop, Edit } from '../core/model'
 
 export type EncodedSource = { file: Blob; width: number; height: number; untouched: boolean }
 
@@ -36,5 +36,27 @@ export async function decodePixels({ file, width, height, untouched }: EncodedSo
   } finally {
     image.close()
     if (canvas) canvas.width = canvas.height = 0
+  }
+}
+
+// A dedicated preview worker owns exactly one immutable decode. Neighboring
+// requests borrow it, never crop the last processed patch or decode again.
+export type RegionSource = { file?: Blob; width: number; height: number; region: Crop }
+export function regionReader() {
+  let image: ImageBitmap | undefined
+  return async ({ file, width, height, region: { x, y, w, h } }: RegionSource) => {
+    if (file) {
+      image?.close()
+      image = await createImageBitmap(file)
+    }
+    if (!image || image.width !== width || image.height !== height) throw Error('原片尺寸已变化')
+    const canvas = new OffscreenCanvas(w, h)
+    try {
+      const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+      ctx.drawImage(image, x, y, w, h, 0, 0, w, h)
+      return ctx.getImageData(0, 0, w, h)
+    } finally {
+      canvas.width = canvas.height = 0
+    }
   }
 }

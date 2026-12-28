@@ -12,6 +12,7 @@ declare global {
     failedLoads: number
     memoryChecks: number
     waitForMemory?: Promise<void>
+    regions: number[]
     unblock: () => void
   }
 }
@@ -74,11 +75,13 @@ test.beforeEach(async ({ page }) => {
       },
     })
     window.renders = []
+    window.regions = []
     const send = Worker.prototype.postMessage
     Worker.prototype.postMessage = function (message, ...args) {
       if (message.input && message.edit && !message.preview) {
         const record: Render = { hardware: message.hardware, encoded: message.input.file instanceof Blob }
         window.renders.push(record)
+        if (message.input.region) window.regions.push(message.input.region.w * message.input.region.h)
         this.addEventListener('message', ({ data }) => {
           record.accelerated = data.accelerated
         }, { once: true })
@@ -102,7 +105,8 @@ for (const hardware of [false, true]) {
     await page.getByRole('button', { name: '100%', exact: true }).click()
     const tile = page.locator('.isv-pixel-tile[data-side=edited]')
     await expect(tile).toBeVisible()
-    await expect(page.getByRole('button', { name: '原片检查' })).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.locator('.isv-check button')).toBeHidden()
+    await expect(page.locator('.isv-check button')).toHaveAttribute('aria-pressed', 'false')
     const compare = () => tile.evaluate((node: HTMLCanvasElement) => window.hdFixture.compare(node))
     const center = await compare()
     await expect(tile).toHaveAttribute('data-image-width', String(center.width))
@@ -151,6 +155,8 @@ test('高清图层母版离线时保留代理，恢复后仍可手动检查完�
   await expect(viewer.locator('.isv-photo canvas')).toBeVisible()
 
   await page.evaluate(() => (window.missingPatch = false))
+  await expect(viewer.locator('.isv-quality')).toHaveText('代理预览 · 高清受限')
+  await viewer.getByLabel('缩放选项', { exact: true }).click()
   await page.getByRole('button', { name: '原片检查' }).click()
   await expect(viewer).toHaveAttribute('data-inspection', 'ready')
   const restored = await tile.evaluate((node: HTMLCanvasElement) => window.hdFixture.compare(node))
@@ -221,12 +227,93 @@ test('继续缩放会中断尚未完成的高清任务，手动检查可以复�
   await expect(page.locator('body')).toHaveAttribute('data-stalled', 'false')
   await expect(viewer).toHaveAttribute('data-preview', 'ready')
   await expect(viewer.locator('output')).toHaveText('80%')
+  await viewer.getByLabel('缩放选项', { exact: true }).click()
   await viewer.getByRole('button', { name: '原片检查', exact: true }).click()
   await expect(viewer).toHaveAttribute('data-inspection', 'ready')
   await expect(viewer.locator('output')).toHaveText('100%')
+  // An explicit inspection survives a model job even if it adopted the automatic frame.
+  await page.evaluate(() => window.hdFixture.fullSize.run(undefined, async () => {}))
+  await expect(viewer).toHaveAttribute('data-inspection', 'ready')
   await page.keyboard.press('Escape')
   await page.clock.fastForward(1000)
   await expect(viewer).toHaveAttribute('data-preview', 'proxy')
   await expect(viewer.locator('.isv-pixel-tile')).toHaveCount(0)
   expect(await page.evaluate(() => window.renders)).toHaveLength(1)
 })
+
+for (const hardware of [false, true]) {
+  test('自动模式 16 GiB · 调色区域跨缓存边界平移，复用解码并逐字节核对导出 · ' +
+    (hardware ? '硬件优先' : 'CPU'), async ({ page }) => {
+    const width = 3301, height = 2207
+    const image = await page.evaluate(([w, h]) => {
+      const c = document.createElement('canvas')
+      c.width = w
+      c.height = h
+      const ctx = c.getContext('2d')!
+      const p = ctx.createImageData(w, h)
+      for (let i = 0; i < p.data.length; i += 4) {
+        p.data[i] = i % 223
+        p.data[i + 1] = (i * 7) % 253
+        p.data[i + 2] = (i * 11) % 227
+        p.data[i + 3] = i % 12 ? 255 : 129
+      }
+      ctx.putImageData(p, 0, 0)
+      return c.toDataURL().split(',')[1]
+    }, [width, height])
+    let reads = 0
+    const bytes = Buffer.from(image, 'base64')
+    await page.route('https://imagestride.invalid/photo/grid', (route) => {
+      reads++
+      return route.fulfill({ contentType: 'image/png', body: bytes })
+    })
+    await page.evaluate(([w, h, hardware]) => {
+      Object.assign((window as any).imageStride, {
+        compact: true, memoryProfile: 'auto', previewMemory: async () => ({ ramGiB: 16, availableGiB: 5 }),
+      })
+      return window.hdFixture.mountRegion(w, h, hardware)
+    }, [width, height, hardware] as const)
+    const viewer = page.locator('.isv-viewer')
+    const actual = viewer.getByRole('button', { name: '100%', exact: true })
+    const tile = viewer.locator('.isv-pixel-tile')
+    const sample = async () => {
+      await expect(viewer).toHaveAttribute('data-preview', 'ready')
+      const result = await tile.evaluate((node: HTMLCanvasElement) => window.hdFixture.compare(node))
+      expect(result.changed).toBe(0)
+      return result.x
+    }
+    await actual.click()
+    const x = await sample()
+    await page.mouse.move(640, 252)
+    await page.mouse.down()
+    await page.mouse.move(563, 250, { steps: 4 })
+    await page.mouse.up()
+    expect(await sample()).toBeGreaterThan(x)
+    await page.mouse.down()
+    await page.mouse.move(120, 250, { steps: 7 })
+    await expect(tile).toHaveCount(0)
+    await page.mouse.up()
+    expect(await sample()).toBeGreaterThan(x + 320)
+    expect(reads).toBe(3) // Reference, proxy, one original in the retained worker.
+    const { regions, renders } = await page.evaluate(() => ({ regions: window.regions, renders: window.renders }))
+    expect(regions).toHaveLength(2)
+    for (const pixels of regions) expect(pixels).toBeLessThan(width * height / 2)
+    expect(renders.map((r) => r.encoded)).toEqual([false, true, false])
+    expect(renders.map((r) => r.accelerated)).toEqual(Array(3).fill(renders[0].accelerated))
+    if (hardware && process.env.IMAGESTRIDE_REQUIRE_GPU) expect(renders[0].accelerated).toBe(true)
+    await viewer.getByRole('button', { name: '适应', exact: true }).click()
+    await expect(viewer).toHaveAttribute('data-preview', 'proxy')
+    await actual.click()
+    await sample()
+    expect(reads).toBe(3)
+    await page.evaluate(() => {
+      void window.hdFixture.fullSize.run(undefined, () => new Promise<void>((done) => { window.unblock = done }))
+    })
+    await expect(viewer).toHaveAttribute('data-preview', 'proxy')
+    await expect(tile).toHaveCount(0)
+    await page.waitForTimeout(400)
+    expect(reads).toBe(3)
+    await page.evaluate(() => window.unblock())
+    await sample()
+    expect(reads).toBe(4)
+  })
+}

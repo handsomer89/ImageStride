@@ -1,10 +1,10 @@
 import WorkerClass from './exportWorker?worker&inline'
-import type { Edit } from '../core/model'
+import type { Crop, Edit, Photo } from '../core/model'
 import { hardwareEnabled, renderPixels } from './pipeline'
 import { desktop } from '../platform/desktop'
 import { loadBackgroundMaster, withBackgroundMaster } from './masks/backgroundMaster'
 
-type Automatic = { file?: Blob; untouched: boolean }
+type Automatic = { file?: Blob; untouched: boolean; region?: Crop }
 type Background = Automatic & { backgroundPng?: Blob }
 type Result = ImageData | ImageBitmap
 type Slot = { worker?: Worker; coolDown?: number; available: Promise<void> }
@@ -31,6 +31,22 @@ export async function renderExport(
   // Never hold up an export while a speculative background master loads.
   const backgroundPng = await loadBackgroundMaster(edit.background, desktop?.loadLayerMaster)
   return enqueue(output, canvas, edit, signal, { ...automatic, backgroundPng })
+}
+
+// This slot never handles unrelated requests. Its worker holds the one
+// decoded original until the active view is abandoned or preempted.
+export function windowRenderer(photo: Photo, file: Blob, signal: AbortSignal) {
+  signal.throwIfAborted()
+  const slot: Slot = { available: Promise.resolve() }
+  signal.addEventListener('abort', () => slot.worker?.terminate(), { once: true })
+  let initial: Blob | undefined = file
+  return async (region: Crop) => {
+    const input = { file: initial, region, untouched: false }
+    initial = undefined
+    const result = await renderOne(slot, photo, photo.edit, signal, input)
+    if (!('close' in result)) throw Error('无法读取高清区域')
+    return result
+  }
 }
 
 // Only a preview-sized frame enters this queue. Keeping one short-lived
@@ -73,7 +89,7 @@ function enqueue(
 
 async function renderOne(
   slot: Slot,
-  source: HTMLCanvasElement | ImageData,
+  source: HTMLCanvasElement | ImageData | Photo,
   edit: Edit,
   signal?: AbortSignal,
   automatic?: Background,
@@ -84,16 +100,21 @@ async function renderOne(
     ? automatic?.backgroundPng
     : await loadBackgroundMaster(edit.background, desktop?.loadLayerMaster)
   signal?.throwIfAborted()
-  const pixels = () =>
-    preview ? source : source.getContext('2d')!.getImageData(0, 0, source.width, source.height)
+  const pixels = () => {
+    if (preview) return source
+    if (!('getContext' in source)) throw Error('无法读取高清区域')
+    return source.getContext('2d')!.getImageData(0, 0, source.width, source.height)
+  }
   window.clearTimeout(slot.coolDown)
   let abort: (() => void) | undefined
   let timeout: number | undefined
   try {
     const target = (slot.worker ??= new WorkerClass())
-    const input = automatic?.file
-      ? { file: automatic.file, width: source.width, height: source.height, untouched: automatic.untouched }
-      : pixels()
+    const input = automatic?.region
+      ? { file: automatic.file, width: source.width, height: source.height, region: automatic.region }
+      : automatic?.file
+        ? { file: automatic.file, width: source.width, height: source.height, untouched: automatic.untouched }
+        : pixels()
     const result = await new Promise<Result>((resolve, reject) => {
       signal?.throwIfAborted()
       abort = () => reject(signal?.reason)
@@ -154,7 +175,7 @@ async function renderOne(
       worker.onmessage = null
       worker.onerror = null
       worker.onmessageerror = null
-      slot.coolDown = window.setTimeout(
+      if (!automatic?.region) slot.coolDown = window.setTimeout(
         () => {
           worker.terminate()
           if (slot.worker === worker) slot.worker = undefined

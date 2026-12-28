@@ -75,7 +75,7 @@ export function patchFor(target: OriginalWindow, width: number, height: number) 
   }
 }
 
-export function covers(available: Pick<OriginalWindow, 'region' | 'sample'>, target: OriginalWindow) {
+export function covers(available: Pick<OriginalWindow, 'region' | 'sample'>, target: Pick<OriginalWindow, 'region' | 'sample'>) {
   const a = available.region,
     b = target.region
   return (

@@ -1,16 +1,31 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Photo } from '../../core/model'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { Crop, Photo } from '../../core/model'
 import { fullSize } from '../../engine/fullSize'
-import { outputFor, sourceFor } from '../../engine/render'
+import { windowRenderer } from '../../engine/workerClient'
+import { originalFile, outputFor, sourceFor } from '../../engine/render'
 import { desktop } from '../../platform/desktop'
 import { loadFile } from '../../platform/storage'
 import { clearFrame, InspectionQueue } from './inspectionQueue'
-import { covers, patchFor, type OriginalWindow } from './pixelWindow'
-import { fitsPreview, needsDetail } from './previewQuality'
+import { covers, patchFor, type OriginalWindow, type PixelWindow } from './pixelWindow'
+import { detailRegion, fitsPreview, limitsDetail, needsDetail, usefulRegion } from './previewQuality'
 
 const jobs = new InspectionQueue()
-type Request = { photo: Photo; automatic: boolean; view?: object }
-type Check = { request: Request; message: string; frame?: HTMLCanvasElement; failed?: boolean }
+type Request = { photo: Photo; automatic: boolean; view?: object; region?: Crop }
+type Frame = HTMLCanvasElement | ImageBitmap
+type Check = {
+  request: Request
+  message: string
+  frame?: Frame
+  region?: Crop
+  redraw?: (next: Crop) => void
+  claim?: () => void
+  failed?: boolean
+}
+function release(frame: Frame) {
+  if ('close' in frame) frame.close()
+  else clearFrame(frame)
+}
+
 const failure = (reason: unknown) =>
   reason instanceof Error && reason.message ? reason.message : '检查原片位置和可用内存后重试'
 
@@ -18,12 +33,13 @@ type Options = {
   revision: number
   settings?: object
   view: object
+  tile: PixelWindow
   ratio: number
   moving: boolean
 }
 
 export function usePixelInspection(current: Photo | undefined, options: Options) {
-  const { revision, settings, view, ratio, moving } = options
+  const { revision, settings, view, tile, ratio, moving } = options
   // Ratings and labels do not change pixels. A reload or compute change does.
   const photo = useMemo(
     () => current && { ...current },
@@ -34,20 +50,28 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
   const [pinned, setPinned] = useState(false)
   const [dismissed, setDismissed] = useState(false)
   const [visible, setVisible] = useState(!document.hidden)
+  const busy = useSyncExternalStore(fullSize.subscribe, fullSize.busy)
   const manual = !!request && (!request.automatic || pinned)
   const valid = request && request.photo === photo
-  const wanted = visible && !desktop?.compact && needsDetail(ratio, !!valid)
+  const wanted = visible && !busy && !limitsDetail(desktop) && needsDetail(ratio, !!valid)
   const ready = check?.request === request && check?.frame
-  // A settled frame is independent of the viewport. An unfinished job gives
-  // way to the next gesture; only the final position starts a fresh timer.
-  const active = valid && (manual || (wanted && (ready || (!moving && request.view === view))))
+  const held = visible && !busy && ratio > 0 && ready
+  // Keep one settled frame briefly through a zoom-out, but immediately yield
+  // to a photo/edit switch, another tool, export or an explicit request.
+  const active = valid && (manual || held || (wanted && !moving && request.view === view))
     ? request
     : undefined
   const result = active && check?.request === active ? check : undefined
+  const hit = !result?.region || covers(
+    { region: result.region, sample: 1 },
+    { region: detailRegion(tile, result.request.photo, 2), sample: 1 },
+  )
   const start = () => {
     if (!photo) return
-    if (result?.frame) setPinned(true)
-    else setRequest({ photo, automatic: false })
+    if (result?.frame && !result.region) {
+      result.claim?.()
+      setPinned(true)
+    } else setRequest({ photo, automatic: false })
   }
   const close = () => {
     setDismissed(true)
@@ -64,7 +88,7 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
     if (!photo || request || moving || !wanted || dismissed) return
     const timer = window.setTimeout(() => {
       if (!document.hidden && !document.querySelector('dialog[open]'))
-        setRequest({ photo, automatic: true, view })
+        setRequest({ photo, automatic: true, view, region: usefulRegion(photo, tile) })
     }, 320)
     return () => window.clearTimeout(timer)
   }, [photo, request, moving, wanted, dismissed, view])
@@ -76,17 +100,19 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
       setPinned(false)
       return
     }
-    const { photo, automatic } = active
+    const { photo, automatic, region } = active
     const controller = new AbortController()
     const { signal } = controller
-    let owned: HTMLCanvasElement | undefined
+    let owned: Frame | undefined
+    let render: ReturnType<typeof windowRenderer> | undefined
     const report = (message: string) => {
       if (!signal.aborted) setCheck({ request: active, message })
     }
     const preempt = () => {
-      if (owned) clearFrame(owned)
+      if (owned) release(owned)
       owned = undefined
-      close()
+      setRequest(undefined)
+      setPinned(false)
     }
     if (!automatic) report('正在读取原片')
     const prepare = async () => {
@@ -94,10 +120,14 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
         // This check is inside the serial queue. No file, canvas or AI job
         // has been allocated yet, even if a prior inspection finished late.
         const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
-        if (!fullSize.reserve(controller) || !(await fitsPreview(photo, desktop, memory)))
+        if (!fullSize.reserve(controller) || !(await fitsPreview(photo, desktop, memory, region && region.w * region.h)))
           throw Error('当前资源不足')
         signal.throwIfAborted()
         report('加载高清…')
+        if (region) {
+          render = windowRenderer(photo, await originalFile(photo, signal), signal)
+          return render(region)
+        }
         return outputFor(photo, 0, false, undefined, { signal })
       }
       const source = await sourceFor(photo, 0, signal)
@@ -121,26 +151,55 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
         source,
       )
     }
+    const fail = (error: unknown) => {
+      if (signal.aborted) return
+      signal.removeEventListener('abort', preempt)
+      controller.abort()
+      if (owned) release(owned)
+      owned = undefined
+      setCheck({ request: active, message: '原片检查失败 · ' + failure(error), failed: true })
+    }
+    const accept = (frame: Frame, region?: Crop) => {
+      if (signal.aborted) return release(frame)
+      if (owned) release(owned)
+      owned = frame
+      setCheck({ request: active, frame, region, redraw, claim: () => fullSize.claim(controller), message: '原片检查' })
+    }
+    const redraw = (next: Crop) => {
+      if (!render || signal.aborted) return
+      // Only one request in flight. A late tile must still cover the latest
+      // view before it can be displayed. Otherwise request just the last view.
+      setCheck((old) => old && { ...old, redraw: undefined })
+      jobs.run(signal, async () => {
+        if (desktop && !(await fitsPreview(photo, desktop, undefined, next.w * next.h)))
+          throw Error('当前资源不足')
+        signal.throwIfAborted()
+        return render!(next)
+      }, release).then((frame) => accept(frame, next), fail)
+    }
     if (automatic) signal.addEventListener('abort', preempt)
-    jobs.run(signal, prepare, clearFrame).then(
-      (frame) => {
-        if (signal.aborted) return clearFrame(frame)
-        owned = frame
-        setCheck({ request: active, frame, message: '原片检查' })
-      },
-      (error) => {
-        if (signal.aborted) return
-        signal.removeEventListener('abort', preempt)
-        controller.abort()
-        setCheck({ request: active, message: '原片检查失败 · ' + failure(error), failed: true })
-      },
-    )
+    jobs.run(signal, prepare, release).then((frame) => accept(frame, region), fail)
     return () => {
       signal.removeEventListener('abort', preempt)
       controller.abort()
-      if (owned) clearFrame(owned)
+      if (owned) release(owned)
     }
   }, [active, request])
+
+  useEffect(() => {
+    if (!held || manual || wanted) return
+    const timer = window.setTimeout(() => setRequest(undefined), 8000)
+    return () => window.clearTimeout(timer)
+  }, [held, manual, wanted])
+  useEffect(() => {
+    if (!wanted || !result?.redraw || hit || moving) return
+    const timer = window.setTimeout(() => {
+      const next = usefulRegion(result.request.photo, tile)
+      if (next) result.redraw!(next)
+      else setRequest(undefined) // Wider than the patch budget. Re-evaluate a full frame.
+    }, 160)
+    return () => window.clearTimeout(timer)
+  }, [wanted, result, hit, moving, view])
 
   useLayoutEffect(() => {
     if (!active || !manual) return
@@ -150,7 +209,7 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
         !event.isComposing &&
         !(
           event.target instanceof Element &&
-          event.target.closest('input,textarea,select,dialog,[role="dialog"]')
+          event.target.closest('input,textarea,select,dialog,[role="dialog"],.isv-check[open]')
         )
       ) {
         event.preventDefault()
@@ -165,8 +224,10 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
     start,
     close,
     active: !!active && manual,
-    loading: !!result && !result.failed && !result.frame,
-    frame: result?.frame,
+    loading: !!result && !result.failed && (!result.frame || (!hit && !result.redraw)),
+    frame: (manual || wanted) && hit ? result?.frame : undefined,
+    region: result?.region,
+    limited: needsDetail(ratio, false) && (!!result?.failed || !!limitsDetail(desktop)),
     failed: result?.failed,
     message: result?.message,
   }

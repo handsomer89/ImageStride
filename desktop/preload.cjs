@@ -35,6 +35,7 @@ else if (location.href === 'stride://editor/index.html')
     hubStats: (request) => call('hubStats', request),
     version: process.argv.find((v) => v.startsWith('--studio-version='))?.split('=')[1],
     compact: process.argv.includes('--studio-memory=compact'),
+    limitDetail: process.argv.includes('--studio-limit-detail'),
     memoryProfile: process.argv.find((a) => a.startsWith('--studio-profile='))?.split('=')[1] ?? 'auto',
     previewMemory: () => call('previewMemory'),
     setMemoryProfile: (profile) => call('setMemoryProfile', profile),

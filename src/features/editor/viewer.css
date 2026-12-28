@@ -176,18 +176,40 @@
   text-align: center;
   font-size: 11px;
 }
-.isv-options .isv-check:disabled {
-  color: inherit;
-  background: none;
-  opacity: 0.48;
+.isv-check {
+  position: relative;
+}
+.isv-check summary {
+  display: flex;
+  align-items: center;
+  min-height: 25px;
+  padding: 0 3px;
+  cursor: pointer;
+  list-style: none;
+}
+.isv-check summary:hover, .isv-check[open] summary {
+  color: var(--isv-accent);
+}
+.isv-options .isv-check button {
+  position: absolute;
+  bottom: 34px;
+  right: -36px;
+  z-index: 1;
+  padding: 0 12px;
+  min-height: 34px;
+  color: #ececec;
+  background: #282a30;
+  box-shadow: 0 1px 6px #0008;
+}
+.isv-options .isv-check button:disabled {
+  color: #92959d;
   cursor: default;
 }
-.isv-options .isv-check[aria-pressed='true'] {
-  background: var(--accent-quiet);
+.isv-options .isv-check button:hover,
+.isv-options .isv-check button[aria-pressed='true'] {
   color: var(--isv-accent);
 }
 .isv-quality {
-  pointer-events: none;
   position: absolute;
   right: 14px;
   bottom: 46px;
@@ -386,9 +408,6 @@
   }
 }
 @container (max-width: 410px) {
-  .isv-options .isv-check span {
-    display: none;
-  }
   .isv-meta {
     display: none;
   }

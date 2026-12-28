@@ -165,6 +165,13 @@
   scrollbar-color: #4b4c52 transparent;
   overscroll-behavior: contain;
 }
+.fs-rail:has(.fs-offset) {
+  overflow-anchor: none;
+}
+.fs-offset {
+  flex: none;
+  grid-column: 1 / -1;
+}
 .fs-item {
   position: relative;
   flex: 1 0 67px;

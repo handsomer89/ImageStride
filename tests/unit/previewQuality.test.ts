@@ -3,7 +3,7 @@ import test from 'node:test'
 import { blank, type Photo } from '../../src/core/model.ts'
 import { FullSizeJobs, directPreview } from '../../src/engine/fullSize.ts'
 import { developDefaults } from '../../src/engine/develop/settings.ts'
-import { fitsPreview, needsDetail } from '../../src/features/editor/previewQuality.ts'
+import { fitsPreview, needsDetail, usefulRegion, pointwise } from '../../src/features/editor/previewQuality.ts'
 import { visiblePixels } from '../../src/features/editor/pixelWindow.ts'
 
 test('按裁切后物理像素判断是否放大了代理，临界缩放不反复切换', () => {
@@ -88,4 +88,77 @@ test('导出在读取前取消自动高清，前台的最后一个任务结束�
   assert.ok(queue.reserve(next))
   next.abort()
   assert.ok(queue.reserve(new AbortController()))
+})
+
+test('16 GiB 自动档保留小代理，按编辑成本、当前余量和显式节省选项决定高清', async () => {
+  const photo = { width: 6040, height: 4032, raw: true, edit: blank() } as Photo
+  const device = (availableGiB: number, ramGiB = 16) => ({
+    compact: true, memoryProfile: 'auto' as const,
+    previewMemory: async () => ({ ramGiB, availableGiB }),
+  })
+  assert.equal(await fitsPreview(photo, device(5)), true)
+  assert.equal(await fitsPreview(photo, device(3.99)), false)
+  assert.equal(await fitsPreview(photo, device(6, 12)), false)
+  assert.equal(await fitsPreview(photo, { ...device(10), memoryProfile: 'compact' }), false)
+  assert.equal(await fitsPreview(photo, { ...device(10), limitDetail: true }), false)
+  const high = { ...photo, width: 8000, height: 6000 }
+  assert.equal(await fitsPreview(high, device(12)), false)
+  assert.equal(await fitsPreview(high, { ...device(7), compact: false }), true)
+  assert.equal(await fitsPreview({ ...high, height: 12000 }, { ...device(14), compact: false }), false)
+  photo.edit.values.exposure = 1
+  assert.equal(await fitsPreview(photo, device(5), undefined, 2_000_000), true)
+  assert.equal(await fitsPreview(photo, device(5)), false)
+  photo.edit.values.grain = 1
+  assert.equal(await fitsPreview(photo, device(5), undefined, 2_000_000), false)
+  assert.equal(await fitsPreview(photo, device(7)), true)
+  photo.edit.develop = { ...developDefaults, neural: 0.6 }
+  assert.equal(await fitsPreview(photo, device(10)), false)
+})
+
+test('局部调色只接受已知逐像素参数，整幅效果及未来新增字段不能漏算', () => {
+  const photo = { width: 6040, height: 4032, edit: blank() } as Photo
+  const view = { x: 2200, y: 1600, w: 920, h: 710, imageWidth: 6040, imageHeight: 4032 }
+  assert.equal(usefulRegion(photo, view), undefined)
+  photo.edit.manual = ['exposure']
+  photo.edit.values.exposure = 1
+  assert.deepEqual(usefulRegion(photo, view), { x: 1880, y: 1280, w: 1560, h: 1350 })
+  assert.equal(usefulRegion(photo, { ...view, x: 0, y: 0, w: 6000, h: 4000 }), undefined)
+  const unknown = { ...photo.edit.values, future: 0 }
+  assert.ok(!pointwise({ ...photo, edit: { ...photo.edit, values: unknown } }))
+  for (const v of ['sharpness', 'grain', 'vignette', 'smooth', 'future'])
+    assert.ok(!pointwise({ ...photo, edit: { ...photo.edit, values: { ...photo.edit.values, [v]: 1 } } }))
+  for (const part of [
+    { mirror: true }, { rotation: 1 }, { future: true }, { crop: { x: 0, y: 0, w: 1, h: 1 } },
+    { layers: [{}] }, { develop: developDefaults }, { warps: [{ dx: 0.5 }] }, { semantic: {} },
+  ]) assert.ok(!pointwise({ ...photo, edit: { ...photo.edit, ...part } } as Photo))
+})
+
+test('人像和导出交叠期间只通知一次繁忙和一次空闲，后台自身的降噪不抢占自己', async () => {
+  const jobs = new FullSizeJobs()
+  const changes: boolean[] = []
+  const stop = jobs.subscribe(() => changes.push(jobs.busy()))
+  const preview = new AbortController()
+  assert.ok(jobs.reserve(preview))
+  await jobs.run(preview.signal, async () => assert.equal(jobs.busy(), false))
+  const model = Promise.withResolvers<void>()
+  const face = jobs.run(undefined, () => model.promise)
+  assert.equal(preview.signal.aborted, true)
+  await jobs.run(undefined, async () => assert.equal(jobs.busy(), true))
+  assert.equal(jobs.reserve(new AbortController()), false)
+  model.resolve()
+  await face
+  stop()
+  assert.deepEqual(changes, [true, false])
+})
+
+test('已就绪的整帧转入手动检查后不受识别抢占，清理旧帧不会移除新的预约', async () => {
+  const jobs = new FullSizeJobs()
+  const frame = new AbortController()
+  assert.ok(jobs.reserve(frame))
+  jobs.claim(frame)
+  await jobs.run(undefined, async () => assert.equal(frame.signal.aborted, false))
+  const next = new AbortController()
+  assert.ok(jobs.reserve(next))
+  frame.abort()
+  await jobs.run(undefined, async () => assert.ok(next.signal.aborted))
 })

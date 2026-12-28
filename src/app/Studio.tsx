@@ -387,6 +387,14 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     comparing,
     s.onCameraReady,
     !gallery && !home,
+    {
+      photos,
+      visibleIds,
+      project: project.id,
+      idle:
+        !modal && !s.importing && !s.backgroundImport && exportTask?.kind !== 'running' &&
+        !panelBusy && !quickLooks && !finishPreview && !busy.current && tool === 'hand' && mode === 'single',
+    },
   )
   useEffect(() => {
     if (comparison && !comparing) {
@@ -1541,7 +1549,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     crop={tool === 'crop' ? edit.crop : preview.crop}
                     revision={reload}
                     renderSettings={renderSettings}
-                    backgroundBusy={!!s.backgroundImport || !!ws.preview || dragging}
+                    backgroundBusy={!!s.backgroundImport || !!ws.preview || dragging || autoGuard.pending || panelBusy || busy.current}
                     mode={mode}
                     tool={tool}
                     showOriginal={peek}
@@ -2064,7 +2072,9 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             <p>
               {tr('当前使用')}
               {desktop?.compact
-                ? tr('节省内存 · 2048 像素预览 · 48 MiB 预览缓存')
+                ? desktop.memoryProfile === 'auto' && !desktop.limitDetail
+                  ? tr('自动模式 · 2048 像素预览 · 48 MiB 预览缓存')
+                  : tr('节省内存 · 2048 像素预览 · 48 MiB 预览缓存')
                 : tr('标准模式 · 3072 像素预览 · 112 MiB 预览缓存')}
               {tr('。识别按需启动，导出逐张处理。')}
             </p>
@@ -2094,7 +2104,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     ? tr('无法保存设置，请检查本机目录权限。')
                     : memory !== desktop.memoryProfile
                       ? tr('已保存，重新打开软件后生效。')
-                      : tr('节省模式关闭自动高清，缩小预览并及时释放闲置模型。仍可手动检查原片，导出尺寸不变。')}
+                      : tr('自动模式会根据可用内存加载高清。选择「节省显存与内存」可关闭自动高清，仍能从 100% 旁的箭头手动检查原片。')}
                 </small>
               </>
             )}

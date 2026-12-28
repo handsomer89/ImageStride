@@ -22,6 +22,19 @@ function sourceKey(owner, file, info) {
 }
 
 const header = 32
+async function inspect(file) {
+  return fs.lstat(file).catch((error) => {
+    if (error.code !== 'ENOENT') throw error
+  })
+}
+async function mark(file) {
+  try {
+    await fs.writeFile(file, '', { flag: 'wx', mode: 0o600 })
+  } catch (error) {
+    if (error.code !== 'EEXIST' || !(await inspect(file))?.isFile()) throw error
+  }
+}
+
 async function digest(key, file, bytes) {
   const sample = await sampleFile(file)
   const hash = createHash('sha256').update(key).update(sample.digest)
@@ -38,6 +51,7 @@ function createRawCache(directory, compact) {
   const path = join(directory, 'last-raw-v1.cache')
   const staging = path + '.part'
   const disabled = path + '.off'
+  const optedIn = path + '.on'
   const limitMiB = compact ? 96 : 128
   const limit = limitMiB * 1024 * 1024
   let enabled = false
@@ -48,8 +62,10 @@ function createRawCache(directory, compact) {
   }
   let pending = (async () => {
     await fs.rm(staging, { force: true })
-    enabled = await fs.stat(disabled).then(() => false, (err) => err.code === 'ENOENT')
-    if (!enabled) await clear()
+    // Old versions only recorded an explicit opt-out. Neither a missing .off
+    // nor a previous PNG proves consent to store another full photo.
+    if (await inspect(disabled)) return clear()
+    enabled = !!(await inspect(optedIn))?.isFile()
   })().catch(() => {})
   function enqueue(operation) {
     const task = pending.then(operation)
@@ -60,20 +76,23 @@ function createRawCache(directory, compact) {
     configure(value) {
       return enqueue(async () => {
         if (value === false) {
+          // Write the veto first so an interrupted change fails closed and
+          // old builds also respect the setting.
+          await mark(disabled)
           enabled = false
+          await fs.rm(optedIn, { force: true })
           await clear()
-          await fs.writeFile(disabled, '', { flag: 'wx' }).catch((error) => {
-            if (error.code !== 'EEXIST') throw error
-          })
         } else if (value === true) {
+          await mark(optedIn)
           await fs.rm(disabled, { force: true })
           enabled = true
         } else if (value !== undefined) throw Error('无效的 RAW 缓存设置')
+        if (!enabled && await inspect(path)) return { enabled, limitMiB, retained: true }
         return { enabled, limitMiB }
       })
     },
     discard() {
-      return enqueue(clear).catch(() => {})
+      return enqueue(() => enabled && clear()).catch(() => {})
     },
     load(owner, file, info) {
       return enqueue(async () => {

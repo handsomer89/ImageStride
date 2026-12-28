@@ -39,6 +39,7 @@ import {
 } from 'lucide-react'
 import { modified, type Photo } from '../../core/model'
 import { Thumbnail } from './Thumbnail'
+import { useFilmWindow } from './useFilmWindow'
 import { desktop } from '../../platform/desktop'
 import {
   colors,
@@ -236,17 +237,21 @@ export default function Filmstrip({
   const [info, showInfo] = useState<{ host: HTMLElement; context?: string }>()
   const closeInfo = useCallback(() => showInfo(undefined), [])
   const options = useRef<HTMLButtonElement>(null)
-  const rail = useRef<HTMLDivElement>(null)
+  const items = useMemo(() => displayOrder(photos, view), [photos, view])
+  const grid = gallery || vertical
+  const windowed = useFilmWindow(folded ? 0 : items.length, grid)
+  const { rail, start, end } = windowed
+  const spacer = (length: number) => length > 0 && (
+    <div className="fs-offset" aria-hidden="true" style={grid ? { height: length } : { width: length }} />
+  )
   const menuScroll = useRef({ x: 0, y: 0 })
   useLayoutEffect(() => {
     const list = rail.current
     if (popup && list) menuScroll.current = { x: list.scrollLeft, y: list.scrollTop }
   }, [popup])
-  const activeItem = useRef<HTMLDivElement>(null)
-  const items = useMemo(() => displayOrder(photos, view), [photos, view])
   const thumbnails = useMemo(
-    () => (folded ? [] : items.map((photo) => ({ photo, changed: modified(photo.edit) }))),
-    [folded, items],
+    () => items.slice(start, end).map((photo) => ({ photo, changed: modified(photo.edit) })),
+    [start, end, items],
   )
   const marked = useMemo(() => new Set(selected), [selected])
   const picked = useMemo(() => items.filter((p) => marked.has(p.id)), [items, marked])
@@ -390,6 +395,7 @@ export default function Filmstrip({
     const columns = getComputedStyle(rail.current).gridTemplateColumns.split(' ').length
     const index = galleryStep(e.key, items.length, position, columns)
     if (index === undefined) return false
+    if (index === position) windowed.reveal(index)
     onSelect(items[index].id, false, false)
     return true
   }
@@ -407,8 +413,8 @@ export default function Filmstrip({
   }, [items, visibleIds])
 
   useLayoutEffect(() => {
-    activeItem.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [current.id, gallery, filter, sort, position])
+    if (!folded) windowed.reveal(position)
+  }, [current.id, gallery, folded, side, size, filter, sort, position])
 
   useLayoutEffect(() => {
     setPopup(null)
@@ -419,7 +425,7 @@ export default function Filmstrip({
     const measure = () => {
       if (!host.clientWidth) return
       setTight(host.clientWidth < 640)
-      activeItem.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      windowed.active.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -722,10 +728,12 @@ export default function Filmstrip({
         className="fs-rail"
         hidden={folded}
         ref={rail}
+        role="list"
         style={
           gallery ? { gridTemplateColumns: `repeat(auto-fill,minmax(min(100%,${size}px),1fr))` } : undefined
         }
         onScroll={(event) => {
+          windowed.refresh()
           // Right-clicking a partly visible thumbnail may focus and scroll it
           // before contextmenu, but its scroll notification arrives later.
           const list = event.currentTarget
@@ -738,32 +746,41 @@ export default function Filmstrip({
         }}
         onKeyDown={(event) => {
           if (
-            !vertical ||
             event.defaultPrevented ||
             event.altKey ||
             event.ctrlKey ||
             event.metaKey ||
-            event.shiftKey ||
-            !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)
+            event.shiftKey
           )
+            return
+          if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            windowed.focus.current = items.length > 1
+            return
+          }
+          if (!(grid && ['ArrowUp', 'ArrowDown'].includes(event.key)) && !['Home', 'End'].includes(event.key))
             return
           const list = event.currentTarget
           const columns = getComputedStyle(list).gridTemplateColumns.split(' ').length
           const next = galleryStep(event.key, items.length, position, columns)
           if (next === undefined) return
           event.preventDefault()
+          windowed.focus.current = true
+          if (next === position) windowed.reveal(next)
           choose(items[next].id, false, false)
-          list.children[next]?.querySelector<HTMLButtonElement>('.fs-photo')?.focus({ preventScroll: true })
         }}
       >
-        {thumbnails.map(({ photo, changed }) => {
+        {spacer(windowed.before)}
+        {thumbnails.map(({ photo, changed }, offset) => {
           const active = current.id === photo.id
           const picked = marked.has(photo.id)
           return (
             <div
               className="fs-item"
               key={photo.id}
-              ref={active ? activeItem : undefined}
+              ref={active ? windowed.active : undefined}
+              role="listitem"
+              aria-posinset={start + offset + 1}
+              aria-setsize={items.length}
               data-current={active}
               data-selected={picked}
               onContextMenu={(e) => {
@@ -840,6 +857,7 @@ export default function Filmstrip({
             </div>
           )
         })}
+        {spacer(windowed.after)}
         {!items.length && (
           <div className="fs-empty">
             {tr('没有符合条件的照片')}

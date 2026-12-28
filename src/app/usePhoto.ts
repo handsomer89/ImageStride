@@ -1,6 +1,8 @@
 import { tr } from '../i18n/index.ts'
-import { useEffect, useState, useMemo, useRef, useCallback } from 'react'
-import { PhotoSources } from './photoSources'
+import { useEffect, useLayoutEffect, useState, useMemo, useRef, useCallback } from 'react'
+import { PhotoSources, sourceBytes } from './photoSources'
+import { canPreload, preloadNeighbors, previewNeighbors, previewPrefix } from './previewNeighbors'
+import { fullSize } from '../engine/fullSize'
 import { previewEdge } from '../engine/analysisSize'
 import { applyNetwork } from '../engine/develop/neural'
 import { useModels } from '../features/models/ModelCenter'
@@ -24,19 +26,19 @@ export function usePhoto(
   compare: Comparison = null,
   onCameraReady?: (photo: Photo, info: CameraInfo) => void,
   visible = true,
+  strip?: { photos: Photo[]; visibleIds: { current: string[] }; project: string; idle: boolean },
 ) {
   const id = current?.id
-  const rotation = current?.edit.rotation,
-    mirror = current?.edit.mirror
+  const compact = desktop?.compact ?? true
   const [source, setSource] = useState<{ key: string; c: HTMLCanvasElement; pixels?: ImageData } | null>(null)
   const [error, setError] = useState(false)
   // Retain unedited previews only. Re-apply parameters on every switch, so
   // undo, batch sync and derived copies never reuse a stale processed frame.
   const [cache] = useState(
-    () => new PhotoSources<HTMLCanvasElement>(desktop ? (desktop.compact ? 48 : 112) * 1024 * 1024 : 0),
+    () => new PhotoSources<HTMLCanvasElement>(desktop ? (compact ? 48 : 112) * 1024 * 1024 : 0, compact ? 3 : 4),
   )
   const variant = current?.raw ? decodeVariant(edit.develop) : 0
-  const prefix = id + ':' + rotation + ':' + mirror + ':' + reload + ':'
+  const prefix = previewPrefix(current, reload, compact)
   const key = prefix + variant
   const [base, setBase] = useState<{ prefix: string; c?: HTMLCanvasElement }>()
   const [recovered, setRecovered] = useState<{ prefix: string; c?: HTMLCanvasElement }>()
@@ -54,8 +56,8 @@ export function usePhoto(
   }>()
   const [retryCount, retry] = useState(0)
   const previewJob = useRef<{ active: boolean; next?: () => Promise<void> }>({ active: false })
-  const loadPreview = (photo: Photo, target: Edit) =>
-    sourceFor({ ...photo, edit: target }, previewEdge(desktop?.compact))
+  const loadPreview = (photo: Photo, target: Edit, signal?: AbortSignal) =>
+    sourceFor({ ...photo, edit: target }, previewEdge(compact), signal)
   const previewSource = useCallback(
     (target: Edit) => {
       if (!current) return Promise.reject(Error('请选择照片'))
@@ -64,23 +66,26 @@ export function usePhoto(
     },
     [prefix, current],
   )
+  // Adopt a matching speculative read before the previous idle effect exits.
+  useLayoutEffect(() => () => cache.clear(), [cache, strip?.project, reload])
+  useLayoutEffect(() => cache.select(key), [key, cache])
   useEffect(() => {
     setError(false)
-    if (source?.key === key || (!visible && current?.raw)) return
-    let live = true
-    if (current) {
-      const job = current.raw
-        ? cache.focus(key, () => loadPreview(current, edit), () => live)
-        : previewSource(edit)
-      job.then(
-        (c) => {
-          if (live && c) setSource({ c, key })
-        },
-        () => {
-          if (live) setError(true)
-        },
-      )
+    if (!current || !visible) {
+      if (source?.key !== key) setSource(null)
+      cache.trim()
+      return
     }
+    if (source?.key === key) return
+    let live = true
+    cache.focus(key, () => loadPreview(current, edit), () => live).then(
+      (c) => {
+        if (live && c) setSource({ c, key })
+      },
+      () => {
+        if (live) setError(true)
+      },
+    )
     return () => {
       live = false
     }
@@ -228,6 +233,99 @@ export function usePhoto(
             : !inSync
               ? '正在本机降噪…'
               : (network.error ?? '')
+  // Pressure can arrive long after an idle batch, even while another app
+  // has focus. No IPC when only the selected preview is resident.
+  useEffect(() => {
+    const device = desktop
+    if (!device?.previewMemory) return
+    const selectedBytes = original ? sourceBytes(original) : 0
+    let live = true
+    const timer = window.setInterval(() => {
+      if (cache.bytes <= selectedBytes) return
+      void device.previewMemory().then((memory) => {
+        if (live && !canPreload(memory)) cache.trim()
+      }).catch(() => {})
+    }, 10_000)
+    return () => {
+      live = false
+      clearInterval(timer)
+    }
+  }, [cache, original])
+  const idle = strip?.idle && visible && !draft && !overlay && !compare && !notice && !!original && !waiting
+  useEffect(() => {
+    const device = desktop
+    if (!device || !idle || !strip || !id || !original) return
+    if (strip.photos.length < 2) return cache.trim()
+    let generation = 0, timer = 0, idleRequest = 0, held = false
+    const tried = new Set<string>()
+    const start = async (token: number) => {
+      const active = () => token === generation && !document.hidden && document.hasFocus() &&
+        !fullSize.busy() && !document.querySelector('dialog[open]')
+      const neighbors = previewNeighbors(strip.photos, strip.visibleIds.current, id, reload, compact)
+        .filter((entry) => !tried.has(entry.key))
+      if (!neighbors.length && cache.bytes <= sourceBytes(original)) return
+      await preloadNeighbors(
+        neighbors,
+        active,
+        async () => {
+          // Yield before each memory check, then sample immediately before
+          // the read. A wheel or a selection can interrupt either wait.
+          await new Promise<void>((resolve) => {
+            idleRequest = window.requestIdleCallback(() => resolve())
+          })
+          return active() ? device.previewMemory() : undefined
+        },
+        async (entry) => {
+          const proceed = await cache.preload(entry.key, entry.bytes, async (controller) => {
+            // A RAW neighbour may borrow an existing in-memory decode only.
+            if (!fullSize.prefetch(controller)) {
+              controller.abort()
+              return
+            }
+            return loadPreview(entry.photo, entry.photo.edit, controller.signal)
+          })
+          if (proceed) tried.add(entry.key)
+          return proceed
+        },
+        () => {
+          cache.trim()
+          tried.clear()
+        },
+      )
+    }
+    const stop = () => {
+      generation++
+      clearTimeout(timer)
+      window.cancelIdleCallback(idleRequest)
+      cache.cancelPreload()
+    }
+    const schedule = (event?: Event) => {
+      // Selection itself will cancel or adopt the speculative read.
+      if (event instanceof KeyboardEvent && event.key.startsWith('Arrow')) return
+      if (event?.type === 'pointerdown' && event.target instanceof Element && event.target.closest('.fs-photo')) return
+      if (event?.type === 'pointerdown') held = true
+      if (event?.type === 'pointerup' || event?.type === 'pointercancel') {
+        if (!held) return
+        held = false
+      }
+      if (event?.type === 'focus' || document.hidden) held = false
+      stop()
+      if (held || document.hidden || !document.hasFocus()) return
+      const token = generation
+      timer = window.setTimeout(() => void start(token).catch(() => {}), 850)
+    }
+    const events = ['pointerdown', 'pointerup', 'pointercancel', 'wheel', 'keydown', 'visibilitychange']
+    for (const event of events) document.addEventListener(event, schedule, { capture: true, passive: true })
+    window.addEventListener('focus', schedule)
+    window.addEventListener('blur', stop)
+    schedule()
+    return () => {
+      stop()
+      for (const event of events) document.removeEventListener(event, schedule, true)
+      window.removeEventListener('focus', schedule)
+      window.removeEventListener('blur', stop)
+    }
+  }, [cache, idle, id, strip?.photos, strip?.visibleIds, reload, compact, key, original])
   const fast = useMemo(
     () =>
       original && clean
