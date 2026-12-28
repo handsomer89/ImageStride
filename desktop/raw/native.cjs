@@ -2,6 +2,8 @@
 
 const { spawn } = require('node:child_process')
 const { access, open } = require('node:fs/promises')
+const { constants } = require('node:fs')
+const { nativeVersion, wasmVersion, pngVariant } = require('./variant.cjs')
 const { availableParallelism, freemem, totalmem } = require('node:os')
 const { dirname, join } = require('node:path')
 const { cameraSummary } = require('./camera.cjs')
@@ -13,8 +15,23 @@ function nativePath(compare = false) {
   // In Electron this worker lives in resources/app.asar.unpacked/desktop/raw.
   // Never search PATH, a project directory or userData for an executable.
   const root = join(__dirname, '..', '..')
-  if (root.endsWith('app.asar.unpacked')) return join(dirname(root), 'native-raw', binary)
+  if (root.endsWith('app.asar.unpacked') || root.endsWith('app.asar'))
+    return join(dirname(root), 'native-raw', binary)
   return join(root, '.cache', 'native-raw', compare ? 'compare-wasm' : '', target, binary)
+}
+
+// A cache lookup must not launch the helper. The worker independently
+// reports which decoder actually succeeded, including runtime failures.
+async function expectedRawVariant(fbdd, recover) {
+  const file = nativePath()
+  if (file) {
+    try {
+      await access(file, constants.X_OK)
+      if (process.platform === 'win32') await access(join(dirname(file), 'vcomp140.dll'))
+      return pngVariant('libraw-native', nativeVersion, fbdd, recover)
+    } catch {}
+  }
+  return pngVariant('libraw-wasm', wasmVersion, fbdd, recover, true)
 }
 
 function threadCount(thumbnail, cpus = availableParallelism(), free = freemem(), ram = totalmem()) {
@@ -36,7 +53,7 @@ function parseHeader(h, { mode, fbdd, recover, threads, compare }) {
   const bits = h.readUInt32LE(28)
   const stride = h.readUInt32LE(32)
   const bytes = h.readUInt32LE(36)
-  const version = compare ? '0.22.1-Release' : '0.22.3-Release'
+  const version = compare ? wasmVersion : nativeVersion
   if (h.toString('latin1', 0, 4) !== 'ISR1' || h[4] !== mode.charCodeAt(0) ||
       h[5] !== fbdd || h[6] !== Number(recover) || h[7] > 1 ||
       h.readUInt32LE(8) !== (compare ? 0x1601 : 0x1603) || h.readUInt32LE(12) !== threads ||
@@ -152,4 +169,4 @@ function linearFrame({ width, height, stride, version, data }, { fbdd, recover }
   }
 }
 
-module.exports = { nativeBitmap, linearFrame, nativePath, threadCount, frameReader }
+module.exports = { expectedRawVariant, nativeBitmap, linearFrame, nativePath, threadCount, frameReader }

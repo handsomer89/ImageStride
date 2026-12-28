@@ -4,13 +4,15 @@ const fs = require('node:fs/promises')
 const { join } = require('node:path')
 const { createHash } = require('node:crypto')
 const { setImmediate } = require('node:timers/promises')
+const { pngKey } = require('./variant.cjs')
 const { sampleFile } = require('../originals/sample.cjs')
 
 // One optional, local, unedited PNG. No original paths, EXIF or edit payloads
 // are stored in the file. Bump the key if the full-resolution pipeline changes.
-function sourceKey(owner, file, info) {
+function sourceKey(owner, file, info, variant) {
   return JSON.stringify([
-    'ImageStride-raw-v2-native-0.22.3-wasm-0.22.1',
+    'ImageStride-raw-v3',
+    pngKey(variant),
     owner,
     file,
     info.dev,
@@ -19,6 +21,15 @@ function sourceKey(owner, file, info) {
     info.mtimeMs,
     info.ctimeMs,
   ])
+}
+
+// Only the exact display encoding emitted by decode.cjs is eligible.
+// Never serialize a transferred linear buffer, even under a mistaken tag.
+function displayPng(data) {
+  return Buffer.isBuffer(data) && data.length > 45 &&
+    data.toString('hex', 0, 8) === '89504e470d0a1a0a' &&
+    data.toString('ascii', 12, 16) === 'IHDR' && data[24] === 8 &&
+    (data[25] === 0 || data[25] === 2) && data.toString('ascii', 37, 41) === 'sRGB' && data[41] === 0
 }
 
 const header = 32
@@ -94,18 +105,19 @@ function createRawCache(directory, compact) {
     discard() {
       return enqueue(() => enabled && clear()).catch(() => {})
     },
-    load(owner, file, info) {
+    load(owner, file, info, variant) {
       return enqueue(async () => {
         if (!enabled) return
-        const key = sourceKey(owner, file, info)
         try {
+          const key = sourceKey(owner, file, info, variant)
           const entry = await fs.lstat(path)
           if (!entry.isFile() || entry.size <= header || entry.size > limit) throw Error()
           const data = await fs.readFile(path)
           const png = data.subarray(header)
+          if (variant && !displayPng(png)) throw Error()
           const expected = await digest(key, file, png)
           if (data.length !== entry.size || !expected.equals(data.subarray(0, header)) ||
-            key !== sourceKey(owner, file, await fs.stat(file))) throw Error()
+            key !== sourceKey(owner, file, await fs.stat(file), variant)) throw Error()
           hit = key
           return png
         } catch {
@@ -114,15 +126,15 @@ function createRawCache(directory, compact) {
       })
     },
     // Store only at ordinary shutdown. Rapid browsing never spools a gallery to disk.
-    save(owner, file, info, png) {
+    save(owner, file, info, png, variant) {
       return enqueue(async () => {
         if (!enabled) return
-        const key = sourceKey(owner, file, info)
+        const key = sourceKey(owner, file, info, variant)
         if (hit === key) return
         await clear()
-        if (!png.length || png.length + header > limit) return
+        if (!png.length || png.length + header > limit || (variant && !displayPng(png))) return
         const checksum = await digest(key, file, png)
-        if (key !== sourceKey(owner, file, await fs.stat(file))) return
+        if (key !== sourceKey(owner, file, await fs.stat(file), variant)) return
         try {
           const out = await fs.open(staging, 'wx', 0o600)
           try {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -6,6 +7,7 @@ import { test, type TestContext } from 'node:test'
 import { LibRaw } from '@colorhythm/libraw-wasm'
 import { openLibrary } from '../../desktop/library.cjs'
 import { decodeRaw, indexRaw, rawExtensions } from '../../desktop/raw.cjs'
+import { sampleBytes } from '../../desktop/originals/sample.cjs'
 import { createRawCache } from '../../desktop/raw/startup-cache.cjs'
 import { makeDng } from '../fixtures/dng.mjs'
 
@@ -219,4 +221,114 @@ test('旧版未记录同意时不读写留存的 PNG，用户可清除或恢复�
   await writeFile(name, original)
   await open().configure(false)
   await assert.rejects(stat(name), { code: 'ENOENT' })
+})
+
+test('启动缓存绑定实际 PNG 解码器及版本，原生恢复或升级后不命中旧的回退帧', async (t) => {
+  const dir = await folder(t)
+  const file = join(dir, 'test.dng')
+  const database = join(dir, 'project.sqlite3')
+  const source = makeDng()
+  await writeFile(file, source)
+  const frame = await decodeRaw(file)
+  const png = { format: 'png', bits: 8, transfer: 'srgb', fbdd: 0, recover: false }
+  const native = { ...png, decoder: 'libraw-native', version: '0.22.3-Release', fallback: false }
+  const wasm = { ...png, decoder: 'libraw-wasm', version: '0.22.1-Release', fallback: true }
+  let expected = native
+  let actual = wasm
+  let jobs = 0
+  const decoder = {
+    rawExtensions,
+    expectedRawVariant: async () => expected,
+    async decodeRaw(_path: string, _level: number, notify: (info: object) => void, _recover: boolean,
+      { onVariant }: { onVariant: (variant: object) => void }) {
+      jobs++
+      onVariant(actual)
+      notify({ model: 'fixture' })
+      return frame
+    },
+  }
+  await createRawCache(dir, false).configure(true)
+  const open = () => openLibrary(database, decoder, false, createRawCache(dir, false))
+  let lib = open()
+  const [photo] = await lib.scan([file])
+  const read = () => lib.read(photo.id)
+  const restart = async () => {
+    await lib.close()
+    lib = open()
+    lib.loadTransfer()
+  }
+  try {
+    assert.deepEqual(await read(), frame)
+    lib.save({ active: 'p', projects: [{ id: 'p', photos: [{ ...photo, thumb }] }] })
+    assert.deepEqual(await lib.read(photo.id, 0, false, true), frame)
+    // A transient native failure must not change preview/export pixels or
+    // pay for a second decode while this fallback is still in the LRU.
+    actual = native
+    assert.deepEqual(await read(), frame)
+    assert.equal(jobs, 1)
+    expected = actual = wasm
+    await restart()
+    assert.deepEqual(await read(), frame)
+    assert.equal(jobs, 1) // The failed helper's actual result was stored as WASM.
+    expected = actual = native
+    await restart()
+    assert.deepEqual(await read(), frame)
+    assert.equal(jobs, 2)
+    await restart()
+    assert.deepEqual(await read(), frame)
+    assert.equal(jobs, 2)
+    expected = actual = { ...native, version: '0.22.4-Release' }
+    await restart()
+    assert.deepEqual(await read(), frame)
+    assert.equal(jobs, 3)
+    expected = actual = wasm
+    assert.deepEqual(await read(), frame)
+    assert.equal(jobs, 4) // In-memory renders are isolated too.
+    assert.deepEqual(await readFile(file), source)
+  } finally {
+    await lib.close()
+  }
+})
+
+test('启动缓存拒绝位深、传递函数、直接 WASM 与回退标记不符的结果', async (t) => {
+  const dir = await folder(t)
+  const file = join(dir, 'test.dng')
+  await writeFile(file, makeDng())
+  const info = await stat(file)
+  const frame = await decodeRaw(file)
+  const cache = createRawCache(dir, false)
+  const variant = { decoder: 'libraw-wasm', version: '0.22.1-Release', format: 'png', bits: 8,
+    transfer: 'srgb', fbdd: 0, recover: false, fallback: true }
+  await cache.configure(true)
+  for (const change of [{ format: 'rgb16' }, { bits: 16 }, { transfer: 'linear' }, { fallback: false },
+    { fbdd: 2 }, { recover: true }]) {
+    await cache.save('owner', file, info, frame, variant)
+    assert.equal(await cache.load('owner', file, info, { ...variant, ...change }), undefined)
+  }
+  const invalidPng = Buffer.from(frame)
+  invalidPng[24] = 16
+  await cache.save('owner', file, info, invalidPng, variant)
+  await assert.rejects(stat(join(dir, 'last-raw-v1.cache')), { code: 'ENOENT' })
+})
+
+test('旧版已校验但未区分后端的缓存默认保留不读取，同意后过期重建', async (t) => {
+  const dir = await folder(t)
+  const file = join(dir, 'source.dng')
+  const path = join(dir, 'last-raw-v1.cache')
+  const original = makeDng()
+  await writeFile(file, original)
+  const info = await stat(file)
+  const frame = await decodeRaw(file)
+  const key = JSON.stringify(['ImageStride-raw-v2-native-0.22.3-wasm-0.22.1', 'a', file,
+    info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs])
+  const hash = createHash('sha256').update(key).update(sampleBytes(original).digest).update(frame).digest()
+  const legacy = Buffer.concat([hash, frame])
+  await writeFile(path, legacy)
+  const cache = createRawCache(dir, false)
+  assert.deepEqual(await cache.configure(), { enabled: false, limitMiB: 128, retained: true })
+  assert.equal(await cache.load('a', file, info), undefined)
+  assert.deepEqual(await readFile(path), legacy)
+  await cache.configure(true)
+  assert.equal(await cache.load('a', file, info), undefined)
+  await assert.rejects(stat(path), { code: 'ENOENT' })
 })

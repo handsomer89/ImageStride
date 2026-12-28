@@ -76,13 +76,22 @@ test('missing native component falls back for PNG only, never promotes 8-bit dat
   const file = join(dir, 'test.dng')
   await writeFile(file, makeDng())
   const expected = Buffer.from((await workerDecode(file, 'wasm')).png)
-  assert.deepEqual(await fallback.decodeRaw(file), expected)
+  const variant = { decoder: 'libraw-wasm', version: '0.22.1-Release', format: 'png', bits: 8,
+    transfer: 'srgb', fbdd: 0, recover: false, fallback: true }
+  assert.deepEqual(await fallback.expectedRawVariant(0, false), variant)
+  let actual
+  const decode = () => fallback.decodeRaw(file, 0, undefined, false, { onVariant: (value: object) => { actual = value } })
+  assert.deepEqual(await decode(), expected)
+  assert.deepEqual(actual, variant)
   await assert.rejects(fallback.decodeRawLinear(file), /RAW/)
   if (process.platform === 'linux' && process.arch === 'x64') {
     const location = join(dir, '.cache/native-raw/linux-x64')
     await mkdir(location, { recursive: true })
     await writeFile(join(location, 'imagestride-raw'), '#!/bin/sh\nexit 5\n', { mode: 0o700 })
-    assert.deepEqual(await fallback.decodeRaw(file), expected)
+    assert.equal((await fallback.expectedRawVariant(0, false)).decoder, 'libraw-native')
+    actual = undefined
+    assert.deepEqual(await decode(), expected)
+    assert.deepEqual(actual, variant)
   }
 })
 
@@ -92,8 +101,13 @@ test('native and WASM agree on full PNG, all six variants, thumbnails and filter
   await writeFile(file, source)
   for (const fbdd of [0, 1, 2]) {
     for (const recover of [false, true]) {
-      const expected = await workerDecode(file, 'wasm', fbdd, recover)
-      assert.deepEqual(await workerDecode(file, 'native', fbdd, recover), expected)
+      const { variant: wasm, ...expected } = await workerDecode(file, 'wasm', fbdd, recover)
+      const { variant: native, ...result } = await workerDecode(file, 'native', fbdd, recover)
+      const png = { format: 'png', bits: 8, transfer: 'srgb', fbdd, recover, fallback: false }
+      assert.deepEqual(wasm, { ...png, decoder: 'libraw-wasm', version: '0.22.1-Release' })
+      assert.deepEqual(native, { ...png, decoder: 'libraw-native', version: '0.22.3-Release' })
+      assert.deepEqual(native, await raw.expectedRawVariant(fbdd, recover))
+      assert.deepEqual(result, expected)
     }
   }
   assert.deepEqual(await workerDecode(file, 'native', 0, false, true), await workerDecode(file, 'wasm', 0, false, true))

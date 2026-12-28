@@ -2,6 +2,7 @@
 
 const { join } = require('node:path')
 const { Worker } = require('node:worker_threads')
+const { expectedRawVariant } = require('./raw/native.cjs')
 const { checkFbdd } = require('./raw/camera.cjs')
 
 // File chooser hints only. LibRaw determines support from the actual stream.
@@ -104,8 +105,9 @@ function schedule(request, signal, compact = false) {
   return queued ? Promise.race([job, queued]) : job
 }
 
-async function decodeRaw(file, fbdd = 0, onCamera, recover = false, { signal } = {}) {
+async function decodeRaw(file, fbdd = 0, onCamera, recover = false, { signal, onVariant } = {}) {
   const result = await schedule({ file, fbdd, recover }, signal)
+  onVariant?.(result.variant)
   if (result.camera) onCamera?.(result.camera)
   return Buffer.from(result.png)
 }
@@ -126,4 +128,4 @@ function close() {
   return Promise.all([ready, thumbnails])
 }
 
-module.exports = { decodeRaw, decodeRawLinear, indexRaw, rawExtensions, close }
+module.exports = { expectedRawVariant, decodeRaw, decodeRawLinear, indexRaw, rawExtensions, close }

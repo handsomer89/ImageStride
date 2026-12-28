@@ -24,7 +24,9 @@
 
 [调度器](../desktop/raw.cjs)串行处理所有完整帧。节省模式下缩略图共享队列，标准模式可另外执行一项缩略图任务。根据可用 CPU 和内存为全图选 1 至 4 个 OpenMP 线程，缩略图固定为 1 个。每次用独立 Node Worker 调用一次 [C++ 辅助进程](../native/raw/main.cpp)。只从已知应用目录定位程序，不搜索 PATH，不依赖系统 LibRaw。辅助进程以当前用户身份运行，隔离崩溃和内存生命周期，不具备额外的权限沙箱。
 
-[Worker](../desktop/raw/decode.cjs)检查普通文件和 512 MiB 上限，以只读方式打开原片，把已打开的句柄交给子进程的标准输入。这样不会在命令行中暴露路径，也不需要转换 Windows 文件名编码。辅助进程要求输入可定位，重新检查大小并在内存中调用 LibRaw。参数依次为模式（`p` 传统 PNG 的像素、`t` 半尺寸、`l` 线性）、FBDD、是否恢复高光、线程数。标准输出只传一帧二进制数据。进程返回码 0 表示完整，4 表示略过快速缩略图，其他非零、异常退出、超时（120 秒）或协议错误都会拒绝本次原生结果。PNG 请求再尝试 WASM。对 X-Trans 保留原 PNG 插值路径。解码错误不缓存。启动缓存的文件名和用户偏好不变，更新了解码版本键，首次升级后旧 PNG 会重新生成。
+[Worker](../desktop/raw/decode.cjs)检查普通文件和 512 MiB 上限，以只读方式打开原片，把已打开的句柄交给子进程的标准输入。这样不会在命令行中暴露路径，也不需要转换 Windows 文件名编码。辅助进程要求输入可定位，重新检查大小并在内存中调用 LibRaw。参数依次为模式（`p` 传统 PNG 的像素、`t` 半尺寸、`l` 线性）、FBDD、是否恢复高光、线程数。标准输出只传一帧二进制数据。进程返回码 0 表示完整，4 表示略过快速缩略图，其他非零、异常退出、超时（120 秒）或协议错误都会拒绝本次原生结果。PNG 请求再尝试 WASM。对 X-Trans 保留原 PNG 插值路径。解码错误不缓存。
+
+[启动缓存](raw-info.md#解码缓存)默认关闭。旧版未明确启用时不复用或覆盖残留的 PNG，可在「设置 → 高级设置」单独清除。主动开启后，缓存摘要绑定实际解码后端、LibRaw 版本、是否回退、FBDD 档位、高光保护及返回格式（PNG、8 位、sRGB）。同一会话内，原生解码失败后已生成的兼容图仍驻留时，相同请求直接复用，以免显示与导出重复解码。重启时按当前可用后端检查，版本或格式不匹配会重新解码。16 位线性帧不读写这份缓存。
 
 ### ISR1 协议
 
@@ -61,4 +63,4 @@ node tests/desktop/raw-native.mjs <本机已授权的拜耳原片路径> ...
 
 Windows 的 `pack:win` 和 `build:win` 在打包前自动构建正式组件，静态链接 LibRaw 和 MSVC C/C++ 运行时，在 `resources/native-raw/` 仅放入 `imagestride-raw.exe` 与 `vcomp140.dll`。缺失运行库、版本不匹配或错误平台会阻止打包。随包后用 `node tests/desktop/package.mjs` 核验实际 x64 PE、版本和合成竖拍 DNG 的直接解码，避免 WASM 回退掩盖损坏的辅助程序。安装和便携运行均无需用户另装编译器。未制作 Linux 或 macOS 发行包。
 
-真实桌面入口先执行 `npm run build:editor`，再用 `node tests/desktop/raw-import.mjs` 和 `node tests/desktop/raw-profiles.mjs` 检查合成输入。可将 `IMAGESTRIDE_TEST_RAW` 设为本机有权使用、能装入启动缓存的大幅 Bayer 原片，用 `node tests/desktop/raw-first-photo.mjs` 在独立测试资料库中测量 Ctrl+O 至首图显示、可编辑和重启耗时。测试使用应用真实入口，仅由脚本代替系统文件选择。测试资料库包含本机原片路径、缩略图和可还原照片的缓存，不要提交。
+真实桌面入口先执行 `npm run build:editor`，再用 `node tests/desktop/raw-import.mjs` 和 `node tests/desktop/raw-profiles.mjs` 检查合成输入。可将 `IMAGESTRIDE_TEST_RAW` 设为本机有权使用、能装入启动缓存的大幅 Bayer 原片，用 `node tests/desktop/raw-first-photo.mjs` 在独立测试资料库中测量 Ctrl+O 至首图显示、可编辑和重启耗时。首图计时结束后，脚本在测试资料库的高级设置里主动启用 RAW 启动缓存，再测重启。测试使用应用真实入口，仅由脚本代替系统文件选择。测试资料库包含本机原片路径、缩略图和可还原照片的缓存，不要提交。

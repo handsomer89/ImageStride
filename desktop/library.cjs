@@ -2,6 +2,7 @@ const { DatabaseSync } = require('node:sqlite')
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { randomUUID, createHash } = require('node:crypto')
+const { pngKey } = require('./raw/variant.cjs')
 const { checkFbdd } = require('./raw/camera.cjs')
 const { inspectPhoto } = require('./photo-info.cjs')
 const { sampleFile, sampleBytes } = require('./originals/sample.cjs')
@@ -16,7 +17,7 @@ function reference(payload) {
   return assetId(createHash('sha256').update(payload).digest('hex'))
 }
 
-function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, indexRaw }, compact = false, startup) {
+function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, indexRaw, expectedRawVariant }, compact = false, startup) {
   const db = new DatabaseSync(filename)
   db.exec(`
     PRAGMA journal_mode=WAL;
@@ -88,8 +89,15 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     if (!file || !raw.has(suffix(file))) return
     const stat = await fs.stat(file).catch(() => undefined)
     if (!stat?.isFile() || focused !== active || existing.get(active.id)?.original !== file) return
-    const entry = raws.get(rawKey(file, stat) + active.mode)
-    if (entry?.bytes) await startup.save(active.owner, file, stat, await entry.result)
+    const entry = rendered(rawKey(file, stat), active.mode)
+    if (entry) await startup.save(active.owner, file, stat, await entry.result, entry.variant)
+  }
+  // Cache-only viewing and shutdown borrow the completed frame for the exact
+  // mode, including a successful WASM fallback. Neither probes a decoder.
+  function rendered(source, mode) {
+    for (const entry of raws.values()) {
+      if (entry.source === source && entry.mode === mode && entry.bytes) return entry
+    }
   }
   // A virtual copy can reuse the original decode. FBDD is a decode
   // parameter, so each level occupies its own LRU slot.
@@ -108,10 +116,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     rawLinks.delete(id)
     if (--captures.get(key).users > 0) return
     captures.delete(key)
-    for (let level = 0; level <= 2; level++) {
-      retire(key + ':' + level)
-      retire(key + ':' + level + ':recover')
-    }
+    for (const [id, entry] of raws) if (entry.source === key) retire(id)
   }
   function cameraInfo(id) {
     const data = captures.get(rawLinks.get(id))?.camera
@@ -296,7 +301,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     // An automatic preview may borrow a finished PNG. Never wait on, start
     // or promote a RAW decode ahead of the user's next photo or export.
     if (cacheOnly) {
-      const cached = camera && raws.get(rawKey(file, stat) + variant(fbdd, recover))
+      const cached = camera && rendered(rawKey(file, stat), variant(fbdd, recover))
       if (!cached?.bytes) throw Error('RAW 解码缓存不可用')
       return cached.result
     }
@@ -356,34 +361,56 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
   }
   async function readRaw(id, file, stat, fbdd, recover) {
     const source = rawKey(file, stat)
-    attach(id, source)
     const mode = variant(fbdd, recover)
-    const key = source + mode
-    const current = raws.get(key)
+    const expected = expectedRawVariant && await expectedRawVariant(fbdd, recover)
+    if (original(id) !== file) throw Error('原片在导入期间发生了变化，请重新导入')
+    attach(id, source)
+    const key = source + mode + ':' + pngKey(expected)
+    let current = raws.get(key)
+    if (!current && (!expected || expected.decoder === 'libraw-native')) {
+      // Keep the actual PNG for this live request, including legacy readers
+      // that report a decoder only after rendering. Never guess on disk.
+      const previous = rendered(source, mode)
+      if (previous?.request === key && (!expected || previous.variant?.fallback)) current = previous
+    }
     if (current) {
-      raws.delete(key)
-      raws.set(key, current)
+      raws.delete(current.key)
+      raws.set(current.key, current)
       return current.result
     }
-    const entry = { bytes: 0, file, stat }
+    const entry = { bytes: 0, source, mode, request: key, key }
+    // Never label the worker's fallback with the anticipated native backend.
+    const onVariant = (actual) => { entry.variant = actual }
     const notify = (camera) => {
       if (raws.get(key) === entry) captures.get(source).camera = camera
     }
     entry.result = Promise.resolve().then(async () => {
       const active = focused
       if (active?.id === id && active.mode === mode && active.camera) {
-        const cached = await startup.load(active.owner, file, stat)
+        const cached = await startup.load(active.owner, file, stat, expected)
         if (cached) {
+          onVariant(expected)
           notify(active.camera)
           return cached
         }
       }
-      return decodeRaw(file, fbdd, notify, recover)
+      return decodeRaw(file, fbdd, notify, recover, { onVariant })
     })
     raws.set(key, entry)
     try {
       const bytes = await entry.result
       if (raws.get(key) === entry) {
+        const actual = source + mode + ':' + pngKey(entry.variant)
+        // Keep one completed result for this source/mode. A changed helper
+        // or a native failure may have made the pending key obsolete.
+        for (const [other, item] of raws) {
+          if (item.bytes && item.source === source && item.mode === mode) retire(other)
+        }
+        if (actual !== key) {
+          raws.delete(key)
+          entry.key = actual
+          raws.set(actual, entry)
+        }
         entry.bytes = bytes.length
         cachedBytes += entry.bytes
         for (const [key, item] of raws) {

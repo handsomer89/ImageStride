@@ -3,6 +3,7 @@
 const { parentPort, workerData } = require('node:worker_threads')
 const { readFile, stat } = require('node:fs/promises')
 const { pathToFileURL } = require('node:url')
+const { pngVariant } = require('./variant.cjs')
 const { nativeBitmap, linearFrame } = require('./native.cjs')
 const { cameraSummary, checkFbdd } = require('./camera.cjs')
 const { reserveHeadroom, rollHighlights } = require('./highlights.cjs')
@@ -88,7 +89,7 @@ function makeThumbnail({ width, height, colors, bits, data }) {
   return png({ width: w, height: h, colors, bits, data: out })
 }
 
-async function wasmDecode({ file: path, fbdd, recover, thumbnail }, info) {
+async function wasmDecode({ file: path, fbdd, recover, thumbnail, backend }, info) {
   // The decoder build uses a wasm32 heap with a 2 GiB maximum.
   const heap = 2 ** 31
   if (info.size >= heap) throw new Error('RAW 文件超出解码器可用内存')
@@ -140,7 +141,10 @@ async function wasmDecode({ file: path, fbdd, recover, thumbnail }, info) {
       const small = makeThumbnail(bitmap)
       return small ? { png: small, width, height, camera } : { fallback: true }
     }
-    return { png: png(recover ? rollHighlights(bitmap) : bitmap), camera }
+    return {
+      png: png(recover ? rollHighlights(bitmap) : bitmap), camera,
+      variant: pngVariant('libraw-wasm', LibRaw.version(), fbdd, recover, backend !== 'wasm'),
+    }
   } finally {
     decoder.dispose()
   }
@@ -176,7 +180,10 @@ async function decode(request) {
         const small = makeThumbnail(bitmap)
         return small ? { png: small, width: width * 2, height: height * 2, camera } : { fallback: true }
       }
-      return { png: png(recover ? rollHighlights(bitmap) : bitmap), camera }
+      return {
+        png: png(recover ? rollHighlights(bitmap) : bitmap), camera,
+        variant: pngVariant('libraw-native', bitmap.version, fbdd, recover),
+      }
     }
   }
   if (linear) throw Error('RAW 输出像素格式不支持')
