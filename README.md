@@ -25,6 +25,8 @@
 
 基础修图建议 16 GB 内存和固态硬盘。高像素 RAW 和复杂 AI 功能需要更多内存和显卡资源，详见[设备与算法说明](docs/algorithms.md)。
 
+作者实测配置：Intel Core Ultra 7 265K、RTX 5070 Ti、32 GB DDR5 内存，其他硬件配置未进行实机测试。
+
 ## 帮助与开发
 
 - [帮助手册](public/help/index.html)
