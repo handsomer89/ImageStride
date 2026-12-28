@@ -2,7 +2,7 @@
 
 [人像练习包](ImageStride-Portrait.ispack) · [色调练习包](ImageStride-Tone.ispack) · [基础预设](../looks.md) · [预设文件与共享口令](../preset-files.md) · [生成工作流](../workflows.md)
 
-可直接使用上面的两份公开练习包。想取齐下列 10 份练习文件，在源码根目录运行 `npm run samples`，然后打开 `release/1.0.0/samples/`。用内置「夏日原野」即可试修。原生文件附公开练习图的前后缩略图，不含原始文件、照片路径或人物定位数据。
+可直接使用上面的两份公开练习包。想取齐下列 10 份练习文件，在源码根目录运行 `npm run samples`，然后打开 `release/<版本号>/samples/`。用内置「夏日原野」即可试修。原生文件附公开练习图的前后缩略图，不含原始文件、照片路径或人物定位数据。
 
 ## 先比较两套效果
 

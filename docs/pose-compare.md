@@ -46,7 +46,8 @@
 已构建 Windows 桌面包且本地缓存中有 `face`、`pose-lite`、`pose-heavy` 时，在仓库根目录运行以下命令。可按实际版本替换可执行文件路径。
 
 ```powershell
-node tests/desktop/pose-compare.mjs release/1.0.0/win-unpacked/ImageStride.exe
+$version = node -p "require('./package.json').version"
+node tests/desktop/pose-compare.mjs "release/$version/win-unpacked/ImageStride.exe"
 ```
 
 脚本默认从 `.local/models/` 读取模型，可通过 `IMAGESTRIDE_TEST_MODELS` 指定已有缓存。先校验 SHA-256，再给每个临时图库复制同一人脸模型和一种姿态模型。测试不下载模型，遇到缺失会停止。每次运行生成单独的 `.local/pose-report/run-*/`，不接触日常图库。打开终端输出的 `compare.html` 即可离线查看。方向键换图，按住空格看原片，点击任一画面同步放大。`report.json` 保留设备、模型摘要和统计，两个模型各自的 JSON 保留原始定位结果。

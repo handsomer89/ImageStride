@@ -129,7 +129,7 @@ function bridge(setProfile, moveInspector, rawCache) {
     },
     projectPage: () => shell.openExternal('https://github.com/handsomer89/ImageStride'),
     openHelp: async () => {
-      const folder = app.isPackaged ? process.resourcesPath : path.resolve(__dirname, '../public')
+      const folder = app.isPackaged ? process.resourcesPath : path.resolve(__dirname, '../dist/windows')
       const error = await shell.openPath(path.join(folder, 'help', 'index.html'))
       if (error) throw Error(tr('无法打开本地帮助文档，请检查安装文件。'))
     },

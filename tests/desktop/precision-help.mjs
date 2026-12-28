@@ -13,9 +13,15 @@ await session(ctx, async ({ app }) => {
   const unexpected = []
   page.on('request', request => { if (!request.url().startsWith('file:')) unexpected.push('network') })
   page.on('pageerror', e=> unexpected.push(e.message))
-  const url = pathToFileURL(resolve('dist/windows/help/index.html')).href
+  const { version, folder } = await app.evaluate(({app}) => ({
+    version: app.getVersion(),
+    folder: app.isPackaged ? process.resourcesPath : 'dist/windows',
+  }))
+  const url = pathToFileURL(resolve(folder, 'help/index.html')).href
   await page.goto(url)
   await expect(page.locator('#quickstart')).toBeVisible()
+  await expect(page.locator('#help-version')).toHaveText(version)
+  assert.ok((await page.title()).includes('ImageStride ' + version))
   const search = page.locator('[role=combobox]').first()
   const result = []
   for (const [keyword,id] of [['自动选择精度 TIFF','precision-export'],['原片检查 512 640','precision-preview'],['Automatic precision WebGPU','precision-english'],

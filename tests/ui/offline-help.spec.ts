@@ -1,10 +1,18 @@
 import { expect, test } from '@playwright/test'
+import { cp, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { helpIndex } from '../../scripts/help-version.mjs'
 
 const manual = pathToFileURL('public/help/index.html').href
 test.use({ offline: true, colorScheme: 'light' })
 
-test('帮助可通过 file:// 独立打开，链接完整且不会访问外部资源', async ({ page }) => {
+test('帮助可通过 file:// 独立打开，链接完整且不会访问外部资源', async ({ page }, testInfo) => {
+  const { version } = JSON.parse(await readFile('package.json', 'utf8'))
+  const folder = testInfo.outputPath('help')
+  await cp('public/help', folder, { recursive: true })
+  const index = join(folder, 'index.html')
+  await writeFile(index, helpIndex(version))
   const errors: string[] = []
   page.on('request', (request) => {
     if (!request.url().startsWith('file:')) errors.push(request.url())
@@ -14,10 +22,17 @@ test('帮助可通过 file:// 独立打开，链接完整且不会访问外部�
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(message.text())
   })
-  await page.goto(manual)
+  await page.goto(pathToFileURL(index).href)
   await expect(page.locator('#quickstart')).toBeVisible()
   await expect(page.locator('#reader')).not.toContainText('后续版本提供')
-  await expect(page.locator('#contents h1')).toContainText('1.0.0')
+  await expect(page.locator('#help-version')).toBeVisible()
+  await expect(page.locator('#help-version')).toHaveText(version)
+  await expect(page.locator('#reader footer')).toContainText('ImageStride ' + version)
+  await expect(page.locator('#license')).toContainText('ImageStride ' + version)
+  const headers = await page.locator('article > header span').allTextContents()
+  expect(headers.length).toBeGreaterThan(0)
+  expect(headers.every(text => text.endsWith(version))).toBe(true)
+  expect(await page.title()).toContain('ImageStride ' + version)
   await expect(page.locator('#license')).toContainText('CC BY-NC-SA 4.0')
   await expect(page.locator('#requirements')).toContainText('Windows 10')
   const audit = await page.evaluate(() => {
@@ -48,12 +63,22 @@ test('帮助可通过 file:// 独立打开，链接完整且不会访问外部�
   const target = page.url()
   await page.reload()
   await expect(page.locator('#requirements')).toBeVisible()
+  expect(await page.title()).toContain('ImageStride ' + version)
   expect(page.url()).toBe(target)
   await page.locator('#reader footer a[href="#privacy"]').click()
   await page.goBack()
   await expect(page.locator('#requirements')).toBeVisible()
   await expect(page.locator('#groups [aria-current]')).toHaveAttribute('href', '#requirements')
   expect(errors).toEqual([])
+})
+
+test('未构建的源码手册可独立浏览，不冒充某个发行版本', async ({ page }) => {
+  await page.goto(manual + '#license')
+  await expect(page.locator('#license')).toBeVisible()
+  await expect(page.locator('#help-version')).toBeHidden()
+  await expect(page.locator('#contents h1')).toHaveText('使用手册')
+  expect(await page.title()).toContain('ImageStride 帮助中心')
+  await expect(page.locator('#license')).toContainText('ImageStride · 桌面版')
 })
 
 test('全文搜索区分快捷键，支持多词、键盘跳转、高亮与清除', async ({ page }) => {

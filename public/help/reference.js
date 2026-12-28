@@ -491,7 +491,7 @@ window.ImageStrideHelp.push(
     title: '用户协议与许可',
     html: `
       <p>常规 AI 的可选 CUDA 执行器来自微软 ONNX Runtime。驱动、CUDA 与 cuDNN 由用户另装。Linux 解码器使用 GCC libgomp，AppImage 含 type2-runtime。Mac 解码器随附 LLVM OpenMP。各自许可见应用资源的 licenses 目录。</p>
-      <p>ImageStride 1.0.0 · 桌面版　© 2026 handsomer89</p>
+      <p><span data-product>ImageStride</span> · 桌面版　© 2026 handsomer89</p>
       <h3>在哪里阅读完整条款</h3>
       <p>返回应用，点右上角「帮助 → 关于与许可」。在目录选择「用户协议」、软件许可证或第三方声明，正文可滚动、选择和复制。安装目录的 <code>resources/licenses/</code> 也保留相关文件，<code>ImageStride-terms.txt</code> 合并了用户协议与软件许可证。</p>
       <h3>ImageStride 自有内容</h3>

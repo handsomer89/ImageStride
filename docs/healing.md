@@ -38,7 +38,7 @@
 
 运行 `node --experimental-strip-types --test tests/unit/healing*.test.ts` 验证透明像素、亚像素采样、消除、圈选、旋转翻转和 6000 × 4000 回放。测试也会逐字节核对增量预览和完整回放，包括撤销后改画、清空和超出缓存的情况。
 
-运行 `node tests/desktop/healing.mjs release/1.0.0/win-unpacked/ImageStride.exe` 在独立图库检查交互、取消、撤销和重开。测试目录由命令输出。
+运行 `node tests/desktop/healing.mjs "release/$(node -p "require('./package.json').version")/win-unpacked/ImageStride.exe"` 在独立图库检查交互、取消、撤销和重开。测试目录由命令输出。
 
 - `repair/compare.html` 展示内置样片同一朵黄花的三种处理结果。图章与修补使用同一取样点，智能消除自动寻找样本。三项均采用直径 96、羽化 25、不透明度 100，取自实际 PNG 导出。报告的三个文件名沿用项目通用格式，实际工具名称以页面和 `metrics.json` 的标签为准。
 - `large/aligned.png` 是 6000 × 4000 合成色块测试图的导出结果。脚本核对七处像素，检查连续两次取样是否对齐、越界是否出现拖影、白点是否消除以及样本区是否保持原样，并确认导入文件未被修改。

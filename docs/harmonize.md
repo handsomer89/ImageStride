@@ -53,4 +53,4 @@
 
 另用 [320 × 180 的合成室内场景](../tests/unit/harmonizeIndoor.test.ts)检查亮部和局部反差。深色背景里不足 5% 面积的白色条纹原有 16 级亮度差。按强度 100 提亮时，关闭亮部保护的输出为 0 级差，开启后为 15 级差。模拟红布景、白色衣料、面部定位和闪光偏色，曝光 +0.82 EV、色温 +38、色调 +20 的 RGB 平均绝对误差从 28.91 降至 12.10。这组程序构造的光照和几何位置只能用于回归检查。
 
-运行 `node --experimental-strip-types --test tests/unit/harmonize.test.ts tests/unit/harmonizeIndoor.test.ts` 验证调色估算、亮部保护、混合灯光、跳过、缓存及关闭行为。运行 `node tests/desktop/harmonize.mjs release/1.0.0/win-unpacked/ImageStride.exe` 在独立图库中核对参考图切换、逐张力度、部分应用、整批撤销和重启。桌面验收只用内置样片和虚拟副本，独立导出同一模拟暖光原图与「仅曝光 100」「色彩统一 75」「色彩统一 100」三种结果，生成 `.local/harmonize-*/compare.html` 供离线逐点检查。
+运行 `node --experimental-strip-types --test tests/unit/harmonize.test.ts tests/unit/harmonizeIndoor.test.ts` 验证调色估算、亮部保护、混合灯光、跳过、缓存及关闭行为。运行 `node tests/desktop/harmonize.mjs "release/$(node -p "require('./package.json').version")/win-unpacked/ImageStride.exe"` 在独立图库中核对参考图切换、逐张力度、部分应用、整批撤销和重启。桌面验收只用内置样片和虚拟副本，独立导出同一模拟暖光原图与「仅曝光 100」「色彩统一 75」「色彩统一 100」三种结果，生成 `.local/harmonize-*/compare.html` 供离线逐点检查。

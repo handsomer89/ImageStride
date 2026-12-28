@@ -3,6 +3,13 @@
 // Keep chapter scripts local and synchronous under file://. Only trusted, packaged
 // chapter HTML is parsed. Queries, camera names and search excerpts are plain text.
 const byId = (id) => document.getElementById(id)
+const version = byId('help-version').textContent
+const product = version ? 'ImageStride ' + version : 'ImageStride'
+const edition = version ? 'Windows x64　·　' + version : 'Windows x64'
+function showProduct(root) {
+  root.querySelectorAll('[data-product]').forEach(node => { node.textContent = product })
+}
+showProduct(document)
 function element(tag, text) {
   const node = document.createElement(tag)
   if (text !== undefined) node.textContent = text
@@ -36,12 +43,13 @@ const chapters = window.ImageStrideHelp.map(({ id, title, group, html }, index) 
   article.hidden = true
   article.setAttribute('aria-labelledby', id + '-title')
   const header = element('header', group + '　/　' + String(index + 1).padStart(2, '0'))
-  header.append(element('span', 'Windows x64　·　1.0.0'))
+  header.append(element('span', edition))
   const name = element('h2', title)
   name.id = id + '-title'
   name.tabIndex = -1
   const body = element('div')
   body.innerHTML = html
+  showProduct(body)
   if (id === 'raw' && catalog) body.querySelector('#formats').textContent = catalog.extensions.join('、').toUpperCase()
   body.querySelectorAll('table').forEach((table) => {
     const wrap = element('div')
@@ -154,7 +162,7 @@ function display(chapter) {
   current.item.parentNode.open = true
   current.item.setAttribute('aria-current', 'page')
   if (current.id === 'raw' && !models.childNodes.length) showCameras()
-  document.title = current.title + ' · ImageStride 1.0.0 帮助中心'
+  document.title = current.title + ' · ' + product + ' 帮助中心'
   outline.replaceChildren()
   if (current.parts.length) outline.append(element('h2', '本章内容'))
   headings = current.parts.map((node) => {

@@ -45,7 +45,9 @@ Linux 和 Apple Silicon 的前置工具、打包、首启测试与本机签名�
 
 三平台签名更新构建需显式配置 `IMAGESTRIDE_UPDATE_PUBLIC_KEY`。请先阅读[离线生成密钥、签署清单和发布检查](updates.md)。没有公钥的构建只检查版本，并提供手动更新入口。不要将私钥、密码或测试密钥写入仓库。
 
-正式版使用 [package.json](../package.json) 的 `version` 作为唯一版本号。`1.0.0` 对应 `release/1.0.0/`、安装包和免安装包及 Git 标签 `v1.0.0`。不要将构建产物、工作目录、个人素材、测试资料或模型权重提交到源码仓库。公开下载使用 GitHub Releases，上传前核对校验和与[随包许可](agreement.md)。
+正式版使用 [package.json](../package.json) 的 `version` 作为唯一版本号。确定目标三段版本号后，运行一次 `npm run release:version -- <版本号>`，例如 `npm run release:version -- 1.1.0`。这一步同步更新 `package.json` 与 `package-lock.json`，不会自动提交、创建 Git 标签或发布。两份文件一起提交。协议修订号和特定旧版本的升级说明单独维护。
+
+从该提交重新构建。应用、离线帮助、安装包文件名、`release/<版本号>/` 目录和[更新清单](updates.md)沿用同一版本。核对校验和与[随包许可](agreement.md)后，按作者明确指令在对应提交创建 `v<版本号>` 标签并发布到 GitHub Releases。不要将构建产物、工作目录、个人素材、测试资料或模型权重提交到源码仓库。
 
 以下步骤面向开发者。普通用户直接从[正式发行页](https://github.com/handsomer89/ImageStride/releases/latest)下载安装。开发时使用 Node.js 24 和 npm，在 Windows PowerShell 的仓库根目录执行。以下命令来自 [package.json](../package.json)。
 
@@ -67,7 +69,7 @@ Windows x64 打包还需要 Visual Studio 2022 的 C++ 桌面开发工具、MSVC
 | `npm run test:win` | 检查打包资源、快速关闭、正常启动、基础编辑、图层、保存重开和空模型中心。 |
 | `npm run test:workflow` | 串行检查桌面流程，包括双屏参数窗、收藏、AI 生成图册、自定义布局、默认背景修复、完整修图预设、RAW 影调、衣物、局部选区和导出。运行本地视觉模型，生成窗口只验收操作和工作流，不执行千问采样。另含[成片检查](../tests/desktop/export-proof.mjs)和[副本命名](../tests/desktop/copy-name.mjs) |
 | `npm run test:catalog` | 在隔离[桌面项目](../tests/desktop/catalog.mjs)中检查保存、重启、滚动与照片移出，核对无变更时的写入次数。 |
-| `npm run samples` | 在 `release/1.0.0/samples/` 生成[10 份练习文件](examples/portrait.md)，包括两份预设包、两款单文件、两个 IS2 口令、一个 XMP 和三份固定种子的工作流。 |
+| `npm run samples` | 在 `release/<版本号>/samples/` 生成[10 份练习文件](examples/portrait.md)，包括两份预设包、两款单文件、两个 IS2 口令、一个 XMP 和三份固定种子的工作流。 |
 | `npm run test:samples` | 生成练习文件后在独立资料库检查导入、应用、撤销与重启。需要当前版独立程序，无需扩散采样。 |
 | `npm run test:generation` | 可选的真实 CUDA 生成验收，覆盖不同工作流、透明图层和局部重绘。需显式准备本地引擎包与权重，见下文。 |
 | `npm run test:ai` | 检查人像、合照、修补和匀肤、智能选区、换底、超清及移除模型后的恢复。 |
@@ -125,7 +127,7 @@ npm run test:workflow
 ### 练习包、图库和其他模型验收
 
 - [练习包脚本](../scripts/samples.mjs)核对前后图、单款与预设包往返、XMP、口令映射和生成工作流参数。打包后可运行 `npm run test:samples`。仓库中的公开示例见[人像与色调练习包](examples/portrait.md)，本机验收的生成样片、数据库和导出物留在隔离目录。
-- [项目库验收](../tests/desktop/catalog.mjs)使用自带练习图和虚拟副本。`node tests/desktop/raw-import.mjs release/1.0.0/win-unpacked/ImageStride.exe` 验证合成 RAW 的快速预览与缓存。需要更新解码器时请同步运行 `node scripts/raw-cameras.mjs`，核对帮助中心机型表及[上游声明](../desktop/raw/NOTICE.md)。
+- [项目库验收](../tests/desktop/catalog.mjs)使用自带练习图和虚拟副本。`node tests/desktop/raw-import.mjs "release/$(node -p "require('./package.json').version")/win-unpacked/ImageStride.exe"` 验证合成 RAW 的快速预览与缓存。需要更新解码器时请同步运行 `node scripts/raw-cameras.mjs`，核对帮助中心机型表及[上游声明](../desktop/raw/NOTICE.md)。
 - `npm run test:ai` 与 `npm run test:studio` 包含整份视觉模型清单的检查。可用 `npm run models -- all` 准备，千问权重另行管理。只有显式设置 `IMAGESTRIDE_TEST_DOWNLOAD=1` 才让模型中心下载用例联网。真实超清单测可通过 `IMAGESTRIDE_DETAIL_TEST_MODEL` 指定已核对的 ONNX，设置 `IMAGESTRIDE_DETAIL_TEST_DML=1` 检查 DirectML。
 - 可选的 `npm run test:generation` 使用 NVIDIA CUDA 路径，需先准备 `segment` 和 `matte` 以及[千问 Turbo INT8 三个组件](qwen-weights.md)。测试会执行真实推理。请为测试进程设置下列变量，路径指向已在本机准备并核对的文件。
 
@@ -142,7 +144,7 @@ npm run test:workflow
 
 [验收资料清理](../tests/desktop/fixture-cleanup.mjs)仅处理本次创建、已登记且测试进程已退出的隔离目录。正常结束后释放浏览器缓存，以及与模型清单和来源摘要一致的临时权重副本。重复启动的测试共用同一资料库，全部退出后才回收。保留测试数据库、截图、输出文件、报告和本机模型源。
 
-- `public/help/` 是随程序安装的离线帮助。保持文件名与 `index.html` 内的相对引用一致，按 `tests/ui/offline-help.spec.ts` 在断网场景核对检索、锚点和窄屏。
+- `public/help/` 是可直接打开的离线帮助模板。[构建配置](../vite.config.ts)自动为网页和桌面版生成带版本的副本，桌面包从 `dist/windows/help/` 取用。保持文件名与 `index.html` 内的相对引用一致，按 `tests/ui/offline-help.spec.ts` 在断网场景核对版本、检索、锚点和窄屏。
 - `dist/` 保存前端，`release/<版本号>/` 保存独立程序和安装包。`.local/` 保存隔离资料、样片、临时缓存、截图和报告。用户正式资料另存。不要提交上述产物、个人原片、模型权重或凭据。
 - `whole-looks.mjs` 在 `.local/whole-looks-*/` 输出练习原图、三份原尺寸 PNG、`metrics.json` 和 `compare.html`。对照为「合照自然精修」和[两款测试配方](../tests/fixtures/portrait-look.mjs)，分别检查 DRUNet 降噪与 AI 匀肤。文件名 `classic`、`neural`、`hybrid` 仅标识对照栏位。像素差值只能确认效果有变化，主观质量仍需看片判断。
 - `npm run benchmark:portrait` 将内置样片放大到 6000 × 4000，检查两种编辑器内存模式下的工作集、专用显存和导出。`-- --learned` 增加人像及选区模型，`-- --studio` 检查降噪、形变保护、光影与景深。`-- --look` 导入降噪测试配方，使用 `face pose-heavy yunet abpn segment drunet`。结果位于 `.local/perf-portrait-*/report.json`。

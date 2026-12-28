@@ -61,5 +61,6 @@ node --experimental-strip-types --test tests/unit/finishing*.test.ts
 $env:IMAGESTRIDE_REQUIRE_GPU='1'
 $env:IMAGESTRIDE_BENCH_FINISH='1'
 npm run test:ui -- tests/ui/gpu.spec.ts tests/ui/finishing.spec.ts -g 后调色
-node tests/desktop/finishing.mjs release/1.0.0/win-unpacked/ImageStride.exe
+$version = node -p "require('./package.json').version"
+node tests/desktop/finishing.mjs "release/$version/win-unpacked/ImageStride.exe"
 ```

@@ -10,6 +10,7 @@ import { manifest } from '../../desktop/models/manifest.cjs'
 import { installerText } from '../../desktop/installer/agreement.cjs'
 import { checkExtractor } from '../../desktop/generation/extract.cjs'
 import { checkRaw } from '../../scripts/build-raw.cjs'
+import { helpIndex } from '../../scripts/help-version.mjs'
 import { makeDng } from '../fixtures/dng.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -162,8 +163,10 @@ const help = await readdir(join(root, 'public', 'help'), { recursive: true })
 assert.ok(help.includes('index.html') && help.some((f) => f.endsWith('.js')))
 for (const file of help) {
   const source = join(root, 'public', 'help', file)
-  if ((await stat(source)).isFile())
-    assert.deepEqual(await readFile(join(resources, 'help', file)), await readFile(source), file)
+  if ((await stat(source)).isFile()) {
+    const expected = file === 'index.html' ? Buffer.from(helpIndex(version, root)) : await readFile(source)
+    assert.deepEqual(await readFile(join(resources, 'help', file)), expected, file)
+  }
 }
 assert.ok(files.includes('desktop/generation/runtime.cjs'))
 assert.ok(files.includes('desktop/ai/dxgi.ps1'))

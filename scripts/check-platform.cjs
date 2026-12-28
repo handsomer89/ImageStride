@@ -8,6 +8,7 @@ const { listPackage, extractFile, statFile } = require('@electron/asar')
 const { rawTarget } = require('../desktop/raw/target.cjs')
 const { checkRaw } = require('./build-raw.cjs')
 const { version } = require('../package.json')
+const { helpIndex } = require('./help-version.mjs')
 const { execFileSync } = require('node:child_process')
 
 const mac = process.platform === 'darwin'
@@ -21,6 +22,8 @@ const resources = path.join(app, mac ? 'Resources' : 'resources')
 const archive = path.join(resources, 'app.asar')
 const meta = JSON.parse(extractFile(archive, 'package.json').toString())
 assert.equal(meta.version, version)
+assert.equal(fs.readFileSync(path.join(resources, 'help/index.html'), 'utf8'), helpIndex(meta.version, root),
+  '随包离线帮助与应用版本或帮助模板不一致，请重新构建')
 assert.equal(meta.imageStrideUpdateKind, mac ? 'dmg' : win ? undefined : 'appimage')
 if (win) assert.equal(fs.readFileSync(path.join(resources, 'ImageStride-edition'), 'utf16le'), 'portable')
 else assert.ok(!fs.existsSync(path.join(resources, 'ImageStride-edition')))

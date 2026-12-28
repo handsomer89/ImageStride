@@ -1,5 +1,5 @@
 // Real full-resolution PNG exports of a bundled practice shot in a clean catalog.
-// node tests/desktop/portrait-finish.mjs release/1.0.0/win-unpacked/ImageStride.exe
+// node tests/desktop/portrait-finish.mjs release/<版本号>/win-unpacked/ImageStride.exe
 import assert from 'node:assert/strict'
 import { PNG } from 'pngjs'
 import { workspace, session, expect } from './session.mjs'

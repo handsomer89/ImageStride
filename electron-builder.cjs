@@ -97,7 +97,7 @@ module.exports = {
       { from: icon, to: 'icon.png' },
       { from: 'third_party/appimage', to: 'licenses/appimage' },
     ] : []),
-    { from: 'public/help', to: 'help', filter: ['**/*.{html,css,js,svg,png,jpg,jpeg,webp,woff2}'] },
+    { from: 'dist/windows/help', to: 'help', filter: ['**/*.{html,css,js,svg,png,jpg,jpeg,webp,woff2}'] },
     { from: 'desktop/generation/qwen_worker.py', to: 'generation/qwen_worker.py' },
     { from: 'third_party/qwen-image', to: 'licenses/qwen-image', filter: ['LICENSE', 'Notice', 'NOTICE.md'] },
     { from: 'third_party/onnxruntime', to: 'licenses/onnxruntime' },

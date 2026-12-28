@@ -97,7 +97,7 @@ Windows Edge 测试页使用 RTX 5070 Ti、驱动 621.01 与 [1536 × 1024 内�
 
 ## 用合成输入复核
 
-先按[开发说明](development.md)构建桌面版。下列脚本在隔离项目运行，输入为合成图。以 `-` 使用本地 Electron，或换成 `release/1.0.0/win-unpacked/ImageStride.exe` 检查独立版。可用 `--size=24` 或 `--size=45` 单独选择标靶尺寸。
+先按[开发说明](development.md)构建桌面版。下列脚本在隔离项目运行，输入为合成图。以 `-` 使用本地 Electron，或换成 `release/<版本号>/win-unpacked/ImageStride.exe` 检查独立版。可用 `--size=24` 或 `--size=45` 单独选择标靶尺寸。
 
 ```powershell
 node tests/desktop/high-resolution.mjs -
