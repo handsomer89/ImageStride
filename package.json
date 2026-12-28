@@ -25,6 +25,7 @@
     "samples": "node --experimental-strip-types scripts/samples.mjs",
     "test:samples": "npm run samples && node tests/desktop/samples.mjs release/%npm_package_version%/win-unpacked/ImageStride.exe",
     "test:desktop": "node tests/desktop/smoke.mjs",
+    "test:onboarding": "node tests/desktop/onboarding.mjs",
     "test:updates": "node tests/desktop/updates.mjs",
     "test:workflow": "node tests/desktop/workflow-suite.mjs studio",
     "test:generation": "node tests/desktop/workflow-suite.mjs cuda",

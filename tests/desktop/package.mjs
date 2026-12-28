@@ -16,6 +16,10 @@ const resources = join(dir, 'resources')
 const asar = join(resources, 'app.asar')
 const files = listPackage(asar).map((f) => f.replaceAll('\\', '/').replace(/^\//, ''))
 for (const file of [
+  'desktop/models/recommend.cjs',
+  'desktop/ai/providers.cjs',
+  'desktop/ai/selection.cjs',
+  'desktop/ai/sample-cache.cjs',
   'desktop/updates.cjs',
   'desktop/update-portable-helper.cjs',
   'desktop/locales/en-US.json',

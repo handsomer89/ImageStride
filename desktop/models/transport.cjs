@@ -8,6 +8,8 @@ const redirects = new Set([301, 302, 303, 307, 308])
 let systemSession
 
 function endpoint(raw, parent) {
+  if (typeof raw !== 'string' || !raw || /[\x00-\x1f\x7f]/.test(raw))
+    throw Error('仅允许使用不含凭据的 HTTPS 模型地址')
   const url = new URL(raw, parent)
   if (url.protocol !== 'https:' || url.port || url.username || url.password)
     throw Error('仅允许使用不含凭据的 HTTPS 模型地址')
@@ -17,7 +19,7 @@ function endpoint(raw, parent) {
 function allowed(source, next) {
   const original = new URL(source.url).hostname
   const host = next.hostname
-  if (host === original || source.redirectHosts?.includes(host)) return true
+  if (host === original || (Array.isArray(source.redirectHosts) && source.redirectHosts.includes(host))) return true
   if (original === 'www.modelscope.cn')
     return host.endsWith('.modelscope.cn') || host === 'modelscope.oss-cn-beijing.aliyuncs.com'
   if (original === 'hf-mirror.com' || original === 'huggingface.co')
@@ -70,8 +72,11 @@ async function viaSystem(url, { headers, signal }) {
 }
 
 function dispose(body) {
-  if (body?.destroy) body.destroy()
-  else if (body?.cancel) void body.cancel().catch(() => {})
+  try {
+    if (body?.destroy) body.destroy()
+    else if (body?.cancel) void Promise.resolve(body.cancel()).catch(() => {})
+    else if (body?.return) void Promise.resolve(body.return()).catch(() => {})
+  } catch {} // A closed stream must not prevent cancellation or release of the file handle.
 }
 
 // Even an unresponsive host or proxy configuration must not stall cancellation.
@@ -95,12 +100,22 @@ function abortable(task, signal, discard) {
 }
 
 function header(response, name) {
-  const value = response.headers?.get?.(name) ?? response.headers?.[name]
-  if (Array.isArray(value)) return value.join(',')
-  return value == null ? '' : String(value)
+  // Node's normalized headers may hide duplicate fields. These response
+  // fields must be unambiguous for both Node and Electron's array form.
+  const fields = response.headersDistinct ?? response.headers
+  if (!fields) return ''
+  if (typeof fields.get === 'function') return fields.get(name) ?? ''
+  const keys = Object.keys(fields).filter((key) => key.toLowerCase() === name)
+  if (!keys.length) return ''
+  const value = fields[keys[0]]
+  if (keys.length !== 1 || (Array.isArray(value) && value.length !== 1) || !String(value ?? '').trim())
+    throw Error('下载源返回的模型内容不匹配')
+  return String(value).trim()
 }
 
 async function openModel(source, { offset = 0, proxy = false, signal, transport }) {
+  if (!Number.isSafeInteger(offset) || offset < 0) throw Error('下载源返回的文件范围不匹配')
+  proxy = proxy === true
   const headers = { 'user-agent': 'ImageStride/Windows', 'accept-encoding': 'identity' }
   if (offset) headers.range = 'bytes=' + offset + '-'
   let url = endpoint(source.url)

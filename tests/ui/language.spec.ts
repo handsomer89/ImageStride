@@ -41,6 +41,9 @@ test('离线界面 · 即时切换语言，保留项目名、照片、撤销栈�
   await button('Undo').click()
   await button('Redo').click()
   await expect(selected).toHaveAccessibleName(filename!)
+  // Redo queues an asynchronous IndexedDB write. Reload only after the
+  // workspace confirms this latest edit has been committed.
+  await expect(page.getByText('Saved locally', { exact: true })).toBeVisible()
   await page.reload()
   await expect(settings).toHaveAccessibleName('Settings')
   await expect(project).toHaveText('设置')

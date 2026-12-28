@@ -1,6 +1,7 @@
 const { join } = require('node:path')
 const { denoisePlan, validRect, validSize } = require('./denoise/grid.mjs')
 const { validObjectRequest } = require('./sam/request.cjs')
+const { createSelector } = require('./selection.cjs')
 const ids = new Map([
   ['faces', 'yunet'],
   ['matte', 'matte'],
@@ -112,9 +113,10 @@ function payload(input, id, location, compact, encoderLocation) {
   return { task, width, height, rgba, gpu, strength, strengthMap, rect, denoiseWindow, location, id, compact }
 }
 
-function createInference({ utilityProcess, store, compact, progress, devices }) {
+function createInference({ utilityProcess, store, compact, progress, devices, adapters, profile, version }) {
   let child, active, deadline, idle, last
   let closed = false
+  const selector = profile && createSelector({ profile, version, compact })
   // Keep actual waiting jobs, not chained callbacks that retain a cancelled
   // preview's pixel buffer until every preceding export is complete.
   const waiting = []
@@ -143,6 +145,15 @@ function createInference({ utilityProcess, store, compact, progress, devices }) 
     }
     if (error) job.reject(error)
     else {
+      if (job.plan) {
+        try {
+          result.selection = job.plan.record(result)
+        } catch {
+          result.selection = 'default'
+        }
+        delete result.failed
+        delete result.sampleMs
+      } else if (job.selection) result.selection = job.selection
       last = { task: job.task, backend: result.backend, ms: result.ms, fallback: result.fallback }
       job.resolve(result)
     }
@@ -196,10 +207,42 @@ function createInference({ utilityProcess, store, compact, progress, devices }) 
     const location = await store.path(id)
     if (job !== active) return
     const message = payload(job.input, id, location, compact, encoderLocation)
+    if (job.preferred === 'cpu') message.gpu = false
+    job.selection = message.gpu ? 'default' : 'manual'
     if (message.gpu && devices) {
       // Resolve an opaque saved preference against the host's DXGI listing.
       // Never pass an adapter index supplied directly by the renderer.
       message.deviceIds = await devices(job.preferred)
+      if (job !== active) return
+      if (job.preferred && job.preferred !== 'auto' && adapters) {
+        const list = await adapters()
+        if (job !== active) return
+        if (list?.some((card) => card.key === job.preferred)) {
+          job.selection = 'manual'
+          message.retry = true
+        }
+      }
+    }
+    if (job.sampling && selector && (message.deviceIds?.length || job.preferred === 'cpu')) {
+      let timer
+      try {
+        // A busy or unavailable profile must never hold up an inference.
+        const cards = message.gpu ? await adapters() : []
+        if (job !== active) return
+        const loaded = await Promise.race([
+          selector.load().then(() => true),
+          new Promise((resolve) => { timer = setTimeout(resolve, 25, false) }),
+        ])
+        if (job !== active) return
+        if (loaded) {
+          job.plan = selector.plan(message, cards, job.preferred, waiting.length > 0)
+          if (job.plan) Object.assign(message, job.plan.options)
+        }
+      } catch {
+        // Advisory only. Keep the trusted device order and CPU fallback.
+      } finally {
+        clearTimeout(timer)
+      }
       if (job !== active) return
     }
     job.input = undefined
@@ -223,7 +266,7 @@ function createInference({ utilityProcess, store, compact, progress, devices }) 
       finish(job, error)
     })
   }
-  function infer(input, preferred) {
+  function infer(input, preferred, sampling = true) {
     if (!validRequest(input, compact)) throw Error('无效的本地推理请求')
     if (preferred !== undefined && (typeof preferred !== 'string' || preferred.length > 64))
       throw Error('无效的显卡选择')
@@ -239,7 +282,7 @@ function createInference({ utilityProcess, store, compact, progress, devices }) 
       input = { task, width, height, rgba, gpu, points }
     }
     const { promise, resolve, reject } = Promise.withResolvers()
-    waiting.push({ task, requestId, input, preferred, resolve, reject })
+    waiting.push({ task, requestId, input, preferred, sampling: sampling === true, resolve, reject })
     advance()
     return promise
   }
@@ -253,6 +296,7 @@ function createInference({ utilityProcess, store, compact, progress, devices }) 
       closed = true
       for (const job of waiting.splice(0)) job.reject(Error('应用正在关闭'))
       stop()
+      return selector?.flush()
     },
   }
 }

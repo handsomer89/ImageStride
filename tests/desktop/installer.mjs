@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { recommendedModels, standardMemory } from '../../desktop/models/recommend.cjs'
 import { verifyAgreementWizard } from './installer-agreement.mjs'
 import { verifyDirectoryGuard } from './installer-directory.mjs'
 
@@ -38,80 +39,49 @@ assert.equal(page.match(/nsDialogs::Show/g)?.length, 1)
 // the actual callback in the newly created dialog and proceed immediately.
 const checks = String.raw`
     FileOpen $7 "$EXEDIR\labels.txt" w
-    #{NSD_GetText} $ISFaceControl $1
+    #{NSD_GetText} $ISRecommend $1
     FileWriteUTF16LE $7 "$1$\r$\n"
-    #{NSD_GetText} $ISModelTotal $1
-    FileWriteUTF16LE $7 "$1$\r$\n"
-    FileOpen $6 "$EXEDIR\choices.txt" w
-    FileWrite $6 "empty=$ISModelIds$\r$\n"
-    #{NSD_Check} $ISSamControl
-    Push $ISSamControl
-    Call ISModelChanged
-    FileWrite $6 "sam=$ISModelIds,$2,$3.$4$\r$\n"
-    #{NSD_GetText} $ISModelTotal $1
+    #{NSD_GetText} $ISSkip $1
     FileWriteUTF16LE $7 "$1$\r$\n"
     FileClose $7
-    #{NSD_Uncheck} $ISSamControl
-    Push $ISSamControl
-    Call ISModelChanged
-    FileWrite $6 "sam-clear=$ISModelIds$\r$\n"
-    #{NSD_Check} $ISYunetControl
-    Push $ISYunetControl
-    Call ISModelChanged
-    FileWrite $6 "group=$ISModelIds$\r$\n"
-    #{NSD_Uncheck} $ISFaceControl
-    Push $ISFaceControl
-    Call ISModelChanged
-    #{NSD_Check} $ISSfaceControl
-    Push $ISSfaceControl
-    Call ISModelChanged
-    FileWrite $6 "sface=$ISModelIds$\r$\n"
-    #{NSD_Check} $ISAbpnControl
-    Push $ISAbpnControl
-    Call ISModelChanged
-    #{NSD_Uncheck} $ISFaceControl
-    Push $ISFaceControl
-    Call ISModelChanged
-    FileWrite $6 "clear=$ISModelIds$\r$\n"
-    #{NSD_Check} $ISSmoothControl
-    Push $ISSmoothControl
-    Call ISModelChanged
-    FileWrite $6 "smooth=$ISModelIds$\r$\n"
-    #{NSD_Uncheck} $ISFaceControl
-    Push $ISFaceControl
-    Call ISModelChanged
-    #{NSD_CB_SetSelectionIndex} $ISPoseControl 1
-    Push $ISPoseControl
-    Call ISModelChanged
-    FileWrite $6 "lite=$ISModelIds$\r$\n"
-    #{NSD_Check} $ISSegmentControl
-    #{NSD_Check} $ISMatteControl
-    #{NSD_Check} $ISAbpnControl
-    Push $ISAbpnControl
-    Call ISModelChanged
-    FileWrite $6 "repair=$ISModelIds$\r$\n"
-    #{NSD_Check} $ISSmoothControl
-    #{NSD_Check} $ISYunetControl
-    #{NSD_Check} $ISSfaceControl
-    #{NSD_Check} $ISDenoiseControl
-    #{NSD_Check} $ISSamControl
-    #{NSD_Check} $ISDepthControl
-    #{NSD_Check} $ISDetailControl
-    #{NSD_CB_SetSelectionIndex} $ISPoseControl 2
-    Push $ISPoseControl
-    Call ISModelChanged
-    FileWrite $6 "all=$ISModelIds$\r$\n"
+    FileOpen $6 "$EXEDIR\choices.txt" w
+    #{NSD_GetState} $ISRecommend $1
+    #{NSD_GetState} $ISSkip $2
+    FileWrite $6 "initial=$ISModelChoice,$1,$2$\r$\n"
+    SendMessage $ISSkip #{BM_CLICK} 0 0
+    #{NSD_GetState} $ISRecommend $1
+    #{NSD_GetState} $ISSkip $2
+    FileWrite $6 "skip=$ISModelChoice,$1,$2$\r$\n"
+    #{If} $testMode != "skip"
+      SendMessage $ISRecommend #{BM_CLICK} 0 0
+      #{NSD_GetState} $ISRecommend $1
+      #{NSD_GetState} $ISSkip $2
+      FileWrite $6 "again=$ISModelChoice,$1,$2$\r$\n"
+    #{EndIf}
     FileClose $6
     Abort`.replaceAll('#{', '$' + '{')
+// Exercise both sides of the 64-bit threshold as well as actual system
+// memory. Only this isolated copy receives the two synthetic values.
+const comparison = '${If} $0 L>= ${IS_STANDARD_MEMORY}'
+assert.ok(page.includes(comparison))
+const inject = String.raw`
+    #{If} $testMode == "light"
+      StrCpy $0 "${standardMemory - 1}"
+    #{ElseIf} $testMode == "standard"
+      StrCpy $0 "${standardMemory}"
+    #{EndIf}
+    ${comparison}`.replaceAll('#{', '$' + '{')
 await writeFile(
   join(work, 'page.nsh'),
-  page.replace('nsDialogs::Show', () => checks),
+  page.replace(comparison, () => inject).replace('nsDialogs::Show', () => checks),
 )
+const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 const harness = String.raw`Unicode true
 Name "ImageStride 模型选择测试"
 OutFile "wizard.exe"
 RequestExecutionLevel user
 AutoCloseWindow true
+!define IS_LAYOUT "release/${version}/ImageStride-layout.nsh"
 !include "page.nsh"
 !include MUI2.nsh
 !include FileFunc.nsh
@@ -121,6 +91,7 @@ Var PerUserInstallationFolder
 Var perMachineInstallationFolder
 !define MUI_CUSTOMFUNCTION_GUIINIT HideTest
 !insertmacro customPageAfterChangeDir
+!insertmacro ISLoadLayout
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
 !insertmacro MUI_LANGUAGE "English"
@@ -156,37 +127,30 @@ if (compileOnly) {
 const run = (args) => execFileSync(join(work, 'wizard.exe'), args, opts)
 const marker = join(work, 'fixture', 'resources', 'model-selection.ini')
 const choices = join(work, 'choices.txt')
-for (const mode of ['/S', 'update', 'existing', 'existing-system']) {
+const modes = ['/S', 'update', 'existing', 'existing-system']
+for (const mode of modes) {
   run([mode])
   assert.ok(!existsSync(choices), mode)
   assert.ok(!existsSync(marker), mode)
 }
-run([])
-const expected =
-  'face,pose-heavy,yunet,segment,matte,abpn,smooth,detail,sface,depth-full,drunet,sam-encoder,sam-decoder'
-assert.deepEqual((await readFile(choices, 'utf8')).trim().split('\r\n'), [
-  'empty=',
-  'sam=sam-encoder,sam-decoder,2,147.4',
-  'sam-clear=',
-  'group=face,yunet',
-  'sface=face,sface',
-  'clear=',
-  'smooth=face,smooth',
-  'lite=pose-lite',
-  'repair=face,pose-lite,segment,matte,abpn',
-  'all=' + expected,
-])
-const labels = () => readFile(join(work, 'labels.txt'), 'utf16le')
-assert.match(await labels(), /人脸精修[\s\S]+仅安装软件[\s\S]+已选 2 份模型文件[\s\S]+147\.4 MiB/)
-const chinese = await readFile(choices, 'utf8')
-run(['en'])
-assert.match(
-  await labels(),
-  /Face retouching[\s\S]+Install the app only[\s\S]+Files selected  2[\s\S]+147\.4 MiB/,
-)
-assert.equal(await readFile(choices, 'utf8'), chinese, '语言不改变模型选择、依赖或字节数')
-const saved = await readFile(marker, 'utf8')
-assert.match(saved, new RegExp('^\\[models\\]\\r\\nbatch=\\d{18}\\r\\nids=' + expected + '\\r\\n$'))
-run(['/S'])
-assert.ok(!existsSync(marker), '静默升级后不能保留旧选择')
-console.log('模型向导默认值、依赖、姿态切换、首次安装、静默及升级测试全部通过', work)
+for (const mode of ['', 'en', 'light', 'standard', 'skip']) {
+  const plan = recommendedModels(
+    mode === 'light' ? standardMemory - 1 : mode === 'standard' ? standardMemory : undefined,
+  )
+  run(mode ? [mode] : [])
+  const labels = await readFile(join(work, 'labels.txt'), 'utf16le')
+  assert.match(labels, mode === 'en' ? /Recommended .*\r\nSkip for now/ : /推荐 .*\r\n暂不下载/)
+  assert.ok(labels.includes((plan.bytes / 1024 ** 2).toFixed(1) + ' MiB'))
+  const expected = ['initial=' + plan.tier + ',1,0', 'skip=skip,0,1']
+  if (mode !== 'skip') expected.push('again=' + plan.tier + ',1,0')
+  assert.deepEqual((await readFile(choices, 'utf8')).trim().split('\r\n'), expected)
+  const saved = await readFile(marker, 'utf8')
+  const choice = mode === 'skip' ? 'skip' : plan.tier
+  assert.match(saved, new RegExp('^\\[models\\]\\r\\nbatch=\\d{18}\\r\\nchoice=' + choice + '\\r\\n$'))
+}
+for (const mode of modes) {
+  await writeFile(marker, '[models]\r\nbatch=134427141514563879\r\nids=face,matte\r\n')
+  run([mode])
+  assert.ok(!existsSync(marker), mode + ' 升级后不能保留旧选择')
+}
+console.log('模型向导中英文、硬件推荐和大小、暂不下载、首次安装、静默及升级测试全部通过', work)

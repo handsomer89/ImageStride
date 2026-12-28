@@ -1,7 +1,22 @@
-import { cleanPreferences, resolveChoice, type Preferences } from '../core/strategies'
+import {
+  automaticPreferences,
+  reuseModels,
+  cleanPreferences,
+  resolveChoice,
+  type Preferences,
+} from '../core/strategies'
 import { isMatteQuality } from '../engine/masks/cutout'
 import { desktop } from './desktop'
-import type { ModelId, ModelInfo, ModelState, VisionTask, StrengthMap, ObjectPoint } from './modelTypes'
+import type {
+  ModelId,
+  ModelInfo,
+  ModelState,
+  VisionTask,
+  StrengthMap,
+  ObjectPoint,
+  Recommendation,
+  InferenceResult,
+} from './modelTypes'
 
 export type ModelLibrary = {
   catalog: ModelInfo[]
@@ -9,24 +24,33 @@ export type ModelLibrary = {
   error?: string
   loaded: boolean
   preferences: Preferences
+  automatic: boolean
+  recommendation?: Recommendation
+  initialMode?: 'recommend' | 'custom' | 'skip'
 }
 function readPreferences() {
   const fallback = cleanPreferences({})
   try {
     const key = localStorage.getItem('model-strategies')
-    if (key !== null) return cleanPreferences(JSON.parse(key))
-    // Import explicit choices from 0.4.0 only if the new profile is absent.
-    if (localStorage.getItem('pose-quality') === 'lite') fallback.pose = 'lite'
-    if (localStorage.getItem('group-detection') === 'off') fallback.faces = 'base'
+    if (key !== null) {
+      const saved = JSON.parse(key)
+      if (saved?.automatic !== true) return { preferences: cleanPreferences(saved), automatic: false }
+    } else {
+      // Honor legacy overrides without changing their values or writing on startup.
+      if (localStorage.getItem('pose-quality') === 'lite') fallback.pose = 'lite'
+      if (localStorage.getItem('group-detection') === 'off') fallback.faces = 'base'
+      if (fallback.pose === 'lite' || fallback.faces === 'base')
+        return { preferences: fallback, automatic: false }
+    }
   } catch {}
-  return fallback
+  return { preferences: fallback, automatic: true }
 }
 const listeners = new Set<() => void>()
 let snapshot: ModelLibrary = {
   catalog: [],
   state: {},
   loaded: false,
-  preferences: readPreferences(),
+  ...readPreferences(),
 }
 export function preferred(name: string) {
   return resolveChoice(name, snapshot.preferences, installed)
@@ -38,16 +62,22 @@ export function method(name: string) {
 export function activeCutout(existing = false) {
   // A previously computed segmentation remains usable even if its model
   // has since been uninstalled. Never schedule an implicit download.
-  const choice = resolveChoice('cutout', snapshot.preferences, (id) =>
-    installed(id) || (existing && id === 'segment'),
+  const choice = resolveChoice(
+    'cutout',
+    snapshot.preferences,
+    (id) => installed(id) || (existing && id === 'segment'),
   )
   const id = choice.active?.id
   return isMatteQuality(id) ? id : undefined
 }
-export function setPreferences(next: Preferences) {
-  const preferences = cleanPreferences(next)
-  localStorage.setItem('model-strategies', JSON.stringify(preferences))
-  publish({ preferences })
+export function setPreferences(next?: Preferences) {
+  const preferences = next ? cleanPreferences(next) : cleanPreferences({})
+  try {
+    localStorage.setItem('model-strategies', JSON.stringify(next ? preferences : { automatic: true }))
+    publish({ preferences, automatic: !next, error: undefined })
+  } catch {
+    publish({ error: '无法保存算法选择，请检查本机存储权限。' })
+  }
 }
 export function models() {
   return snapshot
@@ -58,6 +88,10 @@ export function observeModels(listener: () => void) {
 }
 function publish(changes: Partial<ModelLibrary>) {
   snapshot = { ...snapshot, ...changes }
+  if (snapshot.automatic && snapshot.recommendation) {
+    const next = automaticPreferences(snapshot.recommendation.tier, installed)
+    if (Object.keys(next).some((key) => next[key] !== snapshot.preferences[key])) snapshot.preferences = next
+  }
   listeners.forEach((update) => update())
 }
 export const installed = (id: ModelId) => snapshot.state[id]?.state === 'ready'
@@ -82,9 +116,17 @@ export function initModels(): Promise<ModelId[]> {
     desktop.onModelEvent(record)
     boot = desktop
       .modelList()
-      .then(({ catalog, states, initial }) => {
-        publish({ catalog, state: Object.fromEntries(states.map((s) => [s.id, s])), loaded: true })
-        return initial
+      .then(({ catalog, states, initial, recommendation, initialMode }) => {
+        publish({
+          catalog,
+          state: Object.fromEntries(states.map((s) => [s.id, s])),
+          loaded: true,
+          recommendation,
+          initialMode,
+        })
+        const ids =
+          initialMode === 'recommend' && recommendation ? reuseModels(recommendation.ids, installed) : initial
+        return ids.filter((id) => !installed(id))
       })
       .catch(() => {
         publish({ loaded: true, error: '读取模型目录失败，请检查本机存储空间和权限。' })
@@ -120,6 +162,18 @@ export async function manageModel(id: ModelId, action: 'import' | 'cancel' | 're
   }
 }
 
+const samplingKey = 'ImageStride.VisionSampling'
+export function samplingEnabled() {
+  try {
+    return localStorage.getItem(samplingKey) !== 'off'
+  } catch {
+    return false
+  }
+}
+export function setSamplingEnabled(value: boolean) {
+  localStorage.setItem(samplingKey, value ? 'on' : 'off')
+}
+
 const adapterKey = 'ImageStride.DirectML'
 export function preferredAdapter() {
   try {
@@ -132,7 +186,10 @@ export function preferredAdapter() {
 export function setPreferredAdapter(value: string) {
   localStorage.setItem(adapterKey, value)
 }
-type InferenceStats = { backend: string; deviceId?: number; ms: number; fallback: boolean; variant?: ModelId }
+type InferenceStats = Pick<
+  InferenceResult<VisionTask>,
+  'backend' | 'deviceId' | 'ms' | 'fallback' | 'selection' | 'cold' | 'memoryMiB'
+> & { variant?: ModelId }
 export const inferenceStats: Partial<Record<VisionTask, InferenceStats>> = {}
 export async function infer<T extends VisionTask>(
   task: T,
@@ -178,10 +235,11 @@ export async function infer<T extends VisionTask>(
           : { strength, strengthMap, rect, variant, denoiseWindow }),
       },
       preferred,
+      samplingEnabled(),
     )
     signal?.throwIfAborted()
-    const { backend, deviceId, ms, fallback } = output
-    inferenceStats[task] = { backend, deviceId, ms, fallback, variant }
+    const { backend, deviceId, ms, fallback, selection, cold, memoryMiB } = output
+    inferenceStats[task] = { backend, deviceId, ms, fallback, variant, selection, cold, memoryMiB }
     return output
   } finally {
     signal?.removeEventListener('abort', stop)

@@ -13,6 +13,8 @@ type Plan = ReturnType<typeof currentPlan> & { boxes?: FaceBox[]; poseHints?: La
 type Mask = { width: number; height: number; data: Uint8Array }
 const cache = new WeakMap<HTMLCanvasElement, Map<string, Promise<Analysis>>>()
 let worker: Worker | undefined
+let unsupported = false
+const gpuRetry = new Map<string, number>()
 let workerGpu: boolean | undefined
 let loadedPose: Plan['pose']
 let cooldown = 0
@@ -66,7 +68,11 @@ async function run<T>(canvas: HTMLCanvasElement, gpu: boolean, plan?: Plan): Pro
         reject(Error(e.message))
       }
       runner.onmessageerror = () => reject(Error('识别进程通信中断'))
-      runner.onmessage = ({ data }) => (data.error ? reject(Error(data.error)) : resolve(data))
+      runner.onmessage = ({ data }) => {
+        if (data.unsupported) unsupported = true
+        if (data.error) reject(Error(data.error))
+        else resolve(data)
+      }
       runner.postMessage({ image, delegate: gpu ? 'GPU' : 'CPU', plan }, [image])
     })
   } finally {
@@ -80,12 +86,14 @@ function enqueue<T>(fn: () => Promise<T>) {
   return result
 }
 async function withFallback<T>(canvas: HTMLCanvasElement, gpu: boolean, plan?: Plan) {
-  if (gpu) {
+  const task = plan ? (plan.pose ?? 'face') : 'segment'
+  if (gpu && !unsupported && Date.now() >= (gpuRetry.get(task) ?? 0)) {
     try {
       return { result: await run<T>(canvas, true, plan), engine: 'GPU' as const }
     } catch (error) {
       release()
-      console.warn('显卡识别失败，正在重试 CPU', error)
+      gpuRetry.set(task, Date.now() + 15 * 60 * 1000)
+      if (!unsupported) console.warn('显卡识别失败，正在重试 CPU', error)
     }
   }
   return { result: await run<T>(canvas, false, plan), engine: 'CPU' as const }

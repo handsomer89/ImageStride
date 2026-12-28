@@ -210,3 +210,17 @@
   flex: 1;
   min-width: 0;
 }
+.is-preferences > nav {
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.is-preferences > nav button {
+  white-space: nowrap;
+  padding-inline: 2px;
+  font-size: 13px;
+  gap: 5px;
+}
+.is-preferences:lang(en) > nav button {
+  font-size: 12px;
+}

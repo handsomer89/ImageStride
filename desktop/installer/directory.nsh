@@ -1,11 +1,6 @@
 ; Validate before starting an old uninstaller or writing application files.
 ; NSIS removes the whole program directory on upgrade and on uninstall.
 ; Every candidate is read-only here. Do not use a manifest from that path.
-!ifndef IS_LAYOUT
-  ; Keep the inventory in the exact directory produced by electron-builder.
-  !define IS_LAYOUT "${PROJECT_DIR}\release\${VERSION}\ImageStride-layout.nsh"
-!endif
-!include "${IS_LAYOUT}"
 !ifdef BUILD_UNINSTALLER
   !define IS_PREFIX "un."
 !else

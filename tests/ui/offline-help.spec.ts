@@ -82,6 +82,62 @@ test('全文搜索区分快捷键，支持多词、键盘跳转、高亮与清�
   await expect(page.locator('#results')).toBeHidden()
 })
 
+test('常用模型目录可定位首次确认、按需安装、断点续传和离线导入', async ({ page }) => {
+  await page.goto(manual + '#settings')
+  await expect(page.locator('#settings')).toContainText('点「下载推荐模型」才会联网')
+  await page.locator('#settings a[href="#models"]').click()
+  const models = page.locator('#models')
+  await expect(page.locator('#groups [aria-current]')).toContainText('常用模型')
+  await expect(models).toContainText('设置 → 常用模型')
+  await expect(models).toContainText('16 GiB')
+  await expect(models).toContainText('20 GiB 及以上')
+  await expect(models).toContainText('54.6 MiB')
+  await expect(models).toContainText('185.4 MiB')
+  await page.locator('#outline a[href="#model-resume"]').click()
+  await expect(page.locator('#model-resume')).toBeInViewport()
+  for (const name of ['下载所需模型', '暂不下载', '取消下载', '继续下载', '重试下载', '自定义或导入'])
+    await expect(models).toContainText(name)
+  await expect(models).toContainText('用本机推理记录优化自动选择')
+  await expect(models).toContainText('字节范围和总长度')
+  await expect(models).toContainText('长度和 SHA-256')
+  await page.locator('#outline a[href="#models-2"]').click()
+  await expect(page.locator('#models-2')).toBeInViewport()
+  await expect(models).toContainText('导入文件夹')
+  await expect(models).toContainText('直连全部失败后允许系统代理')
+  await models.locator('a[href="#algorithms"]').click()
+  await expect(page.locator('#algorithms')).toContainText('升级保留原有自定义选择')
+  await expect(page.locator('#algorithms')).toContainText('恢复自动时点「自动」')
+})
+
+test('离线检索识别紧凑单位、校验值和设置路径，旧入口不再误导', async ({ page }) => {
+  await page.goto(manual)
+  const search = page.getByRole('combobox')
+  const text = await page.locator('#chapters').textContent()
+  expect(text).not.toMatch(/「设置 → (性能|GPU 加速|模型与算法)|「性能」/)
+  expect(text).toContain('设置 → 高级设置 → RAW 启动缓存')
+  expect(text).toContain('常规 AI 没有随包提供 CUDA')
+  expect(text).toContain('检测到软件渲染')
+  expect(text).toContain('设置 → 高级设置 → 生成模型资源')
+  for (const [query, id, match] of [
+    ['16GiB 常用模型', 'models', '16'],
+    ['20GiB 标准', 'models', '20'],
+    ['模型中心 离线导入', 'models', '离线导入'],
+    ['断点续传 SHA256', 'models', 'SHA-256'],
+    ['Settings → AI models', 'settings', 'models'],
+    ['设置→高级设置→模型与算法→算法选择', 'algorithms', '算法选择'],
+    ['设置 → 高级设置 → GPU加速', 'settings', 'GPU'],
+    ['设置→常用模型→生成模型', 'engine', '生成模型'],
+    ['常规 AI 按实测选择', 'models', '按实测选择'],
+  ]) {
+    await search.fill(query)
+    await expect(page.getByRole('option').first()).toBeVisible()
+    await search.press('Enter')
+    await expect(page.locator('article:visible')).toHaveId(id)
+    await expect(page.locator('article:visible mark').filter({ hasText: match }).first()).toBeVisible()
+    await page.keyboard.press('Escape')
+  }
+})
+
 test('机型查询保留 LibRaw 限制，支持中文品牌、别名和不带标点的型号', async ({ page }) => {
   await page.goto(manual)
   const search = page.getByRole('combobox')

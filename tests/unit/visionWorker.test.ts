@@ -3,6 +3,7 @@ import { registerHooks } from 'node:module'
 import test from 'node:test'
 
 const sessions: Vision[] = []
+let software = false
 const timers = new Map<number, { fn: () => void; delay: number }>()
 let serial = 0
 const desktop = { compact: false }
@@ -20,7 +21,12 @@ class Vision {
     this.calls.push(delegate + '/' + (plan ? (plan.pose ?? 'face') : 'segment'))
     queueMicrotask(() =>
       this.onmessage?.({
-        data: plan ? { faces: [], bodies: [] } : { width: 1, height: 1, data: new Uint8Array(2) },
+        data:
+          software && delegate === 'GPU'
+            ? { error: 'software', unsupported: true }
+            : plan
+              ? { faces: [], bodies: [] }
+              : { width: 1, height: 1, data: new Uint8Array(2) },
       }),
     )
   }
@@ -102,4 +108,18 @@ test('节省内存模式不同时保留体态和分割模型，空闲 20 秒释�
   assert.equal(sessions.length, n + 2)
   expire(20000)
   assert.equal(sessions.at(-1)?.stopped, true)
+})
+
+test('软件 WebGL 只检测一次，直接回退 CPU 且不再重试显卡', async () => {
+  software = true
+  desktop.compact = false
+  const n = sessions.length
+  assert.equal((await analyze(photo(), true)).engine, 'CPU')
+  assert.equal((await analyze(photo(), true)).engine, 'CPU')
+  await segment(photo(), true)
+  assert.equal(sessions.length, n + 2)
+  assert.deepEqual(sessions[n].calls, ['GPU/pose-heavy'])
+  assert.equal(sessions[n].stopped, true)
+  assert.deepEqual(sessions[n + 1].calls, ['CPU/pose-heavy', 'CPU/pose-heavy', 'CPU/segment'])
+  expire(60000)
 })

@@ -1,11 +1,25 @@
 import { tr } from '../../i18n/index'
 import { useEffect, useState } from 'react'
-import { ChevronRight, Cpu, Gpu, HardDrive, Leaf, Library, RefreshCw } from 'lucide-react'
+import {
+  Box,
+  ChevronRight,
+  Cpu,
+  Gpu,
+  HardDrive,
+  Leaf,
+  Library,
+  RefreshCw,
+  SlidersHorizontal,
+  Sparkles,
+} from 'lucide-react'
 import { desktop } from '../../platform/desktop'
 import type { PerformanceProfile } from '../../platform/generation'
 import { recommendedSize } from '../../engine/generation/quality'
 import { messageOf, useGeneration } from '../generation/GenerationModels'
-import { ModelButton, type OpenModels } from '../models/ModelCenter'
+import { installed } from '../../platform/models'
+import QuickDownload from '../models/QuickDownload'
+import { reuseModels } from '../../core/strategies'
+import { ModelButton, useModels, type OpenModels } from '../models/ModelCenter'
 import { LanguagePicker, Updates, type Preferences } from './Updates'
 import AppearanceSettings from './AppearanceSettings'
 import HubSettings from './HubSettings'
@@ -139,11 +153,42 @@ function GenerationPerformance() {
   )
 }
 
-export type SettingsPage = '外观' | '性能' | '共享库' | '更新'
+function EverydayModels({ open, dismiss }: { open: OpenModels; dismiss?: () => void }) {
+  const library = useModels()
+  return (
+    <>
+      <QuickDownload
+        library={library}
+        ids={reuseModels(library.recommendation?.ids ?? [], installed)}
+        recommended
+        customize={() => open()}
+        dismiss={dismiss}
+      />
+      <button
+        className="mc-generation-link"
+        aria-label={tr('生成模型')}
+        onClick={() => open([], 'generation')}
+        aria-haspopup="dialog"
+      >
+        <Sparkles size={18} />
+        <span>
+          <b>{tr('生成模型')}</b>
+          <small>
+            {tr('千问权重约 10.45–16.10 GiB，另需生成引擎。可复用已有权重，推荐方案不含这些文件。')}
+          </small>
+        </span>
+        <ChevronRight size={15} />
+      </button>
+    </>
+  )
+}
+
+export type SettingsPage = '外观' | '常用模型' | '性能' | '共享库' | '更新'
 
 export default function Settings({
   page,
   onPage,
+  dismiss,
   prefs,
   blocked,
   unsaved,
@@ -153,6 +198,7 @@ export default function Settings({
   renderer,
 }: {
   page: SettingsPage
+  dismiss?: () => void
   prefs?: Preferences
   blocked?: boolean
   unsaved?: boolean
@@ -165,35 +211,14 @@ export default function Settings({
   return (
     <div className="is-preferences">
       {desktop && (
-        <div className="is-settings-actions">
-          <ModelButton open={openModels} />
-          <button
-            onClick={openDevice}
-            title={tr(renderer)}
-            aria-label={tr('GPU 加速')}
-            aria-haspopup="dialog"
-            data-backend={accelerated ? 'GPU' : 'CPU'}
-          >
-            <Gpu size={18} />
-            <span>
-              <b>{tr('GPU 加速')}</b>
-              <small>
-                {accelerated ? tr('GPU 预览') : tr('CPU 预览')} ·{' '}
-                {desktop?.compact ? tr('节省内存') : tr('标准模式')}
-              </small>
-            </span>
-            <ChevronRight size={15} />
-          </button>
-        </div>
-      )}
-      {desktop && (
         <nav>
           {(
             [
               ['外观', Leaf],
-              ['性能', Cpu],
+              ['常用模型', Box],
               ['共享库', Library],
               ['更新', RefreshCw],
+              ['性能', SlidersHorizontal],
             ] as const
           ).map(([name, Icon]) => (
             <button
@@ -203,7 +228,7 @@ export default function Settings({
               onClick={() => onPage(name)}
             >
               <Icon size={15} />
-              {tr(name)}
+              {tr(name === '性能' ? '高级设置' : name)}
               {name === '更新' && prefs?.state?.version && (
                 <span className="is-update-badge" aria-hidden="true" />
               )}
@@ -216,10 +241,34 @@ export default function Settings({
           {prefs && <LanguagePicker prefs={prefs} />}
           <AppearanceSettings />
         </>
+      ) : page === '常用模型' ? (
+        <EverydayModels open={openModels} dismiss={dismiss} />
       ) : page === '更新' && prefs ? (
         <Updates prefs={prefs} blocked={!!blocked} unsaved={!!unsaved} />
       ) : page === '性能' ? (
         <>
+          {desktop && (
+            <div className="is-settings-actions">
+              <ModelButton open={openModels} />
+              <button
+                onClick={openDevice}
+                title={tr(renderer)}
+                aria-label={tr('GPU 加速')}
+                aria-haspopup="dialog"
+                data-backend={accelerated ? 'GPU' : 'CPU'}
+              >
+                <Gpu size={18} />
+                <span>
+                  <b>{tr('GPU 加速')}</b>
+                  <small>
+                    {accelerated ? tr('GPU 预览') : tr('CPU 预览')} ·{' '}
+                    {desktop?.compact ? tr('节省内存') : tr('标准模式')}
+                  </small>
+                </span>
+                <ChevronRight size={15} />
+              </button>
+            </div>
+          )}
           <RawCacheSetting />
           <GenerationPerformance />
         </>

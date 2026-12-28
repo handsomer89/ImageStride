@@ -163,7 +163,7 @@ await session(ctx, async ({ page, btn, panel, screenshot, work, digest, profile,
   }
   await btn('设置', page.locator('.head-right')).click()
   const settings = page.getByRole('dialog', { name: '设置', exact: true })
-  await btn('性能', settings).click()
+  await btn('高级设置', settings).click()
   await expect(settings.locator('.is-cache-row')).toBeVisible()
   const release = btn('立即释放', settings)
   if (await release.isEnabled()) {

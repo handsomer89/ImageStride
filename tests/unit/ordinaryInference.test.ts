@@ -252,6 +252,7 @@ function runtimeFixture(t: TestContext) {
   })
   replace(t, 'onnxruntime-node', {
     env: {},
+    listSupportedBackends: () => [{ name: 'dml', bundled: true }],
     Tensor: class {},
     InferenceSession: {
       create: async (
@@ -286,7 +287,7 @@ function runtimeFixture(t: TestContext) {
   read.mock.restore()
   const infer = (id: string, task: string, compact = false, gpu = true, deviceIds?: number[]) =>
     runtime.infer({ id, task, compact, gpu, deviceIds, width: 1, height: 1, rgba: new Uint8ClampedArray(4) })
-  return { rows, infer, clear: runtime.clear }
+  return { rows, infer, runtime, clear: runtime.clear }
 }
 
 test('批量识别、匹配、匀肤只加载三次，深度、节省模式及切换后端释放旧会话', async (t) => {
@@ -361,5 +362,27 @@ test('两个后端均失败时不永久把模型标记为 CPU-only', async (t) =
   rows.failed.clear()
   assert.equal((await infer('yunet', 'faces')).backend, 'DirectML')
   assert.equal(rows.reads, 2)
+  await clear()
+})
+
+test('实测首选 CPU 出错仍可转用可用显卡且只校验一次文件，手选可立即重试', async (t) => {
+  const { rows, runtime, clear } = runtimeFixture(t)
+  t.mock.method(console, 'warn', () => {})
+  const request = {
+    id: 'sface', task: 'identity', compact: true, gpu: true, deviceIds: [2, 1], measure: true,
+    width: 112, height: 112, rgba: new Uint8ClampedArray(112 * 112 * 4),
+  }
+  rows.failed.add('cpu').add('dml/2')
+  const result = await runtime.infer({ ...request, cpuFirst: true })
+  assert.deepEqual(rows.created, ['cpu', 'dml/2', 'dml/1'])
+  assert.equal(rows.reads, 1)
+  assert.equal(result.backend, 'DirectML')
+  assert.equal(result.deviceId, 1)
+  assert.equal(result.fallback, false)
+  assert.equal(result.failed.length, 2)
+  rows.failed.clear()
+  const manual = await runtime.infer({ ...request, deviceIds: [2], retry: true })
+  assert.equal(manual.deviceId, 2)
+  assert.equal(rows.released, 1)
   await clear()
 })

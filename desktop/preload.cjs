@@ -47,7 +47,7 @@ else if (location.href === 'stride://editor/index.html')
     onModelEvent: (fn) => listen('studio:model-event', fn),
     onDetailProgress: (fn) => listen('studio:detail-progress', fn),
     modelAdapters: () => call('modelAdapters'),
-    inference: (data, preferred) => call('inference', data, preferred),
+    inference: (data, preferred, sampling) => call('inference', data, preferred, sampling !== false),
     inferenceStop: (requestId) => call('inferenceStop', requestId),
     generation: {
       configure: (profile) => call('generationConfigure', profile),

@@ -129,6 +129,8 @@ await session(ctx, async ({ page, btn, choose, panel, numeric, screenshot }) => 
   const center = page.getByRole('dialog', { name: '模型中心' })
   await expect(center).toBeVisible()
   await expect(btn('返回设置', center)).toHaveCount(0)
+  await expect(center.locator('.mc-quick .primary')).toContainText('下载所需模型')
+  await btn('自定义或导入', center).click()
   await expect(center.locator('[data-model="segment"] input[type=checkbox]')).toBeChecked()
   await expect(center.locator('[data-model="face"] input[type=checkbox]')).toBeChecked()
   await page.keyboard.press('Escape')

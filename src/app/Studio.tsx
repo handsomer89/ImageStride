@@ -97,7 +97,7 @@ import { desktop, type Source, type MemoryProfile } from '../platform/desktop'
 import { gpuInfo } from '../engine/gpu'
 import { exportStats } from '../engine/workerClient'
 import ModelCenter, { useModels, type OpenModels } from '../features/models/ModelCenter'
-import { initModels, installModels } from '../platform/models'
+import { initModels, models as modelLibrary } from '../platform/models'
 import VisionDevice from '../features/appearance/VisionDevice'
 import type { ModelId } from '../platform/modelTypes'
 import PortraitWorkspace, { modeNames } from '../features/portrait/PortraitWorkspace'
@@ -219,12 +219,14 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   }
   useEffect(() => {
     if (!desktop) return
+    let live = true
     void initModels().then((ids) => {
-      if (ids.length) {
-        openModels(ids)
-        void installModels(ids)
-      }
+      // Never replace an active task or start a transfer from installer state.
+      if (!live || !ids.length || document.querySelector('dialog[open]')) return
+      if (modelLibrary().initialMode === 'recommend') openSettings('常用模型')
+      else openModels(ids)
     })
+    return () => { live = false }
   }, [])
   const [removing, setRemoving] = useState<string[]>([])
   const [exportTask, setExportTask] = useState<ExportTask | null>(null)
@@ -1849,6 +1851,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                 ? {
                     help: () => show('help'),
                     settings: () => openSettings(),
+                    recommended: () => openSettings('常用模型'),
                     performance: () => openSettings('性能'),
                     device: () => show('device'),
                     models: () => openModels([], 'generation'),
@@ -2021,6 +2024,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               notice.startsWith('正在') || (exportTask && exportTask.kind !== 'done')
             )}
             page={settingsPage}
+            dismiss={close}
             onPage={setSettingsPage}
             openModels={openModels}
             openDevice={() => show('device')}
@@ -2036,7 +2040,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           </button>
           <div className="device-info">
             <b>{hardware && device.available ? tr('调色预览 · WebGL 2') : tr('调色预览 · CPU')}</b>
-            <p>{device.renderer || tr('WebGL 预览设备不可用')}</p>
+            <p>{tr(device.renderer || device.reason || 'WebGL 预览设备不可用')}</p>
             <button className="primary" style={{ padding: '6px 12px' }} onClick={() => openModels()}>
               {tr('管理本地模型')}
             </button>

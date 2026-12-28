@@ -7,7 +7,8 @@ const { createHash } = require('node:crypto')
 const { definition } = require('../models/manifest.cjs')
 const { availableParallelism } = require('node:os')
 const { createObjectSelection } = require('./sam/index.cjs')
-const backendNames = { cpu: 'CPU', dml: 'DirectML' }
+const { attempts, availableProviders, retryDelay } = require('./providers.cjs')
+const { memoryUsage } = require('node:process')
 const isolated = new Set(['denoise', 'drunet', 'depth-full', 'depth', 'sam-decoder', 'biref', 'biref-lite'])
 const faces = new Set(['yunet', 'sface'])
 ort.env.logLevel = 'error'
@@ -32,7 +33,8 @@ async function verified(id, file) {
 function createRuntime() {
   let key
   const sessions = new Map()
-  const unavailable = new Set()
+  const providers = availableProviders(ort)
+  const unavailable = new Map()
   const objects = createObjectSelection(ort)
   async function clear(keepFaces = false) {
     key = undefined
@@ -43,7 +45,7 @@ function createRuntime() {
       await session.release()
     }
   }
-  async function run(input, backend, weights, deviceId) {
+  async function run(input, backend, weights, deviceId, sample) {
     const { id, rgba, width, height, task, compact } = input
     // In a portrait batch, face detection and matching precede the same
     // retouch steps on each frame. Allow only these two sessions to cross
@@ -64,6 +66,7 @@ function createRuntime() {
     }
     async function session(name) {
       if (sessions.has(name)) return sessions.get(name)
+      sample.cold = true
       if (task === 'object' && compact) {
         // Hold only one SAM graph on low-memory machines. Encoder outputs
         // are CPU tensors, independent of the session's scratch buffers.
@@ -122,14 +125,24 @@ function createRuntime() {
       case 'depth':
         return require('./depth.cjs').estimate({ rgba, width, height, session: await session(id), tensor })
       case 'faces': {
+        const before = performance.now()
         const s = await session('yunet')
+        const creation = performance.now() - before
+        if (input.measure) sample.scans = []
         const { detectFaces } = require('./yunet.cjs')
         const boxes = await detectFaces({
           rgba,
           width,
           height,
           run: async (data) => {
+            // The number of scans varies with the source and detections.
+            // Compare individual 640² calls, including setup on the first.
+            const begin = performance.now()
             const out = await s.run({ [s.inputNames[0]]: tensor(data, 640, 640) })
+            if (sample.scans?.length < 3) {
+              const setup = sample.cold && !sample.scans.length ? creation : 0
+              sample.scans.push(performance.now() - begin + setup)
+            }
             return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.data]))
           },
         })
@@ -211,42 +224,45 @@ function createRuntime() {
       if (input.task !== 'object' || !input.compact) checkpoints.set(id, checkpoint)
       return checkpoint
     }
-    // An explicit selection tries just that card. Automatic mode tries
-    // remaining hardware before CPU. A failed graph on one GPU must never
-    // disable unrelated graphs or other adapters for the rest of the session.
+    // Retry only after an error, never run a comparison on the same photo.
+    // Timings for the successful attempt exclude previous providers' failures.
     const failed = []
-    let result, selected
-    for (const deviceId of input.gpu ? (input.deviceIds ?? [undefined]) : []) {
+    const plan = attempts(input, providers)
+    for (const attempt of plan) {
+      const { name, label, deviceId } = attempt
       const combination = input.id + '/' + (deviceId ?? 0)
-      if (unavailable.has(combination)) continue
+      if (name === 'dml' && !input.retry && unavailable.get(combination) > Date.now()) continue
+      const before = memoryUsage.rss()
+      const began = performance.now()
+      const sample = { cold: false }
+      let result
       try {
-        result = await run(input, 'dml', weights, deviceId)
-        selected = deviceId
-        break
+        result = await run(input, name, weights, deviceId, sample)
       } catch (error) {
         await clear()
-        if (fileError || input.signal?.aborted) throw error
-        console.warn('DirectML failed on GPU', deviceId ?? 0, String(error).slice(0, 300))
-        failed.push(combination)
+        if (fileError || input.signal?.aborted || attempt === plan.at(-1)) throw error
+        // No file names, driver-specific paths or user data in logs or cache.
+        console.warn(label, deviceId ?? '', 'unavailable for', input.id)
+        failed.push(attempt)
+        continue
+      }
+      if (name === 'dml') unavailable.delete(combination)
+      for (const fault of failed) {
+        if (fault.name === 'dml') unavailable.set(input.id + '/' + (fault.deviceId ?? 0), Date.now() + retryDelay)
+      }
+      const end = performance.now()
+      return {
+        ...result,
+        backend: label,
+        ...(deviceId !== undefined ? { deviceId } : {}),
+        fallback: input.gpu && name === 'cpu' && !input.cpuFirst,
+        ms: Math.round(end - start),
+        cold: sample.cold,
+        memoryMiB: Math.max(0, Math.round((memoryUsage.rss() - before) / 2 ** 20)),
+        ...(input.measure ? { sampleMs: sample.scans ?? end - began, failed } : {}),
       }
     }
-    const backend = result ? 'dml' : 'cpu'
-    if (!result) {
-      try {
-        result = await run(input, backend, weights)
-      } catch (fallbackError) {
-        await clear()
-        throw fallbackError
-      }
-    }
-    for (const combination of failed) unavailable.add(combination)
-    return {
-      ...result,
-      backend: backendNames[backend],
-      ...(selected !== undefined ? { deviceId: selected } : {}),
-      fallback: input.gpu && backend === 'cpu',
-      ms: Math.round(performance.now() - start),
-    }
+    throw Error('本地模型运行失败')
   }
   return { infer, clear }
 }

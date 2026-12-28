@@ -19,7 +19,7 @@ ImageStride 1.0.0 由 Electron 管理本机文件、窗口和计算进程，Reac
 | [预加载](../desktop/preload.cjs)与[接口类型](../src/platform/desktop.ts) | 协议页只收到确认接口。编辑器在隔离沙箱内按功能调用授权操作，主进程检查窗口、主框架与文档地址。页面禁止外部导航和直接 HTTP、HTTPS、WebSocket 请求。帮助入口打开随包的 `help/index.html`，关于、协议与许可直接显示在帮助窗口。项目主页与共享库主页使用固定地址。 |
 | [工作区](../src/app/Studio.tsx)与[项目状态](../src/app/useStudio.ts) | 图库、批量预设、AI 生成与图层共用当前项目、照片和选择。草稿先预览，确认后提交到会话历史和保存队列。 |
 | [RAW 解码](../desktop/raw/decode.cjs) | Node Worker 串行调用 LibRaw WebAssembly，使用相机白平衡与方向。可选高光保护在解码器内短暂使用 16 位线性数据，两条路径均输出 8 位 sRGB PNG。单张任务结束后释放解码器。 |
-| [人像识别](../src/engine/portrait/detect.ts)与[识别线程](../src/engine/portrait/visionWorker.ts) | 串行运行 MediaPipe，按画布与识别方案复用结果。普通定位、合照增强、智能分区的输入长边上限分别为 1280、1600、512 像素。GPU 失败时重建线程并以 CPU 重试。标准模式在人像、姿态和分区之间复用已载入的网络，更换体态模型或计算设备时重建，空闲 60 秒释放。节省模式在姿态和分区之间切换即释放旧线程，空闲 20 秒释放。 |
+| [人像识别](../src/engine/portrait/detect.ts)与[识别线程](../src/engine/portrait/visionWorker.ts) | 串行运行 MediaPipe，按画布与识别方案复用结果。普通定位、合照增强、智能分区的输入长边上限分别为 1280、1600、512 像素。识别线程会[确认 WebGL 2 渲染设备](../src/engine/portrait/visionDevice.ts)，无法确认或使用软件渲染时本次会话采用 CPU。GPU 运行失败时重建线程并以 CPU 重试，遇到错误的任务类型 15 分钟内不再反复尝试 GPU。标准模式在人像、姿态和分区之间复用已载入的网络，更换体态模型或计算设备时重建，空闲 60 秒释放。节省模式在姿态和分区之间切换即释放旧线程，空闲 20 秒释放。 |
 | [原生推理](../desktop/ai/client.cjs) | Electron utilityProcess 隔离 ONNX Runtime，按任务检查输入和模型。主进程将设备偏好解析为已探测到的 DirectML 索引列表。普通会话空闲时标准模式 60 秒、节省模式 20 秒后释放。 |
 | [生成服务](../desktop/generation/service.cjs) | 管理专用生成引擎、千问权重、设备兼容性和资源策略。通过管道调用独立 Python 进程，支持设备、运行库和量化算子检查。 |
 
@@ -49,7 +49,7 @@ ImageStride 1.0.0 由 Electron 管理本机文件、窗口和计算进程，Reac
 
 ## RAW 解码与降噪
 
-当前照片有独立的解码优先级。等待时显示带提示的原片缩略图。关闭应用时可为当前一张 RAW 保留[无损启动缓存](../desktop/raw/startup-cache.cjs)，标准模式最多 128 MiB，节省模式最多 96 MiB。文件属性与解码参数必须匹配，原片缺失或缓存校验失败时不会冒用缓存。缓存可含完整画面，在本机保存且不另加密。可在「设置 → 性能」关闭并清除。
+当前照片有独立的解码优先级。等待时显示带提示的原片缩略图。关闭应用时可为当前一张 RAW 保留[无损启动缓存](../desktop/raw/startup-cache.cjs)，标准模式最多 128 MiB，节省模式最多 96 MiB。文件属性与解码参数必须匹配，原片缺失或缓存校验失败时不会冒用缓存。缓存可含完整画面，在本机保存且不另加密。可在「设置 → 高级设置」关闭并清除。
 
 1. [原片读取](../desktop/library.cjs)的 `read(id, fbdd = 0, recover = false)` 将拜耳解码降噪和高光保护分别传给解码器。高光保护默认关闭，常规解码输出 8 位 sRGB。套用预设时，非 RAW 照片跳过 RAW 影调和高光保护，FBDD 还需兼容的传感器。
 2. 开启[高光保护](../desktop/raw/highlights.cjs)时，LibRaw 以 0.5 倍亮度输出线性 16 位数据，额外预留 1 档。转换时还原暗部和中间调增益，亮部逐渐压缩，RGB 主要共用最亮通道的增益以保留颜色。直接在原缓冲区前半部写入 8 位 sRGB，随后无损编码 PNG。传感器已饱和的纹理仍可能丢失。
@@ -59,12 +59,15 @@ ImageStride 1.0.0 由 Electron 管理本机文件、窗口和计算进程，Reac
 
 ## 模型安装和下载
 
-[安装器可选页](../desktop/installer/models.nsh)只记录固定模型 ID 与安装批次。通过启动检查后，[模型服务](../desktop/models/service.cjs)处理所选项目。未勾选时不主动下载。桌面包不附带推理权重。
+[安装器可选页](../desktop/installer/models.nsh)和应用共用[推荐方案](../desktop/models/recommend.cjs)，总内存低于 20 GiB 时选轻量，其余选标准。打包时根据模型清单生成阈值和两套总量。首次交互安装只记录批次与轻量、标准或跳过的选择。升级和静默安装跳过模型页，清除旧选择。桌面包不附带推理权重。
 
-- [视觉模型清单](../desktop/models/manifest.cjs)固定文件名、长度、摘要、依赖和来源。[下载器](../desktop/models/transport.cjs)先直连，获得用户许可后才可尝试系统代理。[模型库](../desktop/models/store.cjs)串行处理下载、断点续传、离线导入和校验。[运行时](../desktop/ai/runtime.cjs)首次建会话前再次检查权重。需转换的张量按固定模板组图，见[模型来源](model-sources.md)。
-- [DXGI 探测](../desktop/ai/dxgi.ps1)与模型目录读取并行，结果由常规 AI 和生成服务共享。只枚举通过 Direct3D 12 能力检查的硬件，保留原始索引，分开记录专用显存和共享内存。自动模式按专用显存从大到小尝试，手选用 PCI 型号与同型号序号匹配。探测失败仍可尝试默认 DirectML 设备。`nvidia-smi` 仅作为设备信息的后备来源，不提供 DirectML 索引。见 [ONNX Runtime 的设备索引规则](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html)。
-- [ONNX 会话](../desktop/ai/runtime.cjs)按后端和设备隔离。显卡失败后，自动模式继续尝试下一张卡，指定设备模式直接回退 CPU。只有重试成功才记住原来失败的模型与设备组合。权重校验失败与取消均不重试。DirectML 和调色预览的 WebGL 上下文相互独立。
-- [算法选择表](../src/core/strategies.ts)声明候选和依赖。偏好影响新操作，已保存的参数和结果保留。[本图对比](../src/features/models/AlgorithmReview.tsx)使用相同输入，串行试算两侧并复用结果。定位、试算参数及预览不写入项目。
+[模型服务](../desktop/models/service.cjs)在协议通过后读取[安装偏好](../desktop/models/selection.cjs)，每位用户对同一批次只处理一次。兼容旧版显式 ID 清单。首次提示、工具提示和「设置 → 常用模型」共用[下载确认面板](../src/features/models/QuickDownload.tsx)。[下载计划](../src/features/models/downloadPlan.ts)合并依赖和已安装状态，推荐时优先复用已有同类模型。用户点击下载才提交请求。
+
+- [视觉模型清单](../desktop/models/manifest.cjs)固定文件名、长度、摘要、依赖和来源。[下载器](../desktop/models/transport.cjs)先直连，获得用户许可后才可尝试系统代理。[模型库](../desktop/models/store.cjs)串行处理下载、离线导入和校验。取消或中断时保留可用的 `.part`。续传只在 HTTP 206 的起点、终点和总长与本地断点及清单一致时追加。若返回完整的 200 响应，收到首块有效数据后再从头写入。激活前校验完整字节数和 SHA-256，改名后复核。[运行时](../desktop/ai/runtime.cjs)首次建会话前再次检查权重。需转换的张量按固定模板组图，见[模型来源](model-sources.md)。
+- [DXGI 探测](../desktop/ai/dxgi.ps1)与模型目录读取并行，结果由常规 AI 和生成服务共享。只枚举通过 Direct3D 12 能力检查的硬件，保留原始索引，分开记录专用显存和共享内存。自动模式以专用显存从大到小作为初始顺序，手选用 PCI 型号与同型号序号匹配。探测失败仍可尝试默认 DirectML 设备。`nvidia-smi` 仅作为设备信息的后备来源，不提供 DirectML 索引。见 [ONNX Runtime 的设备索引规则](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html)。
+- [后端选择](../desktop/ai/selection.cjs)结合任务、模型摘要、输入尺寸档、设备和运行环境，利用正常任务的冷启动与复用耗时，并在内存紧张时考虑进程常驻内存增量。条件允许时用小任务分次考察候选设备，不为测速重复执行同一任务。可在高级设置关闭「用本机推理记录优化自动选择」，停止读写评分缓存。[本机记录](../desktop/ai/sample-cache.cjs)只保留散列键、时间、失败状态、采样耗时和内存增量，不保存图像、路径或人脸特征。
+- [ONNX 会话](../desktop/ai/runtime.cjs)按后端和设备隔离。[后端列表](../desktop/ai/providers.cjs)只在当前运行库实际附带 DirectML 时尝试显卡。自动模式可按记录调整顺序，也可优先 CPU。手选显卡只尝试所选卡，失败时回退 CPU。只有重试成功才暂时记住失败组合。权重校验失败与取消均不重试。DirectML 和调色预览的 WebGL 上下文相互独立。详见[常规 AI 设备选择与验证](vision-backends.md)。
+- [算法选择表](../src/core/strategies.ts)声明候选和依赖。未手动指定时根据内存档和已安装模型更新首选项。[本机偏好](../src/platform/models.ts)保留旧版自定义值，可通过「自动」重新启用自动选择。偏好影响新操作，已保存的参数和结果保留。[本图对比](../src/features/models/AlgorithmReview.tsx)使用相同输入，串行试算两侧并复用结果。定位、试算参数及预览不写入项目。
 - [点击选物](../desktop/ai/sam/index.cjs)独立选装 SAM 2.1 Hiera Small 编码器和解码器，供 AI 生成选区和衣物保护共用。按尺寸和像素摘要复用最近一帧约 16 MiB 的特征，每次加减点都用完整点集解码。节省模式下同一时间只驻留一个 SAM 会话。切换模型组、后端或关闭推理进程时释放特征。点选无需启动生成模型。
 
 ## 生成工作流与资源管理
@@ -110,7 +113,7 @@ ImageStride 1.0.0 由 Electron 管理本机文件、窗口和计算进程，Reac
 
 ## 工作区与自动保护
 
-- [编辑器](../src/app/Studio.tsx)通过[设置](../src/features/appearance/Settings.tsx)打开「模型与算法」和「GPU 加速」。修图工具仍可直接打开相应面板并预选所需的模型或算法。布局按钮只显示图标，保留「工作区布局」可访问名称和 Ctrl+Shift+L 快捷键。
+- [编辑器](../src/app/Studio.tsx)通过[设置](../src/features/appearance/Settings.tsx)的「常用模型」展示推荐和生成模型入口，在「高级设置」中打开「模型与算法」和「GPU 加速」。修图工具可直接打开缺少模型的确认面板或定位相应算法。布局按钮只显示图标，保留「工作区布局」可访问名称和 Ctrl+Shift+L 快捷键。
 - [布局模型](../src/features/workspace/layout.ts)只读白名单字段。当前布局及命名快照写在当前用户资料目录的本机存储 `imagestride.workspace.v1` 中，和照片库、修图预设、撤销记录分开。损坏数据回到默认值，写入失败时仅在本次窗口生效并提示。
 - [几何计算](../src/features/workspace/geometry.ts)用同一套尺寸约束生成 CSS 网格和停靠落点。竖向面板占窗口全高，横向组件只占照片列，画布与照片信息共用中央区域。窗口变化时按可用空间重新约束尺寸，不覆盖用户原来的设置。浮动位置按可用位移范围保存比例。
 - 标准布局将预设面板停靠在左侧，初始收起。打开后，宽度足够时与右侧参数面板并排。宽度不足时，布局计算临时将参数面板缩至分类栏，保留用户的展开偏好。关闭预设或加宽窗口后按原偏好恢复。自定义位置支持左右停靠和 `auto`，后者跟随参数面板的停靠侧。独立参数窗打开时，`auto` 在主窗左侧显示预设。

@@ -43,7 +43,7 @@ await session(ctx, async ({ page, btn, digest }) => {
   assert.equal(await digest(), first)
   await page.setViewportSize({ width: 1024, height: 668 })
   const settings = await openSettings(page)
-  await btn('性能', settings).click()
+  await btn('高级设置', settings).click()
   await expect(settings.locator('.is-cache-row')).toHaveCount(1)
   await expect(settings.getByText(/未加密/)).toBeVisible()
   assert.ok(await settings.evaluate((element) => element.scrollWidth <= element.clientWidth + 1))

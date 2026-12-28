@@ -31,6 +31,11 @@ export type ModelInfo = {
   sourcePage: string
   sources: string[]
 }
+export type Recommendation = {
+  tier: 'light' | 'standard'
+  ids: ModelId[]
+  bytes: number
+}
 export type ModelState = {
   id: ModelId
   state: 'missing' | 'checking' | 'queued' | 'downloading' | 'ready' | 'error'
@@ -81,10 +86,19 @@ export type InferenceResult<T extends VisionTask> = {
   deviceId?: number
   ms: number
   fallback: boolean
+  selection?: 'sample' | 'measured' | 'manual' | 'default'
+  cold?: boolean
+  memoryMiB?: number
 } & TaskResult[T]
 export type ModelBridge = {
   modelAdapters: () => Promise<GpuAdapter[] | undefined>
-  modelList: () => Promise<{ catalog: ModelInfo[]; states: ModelState[]; initial: ModelId[] }>
+  modelList: () => Promise<{
+    catalog: ModelInfo[]
+    states: ModelState[]
+    initial: ModelId[]
+    initialMode?: 'recommend' | 'custom' | 'skip'
+    recommendation?: Recommendation
+  }>
   modelInstall: (ids: ModelId[], proxy: boolean) => Promise<ModelState[]>
   modelCancel: (id: ModelId) => Promise<void>
   modelRemove: (id: ModelId) => Promise<ModelState | undefined>
@@ -104,7 +118,7 @@ export type ModelBridge = {
     denoiseWindow?: DenoiseWindow
     variant?: ModelId
     points?: readonly ObjectPoint[]
-  }, preferred?: string) => Promise<InferenceResult<T>>
+  }, preferred?: string, sampling?: boolean) => Promise<InferenceResult<T>>
   onDetailProgress: (fn: (event: { done: number; total: number; requestId?: string }) => void) => () => void
   inferenceStop: (requestId?: string) => Promise<void>
 }

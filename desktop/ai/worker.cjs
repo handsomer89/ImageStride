@@ -10,8 +10,9 @@ process.parentPort.on('message', async ({ data }) => {
       }
     }
     process.parentPort.postMessage(await runtime.infer({ ...data, onProgress }))
-  } catch (error) {
-    console.error('本地模型运行失败', error)
+  } catch {
+    // Driver and filesystem errors may include the local profile path.
+    console.error('本地模型运行失败', data.task)
     process.parentPort.postMessage({ error: '本地模型运行失败，请检查可用内存或在模型中心重新安装' })
   }
 })

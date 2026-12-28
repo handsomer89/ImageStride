@@ -2,6 +2,7 @@
 
 const { readdir, writeFile } = require('node:fs/promises')
 const { join } = require('node:path')
+const { modelPlan, standardMemory } = require('../models/recommend.cjs')
 
 // Build the allow-list into the setup and uninstaller. Never trust a list
 // picked up from the destination directory. The only variable files belong
@@ -30,7 +31,14 @@ async function prepareLayout(appOutDir, output) {
   await collect('')
   if (!files.has('ImageStride.exe') || !files.has('resources\\app.asar'))
     throw Error('应用程序文件不完整，停止生成目录清单。')
-  const lines = []
+  // Compile the threshold and displayed download sizes alongside the
+  // immutable directory inventory. No model files enter the installer.
+  const size = (tier) => (modelPlan(tier).bytes / 1024 ** 2).toFixed(1) + ' MiB'
+  const lines = [
+    '!define IS_STANDARD_MEMORY ' + standardMemory,
+    '!define IS_LIGHT_SIZE "' + size('light') + '"',
+    '!define IS_STANDARD_SIZE "' + size('standard') + '"',
+  ]
   for (const [type, paths] of [
     ['File', files],
     ['Directory', folders],

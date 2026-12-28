@@ -1,27 +1,41 @@
+'use strict'
+
 const path = require('node:path')
 const fs = require('node:fs')
 const { resolveIds } = require('./manifest.cjs')
+const { modelPlan } = require('./recommend.cjs')
 
-// A request is consumed once per local user and installer batch. The installer
-// can encode only known IDs, never paths, URLs or proxy instructions.
-function installSelection(resources, profile) {
+// This one-time local preference is only a suggestion for the first-run
+// confirmation. It grants no network permission or choice of source/proxy.
+function installPreference(resources, profile) {
   const input = path.join(resources, 'model-selection.ini')
   const remembered = path.join(profile, 'model-selection-seen.txt')
   try {
-    if (fs.statSync(input).size > 512) return []
+    const stat = fs.lstatSync(input)
+    if (!stat.isFile() || stat.size > 512) return
     const text = fs
       .readFileSync(input, 'utf8')
       .replace(/^\uFEFF/, '')
       .trim()
-    const match = /^\[models\]\r?\nbatch=(\d{15,21})\r?\nids=([a-z,-]+)$/.exec(text)
-    if (!match) return []
-    const [, batch, choices] = match
-    const ids = resolveIds(choices.split(','))
-    if (fs.existsSync(remembered) && fs.readFileSync(remembered, 'utf8').trim() === batch) return []
+    // Also accept explicit model IDs from the previous installer.
+    const match =
+      /^\[models\]\r?\nbatch=(\d{15,21})\r?\n(?:choice=(light|standard|skip)|ids=([a-z,-]+))$/.exec(text)
+    if (!match) return
+    const [, batch, tier, choices] = match
+    if (fs.existsSync(remembered) && fs.readFileSync(remembered, 'utf8').trim() === batch) return
+    let preference
+    if (choices) preference = { mode: 'custom', ids: resolveIds(choices.split(',')) }
+    else if (tier === 'skip') preference = { mode: 'skip', ids: [] }
+    else preference = { mode: 'recommend', ids: modelPlan(tier).ids }
     fs.writeFileSync(remembered, batch)
-    return ids
+    return preference
   } catch {
-    return []
+    return
   }
 }
-module.exports = { installSelection }
+
+function installSelection(resources, profile) {
+  return installPreference(resources, profile)?.ids ?? []
+}
+
+module.exports = { installPreference, installSelection }

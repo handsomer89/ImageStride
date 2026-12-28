@@ -1,6 +1,6 @@
 # 在 ImageStride 内安装生成引擎
 
-Windows x64 桌面版使用独立的本机推理进程。在「设置 → 模型与算法 → 生成模型」中即可准备运行库和千问权重。无需另装或启动 ComfyUI、Python 或 7-Zip。普通照片编辑与[常规视觉模型](model-sources.md)不依赖此引擎。
+Windows x64 桌面版使用独立的本机推理进程。在「设置 → 常用模型 → 生成模型」中即可准备运行库和千问权重。无需另装或启动 ComfyUI、Python 或 7-Zip。普通照片编辑与[常规视觉模型](model-sources.md)不依赖此引擎。
 
 ## 首次使用
 
