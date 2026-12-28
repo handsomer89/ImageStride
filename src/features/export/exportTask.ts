@@ -1,5 +1,6 @@
 import { sameEdit } from '../../core/equality.ts'
 import type { Library, Photo } from '../../core/model'
+import type { OutputFormat } from './exportPresets'
 
 export type ExportTask = {
   projectId: string
@@ -9,11 +10,14 @@ export type ExportTask = {
   finished: number
   failed: number
   incomplete?: number
+  fallbacks?: number
   percent: number
 }
 
 export type Receipt = {
   backend?: import('../../engine/precision/pipeline').PrecisionBackend
+  fallback?: string
+  format?: OutputFormat
   name: string
   folder: string
   width: number
@@ -52,6 +56,7 @@ export function markExported(library: Library, projectId: string, completed: Pho
       p.transparent !== original.transparent ||
       p.sample !== original.sample ||
       p.raw !== original.raw ||
+      p.precisionSource !== original.precisionSource ||
       !sameEdit(p.edit, original.edit)
     )
       return p

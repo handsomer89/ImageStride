@@ -246,8 +246,7 @@ export async function samples() {
 // Desktop files may have no MIME type, and imported files can be renamed.
 // Avoid a full pixel scan for JPEG and for plain RGB/grayscale RAW decodes.
 // PNG without an alpha plane may still have a transparent colour (tRNS).
-async function knownOpaque(file: File) {
-  const header = new DataView(await file.slice(0, 1024).arrayBuffer())
+function knownOpaque(header: DataView) {
   if (header.byteLength < 3) return false
   if (header.getUint16(0) === 0xffd8 && header.getUint8(2) === 0xff) return true
   if (
@@ -274,11 +273,11 @@ function hasAlpha(ctx: CanvasRenderingContext2D, w: number, h: number) {
   return false
 }
 
-async function transparentPixels(file: File, image: ImageBitmap, thumb: HTMLCanvasElement) {
+async function transparentPixels(header: DataView, image: ImageBitmap, thumb: HTMLCanvasElement) {
   const { width, height } = image
   if (width === thumb.width && height === thumb.height)
     return hasAlpha(thumb.getContext('2d')!, width, height)
-  if (await knownOpaque(file)) return false
+  if (knownOpaque(header)) return false
 
   // A downsampled thumbnail can lose a single translucent pixel. Read the
   // original at 1:1, with at most 1 MiB per readback and no full-size canvas.
@@ -307,13 +306,18 @@ export async function importPhoto(file: File): Promise<Photo> {
   try {
     const size = fit(img.width, img.height, 340)
     size.getContext('2d', { willReadFrequently: true })!.drawImage(img, 0, 0, size.width, size.height)
-    const transparent = await transparentPixels(file, img, size)
+    const header = new DataView(await file.slice(0, 1024).arrayBuffer())
+    const transparent = await transparentPixels(header, img, size)
+    // A candidate only. The worker checks every PNG chunk, transfer and ICC.
+    const png16 = !transparent && header.byteLength >= 33 && header.getUint32(0) === 0x89504e47 &&
+      header.getUint32(4) === 0x0d0a1a0a && header.getUint16(24) === 0x1002 && !header.getUint8(28)
     return {
       id: crypto.randomUUID(),
       name: file.name,
       width: img.width,
       height: img.height,
       transparent,
+      ...(png16 && { precisionSource: 'png16' as const }),
       thumb: transparent ? size.toDataURL('image/png') : size.toDataURL('image/jpeg', 0.88),
       exported: false,
       edit: blank(),

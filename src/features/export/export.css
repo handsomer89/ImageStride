@@ -357,3 +357,6 @@
 .ex-precision-status {
   text-align: center;
 }
+.ex-preview .ex-fallback {
+  color: #ffb497;
+}

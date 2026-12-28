@@ -1,3 +1,5 @@
+import { maxLinearBytes } from '../../../desktop/raw/linear-limit.mjs'
+
 // Little-endian is a wire property. Consumers use native, aligned Uint16Array
 // views. Never infer transfer, white point, orientation or range from pixels.
 export type RawLinearFrame = {
@@ -35,8 +37,8 @@ export function checkDimensions(width: number, height: number) {
   if (
     !Number.isInteger(width) || !Number.isInteger(height) ||
     width < 1 || height < 1 || width > 65535 || height > 65535 ||
-    width * height > 96_000_000
-  ) throw Error('高精度处理超出尺寸限制，请使用普通导出')
+    width * height * 6 > maxLinearBytes
+  ) throw Error('高精度上限为 RGB16 576 MiB、单边 65535 像素，请使用普通导出')
 }
 
 export function fromRawFrame(frame: RawLinearFrame): LinearSurface {

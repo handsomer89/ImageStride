@@ -1,3 +1,5 @@
+import { precisionRoute, precisionFallbackReason } from '../../engine/precision/policy.ts'
+import { embedJpegSrgb } from '../../engine/precision/encode.ts'
 import { tr } from '../../i18n/index.ts'
 import type { PrecisionFrame, preparePrecision } from '../../engine/precision/client'
 import type { Photo } from '../../core/model'
@@ -25,6 +27,8 @@ export type OutputRequest = {
   detail?: DetailSettings
   format: OutputFormat
   precision?: true
+  // Snapshot the workspace preference at batch start, including background jobs.
+  route?: ReturnType<typeof precisionRoute>
   quality: number
   jpegLimit?: JpegLimit
   look?: OutputLook
@@ -32,19 +36,36 @@ export type OutputRequest = {
 export type EncodedPhoto = {
   blob: Blob
   backend?: PrecisionFrame['backend']
+  fallback?: string
   width: number
   height: number
   quality?: number
   warnings?: string[]
 }
-type Frame = { raster: HTMLCanvasElement | PrecisionFrame; warnings?: string[] }
+type Frame = {
+  raster: HTMLCanvasElement | Omit<PrecisionFrame, 'display'>
+  // Keep the resolved edit for a possible codec retry. Never pin the analysis canvas.
+  prepared: Pick<PreparedPhoto, 'photo' | 'warnings'>
+  fallback?: string
+}
+type PrepareDepth = (...args: Parameters<typeof preparePrecision>) => Promise<Omit<PrecisionFrame, 'display'>>
 type Progress = (stage: string, ratio: number) => void
 type Cached<T> = { photo: Photo; key: string; value: T }
 
 // A dialog holds a fixed snapshot of each source. Path and naming affect only
 // delivery. A crop, enhancement, format, quality or byte change invalidates proof.
+function routeFor(request: OutputRequest) {
+  return request.precision ? 'required' : request.route ?? precisionRoute(request.photo)
+}
+
+// The output size setting replaces any enlargement saved on the photo.
+function fallbackReason(photo: Photo, error?: unknown) {
+  if (!photo.edit.detail) return precisionFallbackReason(photo, error)
+  return precisionFallbackReason({ ...photo, edit: { ...photo.edit, detail: undefined } }, error)
+}
+
 function rasterKey(request: OutputRequest) {
-  return JSON.stringify([request.maxEdge, request.detail, request.look?.key, request.precision])
+  return JSON.stringify([request.maxEdge, request.detail, request.look?.key, routeFor(request)])
 }
 export function outputKey(request: OutputRequest) {
   const { format, quality, jpegLimit } = request
@@ -64,29 +85,15 @@ function encode(canvas: HTMLCanvasElement, format: OutputFormat, quality: number
   })
 }
 
-async function rasterize(
-  { photo: original, maxEdge, detail, look, precision }: OutputRequest,
+async function standardRaster(
+  { photo, decoded }: PreparedPhoto,
+  { maxEdge, detail }: OutputRequest,
   render: RenderPhoto,
   signal: AbortSignal,
   report: Progress,
-  highDepth?: typeof preparePrecision,
-): Promise<Frame> {
-  if (precision && (detail || !highDepth))
-    throw Error('高精度处理仅支持原尺寸和限制长边，请切换输出尺寸')
-  // Resolve the preset lazily, after checking both caches. One trial may
-  // reuse its frame for several quality limits without rerunning detection.
-  const { photo, decoded, warnings }: PreparedPhoto = look
-    ? await look.prepare(original, signal, (stage) => report(stage, 0))
-    : { photo: original }
-  signal.throwIfAborted()
-  if (precision && highDepth) {
-    // A preset can prepare a canvas for inference. Never use it as RGB16 input.
-    if (decoded) decoded.width = decoded.height = 0
-    report('正在读取高精度原片…', 0)
-    return { raster: await highDepth(photo, maxEdge, signal), warnings }
-  }
+) {
   const neural = !!photo.edit.develop?.neural
-  const canvas = await render(
+  return render(
     photo,
     maxEdge,
     detail && {
@@ -108,7 +115,44 @@ async function rasterize(
     },
     decoded,
   )
-  return { raster: canvas, warnings }
+}
+
+async function encodeFrame(
+  frame: Frame,
+  { format, quality, jpegLimit }: OutputRequest,
+  signal: AbortSignal,
+  report: Progress,
+): Promise<EncodedPhoto> {
+  const { raster, prepared: { warnings }, fallback } = frame
+  const compress = async (q: number) => {
+    if ('encode' in raster) {
+      const blob = await raster.encode(format, q, signal)
+      signal.throwIfAborted()
+      if (!blob?.size || blob.type !== format) throw Error('高精度编码失败')
+      return blob
+    }
+    const blob = await encode(raster, format, q)
+    // The standard compositor uses an sRGB canvas. Count the profile in
+    // every automatic JPEG trial without changing legacy preset byte limits.
+    return fallback && format === 'image/jpeg' ? embedJpegSrgb(blob) : blob
+  }
+  const size = {
+    width: raster.width,
+    height: raster.height,
+    ...('backend' in raster ? { backend: raster.backend } : {}),
+    ...(warnings?.length ? { warnings } : {}),
+    ...(fallback ? { fallback } : {}),
+  }
+  signal.throwIfAborted()
+  if (format === 'image/jpeg' && jpegLimit) {
+    const result = await fitJpeg(quality, jpegLimit, signal, (q, attempt) => {
+      report(tr('试算 JPEG · 质量 {0}%', q), 0.9 + (attempt / maxAttempts) * 0.09)
+      return compress(q)
+    })
+    return { ...size, ...result }
+  }
+  report('正在编码', 0.9)
+  return { ...size, blob: await compress(quality) }
 }
 
 // Only an explicit trial can retain one full-resolution canvas. Normal batches
@@ -117,9 +161,9 @@ export class OutputEncoder {
   private frame?: Cached<Frame>
   private proof?: Cached<EncodedPhoto | JpegSizeError>
 
-  private readonly highDepth?: typeof preparePrecision
+  private readonly highDepth?: PrepareDepth
 
-  constructor(highDepth?: typeof preparePrecision) {
+  constructor(highDepth?: PrepareDepth) {
     this.highDepth = highDepth
   }
 
@@ -149,7 +193,11 @@ export class OutputEncoder {
     trial = false,
   ): Promise<EncodedPhoto> {
     signal.throwIfAborted()
-    const { photo, format, quality, jpegLimit } = request
+    const { photo, format } = request
+    if (format === 'image/tiff' && !request.precision) throw Error('高精度像素格式无效')
+    const route = routeFor(request)
+    if (route === 'required' && request.detail)
+      throw Error('高精度处理仅支持原尺寸和限制长边，请切换输出尺寸')
     const key = outputKey(request)
     const frameKey = rasterKey(request)
     const cached = this.proof?.photo === photo && this.proof.key === key ? this.proof.value : undefined
@@ -161,45 +209,63 @@ export class OutputEncoder {
     const retained = this.frame?.photo === photo && this.frame.key === frameKey ? this.frame.value : undefined
     if (retained) this.frame = undefined // transfer ownership without terminating its worker
     if (trial || retained || this.frame?.photo === photo || this.proof?.photo === photo) this.clear()
-    if (format === 'image/tiff' && !request.precision) throw Error('高精度像素格式无效')
-    const frame = retained ?? (await rasterize(request, render, signal, report, this.highDepth))
-    const { raster, warnings } = frame
-    const compress = (q: number) => 'encode' in raster
-      ? raster.encode(format, q, signal)
-      : encode(raster, format, q)
-    const size = {
-      width: raster.width,
-      height: raster.height,
-      ...('backend' in raster ? { backend: raster.backend } : {}),
-      ...(warnings?.length ? { warnings } : {}),
+    const finish = async (frame: Frame) => {
+      try {
+        const value = await encodeFrame(frame, request, signal, report)
+        signal.throwIfAborted()
+        if (trial) {
+          this.frame = { photo, key: frameKey, value: frame }
+          this.proof = { photo, key, value }
+        }
+        return value
+      } catch (error) {
+        if (trial && error instanceof JpegSizeError) {
+          this.frame = { photo, key: frameKey, value: frame }
+          this.proof = { photo, key, value: error }
+        }
+        throw error
+      } finally {
+        if ('release' in frame.raster && this.frame?.value !== frame) frame.raster.release()
+      }
     }
-    try {
-      signal.throwIfAborted()
-      let value: EncodedPhoto
-      if (format === 'image/jpeg' && jpegLimit) {
-        const result = await fitJpeg(quality, jpegLimit, signal, (q, attempt) => {
-          report(tr('试算 JPEG · 质量 {0}%', q), 0.9 + (attempt / maxAttempts) * 0.09)
-          return compress(q)
-        })
-        value = { ...size, ...result }
-      } else {
-        report('正在编码', 0.9)
-        value = { ...size, blob: await compress(quality) }
+    if (retained && !('encode' in retained.raster)) return finish(retained)
+
+    // Resolve the look once. Failure or cancellation here must never retry a
+    // different edit. Only the rendering/encoding backend may change.
+    const resolved: PreparedPhoto = retained?.prepared ?? (request.look
+      ? await request.look.prepare(photo, signal, stage => report(stage, 0))
+      : { photo })
+    signal.throwIfAborted()
+    const prepared = { photo: resolved.photo, warnings: resolved.warnings }
+    let { decoded } = resolved
+    let fallback: string | undefined
+    if (route === 'auto' || route === 'required') {
+      if (route === 'auto' && !retained)
+        fallback = request.detail ? '放大 2 倍' : fallbackReason(prepared.photo)
+      if (!this.highDepth) fallback = '高精度处理不可用'
+      if (this.highDepth && !fallback) {
+        // A preset can prepare a canvas for inference. Never use it as RGB16 input.
+        if (decoded) {
+          decoded.width = decoded.height = 0
+          decoded = undefined
+        }
+        if (!retained) report('正在读取高精度原片…', 0)
+        let frame = retained
+        try {
+          frame ??= { prepared, raster: await this.highDepth(prepared.photo, request.maxEdge, signal) }
+          return await finish(frame)
+        } catch (error) {
+          signal.throwIfAborted()
+          if (route === 'required' || error instanceof JpegSizeError ||
+              (error instanceof Error && error.name === 'AbortError'))
+            throw error
+          fallback = frame ? '高精度编码失败' : fallbackReason(prepared.photo, error) ?? '无法读取或处理高精度原片'
+        }
       }
-      signal.throwIfAborted()
-      if (trial) {
-        this.frame = { photo, key: frameKey, value: frame }
-        this.proof = { photo, key, value }
-      }
-      return value
-    } catch (error) {
-      if (trial && error instanceof JpegSizeError) {
-        this.frame = { photo, key: frameKey, value: frame }
-        this.proof = { photo, key, value: error }
-      }
-      throw error
-    } finally {
-      if ('release' in raster && this.frame?.value !== frame) raster.release()
+      if (route === 'required') throw Error(fallback)
+      report(tr('已切换为普通导出 · {0}', tr(fallback)), 0)
     }
+    const raster = await standardRaster({ ...prepared, decoded }, request, render, signal, report)
+    return finish({ prepared, raster, fallback })
   }
 }

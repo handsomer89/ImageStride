@@ -2,38 +2,21 @@ import PrecisionWorker from './worker?worker&inline'
 import type { Job, Compression } from './worker'
 import type { Photo } from '../../core/model'
 import type { PrecisionBackend } from './pipeline'
-import { checkDimensions, type RawLinearFrame } from './surface'
+import { checkDimensions } from './surface'
 import { unsupportedEdit } from './cpu'
 import { fullSize } from '../fullSize'
 import { hardwareEnabled } from '../pipeline'
 import { tr } from '../../i18n/index'
-import { loadFile } from '../../platform/storage'
-
-const effectLabels: Record<string, string> = {
-  neural: 'AI 降噪', develop: '调色细节', profile: 'RAW 影调', skin: '人像精修', portrait: '人像精修',
-  repair: '祛瑕', complexion: '肤色', lut: '滤镜', retouch: '智能选区', garment: '衣物',
-  background: '背景', lighting: '光影', lens: '景深', guard: '液化保护', healing: '污点修复',
-  finish: '后调色', detail: '超清放大', layers: '图层',
-}
+import { budgetFor, openInput } from './input'
+import { effectLabels } from './policy'
 
 export type PrecisionFrame = {
   width: number
   height: number
   backend: PrecisionBackend
   encode: (format: Compression['format'], quality: number, signal: AbortSignal) => Promise<Blob>
+  display: (signal: AbortSignal) => Promise<ImageBitmap>
   release: () => void
-}
-
-async function rawSource(photo: Photo, signal: AbortSignal): Promise<RawLinearFrame> {
-  const { fbdd = 0, recover = false } = photo.edit.develop ?? {}
-  const response = await fetch('/linear/' + encodeURIComponent(photo.id) +
-    '?fbdd=' + fbdd + (recover ? '&recover=1' : ''), { signal })
-  if (!response.ok) throw Error('无法读取 16 位 RAW，请检查原片或使用普通导出')
-  const info = JSON.parse(response.headers.get('X-ImageStride-Frame') ?? 'null')
-  if (info?.width !== photo.width || info.height !== photo.height ||
-    info.variant?.fbdd !== fbdd || info.variant.recover !== recover)
-    throw Error('RAW 线性数据与请求不符')
-  return { ...info, data: await response.arrayBuffer() }
 }
 
 export function preparePrecision(photo: Photo, maxEdge: number, signal: AbortSignal): Promise<PrecisionFrame> {
@@ -52,11 +35,12 @@ export function preparePrecision(photo: Photo, maxEdge: number, signal: AbortSig
         ? tr('「{0}」需要普通导出，请关闭高精度处理以保留全部效果', tr(label))
         : tr('部分效果需要普通导出，请关闭高精度处理以保留全部效果'))
     }
-    const source = photo.raw ? await rawSource(photo, signal) : await loadFile(photo.id, 0, false, signal)
+    if (!(await budgetFor(photo)).allowed) throw Error('可用内存不足')
+    const { source, restore } = await openInput(photo, signal)
     signal.throwIfAborted()
     const worker = new PrecisionWorker()
     const release = () => worker.terminate()
-    function send<T>(data: Job | Compression, signal: AbortSignal): Promise<T> {
+    function send<T>(data: Job | Compression | { display: true }, signal: AbortSignal): Promise<T> {
       let teardown: () => void = () => {}
       return new Promise<T>((resolve, reject) => {
         signal.throwIfAborted()
@@ -66,7 +50,11 @@ export function preparePrecision(photo: Photo, maxEdge: number, signal: AbortSig
         signal.addEventListener('abort', abort, { once: true })
         worker.onerror = fail
         worker.onmessageerror = fail
-        worker.onmessage = ({ data }) => data.error ? reject(Error(data.error)) : resolve(data.result)
+        worker.onmessage = ({ data }) => {
+          if (data.original) restore?.(data.original)
+          if (data.error) reject(Error(data.error))
+          else resolve(data.result)
+        }
         teardown = () => {
           signal.removeEventListener('abort', abort)
           window.clearTimeout(timeout)
@@ -81,10 +69,11 @@ export function preparePrecision(photo: Photo, maxEdge: number, signal: AbortSig
     }
     try {
       const info = await send<Pick<PrecisionFrame, 'width' | 'height' | 'backend'>>(
-        { source, edit, width, height, maxEdge, hardware: hardwareEnabled() }, signal,
+        { source, edit, width, height, maxEdge, returnInput: !!restore, hardware: hardwareEnabled() }, signal,
       )
       return {
         ...info, release,
+        display: (nextSignal) => send<ImageBitmap>({ display: true }, nextSignal),
         encode: (format, quality, nextSignal) => send<Blob>({ format, quality }, nextSignal),
       }
     } catch (error) {

@@ -1,5 +1,6 @@
 import { preparePrecision } from '../../engine/precision/client'
 import type { PrecisionBackend } from '../../engine/precision/pipeline'
+import { precisionRoute } from '../../engine/precision/policy'
 import { presetTitle } from '../presets/display'
 import { recipeWarnings } from '../presets/feedback'
 import { tr } from '../../i18n/index'
@@ -340,6 +341,7 @@ export default function ExportDialog({
   const intensiveHint = intensive ? '包含 AI 降噪或超清，原尺寸处理可能需要较长时间' : undefined
   const requestFor = (photo: Photo): OutputRequest => ({
     photo,
+    route: precisionRoute(photo),
     detail: settingsFor(photo),
     maxEdge,
     format,
@@ -353,7 +355,8 @@ export default function ExportDialog({
     valid && sample && proof?.photo === sample && proof.key === outputKey(requestFor(sample))
       ? proof
       : undefined
-  const backend = receipt?.backend ?? currentProof?.file?.backend
+  const outcome = receipt ?? currentProof?.file
+  const automatic = !precision && sample && precisionRoute(sample) === 'auto'
   const fileBytes = receipt?.bytes ?? currentProof?.file?.blob.size
   const fileQuality = receipt?.quality ?? currentProof?.file?.quality
   // Only retain the id in a long-running batch. The encoder releases the proof
@@ -499,6 +502,7 @@ export default function ExportDialog({
     const skipped: string[] = []
     const saved = new Map(written)
     let incomplete = [...saved.values()].filter((record) => record.warnings?.length).length
+    let fallbacks = [...saved.values()].filter((record) => record.fallback).length
     const errors = new Map<string, string>()
     let lastRefresh = 0
     let lastPercent = -1
@@ -519,6 +523,7 @@ export default function ExportDialog({
         failed: errors.size,
         percent,
         ...(incomplete ? { incomplete } : {}),
+        ...(fallbacks ? { fallbacks } : {}),
       })
     }
     function advance(fraction: number) {
@@ -550,7 +555,7 @@ export default function ExportDialog({
         setProgress({
           id,
           done: written.size + success.length + skipped.length,
-          total: desktop ? count : batch.length,
+          total: count,
           name,
           detail: !!detail,
         })
@@ -564,24 +569,28 @@ export default function ExportDialog({
           })
           if (signal.aborted) break
           blob = file.blob
+          let actual = name
           if (desktop) {
             const bytes = new Uint8Array(await blob.arrayBuffer())
             if (signal.aborted) break
             networkStage(tr('正在写入 · '))
             // A write already in flight must finish and count towards the saved photos.
-            const actual = await desktop.writeExport(folder, name, bytes)
-            if (file.warnings?.length) incomplete++
-            saved.set(id, {
-              name: actual,
-              folder,
-              width: file.width,
-              height: file.height,
-              bytes: file.quality || look || previewedId === id ? blob.size : undefined,
-              quality: file.quality,
-              warnings: file.warnings,
-              backend: file.backend,
-            })
+            actual = await desktop.writeExport(folder, name, bytes)
           }
+          if (file.warnings?.length) incomplete++
+          if (file.fallback) fallbacks++
+          saved.set(id, {
+            name: actual,
+            folder,
+            width: file.width,
+            height: file.height,
+            bytes: file.quality || look || previewedId === id || file.backend || file.fallback ? blob.size : undefined,
+            quality: file.quality,
+            warnings: file.warnings,
+            backend: file.backend,
+            fallback: file.fallback,
+            format: request.format,
+          })
         } catch (err) {
           if (signal.aborted) break
           skipped.push(id)
@@ -602,6 +611,9 @@ export default function ExportDialog({
       if (success.length) {
         if (zip) download(zip.finish(), 'ImageStride_' + success.length + '张.zip')
         else if (single) download(single, batch[0].name)
+        // The browser can only confirm a download was initiated. Keep the same
+        // per-file rendering details available after the proof blob is released.
+        if (!desktop) setWritten(saved)
         // A temporary look is not the library's current edit. Keep existing
         // export badges intact without claiming this variant is that version.
         if (!look) onExported(source.projectId, success)
@@ -630,7 +642,8 @@ export default function ExportDialog({
         setDone(true)
         const kept = updateLibrary({ ...library, last: settings })
         const result = desktop ? tr('已导出 {0} 张照片', saved.size) : tr('已发起下载，请在浏览器下载列表中查看')
-        const note = incomplete ? tr(' · {0} 张有预设提示', incomplete) : ''
+        const note = (incomplete ? tr(' · {0} 张有预设提示', incomplete) : '') +
+          (fallbacks ? tr(' · {0} 张已切换为普通导出', fallbacks) : '')
         setMessage(result + note + (kept ? '' : tr(' · 本机未能记住此次参数')))
         publish('done')
       }
@@ -811,13 +824,18 @@ export default function ExportDialog({
           )}
           {fileBytes !== undefined && (
             <small className="ex-proof" title={tr('{0} 字节', fileBytes)} aria-live="polite">
-              {receipt ? tr('已写入') : trialName} {fileSize(fileBytes)}
+              {receipt ? tr(desktop ? '已写入' : '已发起下载') : trialName} {fileSize(fileBytes)}
               {fileQuality !== undefined && tr(' · 质量 {0}%', fileQuality)}
             </small>
           )}
-          {backend && (
+          {outcome?.backend && (
             <small role="status" className="ex-precision-status">
-              {backendLabel(backend)}
+              {backendLabel(outcome.backend)} · {tr((receipt?.format ?? format) === 'image/jpeg' ? '8 位 sRGB' : '16 位 sRGB')}
+            </small>
+          )}
+          {outcome?.fallback && (
+            <small role="status" className="ex-precision-status ex-fallback">
+              {tr('已切换为普通导出 · 8 位 · {0}', tr(outcome.fallback))}
             </small>
           )}
           {currentProof?.error && (
@@ -878,7 +896,9 @@ export default function ExportDialog({
                   >
                     <span>{i + 1}</span>
                     <span>{actual}</span>
-                    {saved && <Check size={13} aria-label={tr('已写入')} />}
+                    {saved?.fallback
+                      ? <TriangleAlert size={13} className="ex-fallback" aria-label={tr('精度回退')} />
+                      : saved && <Check size={13} aria-label={tr(desktop ? '已写入' : '已发起下载')} />}
                   </button>
                 )
               })}
@@ -945,7 +965,10 @@ export default function ExportDialog({
               </div>
             </div>
             <details className="ex-precision">
-              <summary>{tr('高级输出')}{precision && ' · ' + tr('高精度处理')}</summary>
+              <summary>
+                {tr('高级输出')}
+                {precision ? ' · ' + tr('高精度处理') : automatic ? ' · ' + tr('自动选择精度') : ''}
+              </summary>
               <label>
                 <input
                   type="checkbox"
@@ -956,12 +979,14 @@ export default function ExportDialog({
                     if (!e.target.checked && selectedFormat === 'image/tiff') setFormat('image/png')
                   }}
                 />
-                {tr('高精度处理')}
+                {tr('高精度处理')} · {tr('不允许回退')}
               </label>
               <small>
                 {transparent
                   ? tr('含透明区域的照片使用普通 PNG 导出。')
-                  : tr('适用于相机 RAW 或 RGB 16 位 sRGB PNG。自动选择 WebGPU 或 CPU。')}
+                  : automatic
+                    ? tr('本张优先使用高精度。遇到不兼容的效果时，自动切换为普通导出以保留效果。')
+                    : tr('适用于相机 RAW 或 RGB 16 位 sRGB PNG。自动选择 WebGPU 或 CPU。')}
               </small>
               {precision && (
                 <small>{tr('PNG 和 TIFF 为 16 位，JPEG 为 8 位。部分效果需要普通导出，请先预览。')}</small>

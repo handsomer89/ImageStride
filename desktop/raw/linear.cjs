@@ -1,5 +1,7 @@
 'use strict'
 
+const { maxLinearBytes } = require('./linear-limit.mjs')
+
 const { stat } = require('node:fs/promises')
 const { extname, join } = require('node:path')
 const { Worker } = require('node:worker_threads')
@@ -55,10 +57,10 @@ async function readPrecisionRaw(catalog, id, { fbdd = 0, recover = false, signal
 
 // Passing a large ArrayBuffer directly to Response copies the complete frame.
 // A pulled stream keeps a single backing store until Electron has drained it.
-function frameResponse({ data, ...metadata }) {
+function frameResponse({ data, ...metadata }, revision) {
   const { width, height } = metadata
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 ||
-    width > 65535 || height > 65535 || width * height > 96_000_000 ||
+    width > 65535 || height > 65535 || width * height * 6 > maxLinearBytes ||
     !(data instanceof ArrayBuffer) || data.byteLength !== width * height * 6)
     throw Error('RAW 线性数据与请求不符')
   let offset = 0
@@ -76,8 +78,18 @@ function frameResponse({ data, ...metadata }) {
       'Content-Length': String(data.byteLength),
       'Cache-Control': 'no-store',
       'X-ImageStride-Frame': JSON.stringify(metadata),
+      ...(revision && { 'X-ImageStride-Revision': revision }),
     },
   })
 }
 
-module.exports = { readPrecisionRaw, frameResponse }
+// Revalidate a resident frame without decoding it or revealing the source path.
+async function linearRevision(catalog, id) {
+  const file = catalog.original(id)
+  const info = await stat(file, { bigint: true })
+  if (!info.isFile() || file !== catalog.original(id)) throw Error('原片不可读')
+  return require('node:crypto').createHash('sha256')
+    .update(JSON.stringify([file, info.dev, info.ino, info.ctimeNs, info.mtimeNs, info.size].map(String)))
+    .digest('hex')
+}
+module.exports = { readPrecisionRaw, frameResponse, linearRevision }

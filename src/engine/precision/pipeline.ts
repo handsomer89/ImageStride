@@ -1,7 +1,7 @@
 import type { Edit } from '../../core/model.ts'
 import { checkSurface, type LinearSurface, type Rgb16 } from './surface.ts'
 import { renderCpu, unsupportedEdit } from './cpu.ts'
-import { renderWebGpu } from './webgpu.ts'
+import { renderWebGpu, type GpuSession } from './webgpu.ts'
 
 export type PrecisionBackend =
   | { kind: 'webgpu'; adapter: string; intermediate: string }
@@ -17,13 +17,14 @@ export async function renderPrecision(
   edit: Edit,
   maxEdge = 0,
   hardware = true,
+  session?: GpuSession,
 ): Promise<Result> {
   checkSurface(input)
   if (!Number.isInteger(maxEdge) || maxEdge < 0 || maxEdge > 65535) throw Error('高精度像素格式无效')
   if (unsupportedEdit(edit)) throw Error('部分效果需要普通导出，请关闭高精度处理以保留全部效果')
   let reason = 'disabled'
   if (hardware) {
-    const result = await renderWebGpu(input, edit, maxEdge).catch(() => ({ reason: 'device' }))
+    const result = await renderWebGpu(input, edit, maxEdge, { session }).catch(() => ({ reason: 'device' }))
     if ('image' in result) {
       const { image, adapter, intermediate } = result
       return { image, backend: { kind: 'webgpu', adapter, intermediate } }

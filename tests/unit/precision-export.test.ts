@@ -2,9 +2,12 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { crc32, deflateSync } from 'node:zlib'
 import { blank, type Photo } from '../../src/core/model.ts'
+import { precisionRoute, setPrecisionEnabled } from '../../src/engine/precision/policy.ts'
+import { developDefaults } from '../../src/engine/develop/settings.ts'
+import { JpegSizeError } from '../../src/features/export/jpegLimit.ts'
 import { readPng16 } from '../../src/engine/precision/png.ts'
 import { encodeRgb16, outputSrgbIcc } from '../../src/engine/precision/encode.ts'
-import { OutputEncoder, outputKey, type OutputRequest } from '../../src/features/export/encodeOutput.ts'
+import { OutputEncoder, outputKey, type OutputRequest, type RenderPhoto } from '../../src/features/export/encodeOutput.ts'
 import { defaultSettings, planFiles, readExports } from '../../src/features/export/exportPresets.ts'
 import { translate } from '../../src/i18n/index.ts'
 
@@ -137,4 +140,160 @@ test('advanced output settings do not opt old export presets in, and filenames m
   assert.equal(planFiles([photo], { kind: 'suffix', text: '' }, 'image/tiff')[0].name, 'a.tiff')
   for (const key of ['高级输出', '高精度处理', '部分效果需要普通导出，请关闭高精度处理以保留全部效果', 'WebGPU 不可用'])
     assert.doesNotMatch(translate('en-US', key), /\p{Script=Han}/u)
+})
+
+const automatic: OutputRequest = {
+  ...request, precision: undefined, photo: { ...photo, raw: true, precisionSource: 'raw' },
+}
+const standard = async () => ({
+  width: 2, height: 5,
+  toBlob(done: BlobCallback, type: string) { done(new Blob(['8-bit'], { type })) },
+}) as HTMLCanvasElement
+
+test('new RAW and RGB16 PNG use precision automatically, old photos and disabled workspaces keep standard output', async () => {
+  const attempts: Photo[] = []
+  const encoder = new OutputEncoder(async prepared => {
+    attempts.push(prepared)
+    return {
+      width: 2, height: 5, backend: { kind: 'cpu', reason: 'software' },
+      encode: async type => new Blob(['precision'], { type }),
+      release: noop,
+    }
+  })
+  const png16: Photo = { ...photo, name: 'ramp.png', precisionSource: 'png16' }
+  const raw = automatic.photo
+  const jpeg: OutputRequest = { ...automatic, format: 'image/jpeg' }
+  const proof = await encoder.prepare(jpeg, neverCanvas, signal, noop, true)
+  assert.equal(proof.backend?.kind, 'cpu')
+  assert.equal(proof.fallback, undefined)
+  assert.equal(await encoder.prepare(jpeg, neverCanvas, signal, noop), proof)
+  assert.equal((await encoder.prepare({ ...automatic, photo: png16 }, neverCanvas, signal, noop)).backend?.kind, 'cpu')
+  for (const legacy of [{ ...raw, precisionSource: undefined }, { ...png16, precisionSource: undefined }, { ...png16, transparent: true }]) {
+    const file = await encoder.prepare({ ...automatic, photo: legacy }, standard, signal, noop)
+    assert.equal(file.backend, undefined)
+    assert.equal(file.fallback, undefined)
+  }
+  const key = outputKey(automatic)
+  const snapshot = { ...automatic, route: precisionRoute(raw) }
+  assert.equal(outputKey(snapshot), key)
+  try {
+    setPrecisionEnabled(false)
+    assert.notEqual(outputKey(automatic), key)
+    assert.equal(outputKey(snapshot), key)
+    const ordinary = await encoder.prepare(automatic, standard, signal, noop, true)
+    assert.equal(ordinary.backend, undefined)
+    assert.equal(ordinary.fallback, undefined)
+    assert.ok((await encoder.prepare(snapshot, neverCanvas, signal, noop)).backend)
+  } finally {
+    setPrecisionEnabled(true)
+  }
+  assert.deepEqual(attempts, [raw, png16, raw])
+})
+
+test('incompatible export look keeps its analysis, every edit and warnings on standard fallback', async () => {
+  const image = structuredClone(automatic.photo)
+  image.edit.values.exposure = 0.4
+  image.edit.develop = { ...developDefaults, neural: 67, model: 'denoise' }
+  const decoded = { width: 2, height: 5 } as HTMLCanvasElement
+  let analyses = 0, renders = 0, precise = 0
+  const look = {
+    key: 'denoise',
+    async prepare() {
+      analyses++
+      return { photo: image, decoded, warnings: ['未识别到衣物'] }
+    },
+  }
+  const encoder = new OutputEncoder(async () => { precise++; throw Error('unexpected') })
+  const render: RenderPhoto = async (prepared, _edge, _detail, _noise, canvas) => {
+    renders++
+    assert.equal(prepared, image)
+    assert.equal(prepared.edit.develop?.neural, 67)
+    assert.equal(prepared.edit.values.exposure, 0.4)
+    assert.equal(canvas, decoded)
+    assert.deepEqual([canvas.width, canvas.height], [2, 5])
+    return standard()
+  }
+  const spec = { ...automatic, look }
+  const proof = await encoder.prepare(spec, render, signal, noop, true)
+  assert.equal(proof.backend, undefined)
+  assert.equal(proof.fallback, 'AI 降噪')
+  assert.deepEqual(proof.warnings, ['未识别到衣物'])
+  assert.equal(await encoder.prepare(spec, render, signal, noop), proof)
+  assert.deepEqual([analyses, renders, precise], [1, 1, 0])
+})
+
+test('automatic fallback covers decoder errors and codec failure after a retained proof, without a second analysis', async () => {
+  let analyses = 0, releases = 0, renders = 0
+  const look = {
+    key: 'exposure',
+    async prepare() {
+      analyses++
+      const image = structuredClone(automatic.photo)
+      image.edit.values.exposure = -0.5
+      return { photo: image }
+    },
+  }
+  const render: RenderPhoto = async prepared => {
+    renders++
+    assert.equal(prepared.edit.values.exposure, -0.5)
+    return standard()
+  }
+  const encoder = new OutputEncoder(async () => ({
+    width: 2, height: 5, backend: { kind: 'cpu', reason: 'software' },
+    encode: async type => {
+      if (type === 'image/png') throw Error('private codec diagnostic')
+      return new Blob(['ok'], { type })
+    },
+    release: () => { releases++ },
+  }))
+  const spec = { ...automatic, look }
+  const jpeg: OutputRequest = { ...spec, format: 'image/jpeg' }
+  assert.ok((await encoder.prepare(jpeg, neverCanvas, signal, noop, true)).backend)
+  const proof = await encoder.prepare(spec, render, signal, noop, true)
+  assert.equal(proof.fallback, '高精度编码失败')
+  assert.equal(proof.backend, undefined)
+  assert.equal(proof.blob.type, 'image/png')
+  assert.equal(await encoder.prepare(spec, neverCanvas, signal, noop), proof)
+  assert.deepEqual([analyses, releases, renders], [1, 1, 1])
+  for (const [message, reason] of [['private decode diagnostic', '无法读取或处理高精度原片'], ['可用内存不足', '可用内存不足']]) {
+    const failed = new OutputEncoder(async () => { throw Error(message) })
+    const file = await failed.prepare(spec, render, signal, noop)
+    assert.equal(file.fallback, reason)
+    await assert.rejects(failed.prepare({ ...spec, precision: true }, neverCanvas, signal, noop), { message })
+  }
+})
+
+test('automatic handling never retries cancellation or an impossible JPEG limit through standard rendering', async () => {
+  let releases = 0
+  const encoder = new OutputEncoder(async () => ({
+    width: 2, height: 5, backend: { kind: 'cpu', reason: 'software' },
+    encode: async type => new Blob(['too big'], { type }),
+    release: () => { releases++ },
+  }))
+  await assert.rejects(encoder.prepare({
+    ...automatic, format: 'image/jpeg', jpegLimit: { value: 0.001, unit: 'KiB' },
+  }, neverCanvas, signal, noop), JpegSizeError)
+  assert.equal(releases, 1)
+  const controller = new AbortController()
+  const stopped = new OutputEncoder(async () => {
+    controller.abort()
+    throw Error('late response')
+  })
+  await assert.rejects(stopped.prepare(automatic, neverCanvas, controller.signal, noop), { name: 'AbortError' })
+})
+
+test('automatic export respects the actual output size over a stored enlargement', async () => {
+  const spec = { ...automatic, photo: structuredClone(automatic.photo) }
+  spec.photo.edit.detail = { model: 'bicubic', strength: 0 }
+  const encoder = new OutputEncoder(async () => ({
+    width: 2, height: 5, backend: { kind: 'cpu', reason: 'software' },
+    encode: async type => new Blob(['ok'], { type }),
+    release: noop,
+  }))
+  assert.ok((await encoder.prepare(spec, neverCanvas, signal, noop)).backend)
+  const doubled = await encoder.prepare({ ...spec, detail: spec.photo.edit.detail }, async (_photo, _edge, detail) => {
+    assert.equal(detail?.model, 'bicubic')
+    return standard()
+  }, signal, noop)
+  assert.equal(doubled.fallback, '放大 2 倍')
 })

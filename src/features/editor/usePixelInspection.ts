@@ -1,6 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Photo } from '../../core/model'
 import { fullSize } from '../../engine/fullSize'
+import { preparePrecision } from '../../engine/precision/client'
+import { hasResident } from '../../engine/precision/input'
+import { precisionFallbackReason, precisionRoute } from '../../engine/precision/policy'
 import { outputFor, sourceFor } from '../../engine/render'
 import { desktop } from '../../platform/desktop'
 import { loadFile } from '../../platform/storage'
@@ -10,7 +13,27 @@ import { fitsPreview, needsDetail } from './previewQuality'
 
 const jobs = new InspectionQueue()
 type Request = { photo: Photo; automatic: boolean; view?: object }
-type Check = { request: Request; message: string; frame?: HTMLCanvasElement; failed?: boolean }
+type Frame = HTMLCanvasElement | ImageBitmap
+type Check = { request: Request; message: string; frame?: Frame; failed?: boolean }
+function release(frame: Frame) {
+  if ('close' in frame) frame.close()
+  else clearFrame(frame)
+}
+
+async function inspectPrecision(photo: Photo, automatic: boolean, signal: AbortSignal) {
+  // Gestures must not start a fresh RAW decode. Bound speculative PNG
+  // inflation to the same 25 MP limit used for browser previews.
+  if (automatic && (photo.raw ? !hasResident(photo) : photo.width * photo.height > 25_000_000))
+    throw Error('当前资源不足')
+  const frame = await preparePrecision(photo, 0, signal)
+  try {
+    signal.throwIfAborted()
+    return await frame.display(signal)
+  } finally {
+    frame.release()
+  }
+}
+
 const failure = (reason: unknown) =>
   reason instanceof Error && reason.message ? reason.message : '检查原片位置和可用内存后重试'
 
@@ -27,7 +50,8 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
   // Ratings and labels do not change pixels. A reload or compute change does.
   const photo = useMemo(
     () => current && { ...current },
-    [current?.id, current?.edit, current?.width, current?.height, current?.raw, current?.sample, revision, settings],
+    [current?.id, current?.edit, current?.width, current?.height, current?.raw, current?.sample,
+      current?.precisionSource, current?.transparent, revision, settings],
   )
   const [request, setRequest] = useState<Request>()
   const [check, setCheck] = useState<Check>()
@@ -79,12 +103,12 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
     const { photo, automatic } = active
     const controller = new AbortController()
     const { signal } = controller
-    let owned: HTMLCanvasElement | undefined
+    let owned: Frame | undefined
     const report = (message: string) => {
       if (!signal.aborted) setCheck({ request: active, message })
     }
     const preempt = () => {
-      if (owned) clearFrame(owned)
+      if (owned) release(owned)
       owned = undefined
       close()
     }
@@ -98,8 +122,12 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
           throw Error('当前资源不足')
         signal.throwIfAborted()
         report('加载高清…')
-        return outputFor(photo, 0, false, undefined, { signal })
       }
+      // A failed high-depth read leaves the matching proxy on screen.
+      // Substituting the ordinary pipeline would change the rendering.
+      if (precisionRoute(photo) === 'auto' && !precisionFallbackReason(photo))
+        return inspectPrecision(photo, automatic, signal)
+      if (automatic) return outputFor(photo, 0, false, undefined, { signal })
       const source = await sourceFor(photo, 0, signal)
       report(photo.edit.develop?.neural ? '正在原尺寸降噪' : '正在合成原尺寸画面')
       return outputFor(
@@ -122,9 +150,9 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
       )
     }
     if (automatic) signal.addEventListener('abort', preempt)
-    jobs.run(signal, prepare, clearFrame).then(
+    jobs.run(signal, prepare, release).then(
       (frame) => {
-        if (signal.aborted) return clearFrame(frame)
+        if (signal.aborted) return release(frame)
         owned = frame
         setCheck({ request: active, frame, message: '原片检查' })
       },
@@ -138,7 +166,7 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
     return () => {
       signal.removeEventListener('abort', preempt)
       controller.abort()
-      if (owned) clearFrame(owned)
+      if (owned) release(owned)
     }
   }, [active, request])
 

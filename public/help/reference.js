@@ -171,7 +171,7 @@ window.ImageStrideHelp.push(
         <li><strong>JPEG。</strong> 适合一般分享。图片质量范围 1%–100%，初始为 95%。质量越高通常体积越大。开启「限制文件大小」后，此数值改为质量上限。</li>
         <li><strong>PNG。</strong> 无损保存本次渲染像素，保留透明度。选中照片中只要有一张含透明区域或使用透明背景，整批会切到 PNG，JPEG 和大小限制停用。想让其他照片保持 JPEG，请拆成两批。</li>
       </ul>
-      <p>工作区与普通导出使用 8 位 sRGB。要交付 16 位 PNG 或 TIFF，请看<a href="#precision-export">高级输出</a>。导出不保留完整 EXIF，也不提供 ICC 软打样。请另存原片。</p>
+      <p>普通导出为 8 位。想保留细微色阶，请看<a href="#precision-export">16 位 PNG 和 TIFF</a>。导出不保留完整 EXIF，也不提供 ICC 软打样，请保管好原片。</p>
       <h3>输出尺寸</h3>
       <table>
         <thead><tr><th>选项</th><th>最终尺寸</th></tr></thead>
@@ -199,17 +199,32 @@ window.ImageStrideHelp.push(
         <li>改尺寸、格式、质量或预设后要重新预览。最近一次检查的本张成片在参数一致时可直接用于正式导出。只改文件名或文件夹不影响画面。</li>
         <li>点「选择文件夹」，核对位置，再点「导出 N 张」或「后台导出」。完成后点「打开文件夹」复查。想复用命名和尺寸，请看<a href="#batch">批量及导出方案</a>。</li>
       </ol>
-      <h3 id="precision-export">高级输出 · 16 位 PNG、TIFF 与 WebGPU</h3>
-      <p>一般分享沿用普通导出即可。要继续精细调整渐变或暗部，先试一张原片。主画布、直方图和「原片检查」仍是普通预览，最终颜色请以导出预览为准。</p>
+      <h3 id="precision-export">自动选择精度与高级输出 · 16 位 PNG、TIFF</h3>
       <ol>
-        <li>选择可解码的三通道相机 RAW，或无透明通道、非交错、无 EXIF 的静态 RGB 16 位 PNG。PNG 无色彩标记时按 sRGB 处理，支持标准 sRGB 标记和本软件写出的 ICC。其他 ICC、广色域、HDR 标记、8 位原片和示例照片请用普通导出。TIFF 仅用于输出。</li>
-        <li>需要保留亮部时，先到<a href="#raw">RAW 影调</a>开启「高光保护」。按 <kbd>Ctrl+E</kbd>，展开「高级输出」，勾选默认关闭的「高精度处理」。选「原尺寸」或「限制长边」，再选 PNG（16 位无损压缩）、TIFF（16 位无压缩）或 JPEG（8 位有损）。三种高精度输出均嵌入 sRGB ICC，JPEG 限额包含配置文件。可将选项保存到导出方案。</li>
-        <li>点「预览本张」或「试算本张」，再点「放大检查」。左侧显示实际后端。启用硬件加速且显卡和全部效果适用时，自动选择 WebGPU。仅有软件适配器、显卡资源不足、设备中断或需要额外效果时，改用 CPU FP32 并说明原因。屏幕显示转换为 8 位，不会改写 16 位文件。</li>
+        <li><strong>日常使用。</strong> 新导入的兼容 RAW 和 16 位 RGB PNG 默认在工作区和导出时优先使用高精度。旧照片沿用原处理方式。按 <kbd>Ctrl+E</kbd>，选「原尺寸」或「限制长边」。直接选 PNG 可获得 16 位无损成片，JPEG 为 8 位有损。二者都可能因编辑或资源限制切换为普通导出。</li>
+        <li><strong>必须高精度时。</strong> 展开「高级输出」，勾选「高精度处理 · 不允许回退」。此时还可选 16 位无压缩 TIFF。遇到不兼容的照片、效果或资源限制时，该张会报错并停止。要保留效果继续导出，可取消勾选。导出方案会记住这项要求。</li>
+        <li><strong>核对结果。</strong> 点「预览本张」或「试算本张」，再点「放大检查」。左侧显示实际处理方式和文件位深。自动切到普通导出时会说明原因，成片为 8 位。完成后选中清单里的文件复查，桌面端可点「精度回退」筛选。</li>
       </ol>
-      <p>线性 RAW 不自动提亮，成片可能比主画布暗。请检查预览，按需返回调色调整曝光。「高光保护」在高精度输出中尝试恢复并平滑压缩亮部，不额外提亮一档。原片完全过曝的纹理无法补回。原生线性解码不可用时，关闭「高精度处理」可继续用普通导出。</p>
-      <p>支持旋转、镜像、裁剪、缩小、曝光、白平衡、光线与颜色、暗角、曲线和 Cube 滤镜。径向、线性和亮度范围的局部调色可用 WebGPU，羽化为 0 时转 CPU。RAW 影调曲线、基础锐化与颗粒、混色、智能选区调色、无保护的手动液化及后调色可由 CPU 处理。已有智能选区沿用原蒙版权重。</p>
-      <aside class="warning">透明背景、图层、AI 降噪、解码后的细节降噪与锐化、人像或衣物精修、补光、景深、修复、液化保护和放大请使用普通导出。遇到不兼容的效果或原片时会提示并停止该张，关闭「高精度处理」再试，避免漏掉效果。已选透明照片时不能套用高精度方案。</aside>
-      <p>每张原片最多 512 MiB、9600 万像素、单边 65535 像素，仍受解码器和内存限制。程序分块计算，缩小输出仍需完整读取原片。高精度预览只暂存最近一张的 16 位渲染结果，关闭窗口或完成任务后释放。内存紧张时请分批处理，或使用普通导出。</p>`,
+      <p>三种高精度输出都嵌入 sRGB ICC。自动回退的 JPEG 也嵌入该配置文件，文件大小限制包含这些字节。TIFF 仅供输出。工作区显示和切换方法见<a href="#precision-preview">画布精度</a>及<a href="#precision-settings">性能设置</a>。</p>
+      <h3 id="precision-limits">WebGPU、CPU 和普通处理分别适合哪些照片</h3>
+      <p>原片可用三通道相机 RAW，或静态、非交错、无透明通道和 EXIF 的 16 位 RGB PNG。PNG 无标记时按 sRGB 处理，支持标准 sRGB 标记和本软件写出的 ICC。其他 ICC、广色域、HDR 标记、8 位照片和示例图请用普通处理。</p>
+      <p>线性 RAW 不自动提亮。需要保留白纱或花瓣层次时，先试<a href="#raw">高光保护</a>，再调整曝光。普通处理与高精度处理的亮度可能不同，切换后请重新预览。</p>
+      <ul>
+        <li><strong>WebGPU。</strong> 显卡、资源和所有编辑均适用时，使用 16F 纹理加精度补偿。支持旋转、翻转、裁剪、缩小、曝光、白平衡、曲线、Cube 滤镜及径向、线性和亮度范围局部调色。羽化为 0 时转 CPU。</li>
+        <li><strong>CPU FP32。</strong> WebGPU 不可用或中断时仍可高精度计算。RAW 影调、基础锐化与颗粒、混色、蒙版笔刷、智能选区调色、五官和脸型调整、身体塑形、手动液化与后调色可由 CPU 处理。人像形变沿用已定位的关键点。不透明原背景可保留液化保护和冻结区域。</li>
+        <li><strong>普通处理。</strong> 美肤、修复、衣物精修、AI 降噪、解码后的细节降噪与锐化、换背景、补光、景深、图层和放大等需要普通处理。自动模式会保留这些效果，透明照片使用普通 PNG。</li>
+      </ul>
+      <p>每张原文件最多 512 MiB，单边最多 65535 像素。RGB16 原图缓冲上限为 576 MiB，按宽 × 高 × 6 字节计算。输出、解码和暂存另占内存。裁剪或缩小仍需读取完整原片，实际可用尺寸还取决于解码器和剩余内存。内存紧张时先关闭占用较大的程序。</p>
+      <div lang="en">
+        <h3 id="precision-english">Automatic precision · RAW, 16-bit PNG, TIFF and WebGPU</h3>
+        <ol>
+          <li><strong>Start with a new import.</strong> Compatible RAW and 16-bit RGB PNG files use high precision automatically. Existing photos keep their previous processing. To switch it off, open Settings → Performance → Advanced · Image precision and clear Automatic precision. In a browser, skip Performance.</li>
+          <li><strong>Check the canvas.</strong> Hover over the photo dimensions to see High precision · CPU or WebGPU. The status area explains a switch to standard processing. Sliders use a smaller preview. Inspect Original renders at full size when resources allow. The canvas and AI inputs are 8-bit. Linear RAW skips automatic brightening. Try Develop → RAW tone → Protect highlights before adjusting exposure.</li>
+          <li><strong>Export.</strong> Press <kbd>Ctrl+E</kbd> and choose Original size or Limit long edge. High precision produces 16-bit PNG or 8-bit JPEG with an sRGB ICC profile. For uncompressed 16-bit TIFF or a strict requirement, select Advanced output → High-precision processing · No fallback. Incompatible photos stop with an error.</li>
+          <li><strong>Verify.</strong> Select Preview photo or Estimate photo, then Zoom in. Check the backend and bit depth. Automatic mode keeps edits such as skin smoothing, AI denoise and layers by switching to standard 8-bit export. Check Precision fallback in the desktop export list.</li>
+        </ol>
+        <p>CPU FP32 can retain high precision when WebGPU is unavailable. Face and body reshaping, manual liquify, background protection and freezing work on opaque originals. PNG input must be a static, non-interlaced sRGB image without alpha or EXIF. Untagged PNGs are treated as sRGB. The precision reader accepts ImageStride’s own ICC profile. The source limit is 512 MiB and 65,535 pixels per side. The 576 MiB RGB16 buffer limit excludes output and temporary storage. Available memory can reduce these limits.</p>
+      </div>`,
   },
   {
     id: 'batch',
@@ -233,13 +248,13 @@ window.ImageStrideHelp.push(
           <tr><td>无损原尺寸 · PNG</td><td>保留裁剪后尺寸和透明度，加「_精修」。</td></tr>
         </tbody>
       </table>
-      <p>设好格式、质量、大小限制、尺寸、相关强度和命名规则后，点「保存方案」。下次从「我的方案」选取。同名可点「替换同名方案」。选中已有方案，点垃圾桶并确认可删除。</p>
+      <p>设好格式、精度要求、质量、大小限制、尺寸、相关强度和命名规则后，点「保存方案」。下次从「我的方案」选取。同名可点「替换同名方案」。选中已有方案，点垃圾桶并确认可删除。</p>
       <p>「沿用上次」恢复上次完整成功导出的参数。关闭、取消或有失败项时仍沿用之前成功的设置。两种复用方式均不保存照片、文件夹授权或临时修图预设。每次需重新选目录，超清沿用当前模型选择。</p>
       <h3>查看、取消和重试</h3>
       <ol>
-        <li>普通导出运行时按 Esc、点收起或「继续编辑」回到工作区。点顶栏进度或按 <kbd>Ctrl+S</kbd> 查看本次任务。切换项目后也能找回。</li>
-        <li>批次按开始时的照片、版本和顺序执行。之后的编辑不会写入旧任务。普通导出完成时，仅为编辑版本仍一致的照片添加「已导出」标记。</li>
-        <li>点「失败」逐张看原因。可换文件夹、点「调整剩余项」改输出参数，再点「重试失败项」。已成功的文件留在原目录。「预设提示」表示已有文件写出，应复查提示中的效果。</li>
+        <li>桌面端导出运行时按 Esc、点收起或「继续编辑」回到工作区。点顶栏进度或按 <kbd>Ctrl+S</kbd> 查看本次任务。切换项目后也能找回。</li>
+        <li>批次按开始时的照片、版本和顺序执行。之后的编辑不会写入旧任务。按当前编辑导出完成时，仅为版本仍一致的照片添加「已导出」标记。</li>
+        <li>点「失败」逐张看原因。可换文件夹、点「调整剩余项」改输出参数，再点「重试失败项」。已成功的文件留在原目录。「预设提示」和「精度回退」都表示文件已写出。前者提醒核对预设效果，后者列出<a href="#precision-export">自动切到普通导出</a>的照片。</li>
         <li>点「取消导出」后，正在写入的照片可能先完成。「继续导出」只处理剩余项。「结束任务」清除未完成列表，保留已写文件。成功后点「完成」可开始新批次。</li>
       </ol>
       <aside>同一时间处理一个批次。任务仅在本次运行期间保留，退出应用后无法续接。关闭软件前请等任务完成，核对清单和目标目录。</aside>`,
@@ -363,7 +378,7 @@ window.ImageStrideHelp.push(
         <dt>为什么 JPEG 变灰、放大选不了？</dt>
         <dd>先检查透明图、透明背景和临时预设，必要时分批。放大需检查最终裁剪尺寸以及所选模型。<a href="#export">查看格式和尺寸限制</a>。</dd>
         <dt>预览清楚，导出不一样。</dt>
-        <dd>核对输出长边、放大方式、JPEG 质量限制和临时预设。重新点「预览本张」或「试算本张」后再「放大检查」。画布和原片检查都不包含最终压缩。若有「预设提示」，逐项检查回退与跳过的步骤。</dd>
+        <dd>核对输出长边、放大方式、JPEG 质量限制和临时预设。重新点「预览本张」或「试算本张」后再「放大检查」。画布和原片检查都不包含最终压缩。另请核对预览中的位深和<a href="#precision-limits">精度回退原因</a>，以及「预设提示」中跳过的步骤。</dd>
         <dt>部分文件失败，要重导整批吗？</dt>
         <dd>按 Ctrl+S 找到当前任务，点「失败」查原因。修复目录权限、找回原片或调整剩余项后点「重试失败项」。临时预设要换款时另开批次。<a href="#batch">查看任务处理</a>。</dd>
       </dl>

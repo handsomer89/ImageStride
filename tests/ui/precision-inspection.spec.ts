@@ -1,0 +1,118 @@
+import { fileURLToPath } from 'node:url'
+import { expect, test, type Page } from '@playwright/test'
+import { build } from 'vite'
+import { encodeRgb16 } from '../../src/engine/precision/encode'
+
+declare global {
+  interface Window {
+    inspectTest: typeof import('../fixtures/precision-inspection')
+    memoryReads: number
+    returnedFrames: ImageBitmap[]
+  }
+}
+
+test.use({
+  viewport: { width: 760, height: 480 },
+  launchOptions: { executablePath: process.env.IMAGESTRIDE_TEST_CHROMIUM },
+})
+let script: string, style: string
+test.beforeAll(async () => {
+  const entry = fileURLToPath(new URL('../fixtures/precision-inspection.tsx', import.meta.url))
+  const result = await build({
+    configFile: false, logLevel: 'error',
+    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+    esbuild: { jsx: 'automatic' },
+    build: { write: false, target: 'es2022', lib: { entry, formats: ['iife'], name: 'inspectTest' } },
+  })
+  if (!Array.isArray(result)) throw Error('Inspection fixture build failed')
+  for (const part of result[0].output) {
+    if (part.type === 'chunk' && part.isEntry) script = part.code
+    if (part.type === 'asset' && part.fileName.endsWith('.css')) style = String(part.source)
+  }
+})
+
+const url = 'https://imagestride.invalid/'
+async function open(page: Page, mode: Parameters<Window['inspectTest']['mount']>[0], revision = 'cached') {
+  const reads: string[] = []
+  await page.route(url, route => route.fulfill({ contentType: 'text/html',
+    body: '<!doctype html><body style="height:100vh;margin:0">' }))
+  await page.route(url + 'linear-revision/grid', route => route.fulfill({ body: revision }))
+  await page.route(/\/(linear|photo)\/grid/, async route => {
+    reads.push(new URL(route.request().url()).pathname)
+    if (mode !== 'png16') return route.fulfill({ status: 404 })
+    const width = 1536, height = 960
+    const data = new Uint16Array(width * height * 3).fill(32768)
+    const png = encodeRgb16({ width, height, data }, 'png')
+    return route.fulfill({ contentType: 'image/png', body: Buffer.from(await png.arrayBuffer()) })
+  })
+  await page.goto(url)
+  await page.evaluate(() => {
+    window.memoryReads = 0
+    window.returnedFrames = []
+    Object.assign(window, { imageStride: { compact: false, async previewMemory() {
+      window.memoryReads++
+      return { ramGiB: 32, availableGiB: 15 }
+    } } })
+    const send = Worker.prototype.postMessage
+    Worker.prototype.postMessage = function (message, ...args) {
+      if (message.display) this.addEventListener('message', ({ data }) => {
+        if (data.result instanceof ImageBitmap) window.returnedFrames.push(data.result)
+      }, { once: true })
+      return Reflect.apply(send, this, [message, ...args])
+    }
+  })
+  await page.addStyleTag({ content: style })
+  await page.addScriptTag({ content: script })
+  await page.evaluate(mode => window.inspectTest.mount(mode), mode)
+  await page.getByRole('button', { name: '100%', exact: true }).click()
+  return reads
+}
+
+const tile = '.isv-pixel-tile[data-side=edited]'
+async function manual(page: Page) {
+  const menu = page.locator('details.isv-check summary')
+  if (await menu.count()) await menu.click()
+  await page.getByRole('button', { name: '原片检查', exact: true }).click()
+}
+
+for (const mode of ['raw', 'png16'] as const) {
+  test('High-depth inspection · ' + mode + ' automatic, pan, manual 1:1 and release', async ({ page }) => {
+    const reads = await open(page, mode)
+    const inspect = () => page.locator(tile).evaluate((canvas: HTMLCanvasElement) => window.inspectTest.measure(canvas))
+    await expect(page.locator(tile)).toBeVisible()
+    const first = await inspect()
+    expect(first.error).toBeLessThanOrEqual(1)
+    await page.mouse.move(625, 180)
+    await page.mouse.down()
+    await page.mouse.move(115, 180, { steps: 5 })
+    await page.mouse.up()
+    await expect(page.locator(tile)).toBeVisible()
+    const next = await inspect()
+    expect(next.x).toBeGreaterThan(first.x)
+    expect(next.error).toBeLessThanOrEqual(1)
+    await manual(page)
+    await expect(page.locator('.isv-viewer')).toHaveAttribute('data-inspection', 'ready')
+    expect((await inspect()).error).toBeLessThanOrEqual(1)
+    expect(await page.evaluate(() => window.inspectTest.resident())).toBe(mode === 'raw')
+    await page.keyboard.press('Escape')
+    await expect(page.locator(tile)).toHaveCount(0)
+    expect(reads).toEqual(mode === 'raw' ? [] : ['/photo/grid'])
+    const released = await page.evaluate(() => window.returnedFrames.map(frame => frame.width))
+    expect(released.length).toBeGreaterThan(0)
+    expect(released.every(width => !width)).toBe(true)
+  })
+}
+
+for (const mode of ['cold', 'stale', 'large'] as const) {
+  test('Automatic inspection avoids speculative decode · ' + mode, async ({ page }) => {
+    const reads = await open(page, mode === 'stale' ? 'raw' : mode, 'changed')
+    await expect.poll(() => page.evaluate(() => window.memoryReads)).toBeGreaterThan(0)
+    if (mode === 'stale') await expect.poll(() => page.evaluate(() => window.inspectTest.resident())).toBe(false)
+    await expect(page.locator('.isv-viewer')).toHaveAttribute('data-preview', 'proxy')
+    expect(reads).toEqual([])
+    await manual(page)
+    await expect(page.locator('.isv-viewer')).toHaveAttribute('data-inspection', 'error')
+    await expect(page.locator(tile)).toHaveCount(0)
+    expect(reads).toEqual([mode === 'large' ? '/photo/grid' : '/linear/grid'])
+  })
+}

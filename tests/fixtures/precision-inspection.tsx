@@ -1,0 +1,59 @@
+// Exercise the real Viewer, inspection queue, precision worker and display.
+// The desktop bridge and the originals are synthetic, with no camera files.
+import { createRoot } from 'react-dom/client'
+import { blank, type Photo } from '../../src/core/model'
+import { setHardware } from '../../src/engine/render'
+import { hasResident, rememberRaw } from '../../src/engine/precision/input'
+import Viewer from '../../src/features/editor/Viewer'
+
+let photo: Photo
+export const resident = () => hasResident(photo)
+const sample = (i: number) => (i * 577 + 113) & 65535
+export function mount(mode: 'raw' | 'cold' | 'png16' | 'large') {
+  setHardware(false)
+  const raw = mode === 'raw' || mode === 'cold'
+  const width = raw ? 3201 : mode === 'large' ? 6000 : 1536
+  const height = raw ? 2201 : mode === 'large' ? 4500 : 960
+  const edit = blank()
+  edit.softExposure = false
+  edit.values.exposure = -1
+  photo = { id: 'grid', name: 'grid', width, height, raw, precisionSource: raw ? 'raw' : 'png16',
+    thumb: '', exported: false, edit }
+  if (mode === 'raw') {
+    const data = new Uint16Array(3 * width * height)
+    for (let i = 0; i < data.length; i++) data[i] = sample(i)
+    rememberRaw(photo, {
+      width, height, data: data.buffer, channels: 3, stride: 6 * width, byteOrder: 'le',
+      transfer: 'linear', colorSpace: 'linear-srgb', format: 'rgb16', orientation: 1,
+      blackLevel: 0, whiteLevel: 65535, variant: { decoder: 'libraw-native', version: 'fixture', fbdd: 0, recover: false },
+    }, 'cached')
+  }
+  const proxy = document.createElement('canvas')
+  proxy.width = 1024
+  proxy.height = Math.round(proxy.width * height / width)
+  const noop = () => {}
+  createRoot(document.body).render(
+    <Viewer photo={photo} width={width} height={height} original={proxy} edited={proxy}
+      crop={null} filename={photo.name} mode="single" tool="hand" showOriginal={false}
+      onWarp={noop} onCrop={noop} onCancel={noop} onHeal={noop} onPickReference={noop} revision={1} />,
+  )
+}
+
+export function measure(tile: HTMLCanvasElement) {
+  const x = Number(tile.dataset.offsetX), y = Number(tile.dataset.offsetY)
+  const { width, height } = tile
+  const data = tile.getContext('2d')!.getImageData(0, 0, width, height).data
+  let error = 0
+  for (let row = 0, i = 0; row < height; row++) {
+    for (let col = 0; col < width; col++) {
+      const p = ((row + y) * photo.width + x + col) * 3
+      for (let c = 0; c < 3; c++) {
+        const v = (photo.raw ? sample(p + c) / 65535 : ((0.5 + 0.055) / 1.055) ** 2.4) / 2
+        const encoded = v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055
+        error = Math.max(error, Math.abs(data[i++] - Math.round(encoded * 255)))
+      }
+      i++
+    }
+  }
+  return { x, y, error }
+}

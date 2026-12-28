@@ -3,19 +3,23 @@
 // No full-resolution pixel transfer to the test driver or decoded output copy.
 import assert from 'node:assert/strict'
 import { mkdir, open, readdir, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { tiffHeader } from '../../desktop/export-color.mjs'
 import { makeDng } from '../fixtures/dng.mjs'
 import { expect, session, workspace } from './session.mjs'
 
-const width = 12000, height = 8000
+// Optional local copy of the public CC0 S5IIX pair. Do not download
+// automatically or write originals, models or pixel samples to a report.
+const raw = process.env.IMAGESTRIDE_TEST_RW2
+const [width, height] = raw ? basename(raw) === 'P1055419.RW2' ? [12008, 8008] : [6008, 4008] : [12000, 8000]
+if (raw) assert.match(basename(raw), /^P105541[59]\.RW2$/)
 const ctx = await workspace('precision-96mp')
-const source = join(ctx.work, 'gradient-96mp.dng')
+const source = raw ? resolve(raw) : join(ctx.work, 'gradient-96mp.dng')
 const folder = join(ctx.work, 'TIFF')
 const report = { ms: {}, peakMiB: {}, samples: 0, errors: [], linear: [] }
 const wait = { timeout: 300000 }
 await mkdir(folder)
-await writeFile(source, makeDng(1, width, height))
+if (!raw) await writeFile(source, makeDng(1, width, height))
 const original = await stat(source)
 
 try {
@@ -28,7 +32,7 @@ try {
     })
     page.on('pageerror', (e) => report.errors.push(e.message))
     page.on('response', (response) => {
-      if (new URL(response.url()).pathname.startsWith('/linear/'))
+      if (response.ok() && new URL(response.url()).pathname.startsWith('/linear/'))
         report.linear.push(JSON.parse(response.headers()['x-imagestride-frame'] ?? 'null'))
     })
     // Simultaneous working sets in Electron's app metrics. Shared pages may be
@@ -60,8 +64,13 @@ try {
       await choose([source])
       await measure('import', async () => {
         await page.keyboard.press('Control+o')
-        await expect(page.locator('.isv-meta')).toContainText('gradient-96mp.dng', wait)
-        await expect(page.locator('.isv-meta')).toContainText(/12,?000 × 8,?000/, wait)
+        await expect(page.locator('.isv-meta')).toContainText(basename(source), wait)
+        await expect(page.locator('.isv-precision')).toHaveAttribute('title', /高精度/, wait)
+        report.memory = await page.evaluate(async () => ({
+          ...(await window.imageStride.previewMemory()), compact: window.imageStride.compact,
+        }))
+        console.log('Memory', report.memory, 'proxy', await page.locator('.isv-photo canvas').first()
+          .evaluate(c => [c.width, c.height]))
         await expect(page.locator('dialog.blocker:visible, .stage-progress:visible')).toHaveCount(0, wait)
         await expect(page.locator('.export-action')).toBeEnabled(wait)
       })
@@ -94,7 +103,9 @@ try {
         assert.match(await dialog.locator('.ex-status').innerText(), /已导出 1 张照片/)
       })
       await click('完成')
-      assert.equal(report.linear.length, 1)
+      // A low-RAM profile can release the sensor after creating its proxy.
+      assert.ok(report.linear.length === 1 || report.linear.length === 2)
+      assert.ok(report.linear.every(frame => frame.variant.decoder === 'libraw-native'))
     } catch (error) {
       if (!page.isClosed()) report.message = await page.locator('body').innerText({ timeout: 1500 })
         .then(s => s.slice(-950)).catch(() => 'Renderer unavailable')
@@ -116,6 +127,12 @@ try {
     const bits = head.readUInt32LE(10 + 2 * 12 + 8)
     report.bpc = [0, 2, 4].map(i => head.readUInt16LE(bits + i))
     report.size = (await file.stat()).size
+    const row = Buffer.alloc(width * 6)
+    await file.read(row, 0, row.length, expected.length + Math.floor(height / 2) * row.length)
+    const codes = new Set()
+    for (let i = 0; i < row.length; i += 2) codes.add(row.readUInt16LE(i))
+    report.unique = codes.size
+    assert.ok(codes.size > 256)
     assert.deepEqual(report.bpc, [16, 16, 16])
     assert.equal(report.size, expected.length + width * height * 6)
   } finally {

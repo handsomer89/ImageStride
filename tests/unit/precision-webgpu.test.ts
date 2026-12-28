@@ -3,7 +3,7 @@ import test from 'node:test'
 import { blank } from '../../src/core/model.ts'
 import { defaultFinish } from '../../src/engine/finishing/settings.ts'
 import { localDefaults } from '../../src/engine/localAdjust.ts'
-import { renderWebGpu } from '../../src/engine/precision/webgpu.ts'
+import { renderWebGpu, createGpuSession } from '../../src/engine/precision/webgpu.ts'
 import { renderPrecision } from '../../src/engine/precision/pipeline.ts'
 import { renderCpu } from '../../src/engine/precision/cpu.ts'
 
@@ -68,4 +68,82 @@ test('Hard masks and finishing replay the complete edit on CPU, never a partial 
     assert.deepEqual(result.backend, { kind: 'cpu', reason: 'effects' })
     assert.deepEqual(result.image, renderCpu(input, hard, 0))
   }
+})
+
+test('Presence of a portrait stack routes the entire edit to CPU, even before any sliders move', async () => {
+  const portrait = { values: {}, people: {}, bodies: {}, manual: [], landmarks: { faces: [], bodies: [] } }
+  const request = { ...blank(), portrait }
+  request.values.exposure = -.7
+  assert.deepEqual(await renderWebGpu(input, request, 0), { reason: 'effects' })
+  const result = await renderPrecision(input, request)
+  assert.deepEqual(result.backend, { kind: 'cpu', reason: 'effects' })
+  assert.deepEqual(result.image, renderCpu(input, request, 0))
+  assert.notDeepEqual(result.image, renderCpu(input, blank(), 0))
+})
+
+test('Workspace owns the adapter result, releases on close and never changes export policy', async t => {
+  const original = Object.getOwnPropertyDescriptor(navigator, 'gpu')
+  let attempts = 0
+  Object.defineProperty(navigator, 'gpu', { configurable: true, value: {
+    requestAdapter: async () => {
+      attempts++
+      return { info: { isFallbackAdapter: true } }
+    },
+  } })
+  t.after(() => {
+    if (original) Object.defineProperty(navigator, 'gpu', original)
+    else Reflect.deleteProperty(navigator, 'gpu')
+  })
+  const session = createGpuSession()
+  const reference = renderCpu(input, edit, 0)
+  for (const hardware of [false, true, true]) {
+    const result = await renderPrecision(input, edit, 0, hardware, session)
+    assert.deepEqual(result.backend, { kind: 'cpu', reason: hardware ? 'software' : 'disabled' })
+    assert.deepEqual(result.image, reference)
+  }
+  assert.equal(attempts, 1)
+  session.dispose()
+  session.dispose()
+  const closed = await renderPrecision(input, edit, 0, true, session)
+  assert.deepEqual(closed.backend, { kind: 'cpu', reason: 'device' })
+  assert.deepEqual(closed.image, reference)
+  assert.equal(attempts, 1)
+  const direct = await renderPrecision(input, edit)
+  assert.deepEqual(direct.backend, { kind: 'cpu', reason: 'software' })
+  assert.equal(attempts, 2)
+})
+
+test('Closing a workspace while the device is being created destroys the late device', async t => {
+  const original = Object.getOwnPropertyDescriptor(navigator, 'gpu')
+  const limits = new Proxy({}, { get: () => 2 ** 30 })
+  let opening!: () => void, finish!: () => void
+  const start = new Promise<void>(resolve => { opening = resolve })
+  const hold = new Promise<void>(resolve => { finish = resolve })
+  let destroyed = 0
+  const adapter = {
+    info: {}, limits, features: new Set(['core-features-and-limits']),
+    async requestDevice() {
+      opening()
+      await hold
+      return { limits, destroy: () => { destroyed++ } }
+    },
+  }
+  Object.defineProperty(navigator, 'gpu', {
+    configurable: true, value: { requestAdapter: async () => adapter },
+  })
+  t.after(() => {
+    if (original) Object.defineProperty(navigator, 'gpu', original)
+    else Reflect.deleteProperty(navigator, 'gpu')
+  })
+  const session = createGpuSession()
+  const pending = renderPrecision(input, edit, 0, true, session)
+  await start
+  const concurrent = await renderPrecision(input, edit, 0, true, session)
+  session.dispose()
+  finish()
+  for (const result of [concurrent, await pending]) {
+    assert.deepEqual(result.backend, { kind: 'cpu', reason: 'device' })
+    assert.deepEqual(result.image, renderCpu(input, edit, 0))
+  }
+  assert.equal(destroyed, 1)
 })

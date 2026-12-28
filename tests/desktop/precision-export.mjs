@@ -15,7 +15,7 @@ await writeFile(source, original)
 await session(ctx, async ({ page, btn, choose, openDevelop, numeric }) => {
   const linear = []
   page.on('response', (response) => {
-    if (new URL(response.url()).pathname.startsWith('/linear/'))
+    if (response.ok() && new URL(response.url()).pathname.startsWith('/linear/'))
       linear.push(response.headers()['x-imagestride-frame'])
   })
   await choose([source])
@@ -23,6 +23,9 @@ await session(ctx, async ({ page, btn, choose, openDevelop, numeric }) => {
   await expect(page.locator('.isv-meta')).toContainText('gradient.dng')
   await expect(page.locator('.isv-meta')).toContainText('80 × 120')
 
+  const workspaceStatus = page.locator('.isv-precision')
+  await expect(workspaceStatus).toHaveAttribute('title', /高精度/)
+  assert.equal(linear.length, 1)
   for (const format of ['TIFF', 'PNG', 'JPEG']) {
     if (format === 'PNG') {
       await openDevelop('RAW 影调')
@@ -43,9 +46,14 @@ await session(ctx, async ({ page, btn, choose, openDevelop, numeric }) => {
     const click = (name) => btn(name, dialog).click()
     await click(english ? 'Choose folder' : '选择文件夹')
     await expect(btn('TIFF', dialog)).toHaveCount(0)
-    await dialog.locator('.ex-precision summary').click()
-    await dialog.getByRole('checkbox', { name: english ? 'High-precision processing' : '高精度处理' }).check()
-    await expect(dialog).toContainText(english ? 'Linear RAW skips automatic brightening' : '线性 RAW 不自动提亮')
+    if (format === 'TIFF') {
+      await dialog.locator('.ex-precision summary').click()
+      await dialog.getByRole('checkbox', { name: '高精度处理' }).check()
+      await expect(dialog).toContainText('线性 RAW 不自动提亮')
+    } else {
+      await expect(workspaceStatus).toHaveAttribute('title', /High precision/)
+      await expect(dialog.locator('.ex-precision summary')).toContainText('Automatic precision')
+    }
     await click(format)
     if (format === 'JPEG') {
       await dialog.getByRole('checkbox', { name: 'Limit file size' }).check()
@@ -107,6 +115,6 @@ await session(ctx, async ({ page, btn, choose, openDevelop, numeric }) => {
       assert.ok(bytes.length <= 1536)
     }
   }
-  assert.equal(linear.length, 3, 'One RAW render per proof, reused by the actual export and JPEG trials')
+  assert.equal(linear.length, 2, 'One native read per RAW variant across the workspace, proofs and writes')
   assert.deepEqual(await readFile(source), original)
 })

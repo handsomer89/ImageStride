@@ -12,6 +12,7 @@ export type Job = {
   height: number
   maxEdge: number
   hardware: boolean
+  returnInput?: boolean
 }
 export type Compression = { format: 'image/png' | 'image/jpeg' | 'image/tiff'; quality: number }
 
@@ -37,9 +38,17 @@ async function compress({ format, quality }: Compression) {
   return encodeRgb16(output, format === 'image/png' ? 'png' : 'tiff')
 }
 
-self.onmessage = async ({ data }: { data: Job | Compression }) => {
+self.onmessage = async ({ data }: { data: Job | Compression | { display: true } }) => {
   try {
-    self.postMessage({ result: 'source' in data ? await prepare(data) : await compress(data) })
+    if ('display' in data) {
+      if (!output) throw Error('高精度像素格式无效')
+      const result = displayCanvas(output).transferToImageBitmap()
+      self.postMessage({ result }, { transfer: [result] })
+    } else if ('source' in data) {
+      const result = await prepare(data)
+      const original = data.returnInput && !(data.source instanceof Blob) ? data.source : undefined
+      self.postMessage({ result, original }, { transfer: original ? [original.data] : [] })
+    } else self.postMessage({ result: await compress(data) })
   } catch (error) {
     // Do not leak backend messages, paths or untranslated browser diagnostics.
     const message = error instanceof Error ? error.message : ''

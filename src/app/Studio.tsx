@@ -376,6 +376,10 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     alternative,
     notice,
     retryNoise,
+    precisionStatus,
+    precisionWarning,
+    precisionPending,
+    precisionFailed,
     healingInput,
   } = usePhoto(
     current,
@@ -387,6 +391,12 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     comparing,
     s.onCameraReady,
     !gallery && !home,
+  )
+  // A failed high-depth source has already switched to the standard frame.
+  // Keep the existing manual inspector usable on that same rendering path.
+  const inspectionPhoto = useMemo(
+    () => precisionFailed && current ? { ...current, precisionSource: undefined } : current,
+    [current, precisionFailed],
   )
   useEffect(() => {
     if (comparison && !comparing) {
@@ -1054,7 +1064,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         }
   const looks = original && (
     <Looks
-      frames={current && preview === current.edit && !draft && !overlay && !comparing && !looksJob.pending && !notice && before && processed ? {before,after:processed} : undefined}
+      frames={current && preview === current.edit && !draft && !overlay && !comparing && !looksJob.pending && !notice && !precisionPending && before && processed ? {before,after:processed} : undefined}
       onDismiss={quickLooks ? closeLooks : undefined}
       onOtherPaste={presetPasteEnabled ? pasteEffects : undefined}
       photo={current}
@@ -1496,7 +1506,11 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               >
                 {canEdit ? (
                   <Viewer
+                    precisionPending={precisionPending}
+                    precisionStatus={precisionStatus}
+                    precisionWarning={precisionWarning}
                     photo={
+                      !precisionPending &&
                       preview === current.edit &&
                       !draft &&
                       !overlay &&
@@ -1507,7 +1521,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                       !home &&
                       !s.importing &&
                       exportTask?.kind !== 'running'
-                        ? current
+                        ? inspectionPhoto
                         : undefined
                     }
                     faceBoxes={faceBoxes.layer?.source === original ? faceBoxes.layer : undefined}

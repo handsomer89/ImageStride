@@ -5,7 +5,6 @@ import { validFinish } from '../finishing/settings.ts'
 import { hasGarment } from '../garment/settings.ts'
 import { defaults } from '../imaging.ts'
 import { hasLighting } from '../lighting/settings.ts'
-import { warpField } from '../liquify.ts'
 import { validLut } from '../lut.ts'
 import { hasLocalRetouch, hasRegion } from '../masks/semantic.ts'
 import { hasPortrait } from '../portrait/settings.ts'
@@ -13,6 +12,7 @@ import { colorPipeline } from './color.ts'
 import { precisionFinish } from './finish.ts'
 import { inputSteps, outputGeometry, outputRows } from './geometry.ts'
 import { checkSurface, type LinearSurface, type Rgb16 } from './surface.ts'
+import { prepareWarp, supportsGuard, supportsPortrait } from './warp.ts'
 
 // Explicitly list bookkeeping alongside effects. A new edit field needs an
 // operator or a fallback decision before it can enter either backend.
@@ -34,7 +34,7 @@ export function unsupportedEdit(edit: Edit): string | undefined {
   if (d && (hasNoise(d) || hasMicro(d) || d.blotches)) return 'develop'
   if (d?.profile && !validProfile(d.profile)) return 'profile'
   if (a.smooth || a.even || a.brighten || edit.individuals.length) return 'skin'
-  if (edit.portrait && hasPortrait(edit.portrait)) return 'portrait'
+  if (edit.portrait && !supportsPortrait(edit.portrait)) return 'portrait'
   if (edit.repair) return 'repair'
   if (edit.complexion) return 'complexion'
   if (edit.lut?.enabled && !validLut(edit.lut)) return 'lut'
@@ -44,34 +44,12 @@ export function unsupportedEdit(edit: Edit): string | undefined {
   if (edit.background) return 'background'
   if (hasLighting(edit.lighting)) return 'lighting'
   if (edit.lens?.enabled && edit.lens.strength) return 'lens'
-  if (edit.guard?.enabled && edit.guard.strength && edit.warps.length) return 'guard'
+  if (edit.guard?.enabled && edit.guard.strength &&
+    (edit.warps.length || (edit.portrait && hasPortrait(edit.portrait))) && !supportsGuard(edit.guard)) return 'guard'
   if (edit.spots.length || edit.healing?.length) return 'healing'
   if (edit.finish !== undefined && !validFinish(edit.finish)) return 'finish'
   if (edit.detail) return 'detail'
   if (edit.layers?.length) return 'layers'
-}
-
-// Manual strokes are defined after grading. A long drag can cross the whole
-// image, so keep one temporary RGB16 source only for this operation.
-function warpTile(source: Rgb16, trace: NonNullable<ReturnType<typeof warpField>>, tile: Float32Array) {
-  const { data, width, height } = source
-  return (start: number, end: number) => {
-    const first = start * width * 3
-    for (let i = 0; i < (end - start) * width * 3; i++) tile[i] = data[first + i] / 257
-    trace(start, end, (pixel, sx, sy) => {
-      const x = Math.min(width - 1, Math.max(0, sx)), y = Math.min(height - 1, Math.max(0, sy))
-      const ix = Math.floor(x), iy = Math.floor(y)
-      const u = x - ix, v = y - iy
-      const left = (iy * width + ix) * 3, right = ix + 1 < width ? left + 3 : left
-      const row = iy + 1 < height ? width * 3 : 0
-      for (let c = 0; c < 3; c++) {
-        const a = left + c, b = right + c
-        const top = data[a] + u * (data[b] - data[a])
-        const bottom = data[a + row] + u * (data[b + row] - data[a + row])
-        tile[3 * pixel - first + c] = (top + v * (bottom - top)) / 257
-      }
-    })
-  }
 }
 
 export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, tileRows = 64): Rgb16 {
@@ -87,8 +65,8 @@ export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, til
   // At most 8 MiB of floating-point tile storage, even for a wide panorama.
   const rows = Math.min(tileRows, fullHeight, Math.floor((8 * 1024 * 1024) / (4 * stride)))
   const tile = new Float32Array(rows * stride)
-  const trace = warpField(fullWidth, fullHeight, edit.warps)
-  const cache = trace && new Uint16Array(fullHeight * stride)
+  const prepare = prepareWarp(fullWidth, fullHeight, edit)
+  const cache = prepare && new Uint16Array(fullHeight * stride)
   const image = { width, height, data: new Uint16Array(width * height * 3) }
   const output = outputRows(geometry, image)
   const finish = precisionFinish(edit)
@@ -121,8 +99,8 @@ export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, til
       } else emit(offset, y)
     }
   }
-  if (trace && cache) {
-    const warp = warpTile({ width: fullWidth, height: fullHeight, data: cache }, trace, tile)
+  if (prepare && cache) {
+    const warp = prepare(cache, tile)
     for (let top = 0; top < fullHeight; top += rows) {
       const end = Math.min(top + rows, fullHeight)
       warp(top, end)

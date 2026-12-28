@@ -29,7 +29,7 @@ function supported(edit: Edit) {
   if (local && (!Object.hasOwn(maskKind, local.kind) || !(local.feather >= 1))) return false
   return !(
     unsupportedEdit(edit) || hasFinish(edit.finish) || edit.develop?.profile?.amount || edit.warps.length ||
-    edit.mixer || edit.semantic || edit.values.grain || edit.values.sharpness
+    edit.portrait || edit.mixer || edit.semantic || edit.values.grain || edit.values.sharpness
   )
 }
 
@@ -127,14 +127,29 @@ function upload(
   return scratch.subarray(0, size + size % 2)
 }
 
-async function draw(
-  device: GPUDevice, input: LinearSurface, edit: Edit, g: Geometry,
-  allocations: (GPUBuffer | GPUTexture)[],
-): Promise<Rgb16> {
-  const module = device.createShaderModule({ code: precisionShader })
-  const [develop, resize] = await Promise.all(['develop', 'resize'].map((entryPoint) =>
-    device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint } }),
-  ))
+type Resources = {
+  device: GPUDevice
+  name: string
+  software: boolean
+  buffers: Map<string, GPUBuffer>
+  high?: GPUTexture
+  pipelines?: GPUComputePipeline[]
+  released?: boolean
+}
+
+// At most one buffer per binding and one high plane, even when switching
+// between draft and full previews. All live ranges are rewritten on every
+// dispatch. Never rely on an input object identity to detect changed pixels.
+async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: Geometry): Promise<Rgb16> {
+  const { device, buffers } = resources
+  if (!resources.pipelines) {
+    const module = device.createShaderModule({ code: precisionShader })
+    resources.pipelines = await Promise.all(['develop', 'resize'].map((entryPoint) =>
+      device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint } }),
+    ))
+    if (resources.released) throw Error('Device lost')
+  }
+  const [develop, resize] = resources.pipelines
   const { width, height, fullWidth, fullHeight, stepX, stepY } = g
   // Leave room for partial pixels at both ends of a non-integral crop.
   const cols = Math.min(width, Math.floor((edge - 2) / Math.max(1, stepX)))
@@ -142,14 +157,17 @@ async function draw(
   const w = Math.min(fullWidth, Math.ceil(cols * stepX) + 2)
   const h = Math.min(fullHeight, Math.ceil(rows * stepY) + 2)
   const align = (n: number) => Math.ceil(n / 4) * 4
-  const buffer = (size: number, usage: GPUBufferUsageFlags) => {
+  const buffer = (slot: string, size: number, usage: GPUBufferUsageFlags) => {
+    const previous = buffers.get(slot)
+    if (previous && previous.size >= size && previous.usage === usage) return previous
+    previous?.destroy()
     const b = device.createBuffer({ size: align(size), usage })
-    allocations.push(b)
+    buffers.set(slot, b)
     return b
   }
   const usage = GPUBufferUsage
   const info = new Uint32Array(40)
-  const params = buffer(info.byteLength, usage.UNIFORM | usage.COPY_DST)
+  const params = buffer('params', info.byteLength, usage.UNIFORM | usage.COPY_DST)
   const local = activeLocal(edit)
   if (local) {
     const kind = maskKind[local.kind]
@@ -167,7 +185,7 @@ async function draw(
   const points = curves.filter(c => c?.length).length * 65536
   const lut = edit.lut
   const cube = lut?.enabled && lut.strength ? preparedLutTable(lut) : undefined
-  const tables = buffer((4096 + points + (cube?.table.length ?? 0)) * 4, usage.STORAGE | usage.COPY_DST)
+  const tables = buffer('tables', (4096 + points + (cube?.table.length ?? 0)) * 4, usage.STORAGE | usage.COPY_DST)
   if (hasTone) device.queue.writeBuffer(tables, 0, tonalDelta(a))
   let offset = 4096
   if (cube && lut) {
@@ -182,19 +200,23 @@ async function draw(
     device.queue.writeBuffer(tables, 4 * offset, floatCurve(curve))
     offset += 65536
   })
-  const source = buffer(w * h * 6, usage.STORAGE | usage.COPY_DST)
+  const source = buffer('source', w * h * 6, usage.STORAGE | usage.COPY_DST)
   const spatial = local && local.kind !== 'luminance' ? local : undefined
   const table = new Float32Array((cols + rows + (spatial ? w + h : 0)) * 4)
-  const axes = buffer(table.byteLength, usage.STORAGE | usage.COPY_DST)
-  const low = buffer(w * h * 4, usage.STORAGE)
-  const high = device.createTexture({
-    format: 'rgba16float', size: [w, h],
-    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
-  })
-  allocations.push(high)
-  const view = high.createView()
-  const output = buffer(cols * rows * 6, usage.STORAGE | usage.COPY_SRC)
-  const readback = buffer(cols * rows * 6, usage.COPY_DST | usage.MAP_READ)
+  const axes = buffer('axes', table.byteLength, usage.STORAGE | usage.COPY_DST)
+  const low = buffer('low', w * h * 4, usage.STORAGE)
+  const high = resources.high
+  if (!high || high.width < w || high.height < h) {
+    const size = [Math.max(w, high?.width ?? 0), Math.max(h, high?.height ?? 0)]
+    high?.destroy()
+    resources.high = device.createTexture({
+      format: 'rgba16float', size,
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+    })
+  }
+  const view = resources.high!.createView()
+  const output = buffer('output', cols * rows * 6, usage.STORAGE | usage.COPY_SRC)
+  const readback = buffer('readback', cols * rows * 6, usage.COPY_DST | usage.MAP_READ)
   const first = device.createBindGroup({
     layout: develop.getBindGroupLayout(0),
     entries: [
@@ -258,49 +280,99 @@ async function draw(
   return { width, height, data }
 }
 
-export async function renderWebGpu(
-  input: LinearSurface, edit: Edit, maxEdge: number, options: { allowSoftware?: boolean } = {},
-): Promise<Rendered | Fallback> {
-  checkSurface(input)
-  // Legacy projects can omit newer slider values. Keep a missing
-  // softExposure flag unchanged so those edits still use linear EV.
-  edit = { ...edit, values: { ...defaults, ...edit.values } }
-  if (!supported(edit)) return { reason: 'effects' }
-  if (edit.lut?.enabled && edit.lut.strength) {
-    // Narrow domains may collapse in f32. Preserve the CPU's f64 domain
-    // arithmetic instead of dividing by zero or using the wrong Cube cell.
-    const cube = preparedLutTable(edit.lut)
-    if (!cube || [0, 1, 2].some(i => cube.limits[i + 3] - cube.limits[i] < 1e-4))
-      return { reason: 'limits' }
+// A workspace owns a single serial session, never a process-wide pool.
+// Loss or an allocation/validation error disables this session. Reopening
+// the photo starts a fresh one without retrying a failed device per slider.
+export function createGpuSession() {
+  let current: Resources | undefined
+  let busy = false
+  let blocked: Fallback | undefined
+  function unavailable(reason: Fallback['reason']) {
+    blocked ??= { reason }
+    return blocked
   }
-  const g = outputGeometry(input, edit, maxEdge)
-  if (Math.max(g.stepX, g.stepY) > 32 || new Uint8Array(Uint16Array.of(1).buffer)[0] !== 1)
-    return { reason: 'limits' }
-  const allocations: (GPUBuffer | GPUTexture)[] = []
-  let device: GPUDevice | undefined
+  function dispose() {
+    blocked = { reason: 'device' }
+    const resource = current
+    if (!resource) return
+    current = undefined
+    resource.released = true
+    for (const buffer of resource.buffers.values()) buffer.destroy()
+    resource.buffers.clear()
+    resource.high?.destroy()
+    resource.device.destroy()
+  }
+
+  async function run(
+    input: LinearSurface, edit: Edit, maxEdge: number, allowSoftware: boolean,
+  ): Promise<Rendered | Fallback> {
+    checkSurface(input)
+    // Legacy projects can omit newer slider values. Keep a missing
+    // softExposure flag unchanged so those edits still use linear EV.
+    edit = { ...edit, values: { ...defaults, ...edit.values } }
+    if (!supported(edit)) return { reason: 'effects' }
+    if (edit.lut?.enabled && edit.lut.strength) {
+      // Narrow domains may collapse in f32. Preserve the CPU's f64 domain
+      // arithmetic instead of dividing by zero or using the wrong Cube cell.
+      const cube = preparedLutTable(edit.lut)
+      if (!cube || [0, 1, 2].some(i => cube.limits[i + 3] - cube.limits[i] < 1e-4))
+        return { reason: 'limits' }
+    }
+    const g = outputGeometry(input, edit, maxEdge)
+    if (Math.max(g.stepX, g.stepY) > 32 || new Uint8Array(Uint16Array.of(1).buffer)[0] !== 1)
+      return { reason: 'limits' }
+    if (busy) return { reason: 'device' }
+    if (blocked) return blocked
+    busy = true
+    try {
+      if (!current) {
+        const adapter = await globalThis.navigator?.gpu?.requestAdapter({ powerPreference: 'high-performance' })
+        if (!adapter) return unavailable('unavailable')
+        const info = adapter.info
+        const name = [info.vendor, info.architecture, info.description].filter(Boolean).join(' ')
+        const software = !!info.isFallbackAdapter ||
+          /swiftshader|llvmpipe|softpipe|warp\b|software|basic render|lavapipe/i.test(name)
+        if (software && !allowSoftware) return unavailable('software')
+        if (!adapter.features.has('core-features-and-limits') || !fits(adapter.limits))
+          return unavailable('limits')
+        if (blocked) return blocked
+        const device = await adapter.requestDevice()
+        if (blocked || !fits(device.limits)) {
+          device.destroy()
+          return unavailable('limits')
+        }
+        current = { device, name, software, buffers: new Map() }
+        void device.lost.then(dispose)
+        device.addEventListener('uncapturederror', dispose, { once: true })
+      }
+      // Explicit test permission applies to this invocation only.
+      if (current.software && !allowSoftware) return { reason: 'software' }
+      const { device, name } = current
+      for (const filter of ['internal', 'out-of-memory', 'validation'] as const) device.pushErrorScope(filter)
+      const image = await draw(current, input, edit, g).finally(async () => {
+        const errors = await Promise.all([device.popErrorScope(), device.popErrorScope(), device.popErrorScope()])
+        if (errors.some(Boolean)) dispose()
+      })
+      if (!current) return { reason: 'device' }
+      return { image, adapter: name || 'WebGPU', intermediate: 'rgba16float + residual' }
+    } catch {
+      dispose()
+      return { reason: 'device' }
+    } finally {
+      busy = false
+    }
+  }
+  return { run, dispose }
+}
+export type GpuSession = ReturnType<typeof createGpuSession>
+
+export async function renderWebGpu(
+  input: LinearSurface, edit: Edit, maxEdge: number, options: { allowSoftware?: boolean; session?: GpuSession } = {},
+): Promise<Rendered | Fallback> {
+  const session = options.session ?? createGpuSession()
   try {
-    const gpu = globalThis.navigator?.gpu
-    const adapter = await gpu?.requestAdapter({ powerPreference: 'high-performance' })
-    if (!adapter) return { reason: 'unavailable' }
-    const info = adapter.info
-    const name = [info.vendor, info.architecture, info.description].filter(Boolean).join(' ')
-    if (!options.allowSoftware &&
-      (info.isFallbackAdapter || /swiftshader|llvmpipe|softpipe|warp\b|software|basic render|lavapipe/i.test(name)))
-      return { reason: 'software' }
-    if (!adapter.features.has('core-features-and-limits') || !fits(adapter.limits)) return { reason: 'limits' }
-    device = await adapter.requestDevice()
-    if (!fits(device.limits)) return { reason: 'limits' }
-    let lost = false
-    void device.lost.then(() => { lost = true })
-    for (const filter of ['internal', 'out-of-memory', 'validation'] as const) device.pushErrorScope(filter)
-    const image = await draw(device, input, edit, g, allocations)
-    const errors = await Promise.all([device.popErrorScope(), device.popErrorScope(), device.popErrorScope()])
-    if (lost || errors.some(Boolean)) return { reason: 'device' }
-    return { image, adapter: name || 'WebGPU', intermediate: 'rgba16float + residual' }
-  } catch {
-    return { reason: 'device' }
+    return await session.run(input, edit, maxEdge, options.allowSoftware === true)
   } finally {
-    for (const resource of allocations) resource.destroy()
-    device?.destroy()
+    if (!options.session) session.dispose()
   }
 }

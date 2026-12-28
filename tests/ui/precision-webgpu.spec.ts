@@ -31,7 +31,7 @@ test.beforeAll(async () => {
       resolveId(id) { if (id.endsWith('precision-test')) return '/src/precision-test.ts' },
       load(id) {
         if (id === '/src/precision-test.ts') return `
-          export { renderWebGpu } from '/src/engine/precision/webgpu.ts'
+          export { renderWebGpu, createGpuSession } from '/src/engine/precision/webgpu.ts'
           export { renderCpu } from '/src/engine/precision/cpu.ts'
           export { blank } from '/src/core/model.ts'
           export { parseCube } from '/src/engine/lut.ts'
@@ -187,4 +187,87 @@ test('WebGPU · local colour, near-boundary pixels, inverted masks and global ti
   }, software)
   console.log('Max RGB16 differences by local mask', errors)
   expect(Math.max(...errors)).toBeLessThanOrEqual(2)
+})
+
+test('WebGPU workspace · reuse, resized crops, software policy, loss and memory errors', async ({ page }) => {
+  const report = await page.evaluate(async allowSoftware => {
+    const { createGpuSession, renderWebGpu, renderCpu, blank } = window.precisionTest
+    const session = createGpuSession()
+    let device: GPUDevice | undefined
+    let pipelines = 0, buffers = 0, textures = 0, destroyed = 0
+    const proto = GPUDevice.prototype
+    const compile = proto.createComputePipelineAsync
+    proto.createComputePipelineAsync = function (descriptor) {
+      device = this
+      pipelines++
+      return compile.call(this, descriptor)
+    }
+    const buffer = proto.createBuffer
+    proto.createBuffer = function (descriptor) {
+      buffers++
+      return buffer.call(this, descriptor)
+    }
+    const texture = proto.createTexture
+    proto.createTexture = function (descriptor) {
+      textures++
+      return texture.call(this, descriptor)
+    }
+    const destroy = proto.destroy
+    proto.destroy = function () {
+      destroyed++
+      destroy.call(this)
+    }
+    const input: LinearSurface = {
+      width: 501, height: 179, scale: 1,
+      data: Uint16Array.from({ length: 501 * 179 * 3 }, (_, i) => i * 37),
+    }
+    const edit = blank()
+    let max = 0
+    async function compare() {
+      const cpu = renderCpu(input, edit, 0)
+      const result = await renderWebGpu(input, edit, 0, { session, allowSoftware })
+      if ('reason' in result) throw Error(result.reason)
+      if (cpu.data.length !== result.image.data.length) throw Error('Unexpected preview dimensions')
+      for (let i = 0; i < cpu.data.length; i++) max = Math.max(max, Math.abs(cpu.data[i] - result.image.data[i]))
+    }
+    await compare()
+    const first = { pipelines, buffers, textures }
+    edit.values.exposure = -0.7
+    input.data.reverse()
+    await compare()
+    edit.crop = { x: .13, y: .2, w: .4, h: .5 }
+    await compare()
+    const reused = { pipelines, buffers, textures }
+    if (allowSoftware) {
+      const normal = await renderWebGpu(input, edit, 0, { session })
+      if (!('reason' in normal) || normal.reason !== 'software') throw Error('Leaked software opt-in')
+    }
+    // Trigger actual device loss, then inject an out-of-memory scope result
+    // on a fresh session without exhausting the host.
+    const lostDevice = device!
+    lostDevice.destroy()
+    await lostDevice.lost
+    const lost = await renderWebGpu(input, edit, 0, { session, allowSoftware })
+    const other = createGpuSession()
+    const pop = proto.popErrorScope
+    proto.popErrorScope = async function () {
+      await pop.call(this)
+      return new GPUOutOfMemoryError('simulated')
+    }
+    const oom = await renderWebGpu(input, edit, 0, { session: other, allowSoftware })
+    proto.popErrorScope = pop
+    const retry = await renderWebGpu(input, edit, 0, { session: other, allowSoftware })
+    const before = destroyed
+    other.dispose()
+    session.dispose()
+    return { max, first, reused, lost, oom, retry, before, destroyed, pipelines }
+  }, software)
+  console.log('Workspace WebGPU', report)
+  expect(report.first).toEqual({ pipelines: 2, buffers: 7, textures: 1 })
+  expect(report.reused).toEqual(report.first)
+  expect(report.max).toBeLessThanOrEqual(2)
+  for (const result of [report.lost, report.oom, report.retry]) expect(result).toEqual({ reason: 'device' })
+  expect(report.pipelines).toBe(4)
+  expect(report.before).toBeGreaterThanOrEqual(2)
+  expect(report.destroyed).toBe(report.before)
 })

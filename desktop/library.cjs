@@ -316,6 +316,19 @@ function openLibrary(filename, { rawExtensions, decodeRaw, indexRaw }, compact =
       if (pending.get(id) === file) samples.set(id, sample)
     }
   }
+  // A full linear import can supply the thumbnail and the working pixels.
+  // Preserve the same pending-import identity and relocation safeguards as
+  // the half-resolution index path. Never enroll a legacy path or copy.
+  async function captureLinearImport(id, camera) {
+    const file = pending.get(id)
+    if (!file || copies.has(id) || !raw.has(suffix(file))) throw Error('未找到原片')
+    const stat = await fs.stat(file)
+    await captureImport(id, file, stat)
+    if (pending.get(id) !== file) throw Error('原片在导入期间发生了变化，请重新导入')
+    const source = rawKey(file, stat)
+    attach(id, source)
+    captures.get(source).camera = camera
+  }
   async function rawIndex(id) {
     if (typeof id !== 'string' || !pending.has(id) || copies.has(id)) return
     const file = pending.get(id)
@@ -410,6 +423,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, indexRaw }, compact =
     copy,
     read,
     rawIndex,
+    captureLinearImport,
     cameraInfo,
     photoInfo,
     relocate: relocator.run,

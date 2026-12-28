@@ -1,5 +1,7 @@
 'use strict'
 
+const { maxLinearBytes } = require('./linear-limit.mjs')
+
 // Standalone builds share the native frame's photometric convention. Neither
 // auto-brightening nor the ordinary protected PNG's -1 EV belongs on this wire.
 const { parentPort, workerData } = require('node:worker_threads')
@@ -17,7 +19,8 @@ async function decode({ file, fbdd, recover }) {
     decoder.open(bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer : Uint8Array.from(bytes).buffer)
     if (decoder.getRawWidth() * decoder.getRawHeight() * 14 + bytes.length >= 2 ** 31)
       throw Error('RAW 像素尺寸超出解码器可用内存')
-    if (fbdd && cameraSummary(decoder)?.bayer === false) throw Error('此 RAW 格式不支持 Bayer 去噪')
+    const camera = cameraSummary(decoder)
+    if (fbdd && camera?.bayer === false) throw Error('此 RAW 格式不支持 Bayer 去噪')
     decoder.setFbddNoiserd(fbdd)
     decoder.setUseCameraWb(1)
     decoder.setOutputColor(1)
@@ -31,11 +34,11 @@ async function decode({ file, fbdd, recover }) {
     decoder.dcrawProcess()
     const { width, height, colors, bits, data } = decoder.dcrawMakeMemImage()
     if (colors !== 3 || bits !== 16 || !ArrayBuffer.isView(data) ||
-        data.byteLength !== width * height * 6 || width * height > 96_000_000)
+        data.byteLength !== width * height * 6 || width * height * 6 > maxLinearBytes)
       throw Error('RAW 输出像素格式不支持')
     const buffer = new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice().buffer
     parentPort.postMessage({
-      width, height, channels: 3, stride: width * 6, format: 'rgb16', byteOrder: 'le',
+      camera, width, height, channels: 3, stride: width * 6, format: 'rgb16', byteOrder: 'le',
       colorSpace: 'linear-srgb', orientation: 1, transfer: 'linear', blackLevel: 0, whiteLevel: 65535,
       variant: { decoder: 'libraw-wasm', version: LibRaw.version(), fbdd, recover }, data: buffer,
     }, [buffer])

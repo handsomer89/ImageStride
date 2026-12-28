@@ -43,6 +43,10 @@ function lookup(table: Float32Array, i: number) {
 }
 export const fromDisplay = (v: number) => lookup(inverse, v * 257)
 export const toDisplay = (v: number) => lookup(display, Math.min(65535, v * 65535))
+export function thumbnailChannel(code: number) {
+  prepareTransfer()
+  return display[code]
+}
 const shoulder = (v: number) => v > 0.48 ? f(1 - 0.52 * Math.exp((0.48 - v) / 0.52)) : v
 
 // A RAW profile is explicitly defined on the camera rendering before
