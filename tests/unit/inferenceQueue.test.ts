@@ -105,6 +105,80 @@ test('aborting during model verification never launches the utility process', as
   assert.equal(workers.length, 0)
 })
 
+test('取消已投递但尚无 PID 的降噪，等到 spawn 停止旧进程，退出后合照识别可继续', async t => {
+  const { client, workers } = harness()
+  t.after(() => client.close())
+  const input = request()
+  const first = client.infer(input)
+  await setImmediate()
+  const pending = Object.assign(workers[0], { pid: undefined as number | undefined })
+  pending.delayed = true
+  client.cancel(input.requestId)
+  await assert.rejects(first, /已停止/)
+  const next = client.infer({ ...request(), task: 'faces', variant: undefined })
+  assert.equal(pending.killed, false)
+  assert.equal(workers.length, 1)
+  pending.pid = 1234
+  pending.emit('spawn')
+  assert.equal(pending.killed, true)
+  pending.done()
+  assert.equal(workers.length, 1)
+  pending.emit('exit', 0)
+  await setImmediate()
+  assert.equal(workers.length, 2)
+  assert.equal(workers[1].count, 1)
+  workers[1].done()
+  await next
+  assert.equal(client.busy, false)
+})
+
+test('启动过慢导致等待超时，迟到的 spawn 仍能释放进程并恢复服务', async t => {
+  const { client, workers } = harness()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => client.close())
+  const row = request()
+  const first = client.infer(row)
+  await setImmediate()
+  const pending = Object.assign(workers[0], { pid: undefined as number | undefined })
+  client.cancel(row.requestId)
+  await assert.rejects(first, /停止/)
+  const waiting = assert.rejects(client.infer(request()), /超时/)
+  t.mock.timers.tick(2500)
+  await waiting
+  assert.equal(workers.length, 1)
+  pending.pid = 1234
+  pending.emit('spawn')
+  assert.ok(pending.killed)
+  const next = client.infer(request())
+  await setImmediate()
+  workers[1].done()
+  await next
+})
+
+test('进程已启动但首次停止失败时仅重试原句柄，仍等待真实退出', async t => {
+  const { client, workers } = harness()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => client.close())
+  const row = request()
+  const first = client.infer(row)
+  await setImmediate()
+  const old = Object.assign(workers[0], { pid: 1234 })
+  let calls = 0
+  old.kill = () => ++calls > 1
+  client.cancel(row.requestId)
+  await assert.rejects(first, /停止/)
+  const next = client.infer(request())
+  t.mock.timers.tick(110)
+  assert.equal(calls, 2)
+  assert.equal(workers.length, 1)
+  old.emit('exit', 0)
+  await setImmediate()
+  workers[1].done()
+  await next
+  t.mock.timers.tick(1000)
+  assert.equal(calls, 2)
+})
+
 test('charge backing buffers even for tiny views and reject overlapping replacement until delayed exit', async t => {
   const { client, workers } = harness()
   t.after(() => client.close())

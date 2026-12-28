@@ -135,25 +135,41 @@ function createInference({ utilityProcess, store, compact, progress, devices, ad
     const proc = child
     child = undefined
     if (!proc) return
-    // kill() acknowledges signalling, not exit. Keep the fence even if a
-    // driver hangs. Fail waiting callers after a bounded delay, then recover
-    // on the real exit notification without ever double-starting a worker.
+    // fork() returns before Electron has a PID. A cancelled preview can
+    // already be posted at that point, and kill() would just return false.
+    // Keep the exit fence until the actual child has stopped, including a
+    // child that only finishes spawning after the caller has timed out.
     const gate = draining = Promise.withResolvers()
+    let retry, retries = 0
+    const terminate = () => {
+      if (draining !== gate) return
+      try {
+        if (proc.kill() !== false) return
+      } catch {}
+      // A failed native stop on an already running child is also retryable.
+      // Never signal by numeric PID, as it can be reused by another process.
+      if (draining === gate && proc.pid && retries++ < 2)
+        retry = setTimeout(terminate, 100 * retries)
+    }
     const timer = setTimeout(() => {
       gate.expired = true
       gate.resolve(false)
       for (const job of waiting.splice(0)) {
         job.input = undefined
+        diagnostics.record('inference.failed', { ...context(job), code: 'TimeoutError' })
         job.reject(Error('推理超时'))
       }
     }, 2500)
     proc.once('exit', () => {
       clearTimeout(timer)
+      clearTimeout(retry)
+      proc.removeListener('spawn', terminate)
       if (draining === gate) draining = undefined
       gate.resolve(true)
       advance()
     })
-    try { proc.kill() } catch {}
+    if ('pid' in proc && proc.pid === undefined) proc.once('spawn', terminate)
+    else terminate()
   }
   function releaseIdle() {
     if (!child || active || waiting.length) return false
@@ -219,12 +235,12 @@ function createInference({ utilityProcess, store, compact, progress, devices, ad
     if (active) finish(active, Error('本地推理已停止'))
   }
   function cancel(requestId) {
+    if (requestId === undefined) return
     if (active && active.requestId === requestId) {
       if (active.posted) stop()
       else finish(active, Error('已取消'))
       return
     }
-    if (requestId === undefined) return
     const index = waiting.findIndex((job) => job.requestId === requestId)
     if (index < 0) return
     const [job] = waiting.splice(index, 1)
