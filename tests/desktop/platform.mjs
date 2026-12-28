@@ -92,7 +92,19 @@ async function launch(stage) {
         app.emit('open-file',{preventDefault() {}},path), file)
       await expect(page.locator('.isv-meta')).toContainText('照片 #1.DNG')
       await expect(page.locator('.isv-meta')).toContainText('240 × 320')
-      await expect(page.locator('.isv-precision')).toHaveAttribute('title', /高精度/)
+      // Keep the real machine's memory decision on open and reopen. Only
+      // accept a fallback backed by the editor's RAW memory diagnostic.
+      const status = page.locator('.isv-precision')
+      const testBudgets = process.env.IMAGESTRIDE_TEST_PREVIEW_BUDGETS === '1'
+      await expect(status).toHaveAttribute('title', testBudgets ? /高精度|^普通处理 · 可用内存不足$/ : /高精度/)
+      if ((await status.getAttribute('title')) === '普通处理 · 可用内存不足') {
+        await expect.poll(async () => {
+          const {events} = await page.evaluate(() => window.imageStride.diagnostics('view'))
+          return events.map(line => JSON.parse(line)).some(row =>
+            row.event === 'precision.limited' && row.reason === 'memory' && row.format === 'raw')
+        }).toBe(true)
+        console.log(stage, 'RAW memory fallback confirmed')
+      }
       await expect(box).toHaveCount(0)
       if (stage === 'reopen') {
         await page.locator('.is-settings').click()

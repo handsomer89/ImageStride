@@ -54,7 +54,9 @@ jobs:
       - name: Native build prerequisites
         run: |
           node -e "require('node:assert/strict').equal(process.arch, '${{ matrix.arch }}')"
-          if [[ "$RUNNER_OS" == macOS ]]; then brew list libomp >/dev/null || brew install libomp; fi
+          if [[ "$RUNNER_OS" == macOS && ! -f "$(brew --prefix)/opt/libomp/lib/libomp.dylib" ]]; then
+            brew install libomp
+          fi
           if [[ "$RUNNER_OS" == Linux ]]; then
             sudo apt-get update
             sudo apt-get install -y xvfb xauth libgtk-3-0 libnss3 libasound2 fonts-noto-cjk
@@ -84,9 +86,11 @@ jobs:
           fi
       - name: Model routing, fallback, signing and privacy
         run: |
-          node --experimental-strip-types --test --test-concurrency=2 tests/unit/{ciAssets,platform,i18n,nativeLanguage,installer-locales,onboarding,rawNative,precision-raw,visionBackends,visionWorker,modelStore,platformAI,platformGeneration,library,relocate,exports,updates,update-bridge,update-portable,diagnostics-boundaries}.test.ts
+          node --experimental-strip-types --test --test-concurrency=2 tests/unit/{ciAssets,platform,i18n,nativeLanguage,installer-locales,onboarding,rawNative,precision-raw,precision-policy,visionBackends,visionWorker,modelStore,platformAI,platformGeneration,library,relocate,exports,updates,update-bridge,update-portable,diagnostics-boundaries}.test.ts
       - name: Exercise the packaged editor with synthetic photos
         if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+        env:
+          IMAGESTRIDE_TEST_PREVIEW_BUDGETS: '1'
         run: |
           run=()
           binary="$BASE/${{ matrix.binary }}"

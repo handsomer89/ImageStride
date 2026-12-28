@@ -8,18 +8,48 @@ import { inspectOwnTiff, outputSrgbIcc } from '../../desktop/export-color.mjs'
 import { makeDng } from '../fixtures/dng.mjs'
 import { expect, openSettings, session, workspace } from './session.mjs'
 
+// Bound the test double to this 80 x 120 synthetic RAW and its disposable
+// Electron process. The decoder, render engine and export pipeline stay real.
+const testBudgets = process.env.IMAGESTRIDE_TEST_PREVIEW_BUDGETS === '1'
+async function previewBudget(app, availableGiB) {
+  await app.evaluate(({ ipcMain }, availableGiB) => {
+    ipcMain.removeHandler('studio:previewMemory')
+    ipcMain.handle('studio:previewMemory', () => ({ ramGiB: 8, availableGiB }))
+  }, availableGiB)
+  console.log('Synthetic preview budget', availableGiB, 'GiB available')
+}
+if (testBudgets) {
+  const low = await workspace('precision-limited')
+  const file = join(low.work, 'limited.dng')
+  const bytes = Buffer.from(makeDng(6))
+  await writeFile(file, bytes)
+  await session(low, async ({ app, page, choose }) => {
+    await previewBudget(app, 1)
+    await choose([file])
+    await page.keyboard.press('ControlOrMeta+o')
+    await expect(page.locator('.isv-meta')).toContainText('limited.dng')
+    await expect(page.locator('.isv-precision')).toHaveAttribute('title', /可用内存不足/)
+    await expect.poll(async () => {
+      const { events } = await page.evaluate(() => window.imageStride.diagnostics('view'))
+      return events.map(line => JSON.parse(line)).some(row =>
+        row.event === 'precision.limited' && row.reason === 'memory' && row.format === 'raw')
+    }).toBe(true)
+    assert.deepEqual(await readFile(file), bytes)
+  })
+}
 const ctx = await workspace('precision-export')
 const source = join(ctx.work, 'gradient.dng')
 const original = Buffer.from(makeDng(6))
 await writeFile(source, original)
-await session(ctx, async ({ page, btn, choose, openDevelop, numeric }) => {
+await session(ctx, async ({ app, page, btn, choose, openDevelop, numeric }) => {
+  if (testBudgets) await previewBudget(app, 5)
   const linear = []
   page.on('response', (response) => {
     if (response.ok() && new URL(response.url()).pathname.startsWith('/linear/'))
       linear.push(response.headers()['x-imagestride-frame'])
   })
   await choose([source])
-  await page.keyboard.press('Control+o')
+  await page.keyboard.press('ControlOrMeta+o')
   await expect(page.locator('.isv-meta')).toContainText('gradient.dng')
   await expect(page.locator('.isv-meta')).toContainText('80 × 120')
 
