@@ -119,6 +119,8 @@ test('offline help search and outline link to the actual precision entry and lim
   await expect(article).toBeVisible()
   await expect(article).toContainText('高精度处理')
   await expect(article).toContainText('CPU FP32')
+  await expect(article).toContainText('线性 RAW 不自动提亮')
+  await expect(article).toContainText('原生线性解码不可用')
   await expect(article).toContainText('不兼容')
   await page.locator('#outline a[href="#precision-export"]').click()
   await expect(page.locator('#precision-export')).toBeInViewport()

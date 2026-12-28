@@ -6,7 +6,7 @@ import { preparedLutTable } from '../lut.ts'
 import { unsupportedEdit } from './cpu.ts'
 import { colorParameters } from './color.ts'
 import { outputGeometry } from './geometry.ts'
-import { checkSurface, type LinearSurface, type Rgb16 } from './surface.ts'
+import { checkSurface, needsShoulder, type LinearSurface, type Rgb16 } from './surface.ts'
 import { precisionShader } from './webgpuShader.ts'
 
 type Fallback = { reason: 'unavailable' | 'software' | 'limits' | 'effects' | 'device' }
@@ -153,9 +153,9 @@ async function draw(
     ],
   })
   const { red, green, blue, softGain } = colorParameters(edit)
-  info.set([edit.rotation, Number(edit.mirror), input.scale, Number(input.transfer === 'srgb')], 4)
+  info.set([edit.rotation, Number(edit.mirror), Number(needsShoulder(input)), Number(input.transfer === 'srgb')], 4)
   new Float32Array(info.buffer, 32).set([
-    red, green, blue, softGain,
+    red * input.scale, green * input.scale, blue * input.scale, softGain,
     1 + a.saturation / 100, a.vibrance / 100, a.vignette * 0.0065, Number(hasTone),
   ])
   const table = new Float32Array((cols + rows) * 4)

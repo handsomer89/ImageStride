@@ -20,6 +20,7 @@
   "WebGPU 任务中断": "WebGPU task interrupted",
   "WebGPU 不可用": "WebGPU unavailable",
   "高级输出": "Advanced output",
+  "线性 RAW 不自动提亮，亮度可能与工作区不同。请检查预览并按需调整曝光。": "Linear RAW skips automatic brightening. Preview and adjust exposure if the brightness differs from the workspace.",
   "高精度处理": "High-precision processing",
   "含透明区域的照片使用普通 PNG 导出。": "Photos with transparency use standard PNG export.",
   "适用于相机 RAW 或 RGB 16 位 sRGB PNG。自动选择 WebGPU 或 CPU。": "For camera RAW and 16-bit sRGB PNG (RGB). Automatically selects WebGPU or CPU.",

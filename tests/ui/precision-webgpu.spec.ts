@@ -74,7 +74,7 @@ test('WebGPU · RGB16, RAW shoulder, sRGB, odd rows, tiled rotation, fractional 
     const differences = []
     for (let rotation = 0; rotation < 4; rotation++) {
       const source: LinearSurface = {
-        width, height, data, scale: rotation % 2 ? 2 : 1,
+        width, height, data, scale: rotation === 1 ? 2 : 1, protect: rotation === 3,
         transfer: rotation === 2 ? 'srgb' : undefined,
       }
       const edit = blank()

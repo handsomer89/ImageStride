@@ -7,7 +7,7 @@ import { buildTable, mixPixel } from '../mixer.ts'
 import { maskFor } from '../localAdjust.ts'
 import { feather, hasRegion, regionWeights } from '../masks/semantic.ts'
 import { sampleMap, unpack } from '../masks/raster.ts'
-import type { LinearSurface } from './surface.ts'
+import { needsShoulder, type LinearSurface } from './surface.ts'
 
 export function colorParameters(edit: Edit) {
   const { exposure = 0, temp = 0, tint = 0 } = edit.values
@@ -66,8 +66,8 @@ function profileStage({ kind, amount }: RawProfile) {
 // Unclipped linear exposure and WB precede the optional RAW shoulder. The
 // soft exposure slider works on display values, as in colorGains().
 function makeInput(input: LinearSurface, edit: Edit, rawOnly = false) {
-  // For protected RAW apply linear gains before compressing the reserved
-  // stop, even at 1% profile strength. Switching this order at 0% would
+  // For protected RAW apply linear gains before compressing highlights,
+  // even at 1% profile strength. Switching this order at 0% would
   // introduce a discontinuity. Soft EV still acts on the profiled result.
   const { red, green, blue, softGain } = colorParameters(edit)
   const { data, scale, transfer } = input
@@ -75,7 +75,7 @@ function makeInput(input: LinearSurface, edit: Edit, rawOnly = false) {
     f(v * Math.sqrt(softGain / (1 + (softGain - 1) * (v / 255) ** 2)))
   const profile = edit.develop?.profile
   if (!rawOnly && profile?.amount) {
-    const protectedRaw = scale === 2
+    const protectedRaw = needsShoulder(input)
     const values = protectedRaw
       ? { ...edit.values, exposure: edit.softExposure ? 0 : edit.values.exposure }
       : { ...edit.values, exposure: 0, temp: 0, tint: 0 }
@@ -95,7 +95,7 @@ function makeInput(input: LinearSurface, edit: Edit, rawOnly = false) {
       dst[i + 2] = soft(toDisplay(fromDisplay(dst[i + 2]) * blue))
     }
   }
-  if (scale === 1) {
+  if (!needsShoulder(input)) {
     const channel = (gain: number) => {
       if (!transfer && gain === 1 && softGain === 1) return display
       const table = new Float32Array(65536)
@@ -120,7 +120,7 @@ function makeInput(input: LinearSurface, edit: Edit, rawOnly = false) {
     const gain = new Float32Array(65536)
     const rolled = new Float32Array(65536)
     for (let i = 0; i < 65536; i++) {
-      const v = f(i * multiplier * 2 / 65535)
+      const v = f(i * multiplier * scale / 65535)
       const y = shoulder(v)
       gain[i] = v > 0.48 ? f(y / v) : 1
       rolled[i] = toDisplay(y)
@@ -134,9 +134,9 @@ function makeInput(input: LinearSurface, edit: Edit, rawOnly = false) {
     soft(gain === 1 ? rolled : f(0.75 * toDisplay(v * gain) + 0.25 * rolled))
   return (src: number, dst: Float32Array, i: number) => {
     const ri = data[src], gi = data[src + 1], bi = data[src + 2]
-    const r = f(ri * red * 2 / 65535)
-    const g = f(gi * green * 2 / 65535)
-    const b = f(bi * blue * 2 / 65535)
+    const r = f(ri * red * scale / 65535)
+    const g = f(gi * green * scale / 65535)
+    const b = f(bi * blue * scale / 65535)
     const gain = r >= g && r >= b ? rt.gain[ri] : g >= b ? gt.gain[gi] : bt.gain[bi]
     dst[i] = channel(r, gain, rt.rolled[ri])
     dst[i + 1] = channel(g, gain, gt.rolled[gi])
@@ -205,7 +205,7 @@ export function colorPipeline(input: LinearSurface, edit: Edit, width: number, h
   // Four neighbouring taps use the original, ungraded image. Their indices
   // are independent of orientation and can safely straddle tile boundaries.
   const raw = input.data, row = input.width * 3
-  const original = a.sharpness && (input.scale === 2 || edit.develop?.profile?.amount)
+  const original = a.sharpness && (needsShoulder(input) || edit.develop?.profile?.amount)
     ? makeInput(input, { ...edit, values: { ...a, exposure: 0, temp: 0, tint: 0 } })
     : null
   const rgb = new Float32Array(3)

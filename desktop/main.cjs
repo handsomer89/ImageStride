@@ -20,6 +20,7 @@ const { openLibrary } = require('./library.cjs')
 const { thumbnailBase } = require('./thumbnail-url.mjs')
 const { createExporter } = require('./exports.cjs')
 const raw = require('./raw.cjs')
+const { readPrecisionRaw, frameResponse } = require('./raw/linear.cjs')
 const { createRawCache } = require('./raw/startup-cache.cjs')
 const { createModelService } = require('./models/service.cjs')
 const { createGeneration } = require('./generation/service.cjs')
@@ -269,16 +270,10 @@ async function boot() {
       if (!route || updates?.locked || quitting) return new Response(null, { status: 403 })
       pending++
       try {
-        const { data, ...metadata } = await raw.decodeLinear(
-          catalog.original(route[1]), Number(route[2]), !!route[3], request.signal,
-        )
-        return new Response(data, {
-          headers: {
-            'Content-Type': 'application/octet-stream',
-            'Cache-Control': 'no-store',
-            'X-ImageStride-Frame': JSON.stringify(metadata),
-          },
+        const frame = await readPrecisionRaw(catalog, route[1], {
+          fbdd: Number(route[2]), recover: !!route[3], signal: request.signal,
         })
+        return frameResponse(frame)
       } catch {
         return new Response(null, { status: 422 })
       } finally {

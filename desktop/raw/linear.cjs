@@ -1,19 +1,83 @@
 'use strict'
 
-// The WASM heap is little-endian. Transfer only LibRaw's final, oriented RGB
-// raster, never a view into its heap or a Node slab. No camera path crosses IPC.
-function linearFrame({ width, height, colors, bits, data }, fbdd, recover) {
-  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
-    width <= 0 || height <= 0 || width > 65535 || height > 65535 ||
-    width * height > 96_000_000 || colors !== 3 || bits !== 16 ||
-    !ArrayBuffer.isView(data) || data.byteLength !== width * height * 6)
-    throw Error('RAW 线性数据与请求不符')
-  return {
-    width, height, channels: 3, stride: width * 6,
-    format: 'rgb16le', colorSpace: 'linear-srgb', orientation: 1,
-    variant: { fbdd, recover }, scale: recover ? 2 : 1,
-    data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice().buffer,
-  }
+const { stat } = require('node:fs/promises')
+const { extname, join } = require('node:path')
+const { Worker } = require('node:worker_threads')
+const { checkFbdd } = require('./camera.cjs')
+const { rawExtensions } = require('../raw.cjs')
+
+const workerEntry = join(
+  __dirname.replace(/([\\/])app\.asar(?=[\\/])/, '$1app.asar.unpacked'),
+  'linear-wasm.cjs',
+)
+
+// Only used in builds without a catalogue linear provider. Never bypass a
+// provider's authorization, revision check, cancellation or decode failure.
+let ready = Promise.resolve()
+async function portable(catalog, id, { fbdd, recover, signal }) {
+  signal?.throwIfAborted()
+  const file = catalog.original(id)
+  if (!rawExtensions.includes(extname(file).slice(1).toLowerCase())) throw Error('需要本地 RAW 文件路径')
+  const before = await stat(file)
+  if (!before.isFile() || !before.size || before.size > 512 * 1024 * 1024) throw Error('照片过大或不可读')
+  signal?.throwIfAborted()
+  const frame = await new Promise((resolve, reject) => {
+    const worker = new Worker(workerEntry, { workerData: { file, fbdd, recover } })
+    const abort = () => { void worker.terminate() }
+    signal?.addEventListener('abort', abort, { once: true })
+    let message, error
+    worker.once('message', (result) => { message = result })
+    worker.once('error', (reason) => { error = reason })
+    worker.once('exit', code => {
+      signal?.removeEventListener('abort', abort)
+      if (signal?.aborted) reject(signal.reason)
+      else if (code || !message?.data) reject(error || Error('RAW 解码器意外退出'))
+      else resolve(message)
+    })
+  })
+  const after = await stat(file)
+  if (catalog.original(id) !== file ||
+    ['dev', 'ino', 'ctimeMs', 'mtimeMs', 'size'].some(key => before[key] !== after[key]))
+    throw Error('原片在导入期间发生了变化，请重新导入')
+  signal?.throwIfAborted()
+  return frame
 }
 
-module.exports = { linearFrame }
+async function readPrecisionRaw(catalog, id, { fbdd = 0, recover = false, signal } = {}) {
+  signal?.throwIfAborted()
+  checkFbdd(fbdd)
+  if (typeof recover !== 'boolean') throw TypeError('高光设置无效')
+  if (catalog.readRawLinear) return catalog.readRawLinear(id, { fbdd, recover, signal })
+  const job = ready.then(() => portable(catalog, id, { fbdd, recover, signal }))
+  ready = job.then(() => undefined, () => undefined)
+  return job
+}
+
+// Passing a large ArrayBuffer directly to Response copies the complete frame.
+// A pulled stream keeps a single backing store until Electron has drained it.
+function frameResponse({ data, ...metadata }) {
+  const { width, height } = metadata
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 ||
+    width > 65535 || height > 65535 || width * height > 96_000_000 ||
+    !(data instanceof ArrayBuffer) || data.byteLength !== width * height * 6)
+    throw Error('RAW 线性数据与请求不符')
+  let offset = 0
+  const body = new ReadableStream({
+    pull(controller) {
+      const length = Math.min(data.byteLength - offset, 1024 * 1024)
+      controller.enqueue(new Uint8Array(data, offset, length))
+      offset += length
+      if (offset === data.byteLength) controller.close()
+    },
+  })
+  return new Response(body, {
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'Content-Length': String(data.byteLength),
+      'Cache-Control': 'no-store',
+      'X-ImageStride-Frame': JSON.stringify(metadata),
+    },
+  })
+}
+
+module.exports = { readPrecisionRaw, frameResponse }

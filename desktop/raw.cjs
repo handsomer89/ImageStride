@@ -1,6 +1,6 @@
 'use strict'
 
-const { join, extname } = require('node:path')
+const { join } = require('node:path')
 const { Worker } = require('node:worker_threads')
 const { checkFbdd } = require('./raw/camera.cjs')
 
@@ -43,22 +43,16 @@ const workerEntry = join(
   'decode.cjs',
 )
 
-function run(file, fbdd, recover, { thumbnail, linear, signal }) {
+function run(file, fbdd, recover, thumbnail = false) {
   return new Promise((resolve, reject) => {
-    signal?.throwIfAborted()
-    const worker = new Worker(workerEntry, { workerData: { file, fbdd, recover, thumbnail, linear } })
-    // Do not advance the serial queue until the previous WASM heap exits.
-    const abort = () => { void worker.terminate() }
-    signal?.addEventListener('abort', abort, { once: true })
+    const worker = new Worker(workerEntry, { workerData: { file, fbdd, recover, thumbnail } })
     let result
     worker.once('message', (message) => {
       result = message
     })
     worker.once('error', reject)
     worker.once('exit', (code) => {
-      signal?.removeEventListener('abort', abort)
-      if (signal?.aborted) return reject(signal.reason)
-      if (code === 0 && (linear ? result?.linear : result?.png || (thumbnail && result?.fallback))) resolve(result)
+      if (code === 0 && (result?.png || (thumbnail && result?.fallback))) resolve(result)
       else reject(new Error(result?.error || 'RAW 解码器意外退出'))
     })
   })
@@ -69,9 +63,9 @@ function run(file, fbdd, recover, { thumbnail, linear, signal }) {
 // Low-memory mode shares this queue even for the small indexing pass.
 let ready = Promise.resolve()
 let thumbnails = Promise.resolve()
-function schedule(file, fbdd, recover, options = {}) {
-  const separate = options.thumbnail && !options.compact
-  const job = (separate ? thumbnails : ready).then(() => run(file, fbdd, recover, options))
+function schedule(file, fbdd, recover, thumbnail = false, compact = false) {
+  const separate = thumbnail && !compact
+  const job = (separate ? thumbnails : ready).then(() => run(file, fbdd, recover, thumbnail))
   const next = job.then(() => undefined, () => undefined)
   if (separate) thumbnails = next
   else ready = next
@@ -87,17 +81,8 @@ async function decodeRaw(file, fbdd = 0, onCamera, recover = false) {
 }
 
 async function indexRaw(file, compact = false) {
-  const result = await schedule(file, 0, false, { thumbnail: true, compact })
+  const result = await schedule(file, 0, false, true, compact)
   if (!result.fallback) return result
 }
 
-async function decodeLinear(file, fbdd = 0, recover = false, signal) {
-  checkFbdd(fbdd)
-  if (typeof recover !== 'boolean' || typeof file !== 'string' ||
-    !rawExtensions.includes(extname(file).slice(1).toLowerCase()))
-    throw TypeError('需要本地 RAW 文件路径')
-  const { linear } = await schedule(file, fbdd, recover, { linear: true, signal })
-  return linear
-}
-
-module.exports = { decodeRaw, decodeLinear, indexRaw, rawExtensions }
+module.exports = { decodeRaw, indexRaw, rawExtensions }

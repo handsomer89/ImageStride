@@ -966,6 +966,9 @@ export default function ExportDialog({
               {precision && (
                 <small>{tr('PNG 和 TIFF 为 16 位，JPEG 为 8 位。部分效果需要普通导出，请先预览。')}</small>
               )}
+              {precision && source.photos.some(photo => photo.raw) && (
+                <small>{tr('线性 RAW 不自动提亮，亮度可能与工作区不同。请检查预览并按需调整曝光。')}</small>
+              )}
             </details>
             <div className="ex-field">
               <span>{limited ? tr('质量上限') : tr('图片质量')}</span>

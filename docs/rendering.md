@@ -120,8 +120,8 @@ node tests/desktop/high-resolution.mjs - --size=45 --input=dng --output=png --de
 
 | 阶段 | 处理和精度 |
 | --- | --- |
-| [输入](../src/engine/precision/surface.ts) | 相机方向已应用，D65 线性 sRGB、RGB16LE。开启高光保护可表示约 0–2，未开启为 0–1。另支持[非交错 RGB16 PNG](../src/engine/precision/png.ts)，保留非线性码值至浮点解码。使用 sRGB 标记、本软件 ICC 或未标记的 sRGB 假设，拒绝其他 ICC、透明、动画、EXIF 和不匹配的色彩标记。 |
-| [浮点调色](../src/engine/precision/color.ts) | 线性光中计算白平衡与线性曝光，开启保护时先用增益再压缩亮部，随后使用 RAW 影调。未启用保护的原有影调保持在全局调节之前。柔和曝光、明暗对比、饱和度、暗角、混色、曲线、Cube 和蒙版在显示域保留小数。曲线在 65536 个节点插值，Cube 复用项目的压缩表和域，三线性取样。已有语义蒙版仍为 8 位权重。 |
+| [输入](../src/engine/precision/surface.ts) | 相机方向已应用，D65 线性 sRGB、RGB16LE。线性 RAW 固定 0–1，相机变换中已裁切的数据无法还原。高光保护开启时使用 LibRaw 的亮部恢复，不自动提亮或预留一档。输入范围与亮部压缩独立，合成测试另覆盖 0–2 线性源。另支持[非交错 RGB16 PNG](../src/engine/precision/png.ts)，保留非线性码值至浮点解码。使用 sRGB 标记、本软件 ICC 或未标记的 sRGB 假设，拒绝其他 ICC、透明、动画、EXIF 和不匹配的色彩标记。 |
+| [浮点调色](../src/engine/precision/color.ts) | 线性光中计算白平衡与线性曝光，开启保护时先用浮点增益，允许中间值超过 1，再压缩亮部，随后使用 RAW 影调。未启用保护的原有影调保持在全局调节之前。柔和曝光、明暗对比、饱和度、暗角、混色、曲线、Cube 和蒙版在显示域保留小数。曲线在 65536 个节点插值，Cube 复用项目的压缩表和域，三线性取样。已有语义蒙版仍为 8 位权重。 |
 | [几何](../src/engine/precision/geometry.ts) | 方向与镜像使用整数坐标，局部位置和确定性颗粒按完整画幅计算。无保护手动液化沿用逆向笔触场，取样源为调色后的 RGB16。裁剪和缩小按整幅坐标做线性光面积滤波。CPU 使用 FP32 条带，纵向面积和以双精度累加。 |
 | [WebGPU](../src/engine/precision/webgpu.ts) | 先检查适配器、核心功能、纹理尺寸、绑定和调度上限。WGSL 使用 f32，每块两次计算调度，先调色再缩小。RGBA16F 纹理存放 1/2048 整数倍的高位值，另用缓冲区保存量化余数，避免单独半浮点合并相邻亮部。只回读本块最终 RGB16。单块上限 1536 × 1536，显式 GPU 分配约 70 MiB 以内，CPU 上传暂存约 14 MiB 以内，驱动额外开销另计。 |
 | [后端选择](../src/engine/precision/pipeline.ts) | WebGPU 支持旋转镜像、裁剪缩小、曝光白平衡、高光保护、全局光线和颜色、暗角、曲线及常规 Cube。RAW 影调曲线、混色器、基础锐化与颗粒、局部和语义调色、手动液化、单轴缩小超过 32 倍、过窄的 LUT 域由 CPU 完整处理。关硬件加速、软件适配器、能力不足、设备丢失或校验失败时也转 CPU。 |
@@ -135,4 +135,4 @@ node tests/desktop/high-resolution.mjs - --size=45 --input=dng --output=png --de
 - 在 Node 24 上运行 `node --experimental-strip-types --test tests/unit/precision-*.test.ts`。覆盖合成 DNG、渐变、曝光、阴影与高光、分块、旧项目、色彩标记、文件位深和编码缓存。浏览器入口见[离线导出测试](../tests/ui/precision-export.spec.ts)，硬件或显式软件核验见[WebGPU 测试](../tests/ui/precision-webgpu.spec.ts)。
 - Linux x64、Node 24.22.3、AMD EPYC 9V74、4 核配额、16 GiB 云环境，1920 × 1080 合成 RGB，柔和曝光 +0.35 EV、色温 12、色调 −5、对比 10、阴影 14、饱和 7。仅渲染，预热一次、五次中位数。原 8 位 CPU 66 ms，sRGB16 168 ms，线性 RGB16 158 ms，带高光保护 420 ms。不含解码、编码或进程通信。
 - Chromium 156 软件 SwiftShader 的双调度 WGSL 验证中，65536 级中性 sRGB16 逐码往返。合成分块、旋转镜像、缩小、RAW 高光、调色和 LUT 用例相对 CPU 最大通道差 1/65535。软件适配器只供显式测试，正式自动选择回到 CPU。这些结果不能代表 Windows、RTX 3060 Ti 或其他物理显卡的性能。
-- 桌面复验先运行 `npm run build:editor`，再运行 `node tests/desktop/precision-export.mjs`。脚本使用独立测试库和合成的竖拍 DNG，从 Ctrl+O 开始，核对中英文界面、原片只读、成片预览、100% 检查、保护高光与降低曝光后的编码、ICC 和 JPEG 大小限制。系统选择器由测试脚本代选。
+- 桌面复验先运行 `npm run build:editor`，再运行 `node tests/desktop/precision-export.mjs`。脚本使用独立测试库和合成的竖拍 DNG，从 Ctrl+O 开始，核对中英文界面、原片只读、成片预览、100% 检查、保护高光与降低曝光后的编码、ICC 和 JPEG 大小限制。系统选择器由测试脚本代选。可设置环境变量 `IMAGESTRIDE_REQUIRE_NATIVE=1` 强制验证预览取自原生线性接口，避免独立构建的 WASM 结果掩盖问题。

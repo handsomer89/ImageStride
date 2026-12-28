@@ -3,7 +3,7 @@
 export const precisionShader = /* wgsl */ `
 struct Frame {
   size: vec4u,    // oriented tile width/height, output width/height
-  options: vec4u, // quarter turns, mirror, linear range, sRGB input
+  options: vec4u, // quarter turns, mirror, highlight shoulder, sRGB input
   gains: vec4f,   // RGB and soft exposure
   grade: vec4f,   // saturation, vibrance, vignette, tone
   bounds: vec4u,  // oriented tile origin and uncropped dimensions
@@ -102,8 +102,8 @@ fn develop(@builtin(global_invocation_id) id: vec3u) {
   var rgb = vec3f(component(i), component(i+1), component(i+2));
   if (p.options.w == 0 || any(p.gains.rgb != vec3f(1.0))) {
     if (p.options.w != 0) { rgb = decode(rgb); }
-    rgb *= p.gains.rgb * f32(p.options.z);
-    if (p.options.z == 2) {
+    rgb *= p.gains.rgb;
+    if (p.options.z == 1) {
       let peak = max(rgb.r, max(rgb.g, rgb.b));
       if (peak > 0.48) {
         let scale = shoulder(vec3f(peak)).x / peak;

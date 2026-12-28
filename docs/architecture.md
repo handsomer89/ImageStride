@@ -18,14 +18,16 @@ ImageStride 1.0.0 由 Electron 管理本机文件、窗口和计算进程，Reac
 | [主进程](../desktop/main.cjs) | 协议确认后才开放编辑器、照片及模型资源，打开项目库并初始化服务。启动参数和第二实例传来的文件等待工作区就绪后再导入。 |
 | [预加载](../desktop/preload.cjs)与[接口类型](../src/platform/desktop.ts) | 协议页只收到确认接口。编辑器在隔离沙箱内按功能调用授权操作，主进程检查窗口、主框架与文档地址。页面禁止外部导航和直接 HTTP、HTTPS、WebSocket 请求。帮助入口打开随包的 `help/index.html`，关于、协议与许可直接显示在帮助窗口。项目主页与共享库主页使用固定地址。 |
 | [工作区](../src/app/Studio.tsx)与[项目状态](../src/app/useStudio.ts) | 图库、批量预设、AI 生成与图层共用当前项目、照片和选择。草稿先预览，确认后提交到会话历史和保存队列。 |
-| [RAW 解码](../desktop/raw/decode.cjs) | Node Worker 串行调用 LibRaw WebAssembly，使用相机白平衡与方向。常规解码返回 8 位 sRGB PNG。高精度入口可在转入 PNG 前取出有方向标记、范围和工作色域的 [RGB16 帧](../src/engine/precision/surface.ts)。单张任务结束后释放解码器。 |
+| [RAW 解码](../desktop/raw/decode.cjs) | Node Worker 串行调用 LibRaw WebAssembly，使用相机白平衡与方向。可选高光保护在解码器内短暂使用 16 位线性数据，两条路径均输出 8 位 sRGB PNG。单张任务结束后释放解码器。 |
 | [人像识别](../src/engine/portrait/detect.ts)与[识别线程](../src/engine/portrait/visionWorker.ts) | 串行运行 MediaPipe，按画布与识别方案复用结果。普通定位、合照增强、智能分区的输入长边上限分别为 1280、1600、512 像素。GPU 失败时重建线程并以 CPU 重试。标准模式在人像、姿态和分区之间复用已载入的网络，更换体态模型或计算设备时重建，空闲 60 秒释放。节省模式在姿态和分区之间切换即释放旧线程，空闲 20 秒释放。 |
 | [原生推理](../desktop/ai/client.cjs) | Electron utilityProcess 隔离 ONNX Runtime，按任务检查输入和模型。主进程将设备偏好解析为已探测到的 DirectML 索引列表。普通会话空闲时标准模式 60 秒、节省模式 20 秒后释放。 |
 | [生成服务](../desktop/generation/service.cjs) | 管理专用生成引擎、千问权重、设备兼容性和资源策略。通过管道调用独立 Python 进程，支持设备、运行库和量化算子检查。 |
 
 ### 线性 RAW 接口
 
-[decodeLinear](../desktop/raw.cjs) 与普通解码共用串行队列。仅按已授权照片 ID 读取，`/linear/<id>?fbdd=0&recover=1` 返回未压缩的 RGB16LE 和 `X-ImageStride-Frame` JSON，禁止 HTTP 缓存。已由 LibRaw 应用相机方向、相机白平衡、sRGB 原色与 D65 白点。行距为宽度乘 6，线性通道值为 `sample × scale / 65535`。普通模式 scale 为 1，高光保护开启时为 2。逐帧校验尺寸、方向、位深、变体和数据长度，不读取或改写 8 位启动缓存。原片限制 512 MiB，工作帧限制 9600 万像素、单边 65535，仍受 WASM 堆约束。单通道相机只有普通路径。
+[线性入口](../desktop/raw/linear.cjs)只按图库已授权的照片 ID 调用 `catalog.readRawLinear(id, { fbdd, recover, signal })`。有原生接口时使用其串行队列和原片修订校验。组件缺失、原片变化、取消或解码失败都不会绕过图库重新读取。仅未集成此接口的独立构建使用[单独的 WebAssembly 线程](../desktop/raw/linear-wasm.cjs)串行读取高精度原片。普通预览和普通导出继续使用原解码入口。
+
+`/linear/<id>?fbdd=0&recover=1` 以不超过 1 MiB 的块发送紧密 RGB16LE，`X-ImageStride-Frame` 携带元数据，禁止 HTTP 缓存。帧已应用相机方向、相机白平衡、sRGB 原色与 D65 白点。[接收端](../src/engine/precision/surface.ts)检查尺寸、行距、方向、位深、传递函数、黑白点、解码器及版本、变体和数据长度。线性通道为 `sample / 65535`，开启高光保护也不翻倍。按片转移缓冲区所有权，不读写 8 位启动缓存。原片限制 512 MiB，工作帧限制 9600 万像素、单边 65535，仍受内存和解码器限制。单通道相机只有普通路径。
 
 ## 文件和项目
 

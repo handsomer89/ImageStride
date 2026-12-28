@@ -87,10 +87,10 @@ function makeThumbnail({ width, height, colors, bits, data }) {
   return png({ width: w, height: h, colors, bits, data: out })
 }
 
-async function decode({ file: path, fbdd = 0, recover = false, thumbnail, linear }) {
+async function decode({ file: path, fbdd = 0, recover = false, thumbnail }) {
   checkFbdd(fbdd)
   const info = await stat(path)
-  if (!info.isFile() || !info.size || (linear && info.size > 512 * 1024 * 1024)) throw new Error('RAW 文件为空或不可用')
+  if (!info.isFile() || !info.size) throw new Error('RAW 文件为空或不可用')
   // The decoder build uses a wasm32 heap with a 2 GiB maximum.
   const heap = 2 ** 31
   if (info.size >= heap) throw new Error('RAW 文件超出解码器可用内存')
@@ -106,7 +106,7 @@ async function decode({ file: path, fbdd = 0, recover = false, thumbnail, linear
         : input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength),
     )
     const samples = decoder.getRawWidth() * decoder.getRawHeight()
-    if (samples * (recover || linear ? 14 : 8) + input.length >= heap) throw new Error('RAW 像素尺寸超出解码器可用内存')
+    if (samples * (recover ? 14 : 8) + input.length >= heap) throw new Error('RAW 像素尺寸超出解码器可用内存')
     const camera = cameraSummary(decoder)
     let width, height
     // For special sensor layouts or odd sizes, do not infer the native
@@ -127,11 +127,6 @@ async function decode({ file: path, fbdd = 0, recover = false, thumbnail, linear
     decoder.setUseCameraWb(1)
     decoder.setOutputColor(1)
     if (recover) reserveHeadroom(decoder)
-    else if (linear) {
-      decoder.setOutputBps(16)
-      decoder.setGamma(0, 1)
-      decoder.setGamma(1, 1)
-    }
     else {
       decoder.setOutputBps(8)
       decoder.setGamma(0, 1 / 2.4)
@@ -142,7 +137,6 @@ async function decode({ file: path, fbdd = 0, recover = false, thumbnail, linear
     // The memory writer already applies the orientation from the camera.
     // Reading its final dimensions avoids rotating portrait photographs twice.
     const bitmap = decoder.dcrawMakeMemImage()
-    if (linear) return { linear: require('./linear.cjs').linearFrame(bitmap, fbdd, recover) }
     if (thumbnail) {
       if (bitmap.width * 2 !== width || bitmap.height * 2 !== height) return { fallback: true }
       const small = makeThumbnail(bitmap)
@@ -155,7 +149,7 @@ async function decode({ file: path, fbdd = 0, recover = false, thumbnail, linear
 }
 
 decode(workerData).then(
-  (frame) => parentPort.postMessage(frame, frame.linear ? [frame.linear.data] : frame.png ? [frame.png] : []),
+  (frame) => parentPort.postMessage(frame, frame.png ? [frame.png] : []),
   (err) =>
     parentPort.postMessage({
       error:
