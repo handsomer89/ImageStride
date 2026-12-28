@@ -117,6 +117,8 @@ for (const scenario of cases) {
       await click('查看 SAM 2.1 模型')
       const center = page.getByRole('dialog', { name: '模型中心' })
       await expect(center).toBeVisible()
+      await expect(center.locator('.mc-quick .primary')).toContainText('下载所需模型')
+      await btn('自定义或导入', center).click()
       await expect(center.locator('.mc-row.picked')).toHaveCount(2)
       for (const id of ['sam-encoder', 'sam-decoder']) {
         await expect(center.locator('[data-model="' + id + '"] input[type=checkbox]')).toBeChecked()

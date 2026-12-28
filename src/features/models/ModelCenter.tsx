@@ -26,6 +26,7 @@ import {
 import { models, observeModels, installed, busy, installModels, manageModel } from '../../platform/models'
 import type { ModelId, ModelInfo } from '../../platform/modelTypes'
 import { desktop } from '../../platform/desktop'
+import QuickDownload, { bytes } from './QuickDownload'
 import Strategies from './Strategies'
 import GenerationModels from '../generation/GenerationModels'
 import HubDialog from '../hub/HubDialog'
@@ -37,9 +38,7 @@ export function useModels() {
   return useSyncExternalStore(observeModels, models)
 }
 export type OpenModels = (ids?: ModelId[], feature?: string) => void
-export function bytes(count: number) {
-  return count < 1024 * 1024 ? Math.round(count / 1024) + ' KiB' : (count / 1048576).toFixed(1) + ' MiB'
-}
+export { bytes } from './QuickDownload'
 const icons = {
   face: ScanFace,
   'pose-lite': ScanLine,
@@ -133,6 +132,8 @@ function ModelRow({
   const lib = useModels()
   const { id, detail } = model
   const state = lib.state[id]
+  const proxySuffix = ' · 系统代理'
+  const source = state?.source
   const ready = installed(id),
     pending = busy(id)
   const [details, expand] = useState(false)
@@ -200,13 +201,11 @@ function ModelRow({
               <button
                 className="mc-fetch"
                 aria-label={tr(paired ? '下载{0}及配套组件' : '下载{0}', tr(model.name))}
-                title={
-                  tr(
-                    '下载{0} · {1}',
-                    missing.map((m) => tr(m.name)).join(locale() === 'zh-CN' ? '、' : ', '),
-                    bytes(missing.reduce((n, m) => n + m.bytes, 0)),
-                  )
-                }
+                title={tr(
+                  '下载{0} · {1}',
+                  missing.map((m) => tr(m.name)).join(locale() === 'zh-CN' ? '、' : ', '),
+                  bytes(missing.reduce((n, m) => n + m.bytes, 0)),
+                )}
                 onClick={() =>
                   installModels(
                     missing.map((m) => m.id),
@@ -234,7 +233,9 @@ function ModelRow({
         ) : pending ? (
           <>
             <progress max={100} value={progress} />
-            {tr(state?.source) || tr('等待下载')}
+            {source?.endsWith(proxySuffix)
+              ? tr(source.slice(0, -proxySuffix.length)) + tr(proxySuffix)
+              : tr(source) || tr('等待下载')}
           </>
         ) : (
           tr(detail)
@@ -272,20 +273,26 @@ export default function ModelCenter({
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const lib = useModels()
+  const [simple, setSimple] = useState(
+    () =>
+      suggested.length > 0 &&
+      feature !== 'generation' &&
+      (!lib.loaded || selectedModels(lib.catalog, suggested).some((m) => !installed(m.id))),
+  )
   const [methods, setMethods] = useState(!!feature && feature !== 'generation')
   const [generation, setGeneration] = useState(feature === 'generation')
   const [hub, openHub] = useState(false)
   const [requested, select] = useState<ModelId[]>(suggested)
   const [focusId, focusOn] = useState<ModelId | undefined>(suggested[0])
   useEffect(() => {
-    if (!methods && focusId && lib.loaded) {
+    if (!simple && !methods && focusId && lib.loaded) {
       const target = Array.from(dialog.current?.querySelectorAll<HTMLElement>('[data-model]') ?? []).find(
         (s) => s.dataset.model === focusId,
       )
       target?.scrollIntoView({ block: 'center' })
       focusOn(undefined)
     }
-  }, [methods, focusId, lib.loaded])
+  }, [simple, methods, focusId, lib.loaded])
   const [proxy, allow] = useState(false)
   const [reading, setReading] = useState(false)
   const [result, setResult] = useState('')
@@ -322,6 +329,33 @@ export default function ModelCenter({
     const rows = selectedModels(lib.catalog, ids)
     focusOn((rows.find((m) => !installed(m.id)) ?? rows[0])?.id)
   }
+  if (simple)
+    return (
+      <dialog
+        ref={dialog}
+        className="model-center mc-simple"
+        aria-label={tr('模型中心')}
+        onCancel={close}
+        onKeyDown={(e) => e.stopPropagation()}
+      >
+        <header>
+          <Box size={19} />
+          <strong>{tr('准备模型')}</strong>
+          <button aria-label={tr('关闭')} onClick={close}>
+            <X size={18} />
+          </button>
+        </header>
+        <QuickDownload
+          library={lib}
+          ids={suggested}
+          dismiss={close}
+          customize={() => {
+            setMethods(false)
+            setSimple(false)
+          }}
+        />
+      </dialog>
+    )
   return (
     <dialog
       ref={dialog}
@@ -340,7 +374,8 @@ export default function ModelCenter({
         )}
         <strong>{tr('模型与算法')}</strong>
         <small>
-          {tr('已安装')} {ready.length} / {lib.catalog.length} · {bytes(ready.reduce((n, m) => n + m.bytes, 0))}
+          {tr('已安装')} {ready.length} / {lib.catalog.length} ·{' '}
+          {bytes(ready.reduce((n, m) => n + m.bytes, 0))}
         </small>
         <button aria-label={tr('关闭')} onClick={close}>
           <X size={18} />
@@ -372,7 +407,7 @@ export default function ModelCenter({
           {generation
             ? tr('本机推理 · 自动匹配设备')
             : methods
-              ? tr('优先画质 · 可按功能单独调整')
+              ? tr(lib.automatic ? '自动选择 · 可按功能单独调整' : '已自定义 · 可恢复自动')
               : tr('模型按需安装 · 照片始终留在本机')}
         </span>
       </nav>
@@ -474,7 +509,8 @@ export default function ModelCenter({
               }}
             >
               <Download size={15} />
-              {tr('下载所选')}{planned.length ? ' · ' + bytes(size) : ''}
+              {tr('下载所选')}
+              {planned.length ? ' · ' + bytes(size) : ''}
             </button>
           </footer>
           {hub && (

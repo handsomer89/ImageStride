@@ -12,6 +12,8 @@
 
 两种版本继续使用同一份本机用户资料。更新服务保留视觉模型、生成运行时、照片及项目库。确认新版本和个人资料可用后再自行处理旧版备份。请保留重要资料的独立备份。
 
+**应用更新不会下载模型。** 静默安装、升级及检测到已有安装的重装跳过模型页，清除安装目录中的旧选择记录，不删除用户资料中的模型。只有首次交互安装会提供「推荐」或「暂不下载」。保留「推荐」后，首次打开软件仍需先接受协议，再单独确认下载。旧版安装器的模型列表也需确认。详见[首次下载与跳过](agreement.md#首次下载与跳过)。两种版本均可稍后在「设置 → 常用模型」下载推荐模型，或从「设置 → 高级设置 → 模型与算法」自选和导入。
+
 ## 联网与校验边界
 
 - [更新源](../desktop/update-source.cjs)使用主进程的 HTTPS GET 请求，读取 `api.github.com/repos/handsomer89/ImageStride/releases/latest` 及本仓库 `github.com` 下的发行资产，允许资产重定向一次到 `release-assets.githubusercontent.com` 或 `objects.githubusercontent.com`。不需要 GitHub 登录、令牌或新服务。GitHub 能看到连接信息和所请求的版本、文件。应用不发送照片、项目、账号或设备清单。共享库、模型下载的来源偏好保持独立。
@@ -79,6 +81,6 @@ npm run test:updates
 
 更新测试使用随机临时密钥、模拟 GitHub 响应、临时文件和替身启动器，不访问真实发布服务、不执行安装。
 
-运行 `node tests/desktop/installer.mjs --compile-only` 可以隔离编译中英文模型页、协议和完成页、目录保护及卸载分支。首次可能联网获取 electron-builder 锁定的 NSIS 工具。该命令不会运行生成的向导。Windows 上另运行 `node tests/desktop/installer.mjs <makensis.exe 路径>`，核对中英文控件、模型选择和下载量、协议勾选及目录保护。两种检查都不执行真实安装。
+运行 `node tests/desktop/installer.mjs --compile-only` 可以隔离编译中英文模型页、协议和完成页、目录保护及卸载分支。首次可能联网获取 electron-builder 锁定的 NSIS 工具。该命令不会运行生成的向导。Windows 上另运行 `node tests/desktop/installer.mjs <makensis.exe 路径>`，核对中英文控件、推荐和暂不下载、内存分界与总下载量、静默安装和升级不保留旧选择、协议勾选及目录保护。两种检查都不执行真实安装。
 
 正式发布前仍需用两套隔离的 Windows x64 测试环境检查安装版和免安装版原位升级、异常回滚与 ZIP 手动迁移，覆盖用户取消、任务未完成、保存失败、自选目录、目录保护、重新启动以及原片、用户库、AI 模型和生成引擎的保留。勿用真实用户资料测试回退或故障。

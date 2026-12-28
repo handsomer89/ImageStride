@@ -6,6 +6,9 @@ const { openModel, dispose, endpoint, abortable } = require('./transport.cjs')
 
 class StorageError extends Error {}
 class IntegrityError extends Error {}
+// An invalid response has not contributed any bytes. It says nothing about
+// the prefix on disk, which another approved source may be able to resume.
+class ResponseError extends IntegrityError {}
 const identity = (info) => [info.dev, info.ino, info.birthtimeNs].join('/')
 const stamp = (info) => [identity(info), info.size, info.mtimeNs, info.ctimeNs].join('/')
 const bigint = { bigint: true }
@@ -21,6 +24,10 @@ const diskFailure = (error) =>
     'EROFS',
     'EISDIR',
     'ENOTDIR',
+    'ELOOP',
+    'EEXIST',
+    'ENOENT',
+    'EFBIG',
     'EIO',
     'EMFILE',
     'ENFILE',
@@ -63,8 +70,11 @@ function storage(dir) {
   async function discard(file) {
     if (await stat(file)) await fs.unlink(file)
   }
-  async function writable(file, offset) {
+  async function writable(file, offset, expected, signal) {
     const prior = await stat(file)
+    if ((prior && stamp(prior)) !== (expected && stamp(expected)))
+      throw new StorageError('下载暂存文件已变更')
+    signal.throwIfAborted()
     const out = await fs.open(file, prior ? 'r+' : 'wx', 0o600)
     try {
       const current = await out.stat(bigint)
@@ -75,6 +85,7 @@ function storage(dir) {
         (offset && lengthOf(current) !== offset)
       )
         throw new StorageError('下载暂存文件已变更')
+      signal.throwIfAborted()
       if (offset === 0 && prior) await out.truncate(0)
       return out
     } catch (error) {
@@ -114,20 +125,24 @@ async function hash(file, info, signal) {
 // response with the precise offset and total is ever appended.
 function validateResponse(response, total, offset) {
   const { status, header } = response
-  if (status === 416 && offset) throw new IntegrityError('下载源不支持当前断点')
+  if (status === 416 && offset) throw new ResponseError('下载源不支持当前断点')
   if (status !== 200 && status !== 206) throw Error('下载源不可用')
+  const range = header('content-range')
   if (status === 206) {
-    const range = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(header('content-range'))
-    if (!range || +range[1] !== offset || +range[2] !== total - 1 || +range[3] !== total)
-      throw new IntegrityError('下载源返回的文件范围不匹配')
-  } else offset = 0
+    if (!offset || range.toLowerCase() !== `bytes ${offset}-${total - 1}/${total}`)
+      throw new ResponseError('下载源返回的文件范围不匹配')
+  } else {
+    if (range) throw new ResponseError('下载源返回的文件范围不匹配')
+    offset = 0
+  }
   const size = header('content-length')
+  const encoding = header('content-encoding')
   if (
-    (size && (!/^\d+$/.test(size) || +size !== total - offset)) ||
-    (header('content-encoding') && !/^identity$/i.test(header('content-encoding'))) ||
-    /^text\/html/i.test(header('content-type'))
+    (size && (size !== String(total - offset) || header('transfer-encoding'))) ||
+    (encoding && !/^identity$/i.test(encoding)) ||
+    /^(text\/html|application\/(json|xhtml\+xml)|multipart\/)/i.test(header('content-type'))
   )
-    throw new IntegrityError('下载源返回的模型内容不匹配')
+    throw new ResponseError('下载源返回的模型内容不匹配')
   return offset
 }
 
@@ -159,7 +174,11 @@ function createModelStore({ dir, manifest, onEvent = () => {}, transport }) {
     )
       throw Error('模型清单无效')
     names.add(file.toLowerCase())
-    const targets = sources.map((s) => ({ ...s, url: endpoint(s.url).href }))
+    const targets = sources.map(({ label, url, redirectHosts }) => ({
+      label,
+      url: endpoint(url).href,
+      redirectHosts: Array.isArray(redirectHosts) ? [...redirectHosts] : undefined,
+    }))
     rows.set(id, {
       id,
       bytes,
@@ -224,7 +243,7 @@ function createModelStore({ dir, manifest, onEvent = () => {}, transport }) {
     return publish(m, 'ready', m.bytes)
   }
 
-  async function download(m, source, proxy, signal, offset, canSwitch) {
+  async function download(m, source, proxy, signal, offset, canSwitch, staged) {
     const timeout = new AbortController()
     const stop = AbortSignal.any([signal, timeout.signal])
     const label = source.label + (proxy ? ' · 系统代理' : '')
@@ -244,7 +263,7 @@ function createModelStore({ dir, manifest, onEvent = () => {}, transport }) {
       response = await openModel(source, { offset, signal: stop, proxy, transport })
       stop.throwIfAborted()
       received = validateResponse(response, m.bytes, offset)
-      file = await cache.writable(m.part, received)
+      const start = received
       let last = received,
         lastEvent = Date.now()
       // Fall back if a connection is alive but too slow to deliver a model.
@@ -258,11 +277,22 @@ function createModelStore({ dir, manifest, onEvent = () => {}, transport }) {
         const { done, value: chunk } = await abortable(iterator.next(), stop)
         if (done) break
         stop.throwIfAborted()
-        if (!(chunk instanceof Uint8Array) || received + chunk.byteLength > m.bytes)
+        if (!(chunk instanceof Uint8Array) || received + chunk.byteLength > m.bytes) {
+          if (!file) throw new ResponseError('下载内容超出模型大小')
+          if (start) {
+            await file.truncate(start)
+            throw new ResponseError('下载内容超出模型大小')
+          }
           throw new IntegrityError('下载内容超出模型大小')
+        }
+        if (!chunk.byteLength) continue
+        // A 200 response to a Range request restarts from zero. Do not
+        // truncate a usable checkpoint for a refused, empty or stalled body.
+        file ??= await cache.writable(m.part, received, staged, stop)
         stall()
         let cursor = 0
         while (cursor < chunk.length) {
+          stop.throwIfAborted()
           const { bytesWritten } = await file.write(chunk, cursor, chunk.length - cursor, received)
           if (!bytesWritten) throw new StorageError('暂存文件写入失败')
           cursor += bytesWritten
@@ -274,7 +304,7 @@ function createModelStore({ dir, manifest, onEvent = () => {}, transport }) {
         }
       }
       stop.throwIfAborted()
-      if (received !== m.bytes) throw Error('下载意外中断')
+      if (!file || received !== m.bytes) throw Error('下载意外中断')
       await file.sync()
     } finally {
       clearTimeout(timer)
@@ -286,8 +316,11 @@ function createModelStore({ dir, manifest, onEvent = () => {}, transport }) {
   }
 
   async function fetchOne(m, signal, allowProxy) {
-    publish(m, 'checking')
-    if (await valid(m, m.file, signal)) return publish(m, 'ready', m.bytes)
+    const prior = states.get(m.id)
+    if (prior.state !== 'ready') publish(m, 'checking', prior.received)
+    if (await valid(m, m.file, signal))
+      return prior.state === 'ready' ? prior : publish(m, 'ready', m.bytes)
+    if (prior.state === 'ready') publish(m, 'checking')
     let failure
     if (lengthOf(await cache.stat(m.part)) >= m.bytes) {
       try {
@@ -299,22 +332,32 @@ function createModelStore({ dir, manifest, onEvent = () => {}, transport }) {
     }
     for (const proxy of allowProxy ? [false, true] : [false]) {
       for (const source of m.sources) {
-        // If a corrupt prefix was left by a different mirror, retry this source
-        // once from byte zero. Never enable a model until its full hash matches.
+        const canSwitch = source !== m.sources.at(-1) || (!proxy && allowProxy)
+        let restart = false
+        // At most one retry per source and route. Prefer another mirror on
+        // interruption, then give the final source one chance to resume.
         for (let trial = 0; trial < 2; trial++) {
           signal.throwIfAborted()
-          const offset = await partial(m)
+          const staged = await cache.stat(m.part)
+          const offset = restart ? 0 : lengthOf(staged)
           try {
-            const canSwitch = source !== m.sources.at(-1) || (!proxy && allowProxy)
-            await download(m, source, proxy, signal, offset, canSwitch)
+            // A reset after the final payload byte can leave a complete
+            // checkpoint. Never ask a mirror for a range starting at EOF.
+            if (offset < m.bytes)
+              await download(m, source, proxy, signal, offset, canSwitch, staged)
             return await activate(m, m.part, signal)
           } catch (error) {
             signal.throwIfAborted()
             if (diskFailure(error)) throw error
             failure = error
             if (error instanceof IntegrityError) {
-              await cache.discard(m.part)
-              if (offset && trial === 0) continue
+              if (!(error instanceof ResponseError)) await cache.discard(m.part)
+              if (offset && trial === 0) {
+                restart = true
+                continue
+              }
+            } else if (trial === 0 && !canSwitch && (await partial(m)) > offset) {
+              continue
             }
             break
           }
@@ -363,7 +406,9 @@ function createModelStore({ dir, manifest, onEvent = () => {}, transport }) {
     // later tasks overtake a transfer which is already active.
     tail = workPromise.catch(() => {})
     jobs.set(m.id, job)
-    publish(m, 'queued', states.get(m.id).received)
+    // A previously verified dependency remains usable while a different
+    // file is in the queue. The worker still revalidates it before reuse.
+    if (kind !== 'install' || job.prior.state !== 'ready') publish(m, 'queued', job.prior.received)
     return job.promise
   }
   function cancel(id) {

@@ -94,6 +94,7 @@ test('通用和轻量图不共用计算会话，设备回退复用同一份已�
     },
     'onnxruntime-node': {
       env: {},
+      listSupportedBackends: () => [{ name: 'dml', bundled: true }],
       InferenceSession: {
         create: async (bytes: Buffer, options: { executionProviders: string[] }) => {
           const model = bytes.toString()

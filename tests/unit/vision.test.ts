@@ -2,7 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { visionAsset } from '../../desktop/vision.cjs'
 import { manifest, resolveIds } from '../../desktop/models/manifest.cjs'
-import { installSelection } from '../../desktop/models/selection.cjs'
+import { installPreference, installSelection } from '../../desktop/models/selection.cjs'
+import { recommendedModels, modelPlan, standardMemory } from '../../desktop/models/recommend.cjs'
+import { prepareLayout } from '../../desktop/installer/layout.cjs'
 import { selectedModels, toggleModel } from '../../src/features/models/downloadPlan.ts'
 import type { ModelId } from '../../src/platform/modelTypes.ts'
 import { validRequest } from '../../desktop/ai/client.cjs'
@@ -107,20 +109,90 @@ test('点击选物采用同一版本的配套文件，先编码再解码，勾�
   assert.deepEqual(toggleModel(manifest, ['abpn', 'sface', 'sam-decoder'], 'face'), ['sam-decoder'])
   assert.deepEqual(selectedModels(manifest, []), [])
 })
-test('安装向导各项与下载清单的字节数一致，点击选物只用一个复选框登记两个组件', async () => {
-  const nsis = await readFile(new URL('../../desktop/installer/models.nsh', import.meta.url), 'utf8')
-  const controls = [...nsis.matchAll(/!insertmacro ISModelCheck Sam\s+.*$/gm)]
-  assert.equal(controls.length, 1)
-  const additions = [...nsis.matchAll(/!insertmacro ISModelAdd ([a-z-]+) (\d+)/g)]
-  for (const [, id, size] of additions) {
-    assert.equal(Number(size), manifest.find((m) => m.id === id)?.bytes, id)
+test('安装向导和模型中心按相同的内存阈值、清单、依赖和总下载量推荐常用模型', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'stride-plan-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const app = join(dir, 'app')
+  await mkdir(join(app, 'resources'), { recursive: true })
+  await writeFile(join(app, 'ImageStride.exe'), 'fixture')
+  await writeFile(join(app, 'resources', 'app.asar'), 'fixture')
+  const path = join(dir, 'layout.nsh')
+  await prepareLayout(app, path)
+  const layout = await readFile(path, 'utf8')
+  const GiB = 1024 ** 3
+  assert.equal(standardMemory, 20 * GiB)
+  assert.ok(layout.includes('!define IS_STANDARD_MEMORY ' + standardMemory))
+  for (const [ram, tier] of [
+    [NaN, 'light'],
+    [0, 'light'],
+    [16 * GiB, 'light'],
+    [standardMemory - 1, 'light'],
+    [standardMemory, 'standard'],
+    [32 * GiB, 'standard'],
+  ] as const) {
+    const plan = recommendedModels(ram)
+    assert.equal(plan.tier, tier)
+    assert.deepEqual(plan, modelPlan(tier))
+    const selected = selectedModels(manifest, plan.ids)
+    assert.deepEqual(
+      selected.map((m) => m.id),
+      plan.ids,
+    )
+    assert.deepEqual(resolveIds(plan.ids), plan.ids)
+    assert.equal(
+      plan.bytes,
+      selected.reduce((n, m) => n + m.bytes, 0),
+    )
+    const size = (plan.bytes / 1024 ** 2).toFixed(1) + ' MiB'
+    assert.ok(layout.includes('!define IS_' + tier.toUpperCase() + '_SIZE "' + size + '"'))
+    assert.deepEqual(
+      plan.ids.filter((id: string) => id.startsWith('pose-')),
+      [tier === 'light' ? 'pose-lite' : 'pose-heavy'],
+    )
+    assert.deepEqual(
+      plan.ids.filter((id: string) => ['quick', 'detail'].includes(id)),
+      [tier === 'light' ? 'quick' : 'detail'],
+    )
+    assert.ok(plan.ids.includes('face') && plan.ids.includes('segment') && plan.ids.includes('matte'))
+    assert.ok(plan.ids.length < manifest.length)
   }
-  assert.deepEqual(
-    additions.map((m) => m[1]).filter((id) => id.startsWith('sam-')),
-    resolveIds(['sam-decoder']),
-  )
-  const bytes = selectedModels(manifest, ['sam-decoder']).reduce((n, m) => n + m.bytes, 0)
-  assert.ok(controls[0][0].includes((bytes / 1048576).toFixed(1) + ' MiB'))
+  assert.ok(modelPlan('light').bytes < modelPlan('standard').bytes)
+  assert.throws(() => modelPlan('other'))
+})
+
+test('新安装仅传递一次推荐或跳过偏好，旧清单按自定义处理，不接受来源或下载指令', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'stride-preference-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const profile = join(dir, 'profile')
+  await mkdir(profile)
+  const file = join(dir, 'model-selection.ini')
+  let batch = 134427141514563880n
+  const write = (value: string) => writeFile(file, '[models]\r\nbatch=' + batch + '\r\n' + value + '\r\n')
+  for (const value of [
+    'choice=full',
+    'choice=standard,proxy',
+    'choice=light\r\nids=face',
+    'choice=skip\r\nproxy=1',
+    'choice=https://example.org',
+    'choice=' + 'x'.repeat(520),
+  ]) {
+    await write(value)
+    assert.equal(installPreference(dir, profile), undefined)
+  }
+  for (const tier of ['light', 'standard', 'skip']) {
+    await write('choice=' + tier)
+    const expected =
+      tier === 'skip' ? { mode: 'skip', ids: [] } : { mode: 'recommend', ids: modelPlan(tier).ids }
+    assert.deepEqual(installPreference(dir, profile), expected)
+    assert.equal(installPreference(dir, profile), undefined)
+    batch++
+  }
+  await write('ids=yunet,sam-decoder')
+  assert.deepEqual(installPreference(dir, profile), {
+    mode: 'custom',
+    ids: ['face', 'yunet', 'sam-encoder', 'sam-decoder'],
+  })
+  assert.equal(installPreference(dir, profile), undefined)
 })
 test('installer selections are one-shot, reject untrusted IDs and never enable a proxy', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'stride-choices-'))

@@ -107,7 +107,10 @@ function fixture(compact = false) {
     }
   }
   const inject: Record<string, unknown> = {
-    'onnxruntime-node': { env: {}, Tensor, InferenceSession: { create } },
+    'onnxruntime-node': {
+      env: {}, Tensor, InferenceSession: { create },
+      listSupportedBackends: () => [{ name: 'dml', bundled: true }],
+    },
     'node:fs/promises': { readFile },
     '../models/manifest.cjs': { definition },
   }

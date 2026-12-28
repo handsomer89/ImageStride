@@ -4,7 +4,8 @@ const fs = require('node:fs')
 const { createInference } = require('../ai/client.cjs')
 const { graphicsAdapters, deviceOrder } = require('../ai/adapters.cjs')
 const { definition, manifest, resolveIds } = require('./manifest.cjs')
-const { installSelection } = require('./selection.cjs')
+const { installPreference } = require('./selection.cjs')
+const { recommendedModels } = require('./recommend.cjs')
 const { createModelStore } = require('./store.cjs')
 
 function createModelService({ app, dialog, utilityProcess, win, compact }) {
@@ -21,6 +22,9 @@ function createModelService({ app, dialog, utilityProcess, win, compact }) {
   })
   const worker = createInference({
     utilityProcess,
+    profile,
+    version: app.getVersion?.(),
+    adapters: graphicsAdapters,
     store,
     compact,
     devices: async (preferred) => deviceOrder(await graphicsAdapters(), preferred),
@@ -35,9 +39,16 @@ function createModelService({ app, dialog, utilityProcess, win, compact }) {
       // Start the one-time query alongside the catalog, never block startup.
       void graphicsAdapters()
       const states = await store.list()
-      const initial = first ? installSelection(process.resourcesPath, profile) : []
+      const plan = first ? installPreference(process.resourcesPath, profile) : undefined
       first = false
-      return { catalog, states, initial }
+      // The marker can suggest a plan, never grant download permission.
+      return {
+        catalog,
+        states,
+        recommendation: recommendedModels(),
+        initial: plan?.ids ?? [],
+        initialMode: plan?.mode,
+      }
     },
     modelInstall: (ids, proxy) => store.install(resolveIds(ids), { allowProxy: proxy === true }),
     modelCancel: (id) => store.cancel(definition(id).id),
@@ -103,7 +114,7 @@ function createModelService({ app, dialog, utilityProcess, win, compact }) {
       }
       return summary
     },
-    modelAdapters: graphicsAdapters,
+    modelAdapters: () => (process.platform === 'win32' ? graphicsAdapters() : []),
     inference: worker.infer,
     inferenceStop: (requestId) => worker.cancel(requestId),
   }

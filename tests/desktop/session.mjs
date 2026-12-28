@@ -52,6 +52,7 @@ export async function openSettings(page) {
 
 export async function openModels(page) {
   const settings = await openSettings(page)
+  await settings.getByRole('button', { name: '高级设置', exact: true }).click()
   await settings.getByRole('button', { name: '模型与算法', exact: true }).click()
   const center = page.getByRole('dialog', { name: '模型中心', exact: true })
   await expect(center).toBeVisible()
@@ -68,6 +69,7 @@ export async function offlineHub(app) {
 
 async function hardwareEntry(page) {
   const settings = await openSettings(page)
+  await settings.getByRole('button', { name: '高级设置', exact: true }).click()
   return settings.getByRole('button', { name: 'GPU 加速', exact: true })
 }
 

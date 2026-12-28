@@ -5,7 +5,7 @@
   "界面语言": "Interface language",
   "请重新阅读并确认更新后的条款。": "Review and accept the updated terms to continue.",
   "首次使用前，请阅读以下两份文件。": "Read both documents before using ImageStride.",
-  "确认前不会打开项目或下载模型。": "ImageStride won’t open projects or download models until you accept.",
+  "确认前不会打开项目或下载模型。模型下载需另行确认。": "Projects open only after acceptance. Model downloads require separate confirmation.",
   "用户协议为简体中文，软件许可证为英文。": "The User Agreement is in Simplified Chinese. The Software License is in English.",
   "协议文件": "Agreement documents",
   "用户协议": "User Agreement",

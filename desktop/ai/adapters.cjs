@@ -19,13 +19,16 @@ function parseAdapters(text) {
   const adapters = []
   const seen = new Map()
   for (const row of devices) {
-    const { index, name, vendor, device, subsystem, dedicated, shared } = row ?? {}
+    const { index, name, vendor, device, subsystem, dedicated, shared, flags = 0, driver } = row ?? {}
     if (
       !integer(index, 31) || adapters.some((a) => a.deviceId === index) ||
       !integer(vendor, 0xffff) || !integer(device, 0xffff) || !integer(subsystem, 0xffffffff) ||
+      !integer(flags, 0xffffffff) ||
       !integer(dedicated, 65536 * GiB) || !integer(shared, 65536 * GiB) ||
       typeof name !== 'string' || !name.trim() || name.length > 128 || /[\x00-\x1f\x7f]/.test(name)
     ) return
+    // DXGI_ADAPTER_FLAG_SOFTWARE, or Microsoft's Basic Render Driver.
+    if ((flags & 2) || (vendor === 0x1414 && device === 0x8c)) continue
     // Keep a preference stable when the primary display changes DXGI order.
     // Distinguish matching PCI models by occurrence, never by display name.
     const model = [vendor, device, subsystem].map((id) => id.toString(16)).join('-')
@@ -36,6 +39,7 @@ function parseAdapters(text) {
       deviceId: index,
       vendor: vendors[vendor] ?? 'other',
       gpu: name.trim(),
+      ...(typeof driver === 'string' && /^[0-9a-f]{16}$/i.test(driver) ? { driver } : {}),
       vramGiB: dedicated / GiB,
       sharedGiB: shared / GiB,
     })

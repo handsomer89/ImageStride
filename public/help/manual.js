@@ -228,7 +228,13 @@ function selectResult(index) {
   node.scrollIntoView({ block: 'nearest' })
 }
 function terms() {
+  // Accept paths copied from Settings and compact forms such as 16GiB
+  // or GPU加速. Keep shortcut and camera query handling independent.
   const clean = query.value.trim().toLowerCase().replace(/\s*\+\s*/g, '+')
+    .replace(/→/g, ' ')
+    .replace(/(\d)([kmgt]i?b)\b/g, '$1 $2')
+    .replace(/gpu加速/g, 'gpu 加速')
+    .replace(/sha256/g, 'sha-256')
   return [...new Set(clean.split(/\s+/).filter(Boolean))].sort((a, b) => b.length - a.length)
 }
 function search() {
@@ -239,6 +245,7 @@ function search() {
   }
   hits = []
   const patterns = words.map((word) => new RegExp(matchWord(word)))
+  const path = query.value.includes('→') && query.value.toLowerCase().replace(/\s+/g, '')
   for (const { id, title, text, key, labels } of chapters) {
     if (!patterns.every((pattern) => pattern.test(key))) continue
     const lower = text.toLowerCase()
@@ -246,6 +253,7 @@ function search() {
     const start = Math.max(0, at - 18)
     const excerpt = (start ? '…' : '') + text.slice(start, start + 82) + (text.length > start + 82 ? '…' : '')
     let weight = id === 'shortcuts' && words.some((word) => word.includes('+')) ? 20 : 0
+    if (path && key.replace(/\s+/g, '').includes(path)) weight += 80
     for (const word of words) {
       if (title.toLowerCase().includes(word)) weight += 20
       if (labels.includes(word)) weight += 8

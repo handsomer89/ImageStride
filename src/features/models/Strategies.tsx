@@ -3,7 +3,13 @@ import { useEffect, useRef, useState } from 'react'
 import AlgorithmReview from './AlgorithmReview'
 import { comparisonFeatures, type ComparisonFeature } from './compare'
 import { Check, CircleHelp, Columns2, Download, SlidersHorizontal, Zap, Sparkles } from 'lucide-react'
-import { preferenceModels, presetPreferences, strategies, resolveChoice } from '../../core/strategies'
+import {
+  automaticPreferences,
+  preferenceModels,
+  presetPreferences,
+  strategies,
+  resolveChoice,
+} from '../../core/strategies'
 import { setPreferences, installed, busy, type ModelLibrary } from '../../platform/models'
 import type { ModelId } from '../../platform/modelTypes'
 import './strategies.css'
@@ -53,6 +59,7 @@ export default function Strategies({ library, pick, feature, original, gpu, phot
     section.current?.scrollIntoView({ block: 'center' })
   }, [feature])
   const prefs = library.preferences
+  const recommended = automaticPreferences(library.recommendation?.tier ?? 'light', installed)
   const missing = (ids: ModelId[]) => ids.filter((id) => !installed(id) && !busy(id))
   const need = missing(preferenceModels(prefs))
   const size = (ids: ModelId[]) => {
@@ -66,6 +73,9 @@ export default function Strategies({ library, pick, feature, original, gpu, phot
           <SlidersHorizontal size={15} />
           {tr('按功能选择')}
         </strong>
+        <button aria-pressed={library.automatic} onClick={() => setPreferences()}>
+          {tr('自动')}
+        </button>
         <button onClick={() => setPreferences(presetPreferences())}>
           <Sparkles size={13} />
           {tr('画质优先')}
@@ -76,6 +86,11 @@ export default function Strategies({ library, pick, feature, original, gpu, phot
         </button>
       </div>
       <div className="mc-scroll ms-scroll">
+        {library.error && (
+          <p role="alert" className="mc-warn">
+            {tr(library.error)}
+          </p>
+        )}
         {strategies.map((f) => {
           const { active, selected, missing: absent } = resolveChoice(f.name, prefs, installed)
           const downloadable = missing(absent)
@@ -93,7 +108,7 @@ export default function Strategies({ library, pick, feature, original, gpu, phot
               <div className="ms-list">
                 <strong>{tr(f.title)}</strong>
                 <div role="group" aria-label={tr('{0}算法', tr(f.title))}>
-                  {f.choices.map((choice, i) => (
+                  {f.choices.map((choice) => (
                     <button
                       key={choice.id}
                       aria-pressed={choice.id === selected.id}
@@ -103,7 +118,7 @@ export default function Strategies({ library, pick, feature, original, gpu, phot
                     >
                       {choice.id === selected.id && <Check size={13} />}
                       {tr(choice.label)}
-                      {i === 0 && <em>{tr('推荐')}</em>}
+                      {recommended[f.name] === choice.id && <em>{tr('推荐')}</em>}
                     </button>
                   ))}
                 </div>
@@ -113,7 +128,9 @@ export default function Strategies({ library, pick, feature, original, gpu, phot
                     disabled={!compareReady}
                     aria-label={tr('{0}本图对比', tr(f.title))}
                     title={
-                      compareReady ? tr('用当前照片试算，不会修改编辑') : tr('至少两种方案可用时可在当前照片上对比')
+                      compareReady
+                        ? tr('用当前照片试算，不会修改编辑')
+                        : tr('至少两种方案可用时可在当前照片上对比')
                     }
                     onClick={() => show(review)}
                   >
@@ -129,7 +146,11 @@ export default function Strategies({ library, pick, feature, original, gpu, phot
                   <span className="ms-ready">{tr('可用')}</span>
                 ) : (
                   <span className="ms-fallback">
-                    {busy(absent[0]) ? tr('正在准备') : active ? tr('当前使用 {0}', tr(active.label)) : tr('尚未安装')}
+                    {busy(absent[0])
+                      ? tr('正在准备')
+                      : active
+                        ? tr('当前使用 {0}', tr(active.label))
+                        : tr('尚未安装')}
                   </span>
                 )}
                 {downloadable.length > 0 && (
@@ -144,7 +165,9 @@ export default function Strategies({ library, pick, feature, original, gpu, phot
           )
         })}
         <p className="ms-footnote">
-          {tr('使用「自然美肤」时，会一起应用祛瑕、匀肤和磨皮方案。智能选区使用 Selfie Multiclass。测试耗时来自 RTX 5070 Ti，实际速度取决于照片和设备。')}
+          {tr(
+            '使用「自然美肤」时，会一起应用祛瑕、匀肤和磨皮方案。智能选区使用 Selfie Multiclass。测试耗时来自 RTX 5070 Ti，实际速度取决于照片和设备。',
+          )}
         </p>
       </div>
       <footer>

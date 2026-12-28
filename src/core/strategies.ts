@@ -9,7 +9,7 @@ const choice = (id: string, label: string, requires: ModelId[], description: str
   description,
 })
 
-// The first entry is our recommended setting. File size is never used to
+// The first entry is the quality preset. File size is never used to
 // choose a model. Each feature has its own explicit fallbacks.
 export const strategies: Feature[] = [
   {
@@ -193,6 +193,38 @@ export type Preferences = Record<string, string>
 export function presetPreferences(fast = false): Preferences {
   return Object.fromEntries(strategies.map((f) => [f.name, fast ? f.fast : f.choices[0].id]))
 }
+// The recommendation is conservative on upgrades. Reuse an equivalent model
+// already on disk instead of pulling the other variant without a need.
+export function reuseModels(ids: ModelId[], ready: (id: ModelId) => boolean): ModelId[] {
+  const alternatives: ModelId[][] = [
+    ['pose-lite', 'pose-heavy'],
+    ['detail', 'quick'],
+    ['denoise', 'drunet'],
+    ['matte', 'biref', 'biref-lite'],
+  ]
+  return [
+    ...new Set(
+      ids.map((id) => {
+        if (ready(id)) return id
+        return alternatives.find((group) => group.includes(id))?.find(ready) ?? id
+      }),
+    ),
+  ]
+}
+
+// Automatic profiles only change defaults for future actions. Existing
+// higher-quality models stay usable, and a stored manual profile always wins.
+export function automaticPreferences(tier: 'light' | 'standard', ready: (id: ModelId) => boolean) {
+  const result = presetPreferences()
+  if (!ready('biref')) result.cutout = ready('biref-lite') && !ready('matte') ? 'biref-lite' : 'matte'
+  if (!ready('drunet')) result.noise = 'denoise'
+  const light = tier === 'light'
+  if (!ready('pose-heavy') && (light || ready('pose-lite'))) result.pose = 'lite'
+  if (!ready('depth-full') && (light || ready('depth'))) result.depth = 'depth'
+  if (!ready('detail') && (light || ready('quick'))) result.upscale = 'quick'
+  return result
+}
+
 export function cleanPreferences(value: unknown) {
   const result = presetPreferences()
   if (!value || typeof value !== 'object') return result

@@ -28,7 +28,7 @@ test('随附许可为 CC BY-NC-SA 4.0 全文，安装器保留两份正文及其
   assert.ok(agreement.includes('非商业研究或评估'))
   assert.ok(agreement.includes('匹配条目在目录中的位置'))
   assert.ok(agreement.includes('桌面版默认关闭 RAW 启动缓存'))
-  assert.ok(agreement.includes('设置 → 性能 → RAW 启动缓存'))
+  assert.ok(agreement.includes('设置 → 高级设置 → RAW 启动缓存'))
   assert.equal(
     installerText(root),
     '\uFEFF' + [agreement, '软件许可证 / LICENSE · CC BY-NC-SA 4.0', license].join('\n\n').replaceAll('\n', '\r\n'),

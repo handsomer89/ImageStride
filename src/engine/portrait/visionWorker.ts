@@ -1,3 +1,4 @@
+import { hardwareDelegate } from './visionDevice'
 import type { FaceBox } from '../../platform/modelTypes'
 import { FaceLandmarker, PoseLandmarker, ImageSegmenter, FilesetResolver } from '@mediapipe/tasks-vision'
 import type { Point, Landmarks } from './types'
@@ -130,8 +131,13 @@ async function separate(image: ImageBitmap, delegate: Delegate) {
   }
 }
 
+let hardware: boolean | undefined
 self.onmessage = async ({ data: { image, delegate, plan } }) => {
   try {
+    if (delegate === 'GPU' && !(hardware ??= hardwareDelegate())) {
+      self.postMessage({ error: 'WebGL 预览设备不可用', unsupported: true })
+      return
+    }
     if (plan) {
       self.postMessage(await detect(image, delegate, plan))
     } else {

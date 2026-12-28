@@ -1,0 +1,134 @@
+.model-center.mc-simple {
+  width: min(536px, 92vw);
+}
+.mc-simple .mc-quick {
+  padding: 18px 22px;
+  overflow: auto;
+}
+.mc-quick {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.mc-quick-heading,
+.mc-quick-transfer,
+.mc-quick-actions,
+.mc-quick li,
+.mc-quick li small,
+.mc-generation-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mc-quick-heading,
+.mc-quick li,
+.mc-generation-link {
+  justify-content: space-between;
+}
+.mc-quick small,
+.mc-quick p,
+.mc-generation-link small {
+  font-size: 12px;
+  color: var(--sub);
+}
+.mc-quick p {
+  margin: 7px 0;
+  line-height: 1.55;
+}
+.mc-quick p[role='alert'] {
+  color: #ffb497;
+}
+.mc-quick ul {
+  padding: 4px 12px;
+  margin: 10px 0;
+  list-style: none;
+  background: var(--bar);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.mc-quick li {
+  min-height: 28px;
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+}
+.mc-quick li + li {
+  border-top: 1px solid #ffffff0c;
+}
+.mc-quick li small {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.mc-quick li small svg {
+  color: var(--accent);
+}
+.mc-quick progress {
+  accent-color: var(--accent);
+  flex: 1;
+}
+.mc-quick-actions {
+  flex-wrap: wrap;
+  margin-top: 13px;
+}
+.mc-quick-actions button {
+  padding: 7px 11px;
+  gap: 6px;
+  font-size: 12px;
+}
+.mc-quick-actions button:not(.primary) {
+  border: 1px solid var(--line);
+  background: var(--bar);
+}
+.mc-quick-actions button:first-child {
+  margin-right: auto;
+  padding-left: 0;
+  border: 0;
+  color: var(--accent);
+  background: none;
+}
+.mc-generation-link {
+  width: 100%;
+  margin-top: 16px;
+  padding: 12px;
+  background: var(--bar);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  text-align: left;
+}
+.mc-generation-link span {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mc-generation-link small {
+  display: block;
+  line-height: 1.5;
+  margin-top: 4px;
+}
+.mc-generation-link:hover,
+.mc-quick-actions button:hover {
+  border-color: var(--accent-border);
+}
+.ms-head button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--accent-quiet);
+  border-color: var(--accent-border);
+}
+.mc-simple > header > button {
+  margin-left: auto;
+}
+.popup .modal-content:has(.mc-quick) {
+  max-height: calc(94vh - 55px);
+}
+@media (min-width: 720px) {
+  .popup:has(.mc-quick) {
+    width: min(645px, 92vw);
+  }
+  .is-preferences .mc-quick ul {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 22px;
+  }
+  .is-preferences .mc-quick li:nth-child(2) {
+    border-top: 0;
+  }
+}

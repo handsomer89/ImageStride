@@ -493,3 +493,246 @@ test('进度事件限频，多个同时枚举的调用者共享一次实际文�
   assert.equal(events.at(-1)?.state, 'ready')
   assert.equal(events.at(-1)?.received, payload.length)
 })
+
+test('最后一个直连源短读后只续传一次，跨重启保留继续写入的进度', async (t) => {
+  const { make, file, part } = await setup(t)
+  const ranges: (string | undefined)[] = []
+  const first = make((_url, { headers }) => {
+    const offset = headers.range ? 8 : 0
+    ranges.push(headers.range)
+    return {
+      ...(offset ? partial(offset) : ok()),
+      body: Readable.from([payload.subarray(offset, offset + 8)]),
+    }
+  })
+  const [failed] = await first.install(['face'])
+  assert.equal(failed.state, 'error')
+  assert.equal(failed.received, 16)
+  assert.deepEqual(ranges, [undefined, 'bytes=8-'])
+  assert.deepEqual(await readFile(part), payload.subarray(0, 16))
+  await assert.rejects(first.path('face'))
+  await first.close()
+  const next = make((_url, { headers }) => {
+    ranges.push(headers.range)
+    return partial(16)
+  })
+  assert.equal((await next.list())[0].received, 16)
+  assert.equal((await next.install(['face']))[0].state, 'ready')
+  assert.equal(ranges.at(-1), 'bytes=16-')
+  assert.deepEqual(await readFile(file), payload)
+})
+
+test('镜像拒绝续传或回复错位后即使从零重试未收到文件，也保留旧断点给下一来源', async (t) => {
+  const { make, file, part } = await setup(t)
+  for (const status of [206, 416]) {
+    const prefix = payload.subarray(0, 8)
+    await writeFile(part, prefix)
+    const ranges: (string | undefined)[] = []
+    const store = make((url, { headers }) => {
+      ranges.push(headers.range)
+      if (url === original.url) return partial(8)
+      if (headers.range) return status === 416 ? { status } : partial(9)
+      return { ...ok(), body: Readable.from([]) }
+    }, [model('face', payload, [domestic, original])])
+    assert.equal((await store.install(['face']))[0].state, 'ready')
+    assert.deepEqual(ranges, ['bytes=8-', undefined, 'bytes=8-'])
+    assert.deepEqual(await readFile(file), payload)
+    await store.remove('face')
+  }
+})
+
+test('服务器忽略 Range 后正文迟迟未到，取消保留旧断点，不再换源或走代理', async (t) => {
+  const { make, file, part } = await setup(t)
+  const prefix = payload.subarray(0, 8)
+  await writeFile(part, prefix)
+  const waiting = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const attempts: [string, boolean, string][] = []
+  const store = make((url, { proxy, headers }) => {
+    attempts.push([url, proxy, headers.range])
+    return {
+      status: 200,
+      body: (async function* () {
+        yield Buffer.alloc(0)
+        waiting.resolve()
+        await release.promise
+        yield payload
+      })(),
+    }
+  }, [model('face', payload, [domestic, original])])
+  const run = store.install(['face'], { allowProxy: true })
+  await waiting.promise
+  store.cancel('face')
+  const [paused] = await run
+  release.resolve()
+  await store.close()
+  assert.equal(paused.state, 'missing')
+  assert.equal(paused.received, prefix.length)
+  assert.deepEqual(attempts, [[domestic.url, false, 'bytes=8-']])
+  assert.deepEqual(await readFile(part), prefix)
+  await assert.rejects(readFile(file))
+  const next = make((_url, { headers }) => {
+    assert.equal(headers.range, 'bytes=8-')
+    return partial(8)
+  })
+  assert.equal((await next.install(['face']))[0].state, 'ready')
+  assert.deepEqual(await readFile(file), payload)
+})
+
+test('未请求的 206、伪装成完整件的范围响应和重复或冲突的头都不可激活', async (t) => {
+  const { make, file, part } = await setup(t)
+  for (const response of [
+    partial(0),
+    { ...partial(0), status: 200 },
+    { ...ok(), headers: { 'Content-Length': String(payload.length), 'content-length': '1' } },
+    { ...ok(), headersDistinct: { 'content-length': [String(payload.length), '1'] } },
+    { ...ok(), headers: { 'content-length': [String(payload.length)], 'Transfer-Encoding': 'chunked' } },
+    { ...ok(), headers: { 'Content-Encoding': ['gzip'] } },
+    { ...ok(), headers: { 'Content-Type': 'multipart/byteranges' } },
+    { ...ok(), headers: { 'Content-Type': 'application/json' } },
+  ]) {
+    const store = make(() => response)
+    assert.equal((await store.install(['face']))[0].state, 'error')
+    await assert.rejects(store.path('face'))
+    await assert.rejects(readFile(file))
+    await assert.rejects(readFile(part))
+  }
+})
+
+test('断点校验拒绝错误尾部、总量、响应长度及越界内容，保留原始前缀', async (t) => {
+  const { make, part, file } = await setup(t)
+  const cut = 8
+  const prefix = payload.subarray(0, cut)
+  await writeFile(part, prefix)
+  const total = payload.length
+  const range = 'bytes ' + cut + '-' + (total - 1) + '/' + total
+  for (const response of [
+    { ...partial(cut), headers: { 'Content-Range': 'bytes 8-9/' + total } },
+    { ...partial(cut), headers: { 'Content-Range': range + '0' } },
+    { ...partial(cut), headers: { 'Content-Range': [range, range] } },
+    { ...partial(cut), headers: { 'Content-Range': range, 'Content-Length': String(total) } },
+    { ...partial(cut), body: Readable.from([payload.subarray(cut), Buffer.of(0)]) },
+  ]) {
+    const store = make((_url, { headers }) => headers.range ? response : { status: 503 })
+    const [state] = await store.install(['face'])
+    assert.equal(state.state, 'error')
+    assert.equal(state.received, cut)
+    assert.deepEqual(await readFile(part), prefix)
+    await assert.rejects(readFile(file))
+  }
+  const store = make(() => ({
+    ...partial(cut),
+    headers: { 'Content-Range': [range], 'Content-Length': [String(total - cut)] },
+  }))
+  assert.equal((await store.install(['face']))[0].state, 'ready')
+  assert.deepEqual(await readFile(file), payload)
+})
+
+test('最后一字节后断开不发送超出末尾的 Range，只在整件摘要通过后就绪', async (t) => {
+  const { make, file } = await setup(t)
+  const requests: string[] = []
+  const store = make((url) => {
+    requests.push(url)
+    return {
+      status: 200,
+      body: (async function* () {
+        yield payload
+        throw Error('reset after final byte')
+      })(),
+    }
+  }, [model('face', payload, [domestic, original])])
+  assert.equal((await store.install(['face']))[0].state, 'ready')
+  assert.deepEqual(requests, [domestic.url])
+  assert.deepEqual(await readFile(file), payload)
+})
+
+test('批量取消停止正在读取和排队的模型，重试不重新排队或下载已校验的依赖', async (t) => {
+  const { make, dir, events } = await setup(t)
+  const fixtures = ['a', 'b', 'c'].map((id) =>
+    model(id, payload, [{ ...domestic, url: domestic.url + '/' + id }]))
+  const started = Promise.withResolvers<void>()
+  const wake = Promise.withResolvers<void>()
+  const seen: string[] = []
+  let interrupt = true
+  const store = make((url, { headers }) => {
+    const id = basename(url)
+    seen.push(id + ':' + (headers.range ?? 'full'))
+    if (id !== 'b') return ok()
+    if (!interrupt) return partial(7)
+    return {
+      status: 200,
+      body: (async function* () {
+        yield payload.subarray(0, 7)
+        started.resolve()
+        await wake.promise
+      })(),
+    }
+  }, fixtures)
+  const ids = fixtures.map((row) => row.id)
+  const batch = store.install(ids)
+  await started.promise
+  for (const id of ids) store.cancel(id)
+  const stopped = await batch
+  wake.resolve()
+  assert.deepEqual(stopped.map(({ state, received }: State) => [state, received]), [
+    ['ready', payload.length], ['missing', 7], ['missing', 0],
+  ])
+  assert.equal(store.busy, false)
+  assert.deepEqual(await readFile(join(dir, '.b.task.part')), payload.subarray(0, 7))
+  await assert.rejects(store.path('b'))
+  events.length = 0
+  interrupt = false
+  assert.ok((await store.install(ids)).every((s: State) => s.state === 'ready'))
+  assert.ok(events.every((state) => state.id !== 'a' || state.state === 'ready'))
+  assert.deepEqual(seen, ['a:full', 'b:full', 'b:bytes=7-', 'c:full'])
+})
+
+test('请求途中更换了同长度暂存文件时拒绝追加，也不拿本地错误换源', async (t) => {
+  const { make, part } = await setup(t)
+  await writeFile(part, payload.subarray(0, 8))
+  const replacement = Buffer.alloc(8, 75)
+  const seen: string[] = []
+  const store = make(async (url) => {
+    seen.push(url)
+    await rename(part, part + '.old')
+    await writeFile(part, replacement)
+    return partial(8)
+  }, [model('face', payload, [domestic, original])])
+  const [state] = await store.install(['face'], { allowProxy: true })
+  assert.equal(state.state, 'error')
+  assert.match(state.error, /暂存文件已变更/)
+  assert.deepEqual(await readFile(part), replacement)
+  assert.deepEqual(seen, [domestic.url])
+})
+
+test('拒绝异常 Range 与伪装重定向列表，可信重定向保留断点且拒绝隐式代理', async () => {
+  for (const offset of [-1, 0.5, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    let sent = false
+    await assert.rejects(openModel(domestic, {
+      offset,
+      signal: new AbortController().signal,
+      transport: () => { sent = true },
+    }))
+    assert.equal(sent, false)
+  }
+  const signal = new AbortController().signal
+  await assert.rejects(openModel({ ...domestic, redirectHosts: 'unlisted.example' }, {
+    signal,
+    transport: () => ({ status: 302, headers: { location: 'https://unlisted.example/file' } }),
+  }), /未授权/)
+  const ranges: string[] = []
+  const result = await openModel(original, {
+    signal,
+    offset: 4,
+    proxy: 'true',
+    transport: (_url: string, { headers, proxy }: Options) => {
+      assert.equal(proxy, false)
+      ranges.push(headers.range)
+      return ranges.length === 1
+        ? { status: 307, headers: { Location: ['https://cas-bridge.xethub.hf.co/blob'] } }
+        : partial(4)
+    },
+  })
+  result.body.destroy()
+  assert.deepEqual(ranges, ['bytes=4-', 'bytes=4-'])
+})
