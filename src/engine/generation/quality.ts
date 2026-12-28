@@ -1,3 +1,4 @@
+import { originalPixelBudget } from '../analysisSize.ts'
 import { focusBox, limit, maskBounds, entire, type Box, type Size, canComposite } from './geometry.ts'
 import { patchBounds } from './patch.ts'
 import type { Mask } from './selection.ts'
@@ -140,14 +141,7 @@ export function samplingSource(
   const useful =
     Math.min(inference.width, desired.width) > width * 1.06 ||
     Math.min(inference.height, desired.height) > height * 1.06
-  const capacity =
-    !hardware || hardware.availableGiB < 4
-      ? 0
-      : compact || hardware.ramGiB < 24 || hardware.availableGiB < 7
-        ? 12000000
-        : hardware.availableGiB < 11
-          ? 32000000
-          : 48000000
+  const capacity = originalPixelBudget(hardware, compact)
   const original = useful && canComposite(uncropped) && area(uncropped) <= capacity
   return { ...(original ? desired : { width, height }), original, constrained: !original && useful }
 }

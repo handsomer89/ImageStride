@@ -12,6 +12,7 @@ const {
 } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
+const os = require('node:os')
 const { openLibrary } = require('./library.cjs')
 const { thumbnailBase } = require('./thumbnail-url.mjs')
 const { createExporter } = require('./exports.cjs')
@@ -84,6 +85,10 @@ function bridge(setProfile, moveInspector, rawCache) {
     ...generation.handlers,
     moveInspector,
     setMemoryProfile: setProfile,
+    previewMemory: () => {
+      const ramGiB = os.totalmem() / 1024 ** 3
+      return { ramGiB, availableGiB: Math.min(ramGiB, os.freemem() / 1024 ** 3) }
+    },
     projectPage: () => shell.openExternal('https://github.com/handsomer89/ImageStride'),
     openHelp: async () => {
       const folder = app.isPackaged ? process.resourcesPath : path.resolve(__dirname, '../public')
@@ -157,7 +162,7 @@ async function boot() {
   const lowMemory =
     process.argv.includes('--compact-memory') ||
     profile === 'compact' ||
-    (profile === 'auto' && require('node:os').totalmem() < 20 * 1024 ** 3)
+    (profile === 'auto' && os.totalmem() < 20 * 1024 ** 3)
   const agreement = createAgreement({ app, dir })
   function saveSettings(width, height, next = profile) {
     const staging = preferences + '.' + require('node:crypto').randomUUID()
@@ -222,12 +227,13 @@ async function boot() {
       return new Response(null, { status: 404 })
     }
     if (request.url.startsWith(site + 'photo/')) {
-      const route = /^([0-9a-f-]{36})(?:\?fbdd=([012])(&recover=1)?)?$/i.exec(
+      const route = /^([0-9a-f-]{36})(?:\?fbdd=([012])(&recover=1)?(&cacheOnly=1)?)?$/i.exec(
         request.url.slice((site + 'photo/').length),
       )
       if (route)
         try {
-          return new Response(await catalog.read(route[1], Number(route[2] ?? 0), !!route[3]), {
+          const bytes = await catalog.read(route[1], Number(route[2] ?? 0), !!route[3], !!route[4])
+          return new Response(bytes, {
             headers: { 'Cache-Control': 'no-store', 'Content-Type': 'application/octet-stream' },
           })
         } catch {

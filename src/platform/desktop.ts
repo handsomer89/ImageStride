@@ -31,6 +31,7 @@ export type DesktopBridge = ModelBridge & {
   photoInfo: (id: string) => Promise<PhotoInfo>
   compact: boolean
   memoryProfile: MemoryProfile
+  previewMemory: () => Promise<{ ramGiB: number; availableGiB: number }>
   setMemoryProfile: (profile: MemoryProfile) => Promise<MemoryProfile>
   load: (view?: 'workspace') => Promise<Library | undefined>
   storeLayerMaster: (png: Uint8Array) => Promise<{ id: string; width: number; height: number }>

@@ -127,6 +127,55 @@ test('真实 LibRaw 的三档 FBDD 生成不同像素，方向、元数据和原
   }
 })
 
+test('自动高清只借用原文件同一档位已完成的 RAW 解码，不排队也不改变淘汰顺序', async (t) => {
+  const file = join(await folder(t), 'cached.rw2')
+  await writeFile(file, 'first')
+  const started = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  let jobs = 0
+  const decoder = {
+    rawExtensions,
+    async decodeRaw(path: string, level: number, _notify: unknown, recover: boolean) {
+      jobs++
+      if (recover) {
+        started.resolve()
+        await resume.promise
+      }
+      return Buffer.from([await readFile(path, 'utf8'), level, recover].join('|'))
+    },
+  }
+  const lib = openLibrary(':memory:', decoder, true)
+  try {
+    const [{ id }] = await lib.scan([file])
+    const borrow = (level = 0, recover = false) => lib.read(id, level, recover, true)
+    await assert.rejects(borrow(), /缓存/)
+    assert.equal(jobs, 0)
+    const foreground = lib.read(id, 1, true)
+    await started.promise
+    await assert.rejects(borrow(1, true), /缓存/)
+    resume.resolve()
+    const result = await foreground
+    assert.equal(await borrow(1, true), result)
+    assert.equal(await lib.read(lib.copy(id), 1, true, true), result)
+    await assert.rejects(borrow(1), /缓存/)
+    await assert.rejects(borrow(2, true), /缓存/)
+    assert.equal(jobs, 1)
+    const plain = await lib.read(id)
+    assert.equal(await borrow(1, true), result)
+    await lib.read(id, 2)
+    await assert.rejects(borrow(1, true), /缓存/)
+    assert.equal(await borrow(), plain)
+    await writeFile(file, 'modified')
+    await assert.rejects(borrow(), /缓存/)
+    assert.equal(jobs, 3)
+    assert.equal(String(await lib.read(id)), 'modified|0|false')
+    assert.equal(jobs, 4)
+  } finally {
+    resume.resolve()
+    lib.close()
+  }
+})
+
 test('项目加载不触发解码，触发后保留元数据，切换虚拟副本和降噪级别独立缓存', async (t) => {
   const dir = await folder(t)
   const file = join(dir, 'test.nef')

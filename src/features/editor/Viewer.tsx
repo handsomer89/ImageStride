@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { Check, Eye, ImagePlus, Maximize, Minus, Plus, ScanSearch, X } from 'lucide-react'
 import './viewer.css'
@@ -22,6 +22,8 @@ export type ViewCommand = 'in' | 'out' | 'fit' | 'actual'
 type ViewerProps = {
   /** Only supplied while the visible frame is the current, committed edit. */
   photo?: Photo
+  renderSettings?: object
+  backgroundBusy?: boolean
   faceBoxes?: FaceBoxLayer
   zoomCommand?: { current: ((command: ViewCommand) => void) | null }
   layers?: Layer[]
@@ -184,7 +186,24 @@ function Workspace(props: ViewerProps) {
   const view = position.physical ? { ...position, zoom: position.physical * actual } : position
   const percent = Math.round((view.zoom / actual) * 100)
   const photo = tool === 'hand' && !painting && !props.pin && !props.alternative ? props.photo : undefined
-  const inspection = usePixelInspection(photo)
+  const originalVisible = showOriginal || peek
+  const tile = visiblePixels(frameAt(pane, size, view), pane, dpr)
+  const [panning, setPanning] = useState(false)
+  const viewportKey = useMemo(() => ({ position, area }), [position, area])
+  const proxy = edited.width < width || edited.height < height
+  const ratio = proxy && mode === 'single' && !props.backgroundBusy
+    ? Math.max(
+        tile.imageWidth / Math.max(1, Math.round(edited.width * crop.w)),
+        tile.imageHeight / Math.max(1, Math.round(edited.height * crop.h)),
+      )
+    : 0
+  const inspection = usePixelInspection(photo, {
+    revision,
+    settings: props.renderSettings,
+    view: viewportKey,
+    ratio,
+    moving: panning || originalVisible,
+  })
   const session = useCrop({
     initial: props.crop,
     photo: { w: width, h: height },
@@ -213,23 +232,24 @@ function Workspace(props: ViewerProps) {
   const visible = cropping ? session.box : crop
   const dimensions = `${Math.max(1, Math.round(visible.w * width))} × ${Math.max(1, Math.round(visible.h * height))}`
   const scaleHint =
-    !inspection.frame && (original.width < width || original.height < height)
-      ? '按原片尺寸缩放预览 · 点击「原片检查」读取完整细节'
+    !inspection.frame && proxy
+      ? '按原片比例显示 · 等待高清或点击「原片检查」核对细节'
       : '按实际像素显示 · Ctrl + 1'
-  const originalVisible = showOriginal || peek
-  const tile = visiblePixels(frameAt(pane, size, view), pane, dpr)
+  const quality = originalVisible || !inspection.frame
+    ? inspection.loading && !originalVisible ? 'loading' : 'proxy'
+    : 'ready'
   const fullOriginal =
     original.width === width &&
     original.height === height &&
     !(photo?.raw && decodeVariant(photo.edit.develop))
   const before =
-    inspection.frame && photo && (originalVisible || mode === 'compare')
+    inspection.active && inspection.frame && photo && (originalVisible || mode === 'compare')
       ? fullOriginal
         ? originalWindow(tile, crop, width, height, 0, false)
         : originalWindow(tile, crop, photo.width, photo.height, photo.edit.rotation, photo.edit.mirror)
       : undefined
   const originalPatch = useOriginalPatch(
-    inspection.frame ? photo : undefined,
+    inspection.active && inspection.frame ? photo : undefined,
     fullOriginal ? undefined : before,
   )
   const beforeSource = fullOriginal ? original : originalPatch.patch?.bitmap
@@ -293,7 +313,7 @@ function Workspace(props: ViewerProps) {
     })
     const healing = primary && (tool === 'heal' || warping || painting) && !originalVisible
     const frame = frameAt(pane, isRef && image ? { w: image.width, h: image.height } : size, view)
-    const pixels = inspection.frame && !isRef && (useOriginal ? beforeSource : inspection.frame)
+    const pixels = inspection.frame && !isRef && (useOriginal ? before && beforeSource : inspection.frame)
     if (pixels) {
       frame.x = Math.round(frame.x * dpr) / dpr
       frame.y = Math.round(frame.y * dpr) / dpr
@@ -385,6 +405,7 @@ function Workspace(props: ViewerProps) {
           const box = e.target instanceof Element ? e.target.closest('.pt-face-box') : null
           const dragTarget = box ?? e.currentTarget
           dragTarget.setPointerCapture(e.pointerId)
+          setPanning(true)
           pan.current = { pointer: e.pointerId, view, point: { x: e.clientX, y: e.clientY } }
           hideCursor()
         }}
@@ -467,6 +488,7 @@ function Workspace(props: ViewerProps) {
             props.onLayerDrag?.(layerDrag.current.layer, true)
             layerDrag.current = null
           }
+          if (pan.current) setPanning(false)
           pan.current = null
           if (paint.current?.id === e.pointerId) {
             const points = paint.current.points
@@ -542,6 +564,7 @@ function Workspace(props: ViewerProps) {
     <div
       className="isv-viewer"
       data-cropping={cropping}
+      data-preview={inspection.active ? undefined : proxy ? quality : 'native'}
       data-inspection={
         inspection.active ? (inspection.failed ? 'error' : inspection.frame ? 'ready' : 'loading') : undefined
       }
@@ -551,6 +574,17 @@ function Workspace(props: ViewerProps) {
         {mode !== 'single' && renderPane('left')}
         {renderPane('right')}
       </div>
+      {!inspection.active && !cropping && mode === 'single' && proxy && (
+        <span
+          role="status"
+          className="isv-quality"
+          title={quality === 'ready'
+            ? '当前编辑已按原片尺寸渲染，不含导出放大和压缩'
+            : '缩放时先显示缩小的预览，需要核对细节可点「原片检查」'}
+        >
+          {quality === 'ready' ? '原尺寸' : quality === 'loading' ? '加载高清…' : '代理预览'}
+        </span>
+      )}
       {inspection.active && (
         <div className="isv-options isv-inspection" role="status">
           <span>

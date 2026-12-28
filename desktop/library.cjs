@@ -272,19 +272,26 @@ function openLibrary(filename, { rawExtensions, decodeRaw, indexRaw }, compact =
       return {} // Missing files and stale entries never leak paths to the UI.
     }
   }
-  async function read(id, fbdd = 0, recover = false) {
+  async function read(id, fbdd = 0, recover = false, cacheOnly = false) {
     checkFbdd(fbdd)
     if (typeof recover !== 'boolean') throw new TypeError('高光设置无效')
     const file = original(id)
     const stat = await fs.stat(file).catch((error) => {
-      if (focused?.id === id) void startup.discard()
+      if (!cacheOnly && focused?.id === id) void startup.discard()
       throw error
     })
     if (!stat.isFile() || stat.size > 512 * 1024 * 1024) {
-      if (focused?.id === id) void startup.discard()
+      if (!cacheOnly && focused?.id === id) void startup.discard()
       throw new Error('照片过大或不可读')
     }
     const camera = raw.has(suffix(file))
+    // An automatic preview may borrow a finished PNG. Never wait on, start
+    // or promote a RAW decode ahead of the user's next photo or export.
+    if (cacheOnly) {
+      const cached = camera && raws.get(rawKey(file, stat) + variant(fbdd, recover))
+      if (!cached?.bytes) throw Error('RAW 解码缓存不可用')
+      return cached.result
+    }
     if (!camera && fbdd) throw Error('Bayer 去噪仅适用于 RAW 原片')
     if (!camera && recover) throw Error('高光保护仅适用于 RAW 原片')
     const bytes = camera ? await readRaw(id, file, stat, fbdd, recover) : await fs.readFile(file)

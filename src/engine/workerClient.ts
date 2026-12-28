@@ -4,6 +4,9 @@ import { hardwareEnabled, renderPixels } from './pipeline'
 import { desktop } from '../platform/desktop'
 import { loadBackgroundMaster, withBackgroundMaster } from './masks/backgroundMaster'
 
+type Automatic = { file?: Blob; untouched: boolean }
+type Background = Automatic & { backgroundPng?: Blob }
+type Result = ImageData | ImageBitmap
 type Slot = { worker?: Worker; coolDown?: number; available: Promise<void> }
 const output: Slot = { available: Promise.resolve() }
 const looks: Slot = { available: Promise.resolve() }
@@ -11,12 +14,23 @@ export const exportStats = { gpu: 0, total: 0 }
 
 // Background exports, detail previews and generation share one renderer. Never
 // replace a live response handler or read a second full raster while it is busy.
+export function renderExport(canvas: HTMLCanvasElement, edit: Edit, signal?: AbortSignal): Promise<ImageData>
 export function renderExport(
   canvas: HTMLCanvasElement,
   edit: Edit,
+  signal: AbortSignal | undefined,
+  automatic?: Automatic,
+): Promise<Result>
+export async function renderExport(
+  canvas: HTMLCanvasElement,
+  edit: Edit,
   signal?: AbortSignal,
-): Promise<ImageData> {
-  return enqueue(output, canvas, edit, signal)
+  automatic?: Automatic,
+) {
+  if (!automatic) return enqueue(output, canvas, edit, signal)
+  // Never hold up an export while a speculative background master loads.
+  const backgroundPng = await loadBackgroundMaster(edit.background, desktop?.loadLayerMaster)
+  return enqueue(output, canvas, edit, signal, { ...automatic, backgroundPng })
 }
 
 // Only a preview-sized frame enters this queue. Keeping one short-lived
@@ -25,14 +39,23 @@ export function renderLook(input: ImageData, edit: Edit, signal: AbortSignal) {
   return enqueue(looks, input, edit, signal)
 }
 
+function enqueue(slot: Slot, source: ImageData, edit: Edit, signal: AbortSignal): Promise<ImageData>
+function enqueue(
+  slot: Slot,
+  source: HTMLCanvasElement,
+  edit: Edit,
+  signal?: AbortSignal,
+  automatic?: Background,
+): Promise<Result>
 function enqueue(
   slot: Slot,
   source: HTMLCanvasElement | ImageData,
   edit: Edit,
   signal?: AbortSignal,
-): Promise<ImageData> {
+  automatic?: Background,
+): Promise<Result> {
   if (signal?.aborted) return Promise.reject(signal.reason)
-  const result = slot.available.then(() => renderOne(slot, source, edit, signal))
+  const result = slot.available.then(() => renderOne(slot, source, edit, signal, automatic))
   // Leave neither a failed promise nor the last full image attached to the tail.
   slot.available = result.then(
     () => undefined,
@@ -53,11 +76,12 @@ async function renderOne(
   source: HTMLCanvasElement | ImageData,
   edit: Edit,
   signal?: AbortSignal,
-): Promise<ImageData> {
+  automatic?: Background,
+): Promise<Result> {
   signal?.throwIfAborted()
   const preview = 'data' in source
-  const backgroundPng = preview
-    ? undefined
+  const backgroundPng = automatic || preview
+    ? automatic?.backgroundPng
     : await loadBackgroundMaster(edit.background, desktop?.loadLayerMaster)
   signal?.throwIfAborted()
   const pixels = () =>
@@ -67,8 +91,10 @@ async function renderOne(
   let timeout: number | undefined
   try {
     const target = (slot.worker ??= new WorkerClass())
-    const input = pixels()
-    const result = await new Promise<ImageData>((resolve, reject) => {
+    const input = automatic?.file
+      ? { file: automatic.file, width: source.width, height: source.height, untouched: automatic.untouched }
+      : pixels()
+    const result = await new Promise<Result>((resolve, reject) => {
       signal?.throwIfAborted()
       abort = () => reject(signal?.reason)
       signal?.addEventListener('abort', abort, { once: true })
@@ -82,8 +108,9 @@ async function renderOne(
       }
       target.onmessageerror = () => reject(new Error('导出进程通信中断'))
       target.onmessage = ({ data }) => {
+        if (signal?.aborted) return data.image?.close?.()
         if (data.error) return reject(new Error(data.error))
-        if (!preview && data.accelerated) exportStats.gpu++
+        if (!preview && !automatic && data.accelerated) exportStats.gpu++
         resolve(data.image)
       }
       // Scene artwork is rendered after cropping. Don't send every embedded
@@ -93,14 +120,16 @@ async function renderOne(
           input,
           edit: edit.layers?.length ? { ...edit, layers: undefined } : edit,
           preview,
+          automatic: !!automatic,
           backgroundPng,
           hardware: hardwareEnabled(),
         },
         // Structured-clone the preview. Its source still belongs to usePhoto,
         // including when the next click cancels this worker mid-render.
-        preview ? [] : [input.data.buffer],
+        preview || !('data' in input) ? [] : [input.data.buffer],
       )
     })
+    if (signal?.aborted && 'close' in result) result.close()
     signal?.throwIfAborted()
     return result
   } catch (error) {
@@ -109,7 +138,8 @@ async function renderOne(
     // A cancelled inspection must not start a second, synchronous full-frame
     // pass on the UI thread. Retain the renderer fallback for worker failures.
     signal?.throwIfAborted()
-    if (error instanceof DOMException && error.name === 'TimeoutError') throw error
+    // A background preview must never retry a full pass on the UI thread.
+    if (automatic || (error instanceof DOMException && error.name === 'TimeoutError')) throw error
     if (preview) return renderPixels(source, edit)
     return withBackgroundMaster(edit.background, backgroundPng, () => {
       signal?.throwIfAborted()
@@ -118,7 +148,7 @@ async function renderOne(
   } finally {
     if (abort) signal?.removeEventListener('abort', abort)
     window.clearTimeout(timeout)
-    if (!preview) exportStats.total++
+    if (!preview && !automatic) exportStats.total++
     const worker = slot.worker
     if (worker) {
       worker.onmessage = null

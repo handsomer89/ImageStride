@@ -7,6 +7,8 @@ import { rememberSourceNoise } from './develop/reference'
 import { registerPortraitSource } from './portrait/source'
 import { decodeVariant } from './develop/settings'
 import { renderExport } from './workerClient'
+import { directPreview, fullSize } from './fullSize.ts'
+import { orient } from './sourcePixels.ts'
 export { renderPixels, setHardware } from './pipeline'
 import { prepareLayers, renderLayers } from './layers'
 import { renderOutputLayers } from './layerMasters'
@@ -66,13 +68,25 @@ async function sample(n: number) {
   }
 }
 
-export async function sourceFor(photo: Photo, edge = 0, signal?: AbortSignal) {
+export function sourceFor(photo: Photo, edge = 0, signal?: AbortSignal) {
+  const read = () => decodeSource(photo, edge, signal)
+  return edge ? read() : fullSize.run(signal, read)
+}
+
+function originalFile(photo: Photo, signal?: AbortSignal) {
+  const raw = photo.raw ? photo.edit.develop : undefined
+  return photo.raw && fullSize.automatic(signal)
+    ? loadFile(photo.id, raw?.fbdd, raw?.recover, signal, true)
+    : loadFile(photo.id, raw?.fbdd, raw?.recover, signal)
+}
+
+async function decodeSource(photo: Photo, edge: number, signal?: AbortSignal) {
   signal?.throwIfAborted()
   const { rotation, mirror } = photo.edit
   const { width, height } = sizeOf(photo, false)
   const raw = photo.raw ? photo.edit.develop : undefined
   const s = photo.sample !== undefined ? await sample(photo.sample) : undefined
-  const file = s ? undefined : await loadFile(photo.id, raw?.fbdd, raw?.recover, signal)
+  const file = s ? undefined : await originalFile(photo, signal)
   signal?.throwIfAborted()
   const image = s ? undefined : await createImageBitmap(file!)
   try {
@@ -80,12 +94,7 @@ export async function sourceFor(photo: Photo, edge = 0, signal?: AbortSignal) {
     // Don't reserve a large backing store while a RAW decode is still pending.
     const out = fit(width, height, edge)
     const ctx = out.getContext('2d', { willReadFrequently: true })!
-    ctx.imageSmoothingQuality = 'high'
-    ctx.translate(out.width / 2, out.height / 2)
-    ctx.scale(mirror ? -1 : 1, 1)
-    ctx.rotate((rotation * Math.PI) / 2)
-    const w = rotation % 2 ? out.height : out.width,
-      h = rotation % 2 ? out.width : out.height
+    const { w, h } = orient(ctx, out.width, out.height, photo.edit)
     if (s) ctx.drawImage(s.img, s.x, s.y, s.width, s.height, -w / 2, -h / 2, w, h)
     else if (image) {
       ctx.drawImage(image, -w / 2, -h / 2, w, h)
@@ -126,7 +135,7 @@ export function cropCanvas(full: HTMLCanvasElement, edit: Edit) {
     )
   return out
 }
-export async function outputFor(
+export function outputFor(
   photo: Photo,
   maxEdge: number,
   preview = false,
@@ -134,10 +143,30 @@ export async function outputFor(
   noise?: NetworkOptions,
   decoded?: HTMLCanvasElement,
 ) {
+  const signal = noise?.signal ?? detail?.signal
+  const render = () => renderOutput(photo, maxEdge, preview, detail, noise, decoded)
+  return preview || signal?.aborted ? render() : fullSize.run(signal, render)
+}
+
+async function renderOutput(
+  photo: Photo,
+  maxEdge: number,
+  preview: boolean,
+  detail?: DetailOptions,
+  noise?: NetworkOptions,
+  decoded?: HTMLCanvasElement,
+) {
   // An export-only preset may already have decoded this original for
   // inference. The final renderer takes ownership of that full-size canvas.
   const signal = noise?.signal ?? detail?.signal
-  let surface = decoded ?? (await sourceFor(photo, preview ? maxEdge : 0, signal))
+  const automatic = fullSize.automatic(signal)
+  // Neural denoise streams from an oriented canvas. Other automatic jobs
+  // can pass the encoded source straight to the same full-image worker.
+  const file = automatic && !photo.edit.develop?.neural && photo.sample === undefined && !decoded
+    ? await originalFile(photo, signal)
+    : undefined
+  const { width, height } = sizeOf(photo, false)
+  let surface = decoded ?? (file ? canvas(width, height) : await decodeSource(photo, preview ? maxEdge : 0, signal))
   const replace = (next: HTMLCanvasElement) => {
     if (next !== surface) surface.width = surface.height = 0
     surface = next
@@ -149,9 +178,33 @@ export async function outputFor(
     signal?.throwIfAborted()
     const data = preview
       ? renderPixels(read(surface), photo.edit)
-      : await renderExport(surface, photo.edit, signal)
-    signal?.throwIfAborted()
-    surface.getContext('2d')!.putImageData(data, 0, 0)
+      : await renderExport(
+          surface,
+          photo.edit,
+          signal,
+          automatic ? { file, untouched: directPreview(photo) } : undefined,
+        )
+    if ('close' in data) {
+      try {
+        signal?.throwIfAborted()
+        // A neural pass used a transformed 2D context. Give the returned
+        // bitmap a fresh surface so orientation is applied exactly once.
+        if (!file) replace(canvas(width, height))
+        if (!photo.edit.crop && !photo.edit.layers?.length && !detail && !maxEdge) {
+          const target = surface.getContext('bitmaprenderer')
+          if (target) {
+            target.transferFromImageBitmap(data)
+            return surface
+          }
+        }
+        surface.getContext('2d', { willReadFrequently: true })!.drawImage(data, 0, 0)
+      } finally {
+        data.close()
+      }
+    } else {
+      signal?.throwIfAborted()
+      surface.getContext('2d')!.putImageData(data, 0, 0)
+    }
     replace(cropCanvas(surface, photo.edit))
     if (detail) replace(await upscale(surface, detail))
     signal?.throwIfAborted()
@@ -160,7 +213,7 @@ export async function outputFor(
         await prepareLayers(photo.edit.layers)
         signal?.throwIfAborted()
         renderLayers(surface, photo.edit.layers, photo.edit.crop)
-      } else await renderOutputLayers(surface, photo.edit.layers, photo.edit.crop, desktop?.loadLayerMaster)
+      } else await renderOutputLayers(surface, photo.edit.layers, photo.edit.crop, desktop?.loadLayerMaster, signal)
     }
     signal?.throwIfAborted()
     if (maxEdge) replace(resize(surface, maxEdge))
