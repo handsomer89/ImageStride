@@ -10,7 +10,7 @@ const { sampleFile } = require('../originals/sample.cjs')
 // are stored in the file. Bump the key if the full-resolution pipeline changes.
 function sourceKey(owner, file, info) {
   return JSON.stringify([
-    'ImageStride-raw-v1-libraw-0.22.1',
+    'ImageStride-raw-v2-native-0.22.3-wasm-0.22.1',
     owner,
     file,
     info.dev,

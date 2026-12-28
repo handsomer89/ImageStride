@@ -46,9 +46,12 @@ Windows 签名更新构建需显式配置 `IMAGESTRIDE_UPDATE_PUBLIC_KEY`。请�
 
 以下步骤面向开发者。普通用户直接从[正式发行页](https://github.com/handsomer89/ImageStride/releases/latest)下载安装。开发时使用 Node.js 24 和 npm，在 Windows PowerShell 的仓库根目录执行。以下命令来自 [package.json](../package.json)。
 
+Windows x64 打包还需要 Visual Studio 2022 的 C++ 桌面开发工具、MSVC v143 x64、Windows SDK、x64 OpenMP 可再分发运行库和 PATH 上的 CMake 3.24+。打包前自动构建并校验原生 RAW 组件，首次配置从 LibRaw 官方站点获取固定版本源码。详见[原生 RAW 构建与验收](native-raw.md)。
+
 | 命令 | 用途 |
 | --- | --- |
 | `npm ci` | 按锁文件安装依赖。 |
+| `npm run build:raw` | 单独编译原生 RAW 组件。源码版未构建时可用 WebAssembly。 |
 | `npm run dev` | 调试浏览器界面。桌面文件接口、SQLite、RAW 和本机生成服务需使用桌面版。 |
 | `npm start` | 构建桌面界面并用 Electron 运行源码版。使用正式用户资料，自动验收请用下方的隔离测试。 |
 | `npm test` | 运行单元测试。部分目录连接防护用例需要创建临时目录连接的权限。 |

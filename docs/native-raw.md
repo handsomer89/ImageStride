@@ -19,3 +19,46 @@
 | `variant` | `{ decoder: 'libraw-native', version: '0.22.3-Release', fbdd: 0 \| 1 \| 2, recover: boolean }`，version 取运行时实际值 |
 
 线性入口使用相机白平衡、LibRaw 去马赛克及色彩转换（`output_color=1`），固定 `no_auto_bright=1`、`bright=1`、`gamm=(1,1)`。recover 仅选择 LibRaw 的 `highlight=2`（默认 0）。不套用旧 PNG 的自动亮度、半亮度补偿、肩部压缩或显示编码。高精度引擎需要独立曝光和显示变换，直接显示与旧版亮度可能不同。工作空间边界外的负值及超白可能被 LibRaw 裁切，这不是传感器马赛克、无界浮点 HDR 或相机 ICC 流程。
+
+## 进程和数据传递
+
+[调度器](../desktop/raw.cjs)串行处理所有完整帧。节省模式下缩略图共享队列，标准模式可另外执行一项缩略图任务。根据可用 CPU 和内存为全图选 1 至 4 个 OpenMP 线程，缩略图固定为 1 个。每次用独立 Node Worker 调用一次 [C++ 辅助进程](../native/raw/main.cpp)。只从已知应用目录定位程序，不搜索 PATH，不依赖系统 LibRaw。辅助进程以当前用户身份运行，隔离崩溃和内存生命周期，不具备额外的权限沙箱。
+
+[Worker](../desktop/raw/decode.cjs)检查普通文件和 512 MiB 上限，以只读方式打开原片，把已打开的句柄交给子进程的标准输入。这样不会在命令行中暴露路径，也不需要转换 Windows 文件名编码。辅助进程要求输入可定位，重新检查大小并在内存中调用 LibRaw。参数依次为模式（`p` 传统 PNG 的像素、`t` 半尺寸、`l` 线性）、FBDD、是否恢复高光、线程数。标准输出只传一帧二进制数据。进程返回码 0 表示完整，4 表示略过快速缩略图，其他非零、异常退出、超时（120 秒）或协议错误都会拒绝本次原生结果。PNG 请求再尝试 WASM。对 X-Trans 保留原 PNG 插值路径。解码错误不缓存。启动缓存的文件名和用户偏好不变，更新了解码版本键，首次升级后旧 PNG 会重新生成。
+
+### ISR1 协议
+
+头部固定 192 字节。除专门注明的字段以外，数值均为小端 uint32。保留位为零。此协议只用于进程与 [Worker 读端](../desktop/raw/native.cjs) 之间。
+
+| 字节偏移 | 字段 |
+| --- | --- |
+| 0–3 | ASCII `ISR1` |
+| 4–7 | 各 1 字节，依次为模式 ASCII、FBDD、recover、Bayer 标志 |
+| 8、12 | LibRaw 版本整数、请求线程数 |
+| 16、20、24、28 | 实际位图宽、高、通道数、每通道位深 |
+| 32、36 | 行字节数、载荷总字节数 |
+| 40、44、48、52 | float32 ISO、焦距、快门秒数、光圈值 |
+| 56–63 | 保留 |
+| 64–127、128–191 | 厂商和型号的有界字节串，仅由已有的拍摄字段过滤器处理 |
+| 192 起 | 紧密像素，每次最多写 256 KiB，单帧无尾随数据 |
+
+协议两端都限制尺寸，原生全幅最多 1.6 亿像素，快速索引最多 6400 万传感器像素。Worker 校验头、解码参数、精确长度和退出状态。传统接口的高光保护继续在 [highlights.cjs](../desktop/raw/highlights.cjs) 处理，缩略图继续由原算法缩至最长边 340 像素。线性接口直接把管道分块复制到一块独立的目标内存，通过 Worker 转移所有权，不生成 PNG、不落盘。仍有子进程内的输入和 LibRaw 工作内存、完整输出、管道及接收帧的开销。96 MP RGB16 的单帧约为 550 MiB，调用方应尽快释放，不能把多张这样的帧长期放入普通预览缓存。
+
+排队期间可立即取消。进行中的取消会终止原生进程，等管道关闭和 Worker 退出后才允许下一张开始。退出编辑器时也会取消未完成的任务。启动缓存只保留已完成的传统 PNG。
+
+## 构建与复验
+
+Windows x64 目标使用 x64 Node.js 24、CMake 3.24+、Visual Studio 2022 的 C++ 桌面开发工具、MSVC v143、Windows SDK 和 x64 Microsoft.VC143.OpenMP 发布运行库。Linux x64 开发机使用带 OpenMP 的 GCC、Make、CMake 和 Node.js。运行以下命令前先按[工程说明](development.md)安装 npm 依赖。
+
+```sh
+npm run build:raw
+node --experimental-strip-types --test tests/unit/rawNative.test.ts tests/unit/raw.test.ts tests/unit/rawInfo.test.ts tests/unit/rawImport.test.ts
+npm run build:raw -- --compare-wasm
+node tests/desktop/raw-native.mjs <本机已授权的拜耳原片路径> ...
+```
+
+[构建脚本](../scripts/build-raw.cjs)使用[固定的官方源码与 SHA-256](../native/raw/CMakeLists.txt)，初次配置需联网访问 www.libraw.org。原生默认 0.22.3，另有仅用于对照的 0.22.1，匹配现有 WASM。两者均不启用可选的外部 JPEG、zlib 或 LCMS 解码依赖。许可及源码见[随包声明](../desktop/raw/NOTICE.md)。开发版从 `.cache/native-raw/<platform>-x64` 读取，旧版本仅从独立的 `compare-wasm` 子目录用于对照测试。未构建时原生专项测试会跳过，验收时检查跳过计数。
+
+Windows 的 `pack:win` 和 `build:win` 在打包前自动构建正式组件，静态链接 LibRaw 和 MSVC C/C++ 运行时，在 `resources/native-raw/` 仅放入 `imagestride-raw.exe` 与 `vcomp140.dll`。缺失运行库、版本不匹配或错误平台会阻止打包。随包后用 `node tests/desktop/package.mjs` 核验实际 x64 PE、版本和合成竖拍 DNG 的直接解码，避免 WASM 回退掩盖损坏的辅助程序。安装和便携运行均无需用户另装编译器。未制作 Linux 或 macOS 发行包。
+
+真实桌面入口先执行 `npm run build:editor`，再用 `node tests/desktop/raw-import.mjs` 和 `node tests/desktop/raw-profiles.mjs` 检查合成输入。可将 `IMAGESTRIDE_TEST_RAW` 设为本机有权使用、能装入启动缓存的大幅 Bayer 原片，用 `node tests/desktop/raw-first-photo.mjs` 在独立测试资料库中测量 Ctrl+O 至首图显示、可编辑和重启耗时。测试使用应用真实入口，仅由脚本代替系统文件选择。测试资料库包含本机原片路径、缩略图和可还原照片的缓存，不要提交。

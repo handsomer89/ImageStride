@@ -3,6 +3,7 @@
 const { parentPort, workerData } = require('node:worker_threads')
 const { readFile, stat } = require('node:fs/promises')
 const { pathToFileURL } = require('node:url')
+const { nativeBitmap, linearFrame } = require('./native.cjs')
 const { cameraSummary, checkFbdd } = require('./camera.cjs')
 const { reserveHeadroom, rollHighlights } = require('./highlights.cjs')
 const { crc32, deflateSync, constants } = require('node:zlib')
@@ -87,10 +88,7 @@ function makeThumbnail({ width, height, colors, bits, data }) {
   return png({ width: w, height: h, colors, bits, data: out })
 }
 
-async function decode({ file: path, fbdd = 0, recover = false, thumbnail }) {
-  checkFbdd(fbdd)
-  const info = await stat(path)
-  if (!info.isFile() || !info.size) throw new Error('RAW 文件为空或不可用')
+async function wasmDecode({ file: path, fbdd, recover, thumbnail }, info) {
   // The decoder build uses a wasm32 heap with a 2 GiB maximum.
   const heap = 2 ** 31
   if (info.size >= heap) throw new Error('RAW 文件超出解码器可用内存')
@@ -148,8 +146,49 @@ async function decode({ file: path, fbdd = 0, recover = false, thumbnail }) {
   }
 }
 
+async function decode(request) {
+  const { file, fbdd, thumbnail, linear, recover, backend } = request
+  checkFbdd(fbdd)
+  const info = await stat(file)
+  if (!info.isFile() || !info.size) throw Error('RAW 文件为空或不可用')
+  if (info.size > 512 * 1024 * 1024) throw Error('RAW 文件超出解码器可用内存')
+
+  // Only the test harness asks the worker to force a particular backend.
+  // During native decoding the child must be reaped before the worker exits.
+  if (backend !== 'wasm') {
+    const controller = new AbortController()
+    const cancel = () => controller.abort()
+    parentPort.once('message', cancel)
+    let bitmap
+    try {
+      bitmap = await nativeBitmap(request, controller.signal)
+    } catch {
+      if (controller.signal.aborted || linear || backend === 'native') throw Error('RAW 解码器意外退出')
+    } finally {
+      parentPort.off('message', cancel)
+    }
+    if (bitmap?.fallback) return bitmap
+    if (bitmap) {
+      if (linear) return { frame: linearFrame(bitmap, request) }
+      parentPort.postMessage({ local: true })
+      const { camera, width, height } = bitmap
+      if (thumbnail) {
+        const small = makeThumbnail(bitmap)
+        return small ? { png: small, width: width * 2, height: height * 2, camera } : { fallback: true }
+      }
+      return { png: png(recover ? rollHighlights(bitmap) : bitmap), camera }
+    }
+  }
+  if (linear) throw Error('RAW 输出像素格式不支持')
+  parentPort.postMessage({ local: true })
+  return wasmDecode(request, info)
+}
+
 decode(workerData).then(
-  (frame) => parentPort.postMessage(frame, frame.png ? [frame.png] : []),
+  (result) => {
+    const buffer = result.frame?.data ?? result.png
+    parentPort.postMessage(result, buffer ? [buffer] : [])
+  },
   (err) =>
     parentPort.postMessage({
       error:
