@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
 type Props = {
@@ -51,10 +52,10 @@ export default function Popover({ label, trigger, title, disabled, active, onOpe
     >
       <button
         ref={button}
-        aria-label={label}
+        aria-label={tr(label)}
         aria-controls={shown ? id : undefined}
         aria-expanded={shown}
-        title={title ?? label}
+        title={tr(title) ?? tr(label)}
         className={active ? 'is-active' : undefined}
         disabled={disabled}
         onClick={() => {
@@ -62,12 +63,12 @@ export default function Popover({ label, trigger, title, disabled, active, onOpe
           toggle(!shown)
         }}
       >
-        {trigger}
+        {typeof trigger === 'string' ? tr(trigger) : trigger}
       </button>
       {shown && (
         <div
           role="group"
-          aria-label={label}
+          aria-label={tr(label)}
           className="lb-popover"
           id={id}
           onClick={(e) => {

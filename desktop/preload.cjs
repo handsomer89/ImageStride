@@ -15,6 +15,17 @@ if (location.href === 'stride://editor/agreement.html')
 // install a native bridge in the secondary inspector or a blank document.
 else if (location.href === 'stride://editor/index.html')
   contextBridge.exposeInMainWorld('imageStride', {
+    setLanguage: (language) => call('setLanguage', language),
+    updates: {
+      snapshot: () => call('updateSnapshot'),
+      onChange: (fn) => listen('studio:update-state', fn),
+      check: () => call('updateCheck'),
+      cancel: () => call('updateCancel'),
+      download: () => call('updateDownload'),
+      reveal: () => call('updateReveal'),
+      openReleases: () => call('updatePage'),
+      requestInstall: () => call('updateRequestInstall'),
+    },
     moveInspector: () => call('moveInspector'),
     projectPage: () => call('projectPage'),
     openHelp: () => call('openHelp'),

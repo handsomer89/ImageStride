@@ -44,7 +44,7 @@ const hooks = registerHooks({
     if (ctx.parentURL?.endsWith('/portrait/detect.ts')) {
       const modules: Record<string, string> = {
         './visionWorker?worker&inline': 'export default globalThis.Vision',
-        '../../platform/desktop': 'export const desktop=globalThis.desktop',
+        '../../platform/desktop.ts': 'export const desktop=globalThis.desktop',
         '../../platform/models':
           "export const initModels=async()=>{},installed=()=>true,currentPlan=()=>({face:true,group:false,pose:'pose-heavy'}),infer=()=>{throw Error('unexpected')}",
       }

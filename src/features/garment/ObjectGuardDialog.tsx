@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { LoaderCircle, MinusCircle, PlusCircle, Redo2, RotateCcw, ShieldCheck, Undo2, X } from 'lucide-react'
@@ -91,13 +92,13 @@ export default function ObjectGuardDialog({ source, garment, landmarks, gpu, onA
     if (!preview) return
     const ratio = (preview.fraction * 100).toFixed(1) + '%'
     return preview.fraction > 0.8
-      ? '将排除 ' + ratio + ' 的衣物选区，请检查是否误选。'
-      : '将排除 ' + ratio + ' 的衣物选区。可继续加选，或在误选的衣料上减选。'
+      ? tr('将排除 {0} 的衣物选区，请检查是否误选。', ratio)
+      : tr('将排除 {0} 的衣物选区。可继续加选，或在误选的衣料上减选。', ratio)
   }
   return createPortal(
     <dialog
       className="gg-dialog"
-      aria-label="保护手持物"
+      aria-label={tr('保护手持物')}
       ref={dialog}
       onCancel={(event) => {
         event.preventDefault()
@@ -108,9 +109,9 @@ export default function ObjectGuardDialog({ source, garment, landmarks, gpu, onA
     >
       <header>
         <ShieldCheck size={17} />
-        <strong>保护手持物</strong>
-        <small>仅本图</small>
-        <div className="gg-hints" role="group" aria-label="点选物件">
+        <strong>{tr('保护手持物')}</strong>
+        <small>{tr('仅本图')}</small>
+        <div className="gg-hints" role="group" aria-label={tr('点选物件')}>
           <button
             aria-pressed={adding}
             onClick={() => {
@@ -119,7 +120,7 @@ export default function ObjectGuardDialog({ source, garment, landmarks, gpu, onA
             }}
           >
             <PlusCircle size={14} />
-            加选
+            {tr('加选')}
           </button>
           <button
             disabled={!canSubtract}
@@ -130,19 +131,19 @@ export default function ObjectGuardDialog({ source, garment, landmarks, gpu, onA
             }}
           >
             <MinusCircle size={14} />
-            减选
+            {tr('减选')}
           </button>
           <button
-            aria-label="撤销选点"
-            title="撤销选点 (Ctrl+Z)"
+            aria-label={tr('撤销选点')}
+            title={tr('撤销选点 (Ctrl+Z)')}
             disabled={!previous.length}
             onClick={() => prompt('undo')}
           >
             <Undo2 size={15} />
           </button>
           <button
-            aria-label="重做选点"
-            title="重做选点 (Ctrl+Y)"
+            aria-label={tr('重做选点')}
+            title={tr('重做选点 (Ctrl+Y)')}
             disabled={!future.length}
             onClick={() => prompt('redo')}
           >
@@ -150,13 +151,13 @@ export default function ObjectGuardDialog({ source, garment, landmarks, gpu, onA
           </button>
           <button disabled={!current.length} onClick={() => prompt('reset')}>
             <RotateCcw size={14} />
-            重选
+            {tr('重选')}
           </button>
           <small>
             {current.length} / {maxGuardPoints}
           </small>
         </div>
-        <button aria-label="关闭手持物保护" onClick={onClose}>
+        <button aria-label={tr('关闭手持物保护')} onClick={onClose}>
           <X size={16} />
         </button>
       </header>
@@ -173,13 +174,13 @@ export default function ObjectGuardDialog({ source, garment, landmarks, gpu, onA
       <div className="gg-options">
         <div className="gg-legend">
           <i />
-          继续修饰
+          {tr('继续修饰')}
           <i />
-          保护范围
+          {tr('保护范围')}
         </div>
-        <small>滚轮缩放 · 拖动平移 · Alt 减选</small>
+        <small>{tr('滚轮缩放 · 拖动平移 · Alt 减选')}</small>
         {hasGarment(garment) && (
-          <div className="garment-switch" role="group" aria-label="衣物保护对照">
+          <div className="garment-switch" role="group" aria-label={tr('衣物保护对照')}>
             {modes.map(([id, name]) => (
               <button
                 key={id}
@@ -187,7 +188,7 @@ export default function ObjectGuardDialog({ source, garment, landmarks, gpu, onA
                 disabled={id !== 'mask' && !changed}
                 onClick={() => display(id)}
               >
-                {name}
+                {tr(name)}
               </button>
             ))}
           </div>
@@ -196,9 +197,9 @@ export default function ObjectGuardDialog({ source, garment, landmarks, gpu, onA
       <footer>
         <div role="status" className={latest?.error || preview?.issue || !stable ? 'gg-warning' : ''}>
           {busy && <LoaderCircle className="mc-spin" size={15} />}
-          {status()}
+          {tr(status())}
         </div>
-        <button onClick={onClose}>取消</button>
+        <button onClick={onClose}>{tr('取消')}</button>
         <button
           className="primary"
           disabled={!changed}
@@ -206,7 +207,7 @@ export default function ObjectGuardDialog({ source, garment, landmarks, gpu, onA
             if (changed) onApply(changed)
           }}
         >
-          确定保护
+          {tr('确定保护')}
         </button>
       </footer>
     </dialog>,

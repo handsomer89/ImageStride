@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import type { ReactNode } from 'react'
 import {
   ArrowLeft,
@@ -23,12 +24,12 @@ export function FilmActions({ gallery, onGallery }: FilmActionsProps) {
       <button
         type="button"
         className="fs-gallery-button"
-        title={label}
-        aria-label={label}
+        title={tr(label)}
+        aria-label={tr(label)}
         onClick={onGallery}
       >
         <Icon size={15} />
-        <span>{label}</span>
+        <span>{tr(label)}</span>
       </button>
     </div>
   )
@@ -56,8 +57,8 @@ export function FoldControl({
     <button
       type="button"
       className="fs-fold"
-      title={label}
-      aria-label={label}
+      title={tr(label)}
+      aria-label={tr(label)}
       aria-expanded={!folded}
       onClick={onToggle}
     >
@@ -101,9 +102,9 @@ export function DockHeader({
   onClear,
   onStep,
 }: HeaderProps) {
-  const selection = batch ? '批量 ' + batch + ' 张' : '已选 ' + selected + ' 张'
+  const selection = batch ? tr('批量 {0} 张', batch) : tr('已选 {0} 张', selected)
   const index = position < 0 ? '–' : String(position + 1)
-  const description = [filename, index + ' / ' + total, selection, filter].join(' · ')
+  const description = [filename, index + ' / ' + total, selection, tr(filter)].join(' · ')
   const filtered = filter !== '全部照片'
   const Previous = vertical ? ChevronUp : ChevronLeft
   const Next = vertical ? ChevronDown : ChevronRight
@@ -118,8 +119,8 @@ export function DockHeader({
         <button
           type="button"
           disabled={disabled}
-          title="上一张"
-          aria-label="上一张"
+          title={tr('上一张')}
+          aria-label={tr('上一张')}
           onClick={() => onStep(step(-1))}
         >
           <Previous size={15} />
@@ -141,8 +142,8 @@ export function DockHeader({
           <button
             type="button"
             disabled={disabled}
-            title="下一张"
-            aria-label="下一张"
+            title={tr('下一张')}
+            aria-label={tr('下一张')}
             onClick={() => onStep(step(1))}
           >
             <Next size={15} />
@@ -151,8 +152,8 @@ export function DockHeader({
             <button
               type="button"
               className="fs-clear"
-              aria-label="清除筛选"
-              title={'清除筛选 · ' + filter}
+              aria-label={tr('清除筛选')}
+              title={tr('清除筛选 · {0}', tr(filter))}
               onClick={onClear}
             >
               <FilterX size={14} />

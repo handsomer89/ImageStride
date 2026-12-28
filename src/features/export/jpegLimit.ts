@@ -1,3 +1,4 @@
+import { locale, tr } from '../../i18n/index.ts'
 export type JpegLimit = { value: number; unit: 'KiB' | 'MiB' }
 export type JpegFile = { blob: Blob; quality: number }
 
@@ -21,13 +22,12 @@ export function fileSize(bytes: number) {
 export class JpegSizeError extends Error {
   constructor(bytes: number, limit: JpegLimit) {
     super(
-      'JPEG 超过 ' +
-        limit.value +
-        ' ' +
-        limit.unit +
-        ' 上限，试算最小为 ' +
-        bytes.toLocaleString('zh-CN') +
-        ' 字节。请提高上限或手动缩小尺寸。',
+      tr(
+        'JPEG 超过 {0} {1} 上限，试算最小为 {2} 字节。请提高上限或手动缩小尺寸。',
+        limit.value,
+        limit.unit,
+        bytes.toLocaleString(locale()),
+      ),
     )
   }
 }

@@ -1,4 +1,6 @@
-import { Fragment, useMemo, useState } from 'react'
+import { labelList, presetTitle } from './display'
+import { locale, tr } from '../../i18n/index'
+import { Fragment, useState } from 'react'
 import { ListChecks, ChevronRight, CopyPlus } from 'lucide-react'
 import { presetIncludes, selectPresetParts } from '../../core/presets/capture'
 import { presetRegionLimit, regionRoom } from '../../core/presets/sections'
@@ -19,13 +21,13 @@ export function RecipeSummary({ preset, open }: { preset: Preset; open: () => vo
   return (
     <button
       className="lb-contents"
-      aria-label="查看预设效果"
-      title={'查看或选择效果 · ' + sections.join('、')}
+      aria-label={tr('查看预设效果')}
+      title={tr('查看或选择效果 · {0}', labelList(sections))}
       onClick={open}
     >
       <ListChecks size={14} />
       <span>{compactSummary(sections)}</span>
-      <b>明细</b>
+      <b>{tr('明细')}</b>
       <ChevronRight size={13} />
     </button>
   )
@@ -53,7 +55,7 @@ export function PresetContents({
   const rows = recipeDetails(preset)
   const labels = rows.map((r) => r.label)
   const [checked, select] = useState(labels)
-  const regions = useMemo(() => regionChoices(preset.semantic), [preset.semantic])
+  const regions = regionChoices(preset.semantic)
   const allRegions = regions.map((region) => region.index)
   const [selected, setSelected] = useState(allRegions)
   const all = checked.length === rows.length && selected.length === regions.length
@@ -78,9 +80,9 @@ export function PresetContents({
     <Dialog title="预设效果" close={close}>
       <div className="lb-contents-dialog">
         <div className="lb-contents-header">
-          <strong>{preset.name}</strong>
+          <strong>{presetTitle(preset)}</strong>
           <small>
-            已选 {checked.length} / {rows.length} 组
+            {tr('已选 {0} / {1} 组', checked.length, rows.length)}
           </small>
           <button
             onClick={() => {
@@ -88,11 +90,11 @@ export function PresetContents({
               setSelected(all ? [] : allRegions)
             }}
           >
-            {all ? '清空' : '全选'}
+            {all ? tr('清空') : tr('全选')}
           </button>
         </div>
-        <p>以下数值已计入预设强度。只应用勾选的效果，未选的组保持不变。</p>
-        <div className="lb-contents-list" role="group" aria-label="选择应用的效果">
+        <p>{tr('以下数值已计入预设强度。只应用勾选的效果，未选的组保持不变。')}</p>
+        <div className="lb-contents-list" role="group" aria-label={tr('选择应用的效果')}>
           {rows.map(({ label, part, contents }) => {
             const missing = desktop && modelRequirements(part).some((id) => !installed(id))
             const layered = !!part.semantic && regions.length > 1
@@ -101,7 +103,7 @@ export function PresetContents({
               <Fragment key={label}>
                 <label>
                   <input
-                    aria-label={label}
+                    aria-label={tr(label)}
                     type="checkbox"
                     checked={checked.includes(label) && !partial}
                     ref={(node) => {
@@ -113,13 +115,13 @@ export function PresetContents({
                     }}
                   />
                   <span>
-                    <b>{label}</b>
-                    {missing && <small>模型未就绪</small>}
+                    <b>{tr(label)}</b>
+                    {missing && <small>{tr('模型未就绪')}</small>}
                   </span>
                   <span>
                     {layered
-                      ? '已选 ' + selected.length + ' / ' + regions.length + ' 层'
-                      : contents.join(' · ') || '还原本组'}
+                      ? tr('已选 {0} / {1} 层', selected.length, regions.length)
+                      : contents.join(' · ') || tr('还原本组')}
                   </span>
                 </label>
                 {layered && (
@@ -141,31 +143,33 @@ export function PresetContents({
           <p className="lb-region-policy" role="status">
             {application.append ? (
               <>
-                <strong>叠加所选 {current.semantic.length} 层</strong>，保留原有选区和手绘修正。 每张最多{' '}
-                {presetRegionLimit} 层，按预设顺序加入，超出部分跳过。
+                <strong>{tr('叠加所选 {0} 层', current.semantic.length)}</strong>
+                {tr('，保留原有选区和手绘修正。 每张最多 {0} 层，按预设顺序加入，超出部分跳过。', presetRegionLimit)}
+                {locale() === 'en-US' && ' '}
                 {full
-                  ? '当前照片已满，无法新增选区。'
-                  : !!existingLayers && '当前还可新增 ' + room + ' 层。'}
+                  ? tr('当前照片已满，无法新增选区。')
+                  : !!existingLayers && tr('当前还可新增 {0} 层。', room)}
               </>
             ) : (
               <>
-                <strong>整组替换智能选区</strong>。单张应用会替换原选区及其手绘修正。
-                {batch && '批量应用保留手调过的整组选区，只替换其他照片的选区。'}
+                <strong>{tr('整组替换智能选区')}</strong>{tr('。单张应用会替换原选区及其手绘修正。')}
+                {batch && locale() === 'en-US' && ' '}
+                {batch && tr('批量应用保留手调过的整组选区，只替换其他照片的选区。')}
               </>
             )}
           </p>
         ) : (
-          batch && <p>批量应用时，保留每张照片的手动调整。</p>
+          batch && <p>{tr('批量应用时，保留每张照片的手动调整。')}</p>
         )}
       </div>
       <footer className="lb-contents-go">
         <button disabled={empty} onClick={() => save(current)}>
           <CopyPlus size={14} />
-          另存预设
+          {tr('另存预设')}
         </button>
         {batch && (
           <button disabled={cannotApplyCurrent} onClick={() => apply(application, false)}>
-            仅应用当前
+            {tr('仅应用当前')}
           </button>
         )}
         <button
@@ -173,7 +177,7 @@ export function PresetContents({
           className="primary"
           onClick={() => apply(application, batch)}
         >
-          {batch ? '应用到 ' + count + ' 张' : '应用勾选效果'}
+          {batch ? tr('应用到 {0} 张', count) : tr('应用勾选效果')}
         </button>
       </footer>
     </Dialog>

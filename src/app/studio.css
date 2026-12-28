@@ -856,3 +856,18 @@ dialog.blocker::backdrop {
     padding-inline: 10px;
   }
 }
+
+/* English labels can wrap without shrinking the editable value. */
+html:lang(en) .studio .slide-row {
+  grid-template-columns: minmax(60px, 86px) minmax(0, 1fr) 41px;
+  height: auto;
+  min-height: clamp(31px, 4.25vh, 39px);
+}
+html:lang(en) .studio .slide-row label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
+}
+html:lang(en) .studio .panel-rail button {
+  font-size: 10.5px;
+}

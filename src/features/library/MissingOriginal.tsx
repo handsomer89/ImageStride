@@ -1,3 +1,5 @@
+import { usePendingEdit } from '../../app/pendingEdit'
+import { locale, tr } from '../../i18n/index'
 import { useState } from 'react'
 import type { Photo } from '../../core/model'
 import { desktop } from '../../platform/desktop'
@@ -9,6 +11,7 @@ type Props = { photo: Photo; refresh: () => void; notify: (message: string) => v
 
 export function MissingOriginal({ photo, refresh, notify }: Props) {
   const [pending, setPending] = useState(false)
+  usePendingEdit(pending)
   const [problem, setProblem] = useState('')
   const canLocate = desktop && photo.sample === undefined
   const source = (photo.copyOf && photo.sourceName?.split(/[\\/]/).pop()) || photo.name
@@ -27,12 +30,12 @@ export function MissingOriginal({ photo, refresh, notify }: Props) {
       }
       const extra = result.photos - result.originals
       const note = [
-        '已找回 ' + result.originals + ' 张原片',
-        extra ? '同步恢复 ' + extra + ' 个关联记录' : '',
-        result.skipped ? '跳过 ' + result.skipped + ' 张' : '',
-        result.verified ? '' : '旧记录无法核对内容，请检查画面',
+        tr('已找回 {0} 张原片', result.originals),
+        extra ? tr('同步恢复 {0} 个关联记录', extra) : '',
+        result.skipped ? tr('跳过 {0} 张', result.skipped) : '',
+        result.verified ? '' : tr('旧记录无法核对内容，请检查画面'),
       ].filter(Boolean)
-      notify(note.join('，'))
+      notify(note.join(locale() === 'zh-CN' ? '，' : ', '))
       refresh()
     } catch {
       setProblem('无法保存新的位置。请检查磁盘和文件权限后重试。')
@@ -43,19 +46,19 @@ export function MissingOriginal({ photo, refresh, notify }: Props) {
   return (
     <section className="missing-original" aria-labelledby="missing-heading" aria-busy={pending}>
       {(photo.thumb?.startsWith('data:image/') || isThumbnailURL(photo.thumb)) && (
-        <img src={photo.thumb} alt="图库缩略图" />
+        <img src={photo.thumb} alt={tr('图库缩略图')} />
       )}
-      <h2 id="missing-heading">无法读取原片</h2>
+      <h2 id="missing-heading">{tr('无法读取原片')}</h2>
       <b title={source}>{source}</b>
-      <p>{canLocate ? '请接回存储设备，或选择文件的新位置。已有调整会保留。' : '请检查文件是否仍然可用。'}</p>
-      {problem && <p role="alert">{problem}</p>}
+      <p>{canLocate ? tr('请接回存储设备，或选择文件的新位置。已有调整会保留。') : tr('请检查文件是否仍然可用。')}</p>
+      {problem && <p role="alert">{tr(problem)}</p>}
       <div>
         <button disabled={pending} onClick={refresh}>
-          重新读取
+          {tr('重新读取')}
         </button>
         {canLocate && (
           <button className="primary" disabled={pending} onClick={locate}>
-            {pending ? '正在核对…' : '重新定位'}
+            {pending ? tr('正在核对…') : tr('重新定位')}
           </button>
         )}
       </div>

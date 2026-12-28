@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import type { Preset } from '../../core/model'
@@ -20,8 +21,8 @@ const includes = (words: string[], word: string) => words.some((w) => w.toLowerC
 
 function issue(word: string, words: string[]) {
   if (!word || includes(words, word)) return ''
-  if (words.length === keywordLimit) return '最多 ' + keywordLimit + ' 个关键词，请先移除一个。'
-  if ([...word].length > keywordLengthLimit) return '每个关键词最多 ' + keywordLengthLimit + ' 个字符。'
+  if (words.length === keywordLimit) return tr('最多 {0} 个关键词，请先移除一个。', keywordLimit)
+  if ([...word].length > keywordLengthLimit) return tr('每个关键词最多 {0} 个字符。', keywordLengthLimit)
   if (!normalizeKeywords(word).length) return '请去掉链接、路径或特殊符号。'
   return ''
 }
@@ -62,7 +63,7 @@ export function useKeywordEditor(preset: Preset, folder?: string, local = false)
     if (!words.length) return
     const next = normalizeKeywords([...tags, ...words])
     const skipped = words.find((word) => !includes(next, word))
-    if (skipped) warn('已跳过无效或超限的关键词。' + issue(skipped, next))
+    if (skipped) warn(tr('已跳过无效或超限的关键词。{0}', tr(issue(skipped, next))))
     if (next.length !== tags.length) setSaved(next)
   }
   function replace(words: string[]) {
@@ -79,26 +80,26 @@ export function useKeywordEditor(preset: Preset, folder?: string, local = false)
   const input = (
     <div className="lb-keywords">
       <div className="lb-keywords-heading">
-        <label htmlFor={id}>关键词</label>
+        <label htmlFor={id}>{tr('关键词')}</label>
         <small>
-          {value?.length ?? 0} / {keywordLimit}{!local && ' · 随文件分享'}
+          {value?.length ?? 0} / {keywordLimit}{!local && tr(' · 随文件分享')}
         </small>
         <button
           type="button"
-          aria-label="添加建议关键词"
-          title="根据预设名称、分类和效果补充关键词"
+          aria-label={tr('添加建议关键词')}
+          title={tr('根据预设名称、分类和效果补充关键词')}
           disabled={!available.length || value?.length === keywordLimit || !!error}
           onClick={() => replace([...(value ?? []), ...available])}
         >
-          添加建议
+          {tr('添加建议')}
         </button>
         <button
           type="button"
-          aria-label="清空关键词"
+          aria-label={tr('清空关键词')}
           disabled={saved?.length === 0 && !draft}
           onClick={() => replace([])}
         >
-          清空
+          {tr('清空')}
         </button>
       </div>
       <div className="lb-keyword-box">
@@ -106,8 +107,8 @@ export function useKeywordEditor(preset: Preset, folder?: string, local = false)
           <button
             key={word}
             type="button"
-            aria-label={'移除关键词「' + word + '」'}
-            title={'移除「' + word + '」'}
+            aria-label={tr('移除关键词「{0}」', word)}
+            title={tr('移除「{0}」', word)}
             onClick={() => remove(index)}
           >
             {word}
@@ -122,8 +123,8 @@ export function useKeywordEditor(preset: Preset, folder?: string, local = false)
           maxLength={512}
           value={draft}
           aria-invalid={!!error}
-          aria-description={'按回车或逗号分隔，每个关键词最多 ' + keywordLengthLimit + ' 个字符'}
-          placeholder={tags.length === keywordLimit ? '已达上限' : '回车或逗号分隔'}
+          aria-description={tr('按回车或逗号分隔，每个关键词最多 {0} 个字符', keywordLengthLimit)}
+          placeholder={tr(tags.length === keywordLimit ? '已达上限' : '回车或逗号分隔')}
           onCompositionStart={() => {
             composing.current = true
           }}
@@ -145,15 +146,15 @@ export function useKeywordEditor(preset: Preset, folder?: string, local = false)
         />
       </div>
       {error || warning ? (
-        <p className="lb-error" role="alert">{error || warning}</p>
+        <p className="lb-error" role="alert">{tr(error) || tr(warning)}</p>
       ) : matches.length > 0 && tags.length < keywordLimit ? (
         <div className="lb-keyword-matches">
-          <span>建议</span>
+          <span>{tr('建议')}</span>
           {matches.map((word) => (
             <button
               key={word}
               type="button"
-              aria-label={'添加关键词「' + word + '」'}
+              aria-label={tr('添加关键词「{0}」', word)}
               onClick={() => replace([...tags, word])}
             >
               {word}

@@ -550,6 +550,13 @@
   padding-inline: 5px;
   gap: 4px;
 }
+.gw-inline.gw-paint-tools:lang(en) {
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.gw-inline.gw-paint-tools:lang(en) button {
+  padding-inline: 3px;
+}
 .gw-object-tools button:first-child {
   margin-right: auto;
 }
@@ -608,13 +615,13 @@
   color: var(--gold);
   border-color: var(--accent-border);
 }
-.gw-detail .gw-inline button[aria-label='查看超清模型'] {
+.gw-detail .gw-inline button.gw-detail-model {
   font-size: 11px;
 }
 .gw-detail p {
   overflow-wrap: anywhere;
 }
-.gw-inline.gw-paint-tools button[aria-label='撤销选区笔画'] {
+.gw-inline.gw-paint-tools button.gw-paint-undo {
   margin-left: auto;
 }
 .gw-inline.gw-object-tools button[aria-pressed='true'],
@@ -919,7 +926,7 @@
 @media (max-width: 840px) {
   .gw-modes button svg,
   .gw-path svg,
-  .gw-preview-tools button:not([aria-label='缩小预览'], [aria-label='放大预览']) svg {
+  .gw-preview-tools button:not(.gw-zoom-step) svg {
     display: none;
   }
   .gw-modes,

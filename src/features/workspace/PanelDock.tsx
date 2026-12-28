@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import type { ReactNode } from 'react'
 import InspectorWindow from './InspectorWindow'
 import type { Workspace } from './useWorkspace'
@@ -26,7 +27,7 @@ export default function PanelDock({
         {shelf && (
           <section
             className="inspector look-shelf ws-standalone-shelf"
-            aria-label="快捷预设"
+            aria-label={tr('快捷预设')}
             data-dual="true"
           >
             <ShelfBar ws={ws} />
@@ -43,7 +44,7 @@ export default function PanelDock({
   return (
     <aside
       className="ws-panel"
-      aria-label="精修工作区"
+      aria-label={tr('精修工作区')}
       data-edge={l.panel}
       data-folded={g.panelCollapsed}
       style={floating ? boxStyle(g.float) : undefined}
@@ -51,7 +52,7 @@ export default function PanelDock({
       <PanelBar ws={ws} active={active} shelf={!!shelf && !g.dual && !g.panelCollapsed} />
       {children}
       {shelf && (!g.panelCollapsed || g.dual) && (
-        <section className="inspector look-shelf" aria-label="快捷预设" data-dual={g.dual} style={separate}>
+        <section className="inspector look-shelf" aria-label={tr('快捷预设')} data-dual={g.dual} style={separate}>
           {g.dual && <ShelfBar ws={ws} />}
           {shelf}
           {g.dual && <Divider ws={ws} part="presets" />}

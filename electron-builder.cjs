@@ -1,10 +1,13 @@
 const path = require('node:path')
-const { copyFile } = require('node:fs/promises')
+const { readFileSync } = require('node:fs')
+const { copyFile, writeFile } = require('node:fs/promises')
+const { publicPem, validVersion } = require('./desktop/update-manifest.cjs')
 const { prepareAgreement } = require('./desktop/installer/agreement.cjs')
 const { prepareLayout } = require('./desktop/installer/layout.cjs')
 const { prepareExtractor } = require('./desktop/generation/extract.cjs')
 const { version: release } = require('./package.json')
-if (!/^\d+\.\d+\.\d+$/.test(release)) throw Error('正式版版本号需要主版本、次版本和修订号')
+if (!validVersion(release)) throw Error('正式版版本号需要主版本、次版本和修订号')
+const keyPath = process.env.IMAGESTRIDE_UPDATE_PUBLIC_KEY
 const output = 'release/' + release
 const installerTerms = path.resolve(__dirname, output, 'ImageStride-terms.txt')
 require('electron') // Ensure the matching binary is installed for both CLI and packaging.
@@ -12,6 +15,8 @@ module.exports = {
   appId: 'com.imagestride.studio',
   productName: 'ImageStride',
   directories: { output },
+  // Explicit build-time trust anchor. No environment or network lookup in the app.
+  extraMetadata: { imageStrideUpdateKey: keyPath ? publicPem(readFileSync(keyPath, 'utf8')) : null },
   beforePack: () => prepareAgreement(__dirname, installerTerms),
   // Matching extraResources are excluded from app.asar. Keep the authoritative
   // originals inside the app and copy the two human-readable files afterwards.
@@ -19,13 +24,16 @@ module.exports = {
     await prepareExtractor(appOutDir)
     for (const name of ['USER_AGREEMENT.txt', 'LICENSE'])
       await copyFile(path.join(__dirname, name), path.join(appOutDir, 'resources', 'licenses', name))
+    await writeFile(path.join(appOutDir, 'resources', 'ImageStride-edition'), 'portable', 'utf16le')
     await prepareLayout(appOutDir, path.resolve(__dirname, output, 'ImageStride-layout.nsh'))
   },
   electronDist: path.resolve(__dirname, 'node_modules/electron/dist'),
   files: [
     'desktop/**/*',
+    'src/i18n/en/models.json',
     'dist/windows/index.html',
     '!desktop/installer/**',
+    '!**/ImageStride-update-private.pem',
     '!desktop/generation/*.py',
     '!desktop/generation/**/__pycache__/**',
     '!desktop/ai/abpn/{*.py,*.md}',

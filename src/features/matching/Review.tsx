@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, Expand, X } from 'lucide-react'
 import type { Photo } from '../../core/model'
@@ -22,15 +23,15 @@ function avatars({ photo, row, choice, pick }: Props) {
     <button
       key={c.index}
       type="button"
-      aria-label={photo.name + ' 人物 ' + (c.index + 1)}
+      aria-label={tr('{0} 人物 {1}', photo.name, c.index + 1)}
       disabled={c.warning === '超出裁剪'}
-      title={'人物 ' + (c.index + 1) + ' · ' + (c.warning ?? '点击选择这位人物') + ' · ' + scoreText(c)}
+      title={tr('人物 {0} · {1} · {2}', (c.index + 1), (tr(c.warning) ?? tr('点击选择这位人物')), tr(scoreText(c)))}
       aria-pressed={choice?.index === c.index}
       onClick={() => pick(c)}
     >
       <img alt="" src={c.avatar} />
       {choice?.index === c.index && <Check size={13} />}
-      <small>{c.score === undefined ? '人物 ' + (c.index + 1) : scoreText(c)}</small>
+      <small>{c.score === undefined ? tr('人物 {0}', (c.index + 1)) : tr(scoreText(c))}</small>
     </button>
   ))
 }
@@ -49,10 +50,10 @@ export function ReviewRow(props: Props & { inspect: () => void }) {
     >
       <input
         type="checkbox"
-        aria-label={'选择 ' + photo.name}
+        aria-label={tr('选择 {0}', photo.name)}
         disabled={!selected && !high}
         checked={!!selected}
-        title={!selected && !high ? '请先点选目标人物' : '是否同步到这张照片'}
+        title={!selected && !high ? tr('请先点选目标人物') : tr('是否同步到这张照片')}
         onChange={(e) => pick(e.target.checked ? suggested : undefined)}
       />
       <button
@@ -60,26 +61,26 @@ export function ReviewRow(props: Props & { inspect: () => void }) {
         className="mt-thumbnail"
         onClick={inspect}
         disabled={!row.candidates.length}
-        aria-label={'查看 ' + photo.name}
+        aria-label={tr('查看 {0}', photo.name)}
       >
         <img src={photo.thumb} alt="" loading="lazy" />
         <Expand size={13} />
       </button>
       <div className="mt-file">
         <strong title={photo.name}>{photo.name}</strong>
-        <small>{row.candidates.length > 0 ? row.candidates.length + ' 张脸' : '—'}</small>
+        <small>{row.candidates.length > 0 ? tr('{0} 张脸', row.candidates.length) : '—'}</small>
       </div>
       <div className="mt-avatars">{avatars(props)}</div>
       <div className="mt-result">
-        <span data-kind={selected ? 'chosen' : row.verdict}>{state}</span>
+        <span data-kind={selected ? 'chosen' : row.verdict}>{tr(state)}</span>
         {selected ? (
           <button type="button" onClick={() => pick()}>
-            跳过
+            {tr('跳过')}
           </button>
         ) : (
           row.candidates.length > 0 && (
             <button type="button" onClick={inspect}>
-              核对人物
+              {tr('核对人物')}
             </button>
           )
         )}
@@ -124,7 +125,7 @@ export function CheckPerson(props: ZoomProps) {
     <dialog
       ref={dialog}
       className="mt-check"
-      aria-label="核对人物"
+      aria-label={tr('核对人物')}
       onKeyDown={(e) => {
         e.stopPropagation()
         if (e.key === 'ArrowLeft') prev?.()
@@ -137,9 +138,9 @@ export function CheckPerson(props: ZoomProps) {
       }}
     >
       <header>
-        <strong>核对人物</strong>
+        <strong>{tr('核对人物')}</strong>
         <span>{photo.name}</span>
-        <button type="button" aria-label="关闭核对" onClick={close}>
+        <button type="button" aria-label={tr('关闭核对')} onClick={close}>
           <X size={18} />
         </button>
       </header>
@@ -150,13 +151,13 @@ export function CheckPerson(props: ZoomProps) {
               <img
                 src={preview.url}
                 style={{ width: `min(100cqw, ${preview.aspect * 100}cqh)` }}
-                alt="目标原片"
+                alt={tr('目标原片')}
               />
               {row.candidates.map((c) => (
                 <button
                   type="button"
                   key={c.index}
-                  aria-label={'指定人物 ' + (c.index + 1)}
+                  aria-label={tr('指定人物 {0}', (c.index + 1))}
                   disabled={c.warning === '超出裁剪'}
                   aria-pressed={selected?.index === c.index}
                   onClick={() => pick(c)}
@@ -172,35 +173,35 @@ export function CheckPerson(props: ZoomProps) {
               ))}
             </div>
           ) : (
-            <span>{failure ? '原片读取失败' : '读取原片…'}</span>
+            <span>{failure ? tr('原片读取失败') : tr('读取原片…')}</span>
           )}
         </div>
         <aside>
           <div className="mt-comp">
             <span>
-              <img src={source.avatar} alt="样片人物" />
-              样片人物
+              <img src={source.avatar} alt={tr('样片人物')} />
+              {tr('样片人物')}
             </span>
             <span>
-              <img src={shown.avatar} alt="目标人物" />
-              {selected ? '已选 ' : '候选 '}
+              <img src={shown.avatar} alt={tr('目标人物')} />
+              {selected ? tr('已选 ') : tr('候选 ')}
               {shown.index + 1}
             </span>
           </div>
-          <p>点击原片上的方框或下方头像指定人物</p>
+          <p>{tr('点击原片上的方框或下方头像指定人物')}</p>
           <div className="mt-avatars">{avatars(props)}</div>
           <small>
-            {shown.warning ?? row.reason} · {scoreText(shown)}
+            {tr(shown.warning) ?? tr(row.reason)} · {tr(scoreText(shown))}
           </small>
         </aside>
       </div>
       <footer>
         <button type="button" disabled={!prev} onClick={prev}>
           <ChevronLeft size={15} />
-          上一张
+          {tr('上一张')}
         </button>
         <button type="button" disabled={!next} onClick={next}>
-          下一张
+          {tr('下一张')}
           <ChevronRight size={15} />
         </button>
         <button
@@ -211,10 +212,10 @@ export function CheckPerson(props: ZoomProps) {
             else close()
           }}
         >
-          跳过本张
+          {tr('跳过本张')}
         </button>
         <button type="button" className="primary" onClick={close}>
-          完成核对
+          {tr('完成核对')}
         </button>
       </footer>
     </dialog>
@@ -238,7 +239,7 @@ export function SyncSummary({ report, close }: { report: SyncReport; close: () =
     <dialog
       className="mt-check mt-summary"
       ref={dialog}
-      aria-label="人物同步报告"
+      aria-label={tr('人物同步报告')}
       onCancel={(e) => {
         e.preventDefault()
         e.stopPropagation()
@@ -246,11 +247,11 @@ export function SyncSummary({ report, close }: { report: SyncReport; close: () =
       }}
     >
       <header>
-        <strong>人物同步报告</strong>
+        <strong>{tr('人物同步报告')}</strong>
         <span>
-          全部生效 {report.applied - partial} · 部分生效 {partial} · 跳过 {report.details.length - partial}
+          {tr('全部生效')} {report.applied - partial} {tr('· 部分生效')} {partial} {tr('· 跳过')} {report.details.length - partial}
         </span>
-        <button type="button" aria-label="关闭同步报告" onClick={close}>
+        <button type="button" aria-label={tr('关闭同步报告')} onClick={close}>
           <X size={18} />
         </button>
       </header>
@@ -258,15 +259,15 @@ export function SyncSummary({ report, close }: { report: SyncReport; close: () =
         {report.details.map((item) => (
           <li key={item.id}>
             <strong title={item.name}>{item.name}</strong>
-            <span>{item.partial ? '部分生效' : '已跳过'}</span>
-            <span>{item.reason}</span>
+            <span>{item.partial ? tr('部分生效') : tr('已跳过')}</span>
+            <span>{tr(item.reason)}</span>
           </li>
         ))}
       </ul>
       <footer>
-        <span>{report.applied ? '已生效的调整可用 Ctrl+Z 整批撤销。' : '本次未修改任何照片。'}</span>
+        <span>{report.applied ? tr('已生效的调整可用 Ctrl+Z 整批撤销。') : tr('本次未修改任何照片。')}</span>
         <button type="button" className="primary" onClick={close}>
-          {report.applied ? '完成' : '返回核对'}
+          {report.applied ? tr('完成') : tr('返回核对')}
         </button>
       </footer>
     </dialog>

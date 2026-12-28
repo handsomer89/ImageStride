@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useRef, useState, type PointerEvent } from 'react'
 import {
   defaultFinish,
@@ -35,15 +36,16 @@ function GradeWheel({ zone, value, choose, onChange }: Block<Wheel> & { zone: Zo
     onChange(active.last)
   }
   const label = names[zone] + '色轮'
+  const wheelLabel = tr('{0}色轮', tr(names[zone]))
   return (
     <button
       type="button"
       className="fin-wheel"
-      aria-label={label}
+      aria-label={wheelLabel}
       aria-description={
-        '色相 ' + value.hue + '°，饱和度 ' + value.saturation + '，左右键调色相，上下键调饱和度'
+        tr('色相 {0}°，饱和度 {1}，左右键调色相，上下键调饱和度', value.hue, value.saturation)
       }
-      title={label + ' · 拖动选色，Shift 固定色相，Ctrl 固定饱和度'}
+      title={tr('{0} · 拖动选色，Shift 固定色相，Ctrl 固定饱和度', wheelLabel)}
       onFocus={choose}
       onPointerDown={(evt) => {
         if (evt.button !== 0 || !evt.isPrimary) return
@@ -101,6 +103,7 @@ export default function Grading({ value, onChange }: Block<FinishSettings['grade
       <Control
         name={name}
         full={names[zone] + '分级' + name}
+        accessibleName={tr('{0}分级{1}', tr(names[zone]), tr(name))}
         min={min}
         max={max}
         bg={bg}
@@ -113,22 +116,22 @@ export default function Grading({ value, onChange }: Block<FinishSettings['grade
   return (
     <>
       <div className="fin-row">
-        <div className="fin-segment" role="group" aria-label="颜色分级范围">
+        <div className="fin-segment" role="group" aria-label={tr('颜色分级范围')}>
           {zones.map((k) => (
             <button
               type="button"
-              aria-label={'分级' + names[k]}
+              aria-label={tr('分级{0}', tr(names[k]))}
               aria-pressed={zone === k}
               key={k}
               onClick={() => choose(k)}
             >
-              {names[k]}
+              {tr(names[k])}
               {hasWheel(value[k]) && <i />}
             </button>
           ))}
         </div>
         <Reset
-          title={names[zone] + '色轮'}
+          title={tr('{0}色轮', tr(names[zone]))}
           active={hasWheel(wheel)}
           onClick={() => update(zone, neutral[zone], '重置' + names[zone] + '色轮')}
         />
@@ -144,7 +147,7 @@ export default function Grading({ value, onChange }: Block<FinishSettings['grade
                 choose={() => choose(k)}
                 onChange={(v, title) => update(k, v, title)}
               />
-              <span>{names[k]}</span>
+              <span>{tr(names[k])}</span>
             </div>
           ))}
       </div>
@@ -169,7 +172,7 @@ export default function Grading({ value, onChange }: Block<FinishSettings['grade
           />
         </div>
       )}
-      <p className="fin-note">拖动选色，Shift 锁定色相，Ctrl 锁定饱和度。</p>
+      <p className="fin-note">{tr('拖动选色，Shift 锁定色相，Ctrl 锁定饱和度。')}</p>
     </>
   )
 }

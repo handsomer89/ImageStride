@@ -1,10 +1,11 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { BookmarkPlus, ChevronDown, FileDown, FileUp, Check, X } from 'lucide-react'
 import { sameEdit } from '../../core/equality'
 import { parseHubCode } from '../../core/hub'
 import type { PresetPreview } from '../../core/presets/preview'
-import { readWorkflow, saveWorkflow, type Workflow } from '../../engine/generation/workflow'
+import { readWorkflow, saveWorkflow, startWorkflow, type Workflow } from '../../engine/generation/workflow'
 import { downloadPreset } from '../editor/PresetFiles'
 import HubDialog, { ShareCode } from '../hub/HubDialog'
 import { messageOf } from './GenerationModels'
@@ -46,6 +47,11 @@ export default function WorkflowShelf({ value, noSource, onLoad, onRename, warn 
     if (origin && origin !== value.name) setOrigin(undefined)
   }, [value.name, origin])
   const current = entries.find((row) => row.key === value.name && (row.starter || row.key === origin))
+  // Starter titles and dedicated tool defaults are UI labels. Never use
+  // their translations as library keys, file names or generation prompts.
+  const builtIn = startWorkflow({ mode: value.mode, initialTemplate: value.name })
+  const defaultTool = !current && !origin && builtIn.name === value.name && builtIn.prompt === value.prompt
+  const displayName = current?.starter || defaultTool ? tr(value.name) : value.name
   const customScene =
     value.mode === 'background' && current && current.workflow.prompt.trim() !== value.prompt.trim()
   const [popup, open] = useState<'save' | 'gallery' | 'export' | null>(null)
@@ -116,7 +122,7 @@ export default function WorkflowShelf({ value, noSource, onLoad, onRename, warn 
     try {
       localStorage.setItem(prefsKey, JSON.stringify(next))
     } catch {
-      warn('无法写入本机，工作流的收藏与最近记录仅本次有效。')
+      warn(tr('无法写入本机，工作流的收藏与最近记录仅本次有效。'))
     }
   }
   function persist(next: SavedWorkflow[]) {
@@ -138,7 +144,7 @@ export default function WorkflowShelf({ value, noSource, onLoad, onRename, warn 
               live.map((row) => embedded.has(row) ? { workflow: row.workflow, code: row.code } : row),
             )
         })
-        .catch(() => notify('工作流已保存，部分预览图暂时无法缓存。'))
+        .catch(() => notify(tr('工作流已保存，部分预览图暂时无法缓存。')))
     }
   }
   function save() {
@@ -146,7 +152,7 @@ export default function WorkflowShelf({ value, noSource, onLoad, onRename, warn 
       const row = { ...value, name: name.trim() }
       if (!row.name) return
       const prior = items.find((old) => old.workflow.name === row.name)
-      if (prior && !window.confirm('覆盖已有工作流「' + row.name + '」？')) return
+      if (prior && !window.confirm(tr('覆盖已有工作流「{0}」？', row.name))) return
       // A changed recipe no longer represents the public version.
       const item = prior && sameEdit(prior.workflow, row) ? prior : { workflow: row }
       persist([item, ...items.filter((old) => old !== prior)])
@@ -170,7 +176,7 @@ export default function WorkflowShelf({ value, noSource, onLoad, onRename, warn 
   }
   function pick(row: Workflow, custom: boolean) {
     if (noSource && row.mode !== 'draw') {
-      warn('这个工作流需要先打开一张照片。')
+      warn(tr('这个工作流需要先打开一张照片。'))
       return
     }
     warn('')
@@ -187,8 +193,8 @@ export default function WorkflowShelf({ value, noSource, onLoad, onRename, warn 
       pick(item.workflow, true)
       rememberPrefs(remember(prefs, name))
     }
-    const message = name === workflow.name ? '已导入「' + name + '」' : '已有同名工作流，已另存为「' + name + '」'
-    notify(message + (ready ? '' : '。打开照片后即可使用。'))
+    const message = tr(name === workflow.name ? '已导入「{0}」' : '已有同名工作流，已另存为「{0}」', name)
+    notify(message + (ready ? '' : tr('。打开照片后即可使用。')))
   }
   async function loadFile(field: HTMLInputElement) {
     const file = field.files?.[0]
@@ -221,7 +227,7 @@ export default function WorkflowShelf({ value, noSource, onLoad, onRename, warn 
       type="file"
       hidden
       accept=".isflow"
-      aria-label="工作流文件"
+      aria-label={tr('工作流文件')}
       onChange={(event) => void loadFile(event.currentTarget)}
     />
   )
@@ -242,8 +248,8 @@ export default function WorkflowShelf({ value, noSource, onLoad, onRename, warn 
         <button
           ref={gallery}
           className="gw-template-button"
-          aria-label="选择工作流"
-          title={customScene ? '已修改「' + value.name + '」的背景描述' : '选择工作流 · ' + value.name}
+          aria-label={tr('选择工作流')}
+          title={tr(customScene ? '已修改「{0}」的背景描述' : '选择工作流 · {0}', displayName)}
           aria-expanded={popup === 'gallery'}
           aria-haspopup="dialog"
           aria-controls={popup === 'gallery' ? galleryId : undefined}
@@ -254,12 +260,12 @@ export default function WorkflowShelf({ value, noSource, onLoad, onRename, warn 
             entry={customScene ? undefined : current}
             tool={customScene ? undefined : value.name}
           />
-          <span>{customScene ? '自定义背景' : value.name}</span>
+          <span>{customScene ? tr('自定义背景') : displayName}</span>
           <ChevronDown size={15} />
         </button>
         <button
           ref={saveButton}
-          title="保存工作流"
+          title={tr('保存工作流')}
           onClick={() => {
             rename(value.name)
             open(popup === 'save' ? null : 'save')
@@ -267,26 +273,26 @@ export default function WorkflowShelf({ value, noSource, onLoad, onRename, warn 
           aria-expanded={popup === 'save'}
         >
           <BookmarkPlus size={15} />
-          保存
+          {tr('保存')}
         </button>
         <button
           aria-haspopup="dialog"
           aria-keyshortcuts="Control+V"
-          title="导入工作流 · 共享库、口令或 .isflow 文件"
+          title={tr('导入工作流 · 共享库、口令或 .isflow 文件')}
           onClick={() => showHub()}
         >
           <FileUp size={16} />
-          导入
+          {tr('导入')}
         </button>
         <button
           ref={exportButton}
           aria-haspopup="dialog"
           aria-expanded={popup === 'export'}
-          title="导出工作流文件或复制共享口令"
+          title={tr('导出工作流文件或复制共享口令')}
           onClick={() => open(popup === 'export' ? null : 'export')}
         >
           <FileDown size={16} />
-          导出
+          {tr('导出')}
         </button>
         {notice && !popup && (
           <div role="status" className="gw-import-notice">
@@ -294,28 +300,28 @@ export default function WorkflowShelf({ value, noSource, onLoad, onRename, warn 
           </div>
         )}
         {popup === 'export' && (
-          <section className="gw-save gw-export" role="dialog" aria-label="导出工作流">
-            <strong>{value.name}</strong>
+          <section className="gw-save gw-export" role="dialog" aria-label={tr('导出工作流')}>
+            <strong>{displayName}</strong>
             {code ? (
               <>
                 <small>
-                  共享库原版口令{current?.starter && '，模型和分辨率以共享库原版为准'}。
+                  {tr(current?.starter ? '共享库原版口令，模型和分辨率以共享库原版为准。' : '共享库原版口令。')}
                 </small>
                 <ShareCode key={code} code={code} />
               </>
             ) : (
               <small>
                 {current?.code || current?.starter
-                  ? '指令或参数已修改，请导出文件分享当前版本。'
-                  : '此工作流没有共享口令，可以通过文件分享。'}
+                  ? tr('指令或参数已修改，请导出文件分享当前版本。')
+                  : tr('此工作流没有共享口令，可以通过文件分享。')}
               </small>
             )}
-            <small>文件保留当前指令和生成参数，不含照片、参考图和选区。</small>
+            <small>{tr('文件保留当前指令和生成参数，不含照片、参考图和选区。')}</small>
             <div>
-              <button autoFocus onClick={dismiss}>关闭</button>
-              <button className="primary" aria-label="导出工作流文件" onClick={exportFile}>
+              <button autoFocus onClick={dismiss}>{tr('关闭')}</button>
+              <button className="primary" aria-label={tr('导出工作流文件')} onClick={exportFile}>
                 <FileDown size={14} />
-                导出 .isflow
+                {tr('导出 .isflow')}
               </button>
             </div>
           </section>
@@ -323,10 +329,10 @@ export default function WorkflowShelf({ value, noSource, onLoad, onRename, warn 
         {popup === 'save' && (
           <div className="gw-save">
             <label>
-              工作流名称
+              {tr('工作流名称')}
               <input
                 maxLength={40}
-                aria-label="工作流名称"
+                aria-label={tr('工作流名称')}
                 autoFocus
                 value={name}
                 onChange={(e) => rename(e.target.value)}
@@ -338,15 +344,15 @@ export default function WorkflowShelf({ value, noSource, onLoad, onRename, warn 
                 }}
               />
             </label>
-            <small>包含提示词和生成参数，不保存照片、参考图、手绘选区或文件路径。</small>
+            <small>{tr('包含提示词和生成参数，不保存照片、参考图、手绘选区或文件路径。')}</small>
             <div>
               <button onClick={dismiss}>
                 <X size={14} />
-                取消
+                {tr('取消')}
               </button>
               <button className="primary" disabled={!name.trim()} onClick={save}>
                 <Check size={14} />
-                保存工作流
+                {tr('保存工作流')}
               </button>
             </div>
           </div>
@@ -382,15 +388,15 @@ export default function WorkflowShelf({ value, noSource, onLoad, onRename, warn 
               <button
                 className="pf-from-disk"
                 onClick={() => picker.current?.click()}
-                title="从本机导入 .isflow 文件"
+                title={tr('从本机导入 .isflow 文件')}
               >
                 <FileUp size={15} />
-                从文件导入
+                {tr('从文件导入')}
               </button>
               {importDialog && createPortal(
                 <div className="pf-notice" role="alert">
-                  <button aria-label="关闭导入提示" onClick={() => report('')}><X size={14} /></button>
-                  {fileError}
+                  <button aria-label={tr('关闭导入提示')} onClick={() => report('')}><X size={14} /></button>
+                  {tr(fileError)}
                 </div>,
                 importDialog,
               )}

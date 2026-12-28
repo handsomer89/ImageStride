@@ -1,0 +1,16 @@
+{
+  "更新并重新启动 ImageStride？": "Update ImageStride and restart?",
+  "项目已保存。程序将退出，应用已校验的更新后重新打开。": "Your project is saved. ImageStride will close, apply the verified update and reopen.",
+  "更新并重启": "Update and restart",
+  "正在更新，请稍候。": "Update in progress. Please wait.",
+  "移除「{0}」？": "Remove “{0}”?",
+  "{0} 字节": "{0} byte{0:s}",
+  "{0}（{1}）": "{0} ({1})",
+  "文件大小　{0}": "File size   {0}",
+  "依赖此组件的方案　{0}": "Configurations using this component   {0}",
+  "将「{0}」重新关联到当前项目？": "Relink “{0}” to the current project?",
+  "文件大小和抽样内容一致。将更新此原片的 {0} 条照片记录，包含关联副本。": "File size and samples match. This will update {0} photo record{0:s} for the original, including linked copies.",
+  "一并检查同目录其他 {0} 张原片": "Also check {0} other original{0:s} in the same folder",
+  "协议文件内容无效，请重新安装 ImageStride。": "Invalid agreement file. Reinstall ImageStride.",
+  "无效的协议确认请求": "Invalid agreement request"
+}

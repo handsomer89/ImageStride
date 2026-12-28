@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.ts'
 import type { Photo } from '../../core/model'
 import type { DetailOptions } from '../../engine/detail'
 import type { NetworkOptions } from '../../engine/develop/neural'
@@ -81,7 +82,7 @@ async function rasterize(
       signal,
       progress: (done, total) =>
         report(
-          (detail.model === 'bicubic' ? '经典放大 ' : '超清 ') + Math.round((done / total) * 100) + '%',
+          tr(detail.model === 'bicubic' ? '经典放大 {0}%' : '超清 {0}%', Math.round((done / total) * 100)),
           (neural ? 0.45 : 0) + ((neural ? 0.45 : 0.9) * done) / total,
         ),
     },
@@ -89,7 +90,7 @@ async function rasterize(
       signal,
       progress: (done, total) =>
         report(
-          done === total ? '处理中' : 'AI 降噪 ' + Math.round((done / total) * 100) + '%',
+          done === total ? '处理中' : tr('AI 降噪 {0}%', Math.round((done / total) * 100)),
           ((detail ? 0.45 : 0.9) * done) / total,
         ),
     },
@@ -144,7 +145,7 @@ export class OutputEncoder {
     if (format === 'image/jpeg' && jpegLimit) {
       try {
         const result = await fitJpeg(quality, jpegLimit, signal, (q, attempt) => {
-          report('试算 JPEG · 质量 ' + q + '%', 0.9 + (attempt / maxAttempts) * 0.09)
+          report(tr('试算 JPEG · 质量 {0}%', q), 0.9 + (attempt / maxAttempts) * 0.09)
           return encode(canvas, format, q)
         })
         value = { ...size, ...result }

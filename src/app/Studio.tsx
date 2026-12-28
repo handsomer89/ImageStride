@@ -1,3 +1,5 @@
+import { toolHistory } from '../features/editor/toolLabels'
+import { tr } from '../i18n/index'
 import { useEffect, useState, useRef, useMemo, useLayoutEffect } from 'react'
 import { useLookApplication } from './useLookApplication'
 import PanelRail from '../features/editor/PanelRail'
@@ -16,6 +18,8 @@ import type { HealingMode } from '../engine/healing/stroke'
 import { uniquePresetName } from '../core/presetFiles'
 import { cloneName } from '../core/photoHistory'
 import GenerationDialog from '../features/generation/GenerationDialog'
+import { useHasPendingEdit } from './pendingEdit'
+import { usePreferences } from '../features/appearance/Updates'
 import Settings, { type SettingsPage } from '../features/appearance/Settings'
 import type { FlowMode, FlowEntry } from '../engine/generation/workflow'
 import GarmentPanel from '../features/garment/GarmentPanel'
@@ -84,7 +88,7 @@ import {
   type Photo,
 } from '../core/model'
 import { prepareEffects, needsAnalysis, type Effects } from '../features/editor/recipe'
-import { recipeSummary } from '../core/presets/feedback'
+import { recipeSummary } from '../features/presets/feedback'
 import { detailSource } from '../features/export/DetailPanel'
 import { outputFor, read, resize, setHardware } from '../engine/render'
 import { exposureRepair } from '../engine/develop/exposureRepair'
@@ -112,7 +116,7 @@ import { applyMark, kept, setFavorite } from '../features/library/selection'
 import { generationActions } from '../features/generation/shortcuts'
 import Culling from '../features/library/CullingDialog.tsx'
 
-import { ProjectHome, SearchTools } from '../features/library/ProjectHome'
+import { ProjectHome, SearchTools, projectTitle } from '../features/library/ProjectHome'
 import { MissingOriginal } from '../features/library/MissingOriginal'
 import './windows.css'
 import Viewer, { type ViewCommand } from '../features/editor/Viewer'
@@ -160,6 +164,8 @@ const panels = [
 
 export function Studio({ initial, persistent }: { initial: Library; persistent: boolean }) {
   const s = useStudio(initial, persistent)
+  const prefs = usePreferences()
+  const panelBusy = useHasPendingEdit()
   const { project, library, current, photos, selected, saved, history, say } = s
   const [gallery, setGallery] = useState(false)
   const [presetScopeEmpty, setPresetScopeEmpty] = useState(false)
@@ -237,7 +243,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   function cancelProcessing() {
     if (cancelBatch.current) return
     cancelBatch.current = true
-    setProgress('正在取消…')
+    setProgress(tr('正在取消…'))
     void desktop?.inferenceStop().catch(() => {})
   }
   function closeLooks() {
@@ -385,19 +391,21 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       if (mode === 'compare') setMode('single')
     }
   }, [comparison, comparing, mode])
-  const canUseLooks = docked && !home && !modal && !s.importing && !draft
+  const editing = docked && !home && !s.importing && !draft
+  const canUseLooks = editing && !modal
   const looksJob = useLookApplication({
     studio: s,
     gpu: accelerated,
     previewSource,
     prepareFrame,
-    editing: canUseLooks && !presetScopeEmpty,
+    // Opening settings to check an update must not cancel an active batch.
+    editing: editing && (!modal || modal === 'settings') && !presetScopeEmpty,
     clearOverlay: () => setOverlay(false),
   })
   const presetPasteEnabled = quickLooks && !!original && canUseLooks && !ws.menu && !looksJob.pending
   function pasteEffects() {
     if (!desktop || !copySource.current) return false
-    if (!selected.some((id) => id !== copySource.current?.id)) say('请选择其他照片再粘贴效果')
+    if (!selected.some((id) => id !== copySource.current?.id)) say(tr('请选择其他照片再粘贴效果'))
     else show('paste')
     return true
   }
@@ -405,7 +413,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     if (busy.current) return
     busy.current = true
     cancelBatch.current = false
-    setProgress(title + ' · 正在本机处理')
+    setProgress(tr('{0} · 正在本机处理', toolHistory(title)))
     show('analyzing')
     try {
       const result = await task((label) => {
@@ -413,14 +421,14 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         setProgress(label)
       })
       if (!cancelBatch.current) setEdit(result, title)
-      else say('已取消，保留上次设置')
+      else say(tr('已取消，保留上次设置'))
     } catch (error) {
       say(
         cancelBatch.current
-          ? '已取消，保留上次设置'
+          ? tr('已取消，保留上次设置')
           : error instanceof Error
-            ? error.message
-            : '本机处理失败',
+            ? tr(error.message)
+            : tr('本机处理失败'),
       )
     } finally {
       busy.current = false
@@ -438,7 +446,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   ) {
     if (busy.current) return
     busy.current = true
-    setProgress(title + ' · 正在本机处理')
+    setProgress(tr('{0} · 正在本机处理', toolHistory(title)))
     const prepared = new Map<string, Edit>()
     const notices: Set<string>[] = []
     cancelBatch.current = false
@@ -454,13 +462,13 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           accelerated,
           (label) => {
             if (cancelBatch.current) throw Error('已取消')
-            setProgress(label + ' · ' + (i + 1) + ' / ' + items.length + ' · ' + p.name)
+            setProgress(tr(label) + ' · ' + (i + 1) + ' / ' + items.length + ' · ' + p.name)
           },
           null,
           p.id === current.id ? previewSource : undefined,
         )
         if (cancelBatch.current) {
-          say('已取消，本次参数未应用')
+          say(tr('已取消，本次参数未应用'))
           return
         }
         notices.push(result.issues)
@@ -483,7 +491,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         .then((c) => {
           if (live) setReference(c)
         })
-        .catch(() => say('无法读取参考图'))
+        .catch(() => say(tr('无法读取参考图')))
     return () => {
       live = false
     }
@@ -504,7 +512,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const onIncoming = useRef<(files: Source[]) => Promise<unknown>>((files) => s.add(files))
   onIncoming.current = async (files) => {
     if (modal || s.importing || s.backgroundImport) {
-      say('请先完成当前操作，再导入照片')
+      say(tr('请先完成当前操作，再导入照片'))
       return
     }
     setHome(false)
@@ -531,7 +539,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           modal === 'healing' ||
           modal === 'harmonize' ||
           draft) &&
-        !confirm('仍有未完成的操作，关闭后将停止。确认退出？')
+        !confirm(tr('仍有未完成的操作，关闭后将停止。确认退出？'))
       ) {
         desktop!.finishClose(false)
         return
@@ -540,7 +548,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         await flush()
         desktop!.finishClose(true)
       } catch {
-        desktop!.finishClose(confirm('本次项目改动未保存成功。仍要退出吗？'))
+        desktop!.finishClose(confirm(tr('本次项目改动未保存成功。仍要退出吗？')))
       }
     })
   }, [s.importing, !!s.backgroundImport, modal, draft, exportTask?.kind, !!looksJob.pending])
@@ -550,7 +558,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     show(null)
   }
   function openRepair(mode: HealingMode) {
-    if (!current || !processed || notice) return say(notice || '请等照片加载完成')
+    if (!current || !processed || notice) return say(tr(notice) || tr('请等照片加载完成'))
     setTool('hand')
     setOverlay(false)
     const image = healingInput()
@@ -560,8 +568,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   }
   function openFlow(mode: FlowMode, options: Omit<FlowEntry, 'mode'> = {}) {
     if (!desktop) return
-    if (s.backgroundImport) return say('请先完成或停止导入')
-    if (mode !== 'draw' && current && (!processed || notice)) return say(notice || '请等照片加载完成')
+    if (s.backgroundImport) return say(tr('请先完成或停止导入'))
+    if (mode !== 'draw' && current && (!processed || notice)) return say(tr(notice) || tr('请等照片加载完成'))
     setTool('hand')
     looksJob.cancel()
     setOverlay(false)
@@ -609,7 +617,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     })
   }
   async function openPhotos(folder = false, newProject = false) {
-    if (s.backgroundImport) return say('请先完成或停止导入')
+    if (s.backgroundImport) return say(tr('请先完成或停止导入'))
     if (!desktop) {
       file.current?.click()
       return
@@ -618,7 +626,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       const files = await desktop.pickSources(folder === true)
       await importFiles(files, newProject)
     } catch {
-      say('无法读取所选文件或文件夹')
+      say(tr('无法读取所选文件或文件夹'))
     }
   }
   const copyPhoto = (id: string) => copyPhotos([id])
@@ -635,7 +643,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     try {
       for (const source of sources) {
         if (cancelBatch.current) return
-        if (sources.length > 1) setProgress('创建虚拟副本 ' + (copies.length + 1) + ' / ' + sources.length)
+        if (sources.length > 1) setProgress(tr('创建虚拟副本') + ' ' + (copies.length + 1) + ' / ' + sources.length)
         const copy: Photo = {
           ...source,
           id: desktop ? await desktop.copy(source.id) : crypto.randomUUID(),
@@ -653,12 +661,12 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         sources.map((p) => p.id),
         copies,
       )
-      if (!added) return say('项目或原照片已改变，未创建副本，请重新选择')
+      if (!added) return say(tr('项目或原照片已改变，未创建副本，请重新选择'))
       say(
-        copies.length === 1 ? '已创建独立编辑的虚拟副本' : '已创建 ' + copies.length + ' 张副本，可整批撤销',
+        copies.length === 1 ? tr('已创建独立编辑的虚拟副本') : tr('已创建 {0} 张副本，可整批撤销', copies.length),
       )
     } catch {
-      say('无法创建副本，请检查原片')
+      say(tr('无法创建副本，请检查原片'))
     } finally {
       busy.current = false
       if (sources.length > 1) close()
@@ -870,7 +878,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       if (desktop && ctrl && k === 's' && !e.shiftKey) {
         e.preventDefault()
         if (exportTask) show('export')
-        else say('当前没有导出任务 · Shift + E 打开导出设置')
+        else say(tr('当前没有导出任务 · Shift + E 打开导出设置'))
         return
       }
       if (desktop && ctrl && k === 'n' && !e.shiftKey) {
@@ -903,13 +911,13 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         else if (desktop && k === 'c' && selected.length === 1 && !e.shiftKey) {
           if (window.getSelection()?.toString()) return
           copySource.current = current
-          say('已复制修图效果 · 在其他照片上按 Ctrl + V 选择粘贴内容')
+          say(tr('已复制修图效果 · 在其他照片上按 Ctrl + V 选择粘贴内容'))
         } else if (k === 'v' && (desktop || presetPasteEnabled)) {
           // The native paste event, unlike keydown, carries the user's text.
           // Do not open the effects dialog before the preset panel can inspect it.
           if (e.repeat || looksJob.pending) return e.preventDefault()
           if (presetPasteEnabled) return
-          if (!pasteEffects()) say('请先在一张样片上按 Ctrl + C 复制效果')
+          if (!pasteEffects()) say(tr('请先在一张样片上按 Ctrl + C 复制效果'))
         } else if (k === 'c' || (k === 's' && e.shiftKey)) show('sync')
         else if (k === 'e') show('export')
         else return
@@ -1017,7 +1025,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         setEdit(patchValues(base, sampleBalance(sample)), '白平衡取样')
         place(null)
       } catch (error) {
-        say(error instanceof Error ? error.message : '请重新取样')
+        say(error instanceof Error ? tr(error.message) : tr('请重新取样'))
       }
     } else if (placing === 'focus' && base.lens) {
       setEdit({ ...base, lens: pickFocus(base.lens, x, y) }, '点选对焦')
@@ -1065,7 +1073,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   )
   const timeline = panel === '历史' && (
     <>
-      <div className="panel-title">历史记录</div>
+      <div className="panel-title">{tr('历史记录')}</div>
       <div className="log">
         {['打开项目', ...history.actions.map((a) => a.title)]
           .map((title, i) => (
@@ -1075,7 +1083,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               className={history.position === i ? 'active' : i > history.position ? 'future' : ''}
             >
               <span>{String(i).padStart(2, '0')}</span>
-              {title}
+              {toolHistory(title)}
               {history.position === i && <Check size={15} />}
             </button>
           ))
@@ -1143,14 +1151,14 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           </>
         ) : desktop && maskProps && panel === '光影' ? (
           <>
-            <nav className="scene-tabs" aria-label="光影工具">
+            <nav className="scene-tabs" aria-label={tr('光影工具')}>
               <button aria-pressed={lightTab === 'lighting'} onClick={() => setLightTab('lighting')}>
                 <SunMedium size={15} />
-                光影重塑
+                {tr('光影重塑')}
               </button>
               <button aria-pressed={lightTab === 'lens'} onClick={() => setLightTab('lens')}>
                 <Aperture size={15} />
-                镜头虚化
+                {tr('镜头虚化')}
               </button>
             </nav>
             {lightTab === 'lighting' ? (
@@ -1299,12 +1307,12 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         {!(quickLooks && looks) && (
           <button onClick={() => show('save')}>
             <BookImage size={15} />
-            保存预设
+            {tr('保存预设')}
           </button>
         )}
         <button onClick={() => show('sync')} title="Ctrl + Shift + S">
           <CopyCheck size={15} />
-          {layersOpen && edit.layers?.length ? '同步图层' : '批量同步设置'}
+          {layersOpen && edit.layers?.length ? tr('同步图层') : tr('批量同步设置')}
         </button>
       </div>
       <PanelRail
@@ -1341,7 +1349,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             desktop
               .dropped(files)
               .then((sources) => importFiles(sources, home))
-              .catch(() => say('无法导入拖放的文件'))
+              .catch(() => say(tr('无法导入拖放的文件')))
           else importFiles(files, home)
         }
       }}
@@ -1361,7 +1369,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         <div className="head-left">
           <Brand
             className="brand"
-            title={desktop ? undefined : '本地项目'}
+            title={desktop ? undefined : tr('本地项目')}
             onClick={desktop ? undefined : openProjects}
           >
             <svg viewBox="0 0 32 28" width="29" height="26" aria-hidden="true">
@@ -1371,57 +1379,57 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           </Brand>
           <i />
           {desktop && (
-            <button className="home-button" title="返回主页" aria-label="返回主页" onClick={() => setHome(true)}>
+            <button className="home-button" title={tr('返回主页')} aria-label={tr('返回主页')} onClick={() => setHome(true)}>
               <Home size={17} />
             </button>
           )}
           <button className="project" onClick={openProjects}>
-            <span>{project.name}</span>
+            <span>{projectTitle(project)}</span>
             <ChevronDown size={14} />
           </button>
           <button
             className="search-button"
-            aria-label="搜索照片和功能"
-            title="搜索照片和功能 Ctrl + F"
+            aria-label={tr('搜索照片和功能')}
+            title={tr('搜索照片和功能 Ctrl + F')}
             onClick={() => show('search')}
           >
             <Search size={16} />
           </button>
         </div>
         <div className="head-right">
-          <span className="local" title="照片与处理数据均留在当前设备">
+          <span className="local" title={tr('照片与处理数据均留在当前设备')}>
             {saved === 'saved' ? <CircleCheck size={14} /> : <HardDrive size={14} />}
-            {pageTitle}
+            {tr(pageTitle)}
           </span>
           <i />
           {current && !gallery && <LayoutButton ws={ws} />}
-          {desktop && (
-            <button
-              className="is-settings"
-              onClick={() => openSettings()}
-              aria-label="设置"
-              aria-haspopup="dialog"
-              title="设置"
-            >
-              <Settings2 size={18} />
-            </button>
-          )}
-          <button title="帮助" onClick={() => show('help')} aria-label="帮助">
+          <button
+            className="is-settings"
+            onClick={() => openSettings()}
+            aria-label={tr('设置')}
+            aria-haspopup="dialog"
+            title={tr('设置')}
+            aria-description={prefs.state?.version ? tr('发现新版本') : undefined}
+          >
+            <Settings2 size={18} />
+            {prefs.state?.version && <span className="is-update-badge" aria-hidden="true" />}
+          </button>
+          <button title={tr('帮助')} onClick={() => show('help')} aria-label={tr('帮助')}>
             <CircleHelp size={17} />
           </button>
           <i />
           <button
             onClick={() => jump(history.position - 1)}
-            title="撤销 Ctrl + Z"
-            aria-label="撤销"
+            title={tr('撤销 Ctrl + Z')}
+            aria-label={tr('撤销')}
             disabled={!undo}
           >
             <Undo2 size={18} />
           </button>
           <button
             onClick={() => jump(history.position + 1)}
-            title="重做 Ctrl + Y"
-            aria-label="重做"
+            title={tr('重做 Ctrl + Y')}
+            aria-label={tr('重做')}
             disabled={!redo}
           >
             <Redo2 size={18} />
@@ -1432,22 +1440,22 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       {!current ? (
         <div className="empty">
           <Images size={50} />
-          <h2>{project.name}</h2>
-          <span>将本地照片拖到此处，或选择文件开始精修</span>
+          <h2>{projectTitle(project)}</h2>
+          <span>{tr('将本地照片拖到此处，或选择文件开始精修')}</span>
           <button className="primary" onClick={() => openPhotos()}>
             <ImagePlus size={17} />
-            导入照片
+            {tr('导入照片')}
           </button>
           {desktop && (
             <button onClick={() => openPhotos(true)}>
               <FolderOpen size={16} />
-              导入文件夹
+              {tr('导入文件夹')}
             </button>
           )}
           {desktop && (
             <button className="is-intensive" onClick={() => openFlow('draw')}>
               <Workflow size={16} />
-              文字生成图片
+              {tr('文字生成图片')}
             </button>
           )}
         </div>
@@ -1552,7 +1560,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     <img
                       key={current.id}
                       src={current.thumb}
-                      alt="原片缩略图"
+                      alt={tr('原片缩略图')}
                       data-turned={!!(current.edit.rotation % 2)}
                       style={{ transform: `scaleX(${current.edit.mirror ? -1 : 1}) rotate(${current.edit.rotation * 90}deg)` }}
                     />
@@ -1574,25 +1582,25 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                 {!looksJob.pending && notice && !error && (
                   <div className="stage-progress" role="status">
                     {notice.startsWith('正在') && <LoaderCircle size={14} />}
-                    {notice}
-                    {retryNoise && <button onClick={retryNoise}>重试</button>}
+                    {tr(notice)}
+                    {retryNoise && <button onClick={retryNoise}>{tr('重试')}</button>}
                   </div>
                 )}
                 {looksJob.pending && (
                   <div className="stage-progress look-progress" data-look-pending="" role="status">
                     <LoaderCircle size={14} />
                     <span>
-                      {looksJob.pending.name} · {looksJob.pending.label}
+                      {looksJob.pending.name} · {tr(looksJob.pending.label)}
                     </span>
-                    <button onClick={looksJob.cancel} aria-label="取消应用预设">
-                      取消
+                    <button onClick={looksJob.cancel} aria-label={tr('取消应用预设')}>
+                      {tr('取消')}
                     </button>
                   </div>
                 )}
                 {zen && (
-                  <button className="exit-zen" title="退出专注 Tab" onClick={() => setZen(false)}>
+                  <button className="exit-zen" title={tr('退出专注 Tab')} onClick={() => setZen(false)}>
                     <Minimize size={17} />
-                    退出专注
+                    {tr('退出专注')}
                   </button>
                 )}
               </div>
@@ -1645,7 +1653,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                   exportTask.kind !== 'done' &&
                   exportTask.photoIds.some((id) => ids.includes(id))
                 ) {
-                  say('这些照片仍在导出任务中，请先完成或结束任务')
+                  say(tr('这些照片仍在导出任务中，请先完成或结束任务'))
                   return
                 }
                 setRemoving(ids)
@@ -1668,7 +1676,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       {dragging && (
         <div className="blocker">
           <ImagePlus />
-          {home ? '松开以新建本地项目' : '松开以添加到「' + project.name + '」'}
+          {home ? tr('松开以新建本地项目') : tr('松开以添加到「{0}」', projectTitle(project))}
         </div>
       )}
       {home && (
@@ -1691,7 +1699,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           }
           trash={(id, trashed) => {
             if (trashed && exportTask?.projectId === id && exportTask.kind !== 'done') {
-              window.alert('此项目仍有导出任务，请先完成或结束任务')
+              window.alert(tr('此项目仍有导出任务，请先完成或结束任务'))
               return
             }
             s.setLibrary((prev) => ({
@@ -1705,32 +1713,32 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       {s.backgroundImport && !modal && !s.importing && (
         <div className="raw-import-progress">
           <LoaderCircle size={15} />
-          <span role="status">{s.backgroundImport}</span>
-          <button onClick={s.stopImport}>停止后续导入</button>
+          <span role="status">{tr(s.backgroundImport)}</span>
+          <button onClick={s.stopImport}>{tr('停止后续导入')}</button>
         </div>
       )}
       {(modal === 'analyzing' || !!s.importing) && (
         <dialog
           className="blocker"
           ref={blocker}
-          aria-label="正在本机处理"
+          aria-label={tr('正在本机处理')}
           onCancel={(e) => {
             e.preventDefault()
             if (modal === 'analyzing') cancelProcessing()
           }}
         >
           <LoaderCircle />
-          <span aria-live="polite">{s.importing || progress}</span>
+          <span aria-live="polite">{tr(s.importing) || tr(progress)}</span>
           {modal === 'analyzing' && (
             <button className="primary" onClick={cancelProcessing} disabled={cancelBatch.current}>
-              取消
+              {tr('取消')}
             </button>
           )}
         </dialog>
       )}
       {s.notice && !modal && (
         <div role="status" className="notice">
-          {s.notice}
+          {tr(s.notice)}
         </div>
       )}
       {modal === 'projects' && (
@@ -1747,8 +1755,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     ) : (
                       <FolderOpen />
                     )}
-                    <span>{p.name}</span>
-                    <small>{p.photos.length} 张</small>
+                    <span>{projectTitle(p)}</span>
+                    <small>{tr('{0} 张', p.photos.length)}</small>
                     {project.id === p.id && <Check size={15} />}
                   </button>
                 )
@@ -1774,13 +1782,13 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               type="text"
               maxLength={36}
               data-initial-focus
-              placeholder={rename ? '新的名称' : '新项目名称'}
+              placeholder={rename ? tr('新的名称') : tr('新项目名称')}
               value={projectName}
               onChange={(e) => setName(e.target.value)}
             />
             <button className="primary" disabled={!projectName.trim()}>
               {!rename && <Plus size={16} />}
-              {rename ? '确认重命名' : '新建项目'}
+              {rename ? tr('确认重命名') : tr('新建项目')}
             </button>
           </form>
           <button
@@ -1791,7 +1799,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             }}
           >
             <Pencil size={13} />
-            {rename ? '取消重命名' : '重命名当前项目'}
+            {rename ? tr('取消重命名') : tr('重命名当前项目')}
           </button>
         </Popup>
       )}
@@ -1824,7 +1832,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             resetFilmFilter((version) => version + 1)
             close()
             switchGallery(true)
-            say('已收藏 ' + ids.length + ' 张照片')
+            say(tr('已收藏 {0} 张照片', ids.length))
           }}
         />
       )}
@@ -1849,7 +1857,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                             close()
                           },
                           exposure: () => {
-                            if (!original) return say('请等照片加载完成')
+                            if (!original) return say(tr('请等照片加载完成'))
                             const next = patchValues(
                               current.edit,
                               exposureRepair(read(resize(original, 300)).data),
@@ -1905,8 +1913,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             onAlgorithms={(feature) => openModels([], feature)}
             onPanel={(p, term) => {
               if (p === '调色' && desktop) setRevealTerm(term || undefined)
-              if (p === '光影') setLightTab(/镜头|虚化|景深|光斑/.test(term) ? 'lens' : 'lighting')
-              if (p === '人像' && /匹配|同一人|跨照/.test(term) && current) {
+              if (p === '光影') setLightTab(/镜头|虚化|景深|光斑|lens|blur|depth of field|bokeh/i.test(term) ? 'lens' : 'lighting')
+              if (p === '人像' && /匹配|同一人|跨照|match|same person|cross.photo/i.test(term) && current) {
                 match(null)
                 return
               }
@@ -1940,7 +1948,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               next.has(p.id) ? { ...p, edit: next.get(p.id)! } : p,
             )
             close()
-            say('已统一 ' + count + ' 张照片，可整批撤销')
+            say(tr('已统一 {0} 张照片，可整批撤销', count))
           }}
         />
       )}
@@ -1997,9 +2005,16 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           back={backToSettings}
         />
       )}
-      {modal === 'settings' && settingsPage && desktop && (
-        <Popup title="设置" close={close}>
+      {modal === 'settings' && settingsPage && (
+        <Popup title="设置" close={close} locked={prefs.locked}>
           <Settings
+            prefs={prefs}
+            unsaved={saved === 'memory'}
+            blocked={!!(
+              s.importing || s.backgroundImport || tool === 'crop' || draft || finishPreview ||
+              autoGuard.pending || busy.current || panelBusy || looksJob.pending ||
+              notice.startsWith('正在') || (exportTask && exportTask.kind !== 'done')
+            )}
             page={settingsPage}
             onPage={setSettingsPage}
             openModels={openModels}
@@ -2012,17 +2027,17 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       {modal === 'device' && (
         <Popup title="硬件加速" close={close} back={backToSettings}>
           <button className="device-settings-link" onClick={() => openSettings('性能')}>
-            生成模型性能设置
+            {tr('生成模型性能设置')}
           </button>
           <div className="device-info">
-            <b>{hardware && device.available ? '调色预览 · WebGL 2' : '调色预览 · CPU'}</b>
-            <p>{device.renderer || 'WebGL 预览设备不可用'}</p>
+            <b>{hardware && device.available ? tr('调色预览 · WebGL 2') : tr('调色预览 · CPU')}</b>
+            <p>{device.renderer || tr('WebGL 预览设备不可用')}</p>
             <button className="primary" style={{ padding: '6px 12px' }} onClick={() => openModels()}>
-              管理本地模型
+              {tr('管理本地模型')}
             </button>
             <p>
-              当前会话已完成 {device.frames} 次 GPU 预览渲染，后台导出使用 GPU {exportStats.gpu} /{' '}
-              {exportStats.total} 张。无调色的照片无需经过着色器。{device.reason}
+              {tr('当前会话已完成 {0} 次 GPU 预览渲染，后台导出使用 GPU {1} / {2} 张。无调色的照片无需经过着色器。',
+                device.frames, exportStats.gpu, exportStats.total)}{tr(device.reason)}
             </p>
             <label>
               <input
@@ -2035,26 +2050,25 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                   localStorage.setItem('compute', state ? 'gpu' : 'cpu')
                 }}
               />
-              优先使用高性能显卡
+              {tr('优先使用高性能显卡')}
             </label>
             {desktop && <VisionDevice enabled={hardware} />}
             <p>
-              调色、人脸定位、姿态和智能选区由系统选择 WebGL 设备。常规 AI 设备用于通过 DirectML 运行的
-              祛瑕、匀肤、合照增强、人物匹配、抠图、点选物体、深度、降噪和超清。生成模型单独选择设备。
+              {tr('调色、人脸定位、姿态和智能选区由系统选择 WebGL 设备。常规 AI 设备用于通过 DirectML 运行的 祛瑕、匀肤、合照增强、人物匹配、抠图、点选物体、深度、降噪和超清。生成模型单独选择设备。')}
             </p>
             <p>
-              当前使用
+              {tr('当前使用')}
               {desktop?.compact
-                ? '节省内存 · 2048 像素预览 · 48 MiB 预览缓存'
-                : '标准模式 · 3072 像素预览 · 112 MiB 预览缓存'}
-              。识别按需启动，导出逐张处理。
+                ? tr('节省内存 · 2048 像素预览 · 48 MiB 预览缓存')
+                : tr('标准模式 · 3072 像素预览 · 112 MiB 预览缓存')}
+              {tr('。识别按需启动，导出逐张处理。')}
             </p>
             {desktop && (
               <>
                 <label>
-                  内存模式
+                  {tr('内存模式')}
                   <select
-                    aria-label="内存模式"
+                    aria-label={tr('内存模式')}
                     value={memory}
                     onChange={(e) => {
                       const value = e.target.value as MemoryProfile
@@ -2065,17 +2079,17 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                         .catch(() => setMemoryError(true))
                     }}
                   >
-                    <option value="auto">自动 · 根据物理内存</option>
-                    <option value="compact">节省显存与内存</option>
-                    <option value="standard">标准模式</option>
+                    <option value="auto">{tr('自动 · 根据物理内存')}</option>
+                    <option value="compact">{tr('节省显存与内存')}</option>
+                    <option value="standard">{tr('标准模式')}</option>
                   </select>
                 </label>
                 <small role="status">
                   {memoryError
-                    ? '无法保存设置，请检查本机目录权限。'
+                    ? tr('无法保存设置，请检查本机目录权限。')
                     : memory !== desktop.memoryProfile
-                      ? '已保存，重新打开软件后生效。'
-                      : '节省模式缩小预览并及时释放不用的模型，不降低导出尺寸。'}
+                      ? tr('已保存，重新打开软件后生效。')
+                      : tr('节省模式缩小预览并及时释放不用的模型，不降低导出尺寸。')}
                 </small>
               </>
             )}
@@ -2085,11 +2099,11 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       {modal === 'remove' && (
         <Popup title="移出项目" close={close}>
           <b>
-            从「{project.name}」移出 {removing.length} 张照片？
+            {tr('从「{0}」移出 {1} 张照片？', projectTitle(project), removing.length)}
           </b>
-          <p>将移除所选照片的项目记录，清空本次项目的撤销历史。磁盘原片保持不变。此操作无法撤销。</p>
+          <p>{tr('将移除所选照片的项目记录，清空本次项目的撤销历史。磁盘原片保持不变。此操作无法撤销。')}</p>
           <div className="name-form" style={{ justifyContent: 'flex-end', gap: 24 }}>
-            <button onClick={close}>取消</button>
+            <button onClick={close}>{tr('取消')}</button>
             <button
               className="primary"
               onClick={() => {
@@ -2097,7 +2111,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                 s.remove(removing)
               }}
             >
-              确认移出
+              {tr('确认移出')}
             </button>
           </div>
         </Popup>
@@ -2119,7 +2133,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               presets: [{ ...preset, name: uniquePresetName(preset.name, prev.presets) }, ...prev.presets],
             }))
             close()
-            say('已保存至「预设 · 全部」')
+            say(tr('已保存至「预设 · 全部」'))
           }}
           onClose={close}
           onSync={(ids, fields, protect, withMixer, withCurves, withLocal, withLayers, effects) => {

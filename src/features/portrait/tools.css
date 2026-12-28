@@ -89,6 +89,9 @@
   padding: 0 2px;
   white-space: nowrap;
 }
+.portrait-head:lang(en) .pt-match span {
+  display: none;
+}
 .portrait-head .panel-title .pt-match:hover {
   text-decoration: underline;
 }

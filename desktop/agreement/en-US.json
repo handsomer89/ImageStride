@@ -1,0 +1,21 @@
+{
+  "ImageStride · 用户协议": "ImageStride · User Agreement",
+  "条款已更新": "Terms updated",
+  "欢迎使用 ImageStride": "Welcome to ImageStride",
+  "界面语言": "Interface language",
+  "请重新阅读并确认更新后的条款。": "Review and accept the updated terms to continue.",
+  "首次使用前，请阅读以下两份文件。": "Read both documents before using ImageStride.",
+  "确认前不会打开项目或下载模型。": "ImageStride won’t open projects or download models until you accept.",
+  "用户协议为简体中文，软件许可证为英文。": "The User Agreement is in Simplified Chinese. The Software License is in English.",
+  "协议文件": "Agreement documents",
+  "用户协议": "User Agreement",
+  "软件许可证 · CC BY-NC-SA 4.0": "Software License · CC BY-NC-SA 4.0",
+  "正文字号": "Document text size",
+  "缩小字号": "Decrease text size",
+  "放大字号": "Increase text size",
+  "我已阅读并同意《用户协议》和《软件许可证》": "I have read and agree to the User Agreement and Software License.",
+  "不同意并退出": "Decline and exit",
+  "同意并继续": "Accept and continue",
+  "无法保存同意记录。请检查本机用户目录的写入权限和可用空间，然后重试。": "Couldn’t save your consent. Check write permissions and available space in your user folder, then try again.",
+  "无法确认选择。请关闭窗口后重新启动 ImageStride。": "Couldn’t confirm your choice. Close this window and restart ImageStride."
+}

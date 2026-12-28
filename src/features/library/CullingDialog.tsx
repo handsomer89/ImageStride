@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronRight, Heart, ScanFace, ScanSearch, Settings2, X } from 'lucide-react'
 import { sizeOf, type Photo } from '../../core/model'
@@ -164,11 +165,11 @@ function ReviewBar({
     return (
       <section className="cull-review">
         <ScanFace size={16} />
-        <b>人像复核</b>
-        <span>安装「面部精修」后可检查闭眼、面部曝光与细节。</span>
+        <b>{tr('人像复核')}</b>
+        <span>{tr('安装「面部精修」后可检查闭眼、面部曝光与细节。')}</span>
         {onModels && (
-          <button disabled={!loaded} onClick={onModels} title="退出挑图，查看可安装的模型">
-            模型中心
+          <button disabled={!loaded} onClick={onModels} title={tr('退出挑图，查看可安装的模型')}>
+            {tr('模型中心')}
             <ChevronRight size={14} />
           </button>
         )}
@@ -188,34 +189,34 @@ function ReviewBar({
     <section className="cull-review">
       <button className="cr-run" disabled={disabled || state === 'pausing'} onClick={review.run}>
         <ScanFace size={16} />
-        {label}
+        {tr(label)}
       </button>
       <span role="status">
-        {!done && state === 'idle' ? '按原片检查闭眼、面部曝光与细节' : done + ' / ' + count + ' 张'}
+        {!done && state === 'idle' ? tr('按原片检查闭眼、面部曝光与细节') : tr('{0} / {1} 张', done, count)}
       </span>
       {state !== 'idle' && <progress max={count} value={done} />}
       <div className="cr-space" />
       <select
-        aria-label="人像筛选"
+        aria-label={tr('人像筛选')}
         value={review.filter}
         disabled={!done}
         onChange={(e) => review.setFilter(e.target.value as PortraitFilter)}
       >
         {portraitFilters.map((key, i) => (
           <option key={key} value={key}>
-            {key}
+            {tr(key)}
             {key === '不限人像' ? '' : '　' + totals[i]}
           </option>
         ))}
       </select>
       <button aria-expanded={expanded} onClick={() => expand(!expanded)}>
         <Settings2 size={15} />
-        复核规则
+        {tr('复核规则')}
       </button>
       {expanded && (
         <div className="cr-settings">
           <label>
-            敏感度
+            {tr('敏感度')}
             <select
               value={rules.sensitivity}
               onChange={(e) =>
@@ -223,7 +224,7 @@ function ReviewBar({
               }
             >
               {['弱', '标准', '强'].map((k) => (
-                <option key={k}>{k}</option>
+                <option key={k} value={k}>{tr(k)}</option>
               ))}
             </select>
           </label>
@@ -233,7 +234,7 @@ function ReviewBar({
               checked={rules.ignoreLaughter}
               onChange={(e) => setRules({ ...rules, ignoreLaughter: e.target.checked })}
             />
-            张口笑时忽略闭眼
+            {tr('张口笑时忽略闭眼')}
           </label>
           <label>
             <input
@@ -241,17 +242,17 @@ function ReviewBar({
               checked={rules.oneClear}
               onChange={(e) => setRules({ ...rules, oneClear: e.target.checked })}
             />
-            一人清晰时忽略细节不足
+            {tr('一人清晰时忽略细节不足')}
           </label>
           <label>
-            合照闭眼检测
+            {tr('合照闭眼检测')}
             <select
               value={rules.groupLimit}
               onChange={(e) => setRules({ ...rules, groupLimit: Number(e.target.value) })}
             >
               {[0, 3, 5, 10].map((n) => (
                 <option key={n} value={n}>
-                  {n ? '超过 ' + n + ' 人跳过' : '不限人数'}
+                  {n ? tr('超过 {0} 人跳过', n) : tr('不限人数')}
                 </option>
               ))}
             </select>
@@ -333,7 +334,7 @@ function FaceDetail({
     <dialog
       ref={modal}
       className="cr-detail"
-      aria-label="原片人脸复核"
+      aria-label={tr('原片人脸复核')}
       onKeyDown={(event) => {
         if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
           event.preventDefault()
@@ -348,20 +349,20 @@ function FaceDetail({
       }}
     >
       <header>
-        <strong>原片人脸复核</strong>
+        <strong>{tr('原片人脸复核')}</strong>
         <span title={photo.name}>{photo.name}</span>
-        <button aria-label="关闭人脸复核" onClick={close}>
+        <button aria-label={tr('关闭人脸复核')} onClick={close}>
           <X size={16} />
         </button>
       </header>
       <div className="cr-inner">
         <div className="cr-picture">
-          <canvas ref={target} width={360} height={360} aria-label="原片人脸局部" />
-          {!source && <span>{failed ? '无法读取原片' : '正在读取原片…'}</span>}
+          <canvas ref={target} width={360} height={360} aria-label={tr('原片人脸局部')} />
+          {!source && <span>{tr(failed ? '无法读取原片' : '正在读取原片…')}</span>}
         </div>
         <section>
           <b>
-            人物 {index + 1} / {summary.people.length}
+            {tr('人物')} {index + 1} / {summary.people.length}
           </b>
           {summary.people.length > 1 && (
             <div className="cr-people">
@@ -369,7 +370,7 @@ function FaceDetail({
                 <button
                   key={i}
                   aria-pressed={i === index}
-                  aria-label={'人物 ' + (i + 1)}
+                  aria-label={tr('人物 {0}', (i + 1))}
                   onClick={() => select(i)}
                 >
                   {i + 1}
@@ -379,34 +380,34 @@ function FaceDetail({
             </div>
           )}
           <div className="cr-stats">
-            <span>面部平均亮度</span>
+            <span>{tr('面部平均亮度')}</span>
             <b>{percent(face.luma === null ? null : face.luma / 255)}</b>
-            <span>面部边缘强度</span>
-            <b>{face.detail?.toFixed(1) ?? '无法判断'}</b>
-            <span>{face.singleEye ? '可见单眼开合比' : '眼睛开合比'}</span>
+            <span>{tr('面部边缘强度')}</span>
+            <b>{face.detail?.toFixed(1) ?? tr('无法判断')}</b>
+            <span>{face.singleEye ? tr('可见单眼开合比') : tr('眼睛开合比')}</span>
             <b>{percent(face.opening)}</b>
-            <span>检测图脸宽</span>
+            <span>{tr('检测图脸宽')}</span>
             <b>{Math.round(face.widthPx)} px</b>
           </div>
           <strong>
-            {face.flags.join(' · ') ||
-              (face.detail === null || face.opening === null ? '部分指标不可用' : '未触发当前规则')}
+            {face.flags.map((flag) => tr(flag)).join(' · ') ||
+              (face.detail === null || face.opening === null ? tr('部分指标不可用') : tr('未触发当前规则'))}
           </strong>
           <p>
-            {face.singleEye ? '仅根据一侧眼睛估算。' : '按缩小的原片估算。'}
-            小脸、侧脸或遮挡可能影响判断，请以原片为准。
+            {face.singleEye ? tr('仅根据一侧眼睛估算。') : tr('按缩小的原片估算。')}
+            {tr('小脸、侧脸或遮挡可能影响判断，请以原片为准。')}
           </p>
         </section>
       </div>
       <footer>
         {[0, 1, 2].map((n) => (
           <button key={n} aria-pressed={zoom === n} onClick={() => scale(n)}>
-            {n ? n * 100 + '%' : '适应'}
+            {n ? n * 100 + '%' : tr('适应')}
           </button>
         ))}
         <button aria-pressed={checked} onClick={toggle}>
           {checked && <Check size={15} />}
-          {checked ? '已勾选此图' : '勾选此图'}
+          {checked ? tr('已勾选此图') : tr('勾选此图')}
         </button>
       </footer>
     </dialog>
@@ -527,7 +528,7 @@ export default function Culling({ photos, onClose, onApply, onModels }: Props) {
     <dialog
       className="cull-dialog"
       ref={dialog}
-      aria-label="智能挑图"
+      aria-label={tr('智能挑图')}
       onKeyDown={(e) => e.stopPropagation()}
       onKeyUp={(e) => e.stopPropagation()}
       onCancel={(e) => {
@@ -537,14 +538,14 @@ export default function Culling({ photos, onClose, onApply, onModels }: Props) {
     >
       <header>
         <ScanSearch size={19} />
-        <strong>智能挑图</strong>
-        <span>本地分析 · {photos.length} 张</span>
-        <button aria-label="关闭智能挑图" onClick={onClose}>
+        <strong>{tr('智能挑图')}</strong>
+        <span>{tr('本地分析 ·')} {tr('{0} 张', photos.length)}</span>
+        <button aria-label={tr('关闭智能挑图')} onClick={onClose}>
           <X size={17} />
         </button>
       </header>
       <div className="cull-controls">
-        <div role="group" aria-label="挑图筛选">
+        <div role="group" aria-label={tr('挑图筛选')}>
           {filters.map((label, index) => (
             <button
               key={label}
@@ -552,12 +553,12 @@ export default function Culling({ photos, onClose, onApply, onModels }: Props) {
               disabled={!results}
               onClick={() => setFilter(label)}
             >
-              {label} <span>{counts[index]}</span>
+              {tr(label)} <span>{counts[index]}</span>
             </button>
           ))}
         </div>
-        <label title="按全组照片的比例限制推荐数量，切换时重新勾选推荐照片">
-          推荐上限
+        <label title={tr('按全组照片的比例限制推荐数量，切换时重新勾选推荐照片')}>
+          {tr('推荐上限')}
           <select
             value={limit}
             disabled={!results}
@@ -568,7 +569,7 @@ export default function Culling({ photos, onClose, onApply, onModels }: Props) {
           >
             {[25, 50, 75, 100].map((n) => (
               <option value={n} key={n}>
-                {n === 100 ? '不限' : n + '%'}
+                {n === 100 ? tr('不限') : n + '%'}
               </option>
             ))}
           </select>
@@ -585,12 +586,12 @@ export default function Culling({ photos, onClose, onApply, onModels }: Props) {
       <div className="cull-grid" key={filter + portrait.filter}>
         {!results ? (
           <div className="cull-empty" role="status">
-            正在检查缩略图　{progress} / {photos.length}
+            {tr('正在检查缩略图')}　{progress} / {photos.length}
             <progress max={Math.max(photos.length, 1)} value={progress} />
           </div>
         ) : !visible.length ? (
           <div className="cull-empty">
-            {filter === '相似组' ? '没有发现构图相近的照片' : '此分类下暂无照片'}
+            {filter === '相似组' ? tr('没有发现构图相近的照片') : tr('此分类下暂无照片')}
           </div>
         ) : (
           visible.map(({ photo, stats, group, review }) => {
@@ -612,34 +613,31 @@ export default function Culling({ photos, onClose, onApply, onModels }: Props) {
                     ) : (
                       '无缩略图'
                     )}
-                    {group > 0 && <span className="cull-group">相似组 {group}</span>}
+                    {group > 0 && <span className="cull-group">{tr('相似组')} {group}</span>}
                     <span className="cull-check">{checked && <Check size={14} strokeWidth={3} />}</span>
                   </span>
                   <span className="cull-name">
                     <span>{photo.name}</span>
-                    {recommended && <b>推荐</b>}
+                    {recommended && <b>{tr('推荐')}</b>}
                   </span>
                   <span
                     className="cull-detail"
-                    title="平均亮度百分比和边缘强度。缩略图中的细节较少时需人工复核。"
+                    title={tr('平均亮度百分比和边缘强度。缩略图中的细节较少时需人工复核。')}
                   >
                     {stats
-                      ? '亮度 ' +
-                        Math.round(stats.brightness / 2.55) +
-                        '%　边缘强度 ' +
-                        stats.detail.toFixed(1)
-                      : '无法分析'}
+                      ? tr('亮度 {0}%　边缘强度 {1}', Math.round(stats.brightness / 2.55), stats.detail.toFixed(1))
+                      : tr('无法分析')}
                   </span>
                   {review && (
-                    <span className="cull-warn">{stats ? stats.issues.join(' · ') : '请手动复核'}</span>
+                    <span className="cull-warn">{stats ? stats.issues.map((flag) => tr(flag)).join(' · ') : tr('请手动复核')}</span>
                   )}
                 </button>
                 {summary &&
                   (summary.people.length ? (
                     <button
                       className={'cr-open' + (summary.flags.length ? ' flagged' : '')}
-                      title={summary.fallback ? '合照增强不可用，已使用基础识别' : '点击放大原片人脸'}
-                      aria-label={'查看人脸 ' + photo.name}
+                      title={summary.fallback ? tr('合照增强不可用，已使用基础识别') : tr('点击放大原片人脸')}
+                      aria-label={tr('查看人脸 {0}', photo.name)}
                       onClick={() => {
                         portrait.pause()
                         openDetail(photo)
@@ -647,15 +645,15 @@ export default function Culling({ photos, onClose, onApply, onModels }: Props) {
                     >
                       <ScanFace size={14} />
                       <span>
-                        {summary.people.length} 人 ·{' '}
-                        {summary.flags.join(' · ') ||
-                          (inGroup('部分指标不可用', summary) ? '部分指标不可用' : '查看人脸')}
+                        {tr('{0} 人 ·', summary.people.length)}{' '}
+                        {summary.flags.map((flag) => tr(flag)).join(' · ') ||
+                          (inGroup('部分指标不可用', summary) ? tr('部分指标不可用') : tr('查看人脸'))}
                       </span>
                       <ChevronRight size={14} />
                     </button>
                   ) : (
                     <span className={'cr-none' + (summary.error ? ' flagged' : '')}>
-                      {summary.error ?? '未检出人脸'}
+                      {tr(summary.error) ?? tr('未检出人脸')}
                     </span>
                   ))}
               </div>
@@ -665,28 +663,28 @@ export default function Culling({ photos, onClose, onApply, onModels }: Props) {
       </div>
       <footer>
         <p>
-          按缩略图亮度和边缘强度推荐，相似组最多推荐一张。
+          {tr('按缩略图亮度和边缘强度推荐，相似组最多推荐一张。')}
           <br />
           {outside > 0
-            ? '另有 ' + outside + ' 张已勾选照片不在当前视图，将一起收藏。'
+            ? tr('另有 {0} 张已勾选照片不在当前视图，将一起收藏。', outside)
             : portrait.summaries.size
-              ? '点击人脸栏可放大原片。筛选不改变勾选。'
-              : '点击照片可更改勾选。未勾选的照片保留原有收藏状态。'}
+              ? tr('点击人脸栏可放大原片。筛选不改变勾选。')
+              : tr('点击照片可更改勾选。未勾选的照片保留原有收藏状态。')}
         </p>
         <button disabled={!manual} onClick={() => setManual(null)}>
-          恢复推荐
+          {tr('恢复推荐')}
         </button>
         <button disabled={!chosen.size} onClick={() => setManual(new Set())}>
-          清空勾选
+          {tr('清空勾选')}
         </button>
-        <button onClick={onClose}>取消</button>
+        <button onClick={onClose}>{tr('取消')}</button>
         <button
           className="primary"
           disabled={!results || !chosen.size}
           onClick={() => onApply(photos.filter((p) => chosen.has(p.id)).map((p) => p.id))}
         >
           <Heart size={14} fill="currentColor" />
-          收藏勾选（{chosen.size}）
+          {tr('收藏勾选（{0}）', chosen.size)}
         </button>
       </footer>
       {detail && current && (

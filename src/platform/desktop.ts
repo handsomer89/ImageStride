@@ -11,6 +11,8 @@ export type LocateResult =
   | { status: 'failed'; message: string }
   | { status: 'ok'; originals: number; photos: number; skipped: number; verified: boolean }
 export type DesktopBridge = ModelBridge & {
+  setLanguage?: (lang: import('../i18n/index').Language) => Promise<void>
+  updates?: import('./updates').UpdateBridge
   moveInspector: () => Promise<boolean>
   projectPage: () => Promise<void>
   openHelp: () => Promise<void>

@@ -1,3 +1,5 @@
+import { toolLabel } from './toolLabels'
+import { tr } from '../../i18n/index'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { Check, Eye, ImagePlus, Maximize, Minus, Plus, ScanSearch, X } from 'lucide-react'
@@ -318,7 +320,7 @@ function Workspace(props: ViewerProps) {
       <div
         className="isv-pane"
         key={side}
-        aria-label={label}
+        aria-label={tr(label)}
         data-action={pin ? 'place' : healing ? 'heal' : cropping ? 'crop' : 'pan'}
         onWheel={(e) => {
           if (stroke.current || session.dragging.current || pan.current) return
@@ -521,10 +523,10 @@ function Workspace(props: ViewerProps) {
             onClick={onPickReference}
           >
             <ImagePlus size={15} />
-            {image ? (inspection.active ? '更换参考图 · 预览' : '更换参考图') : '选择参考图'}
+            {image ? (inspection.active ? tr('更换参考图 · 预览') : tr('更换参考图')) : tr('选择参考图')}
           </button>
         ) : (
-          (mode !== 'single' || originalVisible) && <span className="isv-tag">{label}</span>
+          (mode !== 'single' || originalVisible) && <span className="isv-tag">{tr(label)}</span>
         )}
         {healing && (
           <span
@@ -554,22 +556,22 @@ function Workspace(props: ViewerProps) {
       {inspection.active && (
         <div className="isv-options isv-inspection" role="status">
           <span>
-            {readingOriginal ? (originalPatch.error ?? '正在读取原图片段') : inspection.message}
+            {readingOriginal ? toolLabel(originalPatch.error ?? '正在读取原图片段') : toolLabel(inspection.message ?? '')}
             {!inspection.frame || readingOriginal
-              ? ' · 暂显预览'
+              ? tr(' · 暂显预览')
               : photo?.edit.detail
-                ? ' · 不含导出放大'
+                ? tr(' · 不含导出放大')
                 : ''}
           </span>
           {(inspection.failed || originalPatch.error) && (
             <button type="button" onClick={originalPatch.error ? originalPatch.retry : inspection.start}>
-              重试
+              {tr('重试')}
             </button>
           )}
           <button
             type="button"
-            aria-label="关闭原片检查"
-            title="关闭原片检查 · Esc"
+            aria-label={tr('关闭原片检查')}
+            title={tr('关闭原片检查 · Esc')}
             onClick={inspection.close}
           >
             <X size={14} />
@@ -580,14 +582,14 @@ function Workspace(props: ViewerProps) {
         <div className="isv-options isv-brush isv-hint">
           <span>
             {
-              {
+              tr({
                 light: '在画面上点击或拖动光源',
                 focus: '点击要保持清晰的区域',
                 white: '点击中性灰区域校正白平衡',
-              }[props.pin.kind]
+              }[props.pin.kind])
             }
           </span>
-          <button type="button" onClick={onCancel} aria-label="结束画布定位">
+          <button type="button" onClick={onCancel} aria-label={tr('结束画布定位')}>
             <X size={15} />
           </button>
         </div>
@@ -595,7 +597,7 @@ function Workspace(props: ViewerProps) {
       {(tool === 'heal' || warping || painting) && (
         <div className="isv-options isv-brush">
           <label>
-            {painting ? '选区笔径' : warping ? '推拉笔径' : '点修笔径'}
+            {painting ? tr('选区笔径') : warping ? tr('推拉笔径') : tr('点修笔径')}
             <input
               type="range"
               min={warping ? 25 : 6}
@@ -609,7 +611,7 @@ function Workspace(props: ViewerProps) {
           <span>{brushWidth} px</span>
           <button
             type="button"
-            title={painting ? '结束选区笔刷' : warping ? '结束液化' : '结束点修'}
+            title={painting ? tr('结束选区笔刷') : warping ? tr('结束液化') : tr('结束点修')}
             onClick={onCancel}
           >
             <Check size={16} />
@@ -625,32 +627,32 @@ function Workspace(props: ViewerProps) {
             <span>{dimensions}</span>
           </div>
           <div className="isv-options">
-            <button type="button" title="缩小" onClick={() => zoom(0.8)}>
+            <button type="button" title={tr('缩小')} onClick={() => zoom(0.8)}>
               <Minus size={15} />
             </button>
             <output>{percent}%</output>
-            <button type="button" title="放大" onClick={() => zoom(1.25)}>
+            <button type="button" title={tr('放大')} onClick={() => zoom(1.25)}>
               <Plus size={15} />
             </button>
             <i />
-            <button type="button" title="适应窗口" onClick={fitWindow}>
+            <button type="button" title={tr('适应窗口')} onClick={fitWindow}>
               <Maximize size={13} />
-              适应
+              {tr('适应')}
             </button>
-            <button type="button" title={scaleHint} onClick={() => actualPixels()}>
+            <button type="button" title={tr(scaleHint)} onClick={() => actualPixels()}>
               100%
             </button>
             {'photo' in props && (
               <button
                 type="button"
                 className="isv-check"
-                aria-label="原片检查"
+                aria-label={tr('原片检查')}
                 title={
                   inspection.active
-                    ? '关闭原片检查 · Esc'
+                    ? tr('关闭原片检查 · Esc')
                     : photo
-                      ? '读取完整原片，按实际像素查看当前编辑与图层'
-                      : '请结束当前操作，再检查完整原片'
+                      ? tr('读取完整原片，按实际像素查看当前编辑与图层')
+                      : tr('请结束当前操作，再检查完整原片')
                 }
                 disabled={!photo}
                 aria-pressed={inspection.active}
@@ -663,13 +665,13 @@ function Workspace(props: ViewerProps) {
                 }}
               >
                 <ScanSearch size={15} />
-                <span>原片检查</span>
+                <span>{tr('原片检查')}</span>
               </button>
             )}
             <i />
             <button
               type="button"
-              title="按住查看原图"
+              title={tr('按住查看原图')}
               aria-pressed={originalVisible}
               onPointerDown={(e) => {
                 if (e.button !== 0) return
@@ -688,7 +690,7 @@ function Workspace(props: ViewerProps) {
               onBlur={() => setPeek(false)}
             >
               <Eye size={15} />
-              原图
+              {tr('原图')}
             </button>
           </div>
         </div>

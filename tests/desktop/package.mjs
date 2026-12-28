@@ -15,6 +15,17 @@ const dir = join(root, 'release', version, 'win-unpacked')
 const resources = join(dir, 'resources')
 const asar = join(resources, 'app.asar')
 const files = listPackage(asar).map((f) => f.replaceAll('\\', '/').replace(/^\//, ''))
+for (const file of [
+  'desktop/updates.cjs',
+  'desktop/update-portable-helper.cjs',
+  'desktop/locales/en-US.json',
+  'desktop/agreement/en-US.json',
+  'src/i18n/en/models.json',
+]) {
+  assert.ok(files.includes(file), file)
+  assert.deepEqual(extractFile(asar, file), await readFile(join(root, file)), file)
+}
+assert.equal(await readFile(join(resources, 'ImageStride-edition'), 'utf16le'), 'portable')
 const installed = (await readdir(dir, { recursive: true })).map((f) => f.replaceAll('\\', '/'))
 const forbidden = /\.(onnx|task|pt|pth|pth\.tar|safetensors|tflite|ckpt)$/i
 const names = new Set(manifest.map((m) => m.file))

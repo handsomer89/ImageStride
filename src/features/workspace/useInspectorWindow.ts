@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useLayoutEffect, useRef, useState } from 'react'
 
 // Keep one React tree and one image pipeline. Only the DOM nodes of the
@@ -5,8 +6,6 @@ import { useLayoutEffect, useRef, useState } from 'react'
 function prepare(popup: Window) {
   popup.opener = null
   const view = popup.document
-  view.title = '参数面板 · ImageStride'
-  view.documentElement.lang = document.documentElement.lang
   for (const style of document.querySelectorAll('style,link[rel="stylesheet"]'))
     view.head.append(view.importNode(style, true))
   view.body.style.margin = '0'
@@ -14,12 +13,14 @@ function prepare(popup: Window) {
   function theme() {
     const from = document.documentElement
     const to = view.documentElement
+    to.lang = from.lang
+    view.title = tr('参数面板') + ' · ImageStride'
     to.dataset.theme = from.dataset.theme ?? ''
     to.style.setProperty('--accent', from.style.getPropertyValue('--accent'))
   }
   theme()
   const observer = new MutationObserver(theme)
-  observer.observe(document.documentElement, { attributeFilter: ['data-theme', 'style'] })
+  observer.observe(document.documentElement, { attributeFilter: ['data-theme', 'style', 'lang'] })
   return () => observer.disconnect()
 }
 

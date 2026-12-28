@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useRef, useState } from 'react'
 import { desktop } from '../../platform/desktop'
 import type { RunEvent } from '../../platform/generation'
@@ -164,7 +165,7 @@ export function useJob(warn: (s: string) => void) {
       })
     } catch (e) {
       if (owner.current)
-        warn(control.signal.aborted ? '已取消超分，保留原生成结果。' : messageOf(e) + '。原生成结果已保留。')
+        warn(control.signal.aborted ? '已取消超分，保留原生成结果。' : tr(messageOf(e)) + tr('。原生成结果已保留。'))
     } finally {
       owner.current = undefined
       controller.current = undefined

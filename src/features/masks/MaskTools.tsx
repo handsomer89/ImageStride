@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { Brush, Eraser, Eye, EyeOff } from 'lucide-react'
 import type { BrushTarget } from '../../engine/masks/brush'
 import type { Overlay } from '../../engine/masks/semantic'
@@ -27,7 +28,7 @@ export function MaskTools({ layer, controls }: { layer: BrushTarget['layer']; co
   return (
     <div className="mask-tools">
       <button aria-pressed={shown} onClick={() => onOverlay(shown ? false : { layer })}>
-        {shown ? <Eye size={14} /> : <EyeOff size={14} />}显示选区
+        {shown ? <Eye size={14} /> : <EyeOff size={14} />}{tr('显示选区')}
       </button>
       {(
         [
@@ -40,14 +41,14 @@ export function MaskTools({ layer, controls }: { layer: BrushTarget['layer']; co
           <button
             key={mode}
             aria-pressed={selected}
-            title={label + '选区'}
+            title={tr('{0}选区', tr(label))}
             onClick={() => {
               setBrush(selected ? null : { layer, mode })
               if (!selected) onOverlay({ layer })
             }}
           >
             <Icon size={14} />
-            {label}
+            {tr(label)}
           </button>
         )
       })}

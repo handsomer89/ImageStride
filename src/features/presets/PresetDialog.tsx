@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
@@ -17,7 +18,7 @@ export function Dialog({ title, close, children }: Props) {
     <dialog
       ref={ref}
       className="lb-dialog"
-      aria-label={title}
+      aria-label={tr(title)}
       onCancel={(e) => {
         e.preventDefault()
         close()
@@ -26,8 +27,8 @@ export function Dialog({ title, close, children }: Props) {
       onKeyUp={(e) => e.stopPropagation()}
     >
       <header>
-        <strong>{title}</strong>
-        <button aria-label="关闭" onClick={close}>
+        <strong>{tr(title)}</strong>
+        <button aria-label={tr('关闭')} onClick={close}>
           <X size={16} />
         </button>
       </header>

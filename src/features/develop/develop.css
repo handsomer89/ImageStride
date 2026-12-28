@@ -148,6 +148,10 @@
   min-width: 0;
   gap: 7px;
 }
+.ac-section:lang(en) .fold-header .ac-toggle {
+  white-space: normal;
+  text-align: left;
+}
 .ac-section .ac-toggle svg {
   color: var(--sub);
 }

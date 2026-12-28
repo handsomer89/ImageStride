@@ -1,3 +1,5 @@
+import { tr } from '../../i18n/index'
+import { toolLabel, toolList } from '../editor/toolLabels'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Cpu,
@@ -373,7 +375,7 @@ export default function PortraitPanel({
     return (
       <Slider
         key={k}
-        name={name}
+        name={toolLabel(name)}
         value={values[k]}
         min={skinKeys.includes(k) && k !== 'highFrequency' ? 0 : -100}
         onDrag={(v) => update(patch(v))}
@@ -396,6 +398,7 @@ export default function PortraitPanel({
       const id = index + ':' + k
       const separate = unlocked.includes(id) || values[k] !== values[right]
       const title = (separate ? '联动' : '解锁') + keyNames[k] + '左右调整'
+      const label = tr(separate ? '联动{0}左右调整' : '解锁{0}左右调整', toolLabel(keyNames[k]))
       return (
         <div className="pt-pair" key={k}>
           <div>
@@ -409,8 +412,8 @@ export default function PortraitPanel({
             )}
           </div>
           <button
-            title={title}
-            aria-label={title}
+            title={label}
+            aria-label={label}
             onClick={() => {
               if (separate) {
                 unlock(unlocked.filter((v) => v !== id))
@@ -427,8 +430,8 @@ export default function PortraitPanel({
     return (
       <button
         className="reset"
-        title={'重置' + title}
-        aria-label={'重置' + title}
+        title={tr('重置{0}', tr(title))}
+        aria-label={tr('重置{0}', tr(title))}
         onClick={() =>
           update(
             Object.fromEntries(keys.map((k) => [k, 0])),
@@ -472,10 +475,10 @@ export default function PortraitPanel({
             {active.map((g) => (
               <button
                 key={g.title}
-                aria-label={'定位到' + g.title}
+                aria-label={tr('定位到{0}', tr(g.title))}
                 onClick={(e) => jump(e.currentTarget, g.title)}
               >
-                {g.title}
+                {tr(g.title)}
               </button>
             ))}
           </div>
@@ -483,7 +486,7 @@ export default function PortraitPanel({
         {active.map((g) => (
           <div className="pt-part" key={g.title} data-part={g.title}>
             <h4>
-              {g.title}
+              {tr(g.title)}
               {reset(
                 g.title,
                 g.keys.flatMap((k) => (pairs[k] ? [k, pairs[k]!] : [k])),
@@ -495,65 +498,65 @@ export default function PortraitPanel({
       </>
     )
   }
-  const count = points.faces.length + ' 张脸 · ' + points.bodies.length + ' 个姿态'
+  const count = tr('{0} 张脸 · {1} 个姿态', points.faces.length, points.bodies.length)
   const loading = !failed && !backend
   return (
     <div className="portrait">
       <div className="portrait-head" ref={head}>
         <div className="panel-title">
-          人像美化
+          {tr('人像美化')}
           {onMatch && (
             <button
               className="pt-match"
               disabled={!!selected && !picked}
-              title="跨照片人物匹配"
-              aria-label="跨照片人物匹配"
+              title={tr('跨照片人物匹配')}
+              aria-label={tr('跨照片人物匹配')}
               onClick={() => onMatch(selectedFace === -1 ? null : selectedFace)}
             >
-              <span>跨照片</span>人物匹配
+              <span>{tr('跨照片')}</span>{tr('人物匹配')}
             </button>
           )}
           <button className="auto" disabled={!facial} onClick={beautify}>
             <WandSparkles size={14} />
-            自然美肤
+            {tr('自然美肤')}
           </button>
         </div>
         <div className="pt-status" role="status" aria-description={backend ? count : undefined}>
           {backend ? (
             <span>
               {engine}
-              {backend === 'GPU' ? 'GPU 优先' : backend}
+              {backend === 'GPU' ? tr('GPU 优先') : tr(backend)}
             </span>
           ) : failed ? (
             people.length ? (
-              '识别失败，已保留上次定位'
+              tr('识别失败，已保留上次定位')
             ) : (
-              '模型加载失败，仍可调整肤色'
+              tr('模型加载失败，仍可调整肤色')
             )
           ) : (
-            '正在本机识别人脸和身体…'
+            tr('正在本机识别人脸和身体…')
           )}
-          {failed && !saved && <button onClick={() => retry(attempt + 1)}>重试</button>}
+          {failed && !saved && <button onClick={() => retry(attempt + 1)}>{tr('重试')}</button>}
           <button
             className="pt-filter"
             aria-pressed={filtered}
-            title="仅显示本范围已调的项目和有单人调整的头像"
+            title={tr('仅显示本范围已调的项目和有单人调整的头像')}
             disabled={!!selected && !picked && !filtered}
             onClick={toggleReview}
           >
             <ListFilter size={14} />
-            仅看已调
+            {tr('仅看已调')}
           </button>
         </div>
         {!!people.length && (
           <div className="pt-scope">
             <button aria-pressed={!selected} onClick={() => select(-1)}>
               <UsersRound size={15} />
-              所有人
+              {tr('所有人')}
             </button>
-            <button disabled={!people.length} aria-pressed={!!picked} aria-label="单人" onClick={single}>
+            <button disabled={!people.length} aria-pressed={!!picked} aria-label={tr('单人')} onClick={single}>
               <UserRound size={14} />
-              {picked ? '单人 · ' + (index + 1) : '单人'}
+              {picked ? tr('单人 · {0}', (index + 1)) : tr('单人')}
             </button>
             {faceControls && !!marks.length && (
               <FaceBoxToggle
@@ -566,7 +569,7 @@ export default function PortraitPanel({
             )}
           </div>
         )}
-        {analysis?.groupFailed && !saved && <p className="pt-fallback">合照增强不可用，已改用基础识别。</p>}
+        {analysis?.groupFailed && !saved && <p className="pt-fallback">{tr('合照增强不可用，已改用基础识别。')}</p>}
         {!!people.length && (
           <div className="pt-subjects">
             <div className="pt-persons" ref={strip}>
@@ -577,8 +580,8 @@ export default function PortraitPanel({
                   <button
                     key={i}
                     aria-pressed={index === i}
-                    aria-label={'人物 ' + (i + 1)}
-                    title={'人物 ' + (i + 1) + (custom ? ' · 已单独调整' : '')}
+                    aria-label={tr('人物 {0}', (i + 1))}
+                    title={tr('人物 {0}{1}', (i + 1), (custom ? tr(' · 已单独调整') : ''))}
                     onClick={() => select(i)}
                   >
                     <img src={url} alt="" />
@@ -591,20 +594,20 @@ export default function PortraitPanel({
               <button
                 className="pt-follow"
                 disabled={!scope.adjusted}
-                title={'重置人物 ' + (index + 1) + ' 的单独调整，恢复共用参数，其他人不变'}
+                title={tr('重置人物 {0} 的单独调整，恢复共用参数，其他人不变', (index + 1))}
                 onClick={resetPerson}
               >
-                <RotateCcw size={13} /> 重置此人
+                <RotateCcw size={13} /> {tr('重置此人')}
               </button>
             ) : people.length < 4 ? (
-              <small>点头像单独调整</small>
+              <small>{tr('点头像单独调整')}</small>
             ) : null}
           </div>
         )}
       </div>
       {selected && !picked ? (
         <p className="pt-fallback" role="status">
-          上次选择的人物已不在列表中。请重新选择人物或<button onClick={() => select(-1)}>切换到所有人</button>
+          {tr('上次选择的人物已不在列表中。请重新选择人物或')}<button onClick={() => select(-1)}>{tr('切换到所有人')}</button>
           。
         </p>
       ) : (
@@ -612,11 +615,11 @@ export default function PortraitPanel({
           {filtered && !scope.adjusted && (
             <p className="pt-empty" role="status">
               {picked
-                ? '此人未单独调整。'
+                ? tr('此人未单独调整。')
                 : hasPersonal
-                  ? '暂无共用调整，点头像查看单人调整。'
-                  : '暂无人像调整。'}
-              <button onClick={toggleReview}>显示全部</button>
+                  ? tr('暂无共用调整，点头像查看单人调整。')
+                  : tr('暂无人像调整。')}
+              <button onClick={toggleReview}>{tr('显示全部')}</button>
             </p>
           )}
           <Fold
@@ -631,22 +634,22 @@ export default function PortraitPanel({
               <button
                 className="pt-link"
                 onClick={onLocateFaces}
-                title="只补充人脸，保留已保存的姿态和单人调整"
+                title={tr('只补充人脸，保留已保存的姿态和单人调整')}
               >
-                <ScanLine size={14} /> 补识别人脸
+                <ScanLine size={14} /> {tr('补识别人脸')}
               </button>
             ) : (
               <p>
                 {!plan.face
-                  ? '启用面部定位后可自动祛瑕，当前可手动点修。'
+                  ? tr('启用面部定位后可自动祛瑕，当前可手动点修。')
                   : loading
-                    ? '正在定位面部区域…'
-                    : '未定位到清晰人脸，可手动点修。'}
+                    ? tr('正在定位面部区域…')
+                    : tr('未定位到清晰人脸，可手动点修。')}
               </p>
             )}
             {!filtered && (
               <button className="pt-link" onClick={onRepair}>
-                手动污点修复 <kbd>J</kbd>
+                {tr('手动污点修复')} <kbd>J</kbd>
               </button>
             )}
           </Fold>
@@ -658,7 +661,7 @@ export default function PortraitPanel({
               actions={reset('肤色校正', skinColourKeys)}
             >
               {!filtered && (
-                <div className="pt-tints" role="group" aria-label="肤色校正方案">
+                <div className="pt-tints" role="group" aria-label={tr('肤色校正方案')}>
                   {colourCorrections.map(([name, patch]) => {
                     const active = skinColourKeys.every(
                       (key) => values[key] === patch[key] && (!person || scope.fields.has(key)),
@@ -666,18 +669,18 @@ export default function PortraitPanel({
                     return (
                       <button
                         key={name}
-                        title={skinColourKeys.map((key) => keyNames[key] + ' ' + patch[key]).join('、')}
+                        title={toolList(skinColourKeys.map((key) => tr(keyNames[key]) + ' ' + patch[key]))}
                         aria-pressed={active}
                         onClick={() => !active && update(patch, '肤色校正 · ' + name)}
                       >
-                        {name}
+                        {tr(name)}
                       </button>
                     )
                   })}
                 </div>
               )}
               {sliders(skinColourKeys)}
-              {!filtered && !person && <p>逐脸取样。两人受光不同时，可点头像单独调整。</p>}
+              {!filtered && !person && <p>{tr('逐脸取样。两人受光不同时，可点头像单独调整。')}</p>}
             </Fold>
           )}
           {facial && (
@@ -689,10 +692,10 @@ export default function PortraitPanel({
             >
               {!filtered && (
                 <div className="pt-finish-action">
-                  <small>保留皮肤纹理与表情</small>
+                  <small>{tr('保留皮肤纹理与表情')}</small>
                   <button onClick={() => update(softLines, '自然淡纹')}>
                     <WandSparkles size={13} />
-                    自然淡纹
+                    {tr('自然淡纹')}
                   </button>
                 </div>
               )}
@@ -723,32 +726,32 @@ export default function PortraitPanel({
               {facial && show(neckKeys) && (
                 <div className="pt-part pt-neck">
                   <h4>
-                    下颌与颈部
+                    {tr('下颌与颈部')}
                     {reset('下颌与颈部', neckKeys)}
                   </h4>
                   {sliders(neckKeys)}
-                  {!filtered && <small>保留下颌主阴影。脸部过小、侧脸或遮挡时可能跳过。</small>}
+                  {!filtered && <small>{tr('保留下颌主阴影。脸部过小、侧脸或遮挡时可能跳过。')}</small>}
                 </div>
               )}
               {facial && show(frequency) && (
                 <div className="pt-part pt-frequency">
                   <h4>
-                    频率分离 · 面部
+                    {tr('频率分离 · 面部')}
                     {!filtered && (
                       <button
                         className="pt-texture"
                         aria-pressed={textureApplied}
-                        title="高低频磨皮 30、低频平整 0、高频增强 18，仅调整本组，可一步撤销"
+                        title={tr('高低频磨皮 30、低频平整 0、高频增强 18，仅调整本组，可一步撤销')}
                         onClick={() => !textureApplied && update(texturePreservingFrequency, '保纹细调')}
                       >
                         <WandSparkles size={13} />
-                        保纹细调
+                        {tr('保纹细调')}
                       </button>
                     )}
                     {reset('频率分离', frequency)}
                   </h4>
                   {sliders(frequency)}
-                  {!filtered && <small>高频向左柔化，向右增强纹理</small>}
+                  {!filtered && <small>{tr('高频向左柔化，向右增强纹理')}</small>}
                 </div>
               )}
             </Fold>
@@ -757,24 +760,24 @@ export default function PortraitPanel({
             <Fold title="面部重塑" {...section(shapeKeys)} closed actions={reset('面部重塑', shapeKeys)}>
               {!filtered && (
                 <div className="pt-styles">
-                  <h4>脸型预设</h4>
-                  <div role="group" aria-label="脸型预设">
+                  <h4>{tr('脸型预设')}</h4>
+                  <div role="group" aria-label={tr('脸型预设')}>
                     <button
                       disabled={!activeStyle?.intensity}
                       onClick={() => activeStyle && applyStyle(activeStyle.choice, 0, true)}
                     >
-                      原始
+                      {tr('原始')}
                     </button>
                     {faceStyles.map((choice) => (
                       <button
                         key={choice.name}
-                        aria-label={'脸型预设 · ' + choice.name}
+                        aria-label={tr('脸型预设 · {0}', tr(choice.name))}
                         aria-pressed={activeStyle?.choice === choice && !!activeStyle.intensity}
-                        title={choice.hint}
+                        title={tr(choice.hint)}
                         disabled={!Object.keys(faceStylePatch(choice, 100, values, eligible)).length}
                         onClick={() => applyStyle(choice, activeStyle?.intensity || 100, true)}
                       >
-                        {choice.name}
+                        {tr(choice.name)}
                       </button>
                     ))}
                   </div>
@@ -801,33 +804,33 @@ export default function PortraitPanel({
               >
                 {show(eyes) && (
                   <div className="pt-detail">
-                    <h4>眼睛增强{reset('眼睛增强', eyes)}</h4>
+                    <h4>{tr('眼睛增强')}{reset('眼睛增强', eyes)}</h4>
                     {sliders(eyes)}
                     {!filtered && (
                       <small>
-                        闪光反色只修正瞳孔附近的青绿、红色亮点。眼神光只增强已有反光，闭眼时跳过。
+                        {tr('闪光反色只修正瞳孔附近的青绿、红色亮点。眼神光只增强已有反光，闭眼时跳过。')}
                       </small>
                     )}
                   </div>
                 )}
                 {show(teeth) && (
                   <div className="pt-detail">
-                    <h4>牙齿美化{reset('牙齿美化', teeth)}</h4>
+                    <h4>{tr('牙齿美化')}{reset('牙齿美化', teeth)}</h4>
                     {sliders(teeth)}
-                    {!filtered && !showTeeth && <small>当前未检测到明显张口，仅处理露出的牙齿。</small>}
+                    {!filtered && !showTeeth && <small>{tr('当前未检测到明显张口，仅处理露出的牙齿。')}</small>}
                   </div>
                 )}
               </Fold>
               <Fold title="妆容调整" {...section(makeup)} closed actions={reset('妆容调整', makeup)}>
                 {!filtered && (
-                  <div className="pt-tints" role="group" aria-label="眉唇妆效">
+                  <div className="pt-tints" role="group" aria-label={tr('眉唇妆效')}>
                     {tints.map(([label, patch]) => (
                       <button
                         key={label}
                         aria-pressed={makeup.every((k) => values[k] === patch[k])}
                         onClick={() => update(patch, '妆容调整 · ' + label)}
                       >
-                        {label}
+                        {tr(label)}
                       </button>
                     ))}
                   </div>
@@ -839,7 +842,7 @@ export default function PortraitPanel({
           {hasBody && (
             <Fold title="全身美型" {...section(bodyKeys)} closed actions={reset('全身美型', bodyKeys)}>
               {parts(bodyGroups)}
-              {!filtered && <p>仅显示已定位的部位。长腿需要膝踝清晰、双腿自然伸展。</p>}
+              {!filtered && <p>{tr('仅显示已定位的部位。长腿需要膝踝清晰、双腿自然伸展。')}</p>}
             </Fold>
           )}
         </>

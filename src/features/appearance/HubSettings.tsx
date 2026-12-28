@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { hubSources, type HubChange, type HubSource, type HubSources } from '../../core/hubSources'
@@ -46,10 +47,10 @@ export default function HubSettings() {
   if (!data)
     return error ? (
       <div role="alert">
-        {error} <button onClick={() => void change()}>重试</button>
+        {tr(error)} <button onClick={() => void change()}>{tr('重试')}</button>
       </div>
     ) : (
-      <p role="status">正在读取共享库来源…</p>
+      <p role="status">{tr('正在读取共享库来源…')}</p>
     )
 
   const { sources, active } = data
@@ -77,13 +78,13 @@ export default function HubSettings() {
     })
   }
   return (
-    <fieldset className="is-hub-settings" aria-label="共享库来源" disabled={busy}>
+    <fieldset className="is-hub-settings" aria-label={tr('共享库来源')} disabled={busy}>
       {!editor ? (
         <>
           {kinds.map((kind) => (
             <div className="ih-choice" key={kind}>
               <label>
-                {names[kind]}来源
+                {tr('{0}来源', tr(names[kind]))}
                 <select
                   value={active[kind]}
                   onChange={(e) => void change({ action: 'activate', kind, id: e.target.value })}
@@ -96,18 +97,18 @@ export default function HubSettings() {
                 </select>
               </label>
               <button
-                aria-label={'恢复' + names[kind] + '默认源'}
+                aria-label={tr('恢复{0}默认源', tr(names[kind]))}
                 disabled={active[kind] === 'cloudflare'}
                 onClick={() => void change({ action: 'reset', kind })}
               >
-                <RotateCcw size={13} /> 恢复默认源
+                <RotateCcw size={13} /> {tr('恢复默认源')}
               </button>
             </div>
           ))}
           <div className="ih-row ih-title">
-            <strong>已保存的来源</strong>
+            <strong>{tr('已保存的来源')}</strong>
             <button onClick={() => show({})}>
-              <Plus size={14} /> 新增来源
+              <Plus size={14} /> {tr('新增来源')}
             </button>
           </div>
           {sources.map((s) => (
@@ -115,19 +116,19 @@ export default function HubSettings() {
               <div className="ih-description">
                 <b title={s.name}>{s.name}</b>
                 {s.id === 'official' ? (
-                  <span>官方</span>
+                  <span>{tr('官方')}</span>
                 ) : (
                   <span>
-                    {s.official && '官方 · '}
-                    {s.stats ? '已启用统计' : '仅本机排名'}
+                    {s.official && tr('官方 · ')}
+                    {s.stats ? tr('已启用统计') : tr('仅本机排名')}
                   </span>
                 )}
                 <small title={s.url}>{s.url}</small>
               </div>
               {s.id !== 'official' && (
                 <button
-                  aria-label={'编辑来源「' + s.name + '」'}
-                  title={s.official ? '编辑统计服务地址' : '编辑来源'}
+                  aria-label={tr('编辑来源「{0}」', s.name)}
+                  title={s.official ? tr('编辑统计服务地址') : tr('编辑来源')}
                   onClick={() => show({ edit: s })}
                 >
                   <Pencil size={14} />
@@ -135,8 +136,8 @@ export default function HubSettings() {
               )}
               {!s.official && (
                 <button
-                  aria-label={'删除来源「' + s.name + '」'}
-                  title="删除来源"
+                  aria-label={tr('删除来源「{0}」', s.name)}
+                  title={tr('删除来源')}
                   onClick={() => show({ remove: s })}
                 >
                   <Trash2 size={14} />
@@ -147,20 +148,20 @@ export default function HubSettings() {
         </>
       ) : 'remove' in editor ? (
         <>
-          <strong>删除来源「{editor.remove.name}」？</strong>
-          <p>使用它的共享库将切回 Cloudflare。已下载的内容和收藏都会保留。</p>
+          <strong>{tr('删除来源「{0}」？', editor.remove.name)}</strong>
+          <p>{tr('使用它的共享库将切回 Cloudflare。已下载的内容和收藏都会保留。')}</p>
           <div className="ih-actions">
             <button autoFocus onClick={() => show()}>
-              取消
+              {tr('取消')}
             </button>
-            <button onClick={() => void change({ action: 'remove', id: editor.remove.id })}>确认删除</button>
+            <button onClick={() => void change({ action: 'remove', id: editor.remove.id })}>{tr('确认删除')}</button>
           </div>
         </>
       ) : (
         <form onSubmit={save} autoComplete="off">
-          <strong>{official ? '官方来源 · 统计设置' : source ? '编辑来源' : '新增来源'}</strong>
+          <strong>{official ? tr('官方来源 · 统计设置') : source ? tr('编辑来源') : tr('新增来源')}</strong>
           <label>
-            来源名称
+            {tr('来源名称')}
             <input
               name="name"
               required
@@ -171,7 +172,7 @@ export default function HubSettings() {
             />
           </label>
           <label>
-            来源地址
+            {tr('来源地址')}
             <input
               name="url"
               type="url"
@@ -185,20 +186,20 @@ export default function HubSettings() {
           </label>
           {!official && (
             <>
-              <p>填写 GitHub 或 Gitee 仓库地址，或符合共享库目录规范的 HTTPS 根地址。</p>
+              <p>{tr('填写 GitHub 或 Gitee 仓库地址，或符合共享库目录规范的 HTTPS 根地址。')}</p>
               <label>
-                保存后启用
+                {tr('保存后启用')}
                 <select name="kind" defaultValue={current[0] ?? 'preset'}>
                   {kinds.map((kind) => (
                     <option key={kind} value={kind}>
-                      {names[kind]}共享库
+                      {tr('{0}共享库', tr(names[kind]))}
                     </option>
                   ))}
                 </select>
               </label>
             </>
           )}
-          {current.length > 1 && <p>两个共享库都在使用此来源，修改会同时生效。</p>}
+          {current.length > 1 && <p>{tr('两个共享库都在使用此来源，修改会同时生效。')}</p>}
           <details
             open={official || !!source?.stats}
             onToggle={(event) => {
@@ -206,10 +207,10 @@ export default function HubSettings() {
                 event.currentTarget.closest('form')?.scrollIntoView({ block: 'nearest' })
             }}
           >
-            <summary>高级 · 统计服务</summary>
+            <summary>{tr('高级 · 统计服务')}</summary>
             <div className="ih-row">
               <label>
-                统计服务地址
+                {tr('统计服务地址')}
                 <input
                   name="stats"
                   type="url"
@@ -217,46 +218,46 @@ export default function HubSettings() {
                   spellCheck={false}
                   value={stats}
                   onChange={(e) => setStats(e.target.value)}
-                  placeholder="HTTPS Worker 根地址（选填）"
+                  placeholder={tr('HTTPS Worker 根地址（选填）')}
                 />
               </label>
               <button
                 type="button"
-                aria-label="清空统计服务地址"
+                aria-label={tr('清空统计服务地址')}
                 disabled={!stats}
                 onClick={() => setStats('')}
               >
-                清空
+                {tr('清空')}
               </button>
               {official && defaultStats && (
                 <button
                   type="button"
-                  aria-label="恢复官方统计地址"
-                  title={'恢复官方统计地址 · ' + defaultStats}
+                  aria-label={tr('恢复官方统计地址')}
+                  title={tr('恢复官方统计地址 · {0}', defaultStats)}
                   disabled={stats === defaultStats}
                   onClick={() => setStats(defaultStats)}
                 >
-                  <RotateCcw size={13} /> 恢复官方统计地址
+                  <RotateCcw size={13} /> {tr('恢复官方统计地址')}
                 </button>
               )}
             </div>
             <p>
-              留空只在本机排名。启用后仅发送每个来源独立的匿名随机标识、条目标识和下载、点赞、评分记录，不发送照片或提示词。
+              {tr('留空只在本机排名。启用后仅发送每个来源独立的匿名随机标识、条目标识和下载、点赞、评分记录，不发送照片或提示词。')}
             </p>
           </details>
           <div className="ih-actions">
             <button type="button" onClick={() => show()}>
-              取消
+              {tr('取消')}
             </button>
             <button type="submit" className="primary">
-              {official ? '保存统计设置' : '保存并启用'}
+              {official ? tr('保存统计设置') : tr('保存并启用')}
             </button>
           </div>
         </form>
       )}
       {error && (
         <p role="alert" ref={(node) => node?.scrollIntoView({ block: 'nearest' })}>
-          {error}
+          {tr(error)}
         </p>
       )}
     </fieldset>

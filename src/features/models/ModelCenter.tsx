@@ -1,3 +1,4 @@
+import { tr, locale } from '../../i18n/index'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   Aperture,
@@ -74,21 +75,21 @@ export function ModelButton({ open }: { open: OpenModels }) {
   const pending = library.catalog.filter((m) => busy(m.id)).length
   const ready = library.catalog.filter((m) => installed(m.id)).length
   const status = !library.loaded
-    ? '正在读取模型库'
+    ? tr('正在读取模型库')
     : pending
-      ? `正在准备 ${pending} 个模型`
-      : `已安装 ${ready} / ${library.catalog.length}`
+      ? tr('正在准备 {0} 个模型', pending)
+      : tr('已安装 {0} / {1}', ready, library.catalog.length)
   return (
     <button
-      title="下载本地模型、选择算法或配置生成模型"
-      aria-label="模型与算法"
+      title={tr('下载本地模型、选择算法或配置生成模型')}
+      aria-label={tr('模型与算法')}
       aria-haspopup="dialog"
       onClick={() => open()}
     >
       {pending ? <LoaderCircle className="mc-spin" size={18} /> : <Box size={18} />}
       <span>
-        <b>模型与算法</b>
-        <small>{library.error ? '检查模型库' : status}</small>
+        <b>{tr('模型与算法')}</b>
+        <small>{library.error ? tr('检查模型库') : status}</small>
       </span>
       <ChevronRight size={15} />
     </button>
@@ -113,8 +114,8 @@ export function ModelNeeded({
   return (
     <button className={'model-needed' + (small ? ' compact' : '')} onClick={() => open(ids)}>
       {pending ? <LoaderCircle className="mc-spin" size={15} /> : <Download size={15} />}
-      <span>{pending ? '正在准备模型' : title}</span>
-      <small>{lib.error ? '检查' : bytes(needed.reduce((n, m) => n + m.bytes, 0))}</small>
+      <span>{pending ? tr('正在准备模型') : tr(title)}</span>
+      <small>{lib.error ? tr('检查') : bytes(needed.reduce((n, m) => n + m.bytes, 0))}</small>
     </button>
   )
 }
@@ -149,40 +150,40 @@ function ModelRow({
             <input
               type="checkbox"
               checked={checked}
-              aria-label={model.name}
+              aria-label={tr(model.name)}
               disabled={pending}
               onChange={toggle}
             />
           )}
           <Icon size={20} />
           <span>
-            <b>{model.name}</b>
-            <small>{model.model}</small>
+            <b>{tr(model.name)}</b>
+            <small>{tr(model.model)}</small>
           </span>
         </label>
         <span className="mc-bytes">{bytes(model.bytes)}</span>
         <span className={'mc-state ' + state?.state}>
           {ready
-            ? '已安装'
+            ? tr('已安装')
             : state?.state === 'error'
-              ? '未完成'
+              ? tr('未完成')
               : state?.state === 'checking'
-                ? '校验中'
+                ? tr('校验中')
                 : state?.state === 'queued'
-                  ? '排队中'
+                  ? tr('排队中')
                   : pending
                     ? progress + '%'
                     : state?.received
-                      ? '已暂停'
-                      : '未安装'}
+                      ? tr('已暂停')
+                      : tr('未安装')}
         </span>
         <div className="mc-actions">
           {pending ? (
-            <button onClick={() => manageModel(id, 'cancel')}>取消</button>
+            <button onClick={() => manageModel(id, 'cancel')}>{tr('取消')}</button>
           ) : ready ? (
             <button
-              title={'移除' + model.name}
-              aria-label={'移除' + model.name}
+              title={tr('移除{0}', tr(model.name))}
+              aria-label={tr('移除{0}', tr(model.name))}
               onClick={() => manageModel(id, 'remove')}
             >
               <Trash2 size={15} />
@@ -190,20 +191,21 @@ function ModelRow({
           ) : (
             <>
               <button
-                title={'导入本地文件 · ' + model.file}
-                aria-label={'导入' + model.name}
+                title={tr('导入本地文件 · {0}', model.file)}
+                aria-label={tr('导入{0}', tr(model.name))}
                 onClick={() => manageModel(id, 'import')}
               >
                 <FolderInput size={16} />
               </button>
               <button
                 className="mc-fetch"
-                aria-label={'下载' + model.name + (paired ? '及配套组件' : '')}
+                aria-label={tr(paired ? '下载{0}及配套组件' : '下载{0}', tr(model.name))}
                 title={
-                  '下载' +
-                  missing.map((m) => m.name).join('、') +
-                  ' · ' +
-                  bytes(missing.reduce((n, m) => n + m.bytes, 0))
+                  tr(
+                    '下载{0} · {1}',
+                    missing.map((m) => tr(m.name)).join(locale() === 'zh-CN' ? '、' : ', '),
+                    bytes(missing.reduce((n, m) => n + m.bytes, 0)),
+                  )
                 }
                 onClick={() =>
                   installModels(
@@ -212,13 +214,13 @@ function ModelRow({
                   )
                 }
               >
-                {paired ? '下载两项' : state?.received ? '继续' : '下载'}
+                {paired ? tr('下载两项') : state?.received ? tr('继续') : tr('下载')}
               </button>
             </>
           )}
           <button
-            title="来源与校验值"
-            aria-label={model.name + '详情'}
+            title={tr('来源与校验值')}
+            aria-label={tr('{0}详情', tr(model.name))}
             aria-expanded={details}
             onClick={() => expand(!details)}
           >
@@ -228,14 +230,14 @@ function ModelRow({
       </div>
       <div className="mc-sub">
         {state?.error ? (
-          <span className="mc-warn">{state.error}</span>
+          <span className="mc-warn">{tr(state.error)}</span>
         ) : pending ? (
           <>
             <progress max={100} value={progress} />
-            {state?.source || '等待下载'}
+            {tr(state?.source) || tr('等待下载')}
           </>
         ) : (
-          detail
+          tr(detail)
         )}
       </div>
       {details && (
@@ -244,7 +246,7 @@ function ModelRow({
             {model.file} · {model.license}
           </div>
           <div>{model.sourcePage}</div>
-          <div>{model.sources.join(' → ')}</div>
+          <div>{model.sources.map((source) => tr(source)).join(' → ')}</div>
           <code>SHA-256 {model.sha256}</code>
         </div>
       )}
@@ -297,7 +299,7 @@ export default function ModelCenter({
       const { imported, skipped, failed } = report
       setResult(
         imported || skipped || failed
-          ? '导入 ' + imported + ' 个 · 跳过已安装或进行中 ' + skipped + ' 个 · 失败 ' + failed + ' 个'
+          ? tr('导入 {0} 个 · 跳过已安装或进行中 {1} 个 · 失败 {2} 个', imported, skipped, failed)
           : '未找到清单内的文件，请检查文件名和所在目录。',
       )
     } catch {
@@ -324,27 +326,27 @@ export default function ModelCenter({
     <dialog
       ref={dialog}
       className="model-center"
-      aria-label="模型中心"
+      aria-label={tr('模型中心')}
       onCancel={close}
       onKeyDown={(e) => e.stopPropagation()}
     >
       <header>
         {back ? (
-          <button onClick={back} title="返回设置" aria-label="返回设置">
+          <button onClick={back} title={tr('返回设置')} aria-label={tr('返回设置')}>
             <ChevronLeft size={18} />
           </button>
         ) : (
           <Box size={19} />
         )}
-        <strong>模型与算法</strong>
+        <strong>{tr('模型与算法')}</strong>
         <small>
-          已安装 {ready.length} / {lib.catalog.length} · {bytes(ready.reduce((n, m) => n + m.bytes, 0))}
+          {tr('已安装')} {ready.length} / {lib.catalog.length} · {bytes(ready.reduce((n, m) => n + m.bytes, 0))}
         </small>
-        <button aria-label="关闭" onClick={close}>
+        <button aria-label={tr('关闭')} onClick={close}>
           <X size={18} />
         </button>
       </header>
-      <nav className="mc-tabs" aria-label="模型管理">
+      <nav className="mc-tabs" aria-label={tr('模型管理')}>
         <button
           aria-pressed={!methods && !generation}
           onClick={() => {
@@ -352,7 +354,7 @@ export default function ModelCenter({
             setMethods(false)
           }}
         >
-          模型下载
+          {tr('模型下载')}
         </button>
         <button
           aria-pressed={methods && !generation}
@@ -361,17 +363,17 @@ export default function ModelCenter({
             setMethods(true)
           }}
         >
-          算法选择
+          {tr('算法选择')}
         </button>
         <button aria-pressed={generation} onClick={() => setGeneration(true)}>
-          生成模型
+          {tr('生成模型')}
         </button>
         <span>
           {generation
-            ? '本机推理 · 自动匹配设备'
+            ? tr('本机推理 · 自动匹配设备')
             : methods
-              ? '优先画质 · 可按功能单独调整'
-              : '模型按需安装 · 照片始终留在本机'}
+              ? tr('优先画质 · 可按功能单独调整')
+              : tr('模型按需安装 · 照片始终留在本机')}
         </span>
       </nav>
       {generation ? (
@@ -393,10 +395,10 @@ export default function ModelCenter({
         <>
           <div className="mc-plans">
             <button
-              title="勾选当前方案缺少的模型"
+              title={tr('勾选当前方案缺少的模型')}
               onClick={() => selectPlan(preferenceModels(lib.preferences))}
             >
-              按当前方案
+              {tr('按当前方案')}
             </button>
             {plans.map(([name, item]) => (
               <button
@@ -412,20 +414,20 @@ export default function ModelCenter({
                   )
                 }
               >
-                {name}
+                {tr(name)}
               </button>
             ))}
             <button onClick={() => openHub(true)} aria-haspopup="dialog">
-              模型共享库
+              {tr('模型共享库')}
             </button>
-            <button onClick={() => select([])}>清空选择</button>
+            <button onClick={() => select([])}>{tr('清空选择')}</button>
             <button
               disabled={reading}
-              title="校验并导入文件夹内所有已知模型，跳过已安装项"
+              title={tr('校验并导入文件夹内所有已知模型，跳过已安装项')}
               onClick={fromFolder}
             >
               <FolderInput size={14} />
-              {reading ? '校验中…' : '导入文件夹'}
+              {reading ? tr('校验中…') : tr('导入文件夹')}
             </button>
           </div>
           <div className="mc-scroll">
@@ -438,13 +440,13 @@ export default function ModelCenter({
                 proxy={proxy}
               />
             ))}
-            {lib.error && <div className="mc-warn">{lib.error}</div>}
+            {lib.error && <div className="mc-warn">{tr(lib.error)}</div>}
           </div>
           {(errors || proxy) && (
             <div className="mc-prefs">
               <label className="mc-warn">
                 <input type="checkbox" checked={proxy} onChange={(e) => allow(e.target.checked)} />
-                直连全部失败后允许系统代理
+                {tr('直连全部失败后允许系统代理')}
               </label>
             </div>
           )}
@@ -452,12 +454,12 @@ export default function ModelCenter({
             <div>
               {errors ? <CircleAlert size={16} /> : <Info size={16} />}
               <span role="status">
-                {result ||
+                {tr(result) ||
                   (errors
-                    ? '下载失败可续传，或导入与校验值相符的本地文件。'
-                    : '优先国内直连，下载完成后校验。推理全程在本机。')}
+                    ? tr('下载失败可续传，或导入与校验值相符的本地文件。')
+                    : tr('优先国内直连，下载完成后校验。推理全程在本机。'))}
                 <br />
-                关闭此面板后下载继续，照片不会随请求发送。
+                {tr('关闭此面板后下载继续，照片不会随请求发送。')}
               </span>
             </div>
             <button
@@ -472,7 +474,7 @@ export default function ModelCenter({
               }}
             >
               <Download size={15} />
-              下载所选{planned.length ? ' · ' + bytes(size) : ''}
+              {tr('下载所选')}{planned.length ? ' · ' + bytes(size) : ''}
             </button>
           </footer>
           {hub && (

@@ -1,6 +1,7 @@
 'use strict'
 
 const path = require('node:path')
+const { tr } = require('./locale.cjs')
 const events = ['display-removed', 'display-metrics-changed', 'display-added']
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v))
 const ratio = (v, span) => clamp(v / Math.max(1, span), 0, 1)
@@ -111,7 +112,7 @@ function createInspector(main, screen, initial, enabled) {
       outlivesOpener: false,
       overrideBrowserWindowOptions: {
         ...place(target, primary, saved),
-        title: '参数面板 · ImageStride',
+        title: tr('参数面板 · ImageStride'),
         icon: path.join(__dirname, 'icon.ico'),
         frame: true,
         titleBarStyle: 'default',

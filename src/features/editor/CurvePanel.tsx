@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useRef, useState, type MouseEvent, type PointerEvent } from 'react'
 import { RotateCcw, Trash2 } from 'lucide-react'
 import {
@@ -124,10 +125,10 @@ export default function CurvePanel({ curves, onChange }: Props) {
   return (
     <div className="cv-panel">
       <div className="panel-title">
-        曲线
+        {tr('曲线')}
         <button
-          title="重置全部曲线"
-          aria-label="重置全部曲线"
+          title={tr('重置全部曲线')}
+          aria-label={tr('重置全部曲线')}
           disabled={!curves}
           onClick={() => {
             select(0)
@@ -138,19 +139,19 @@ export default function CurvePanel({ curves, onChange }: Props) {
         </button>
       </div>
       <div className="cv-body">
-        <div className="cv-channels" role="group" aria-label="曲线通道">
+        <div className="cv-channels" role="group" aria-label={tr('曲线通道')}>
           {channels.map((c) => (
             <button
               key={c}
               aria-pressed={channel === c}
-              title={names[c] + '通道'}
+              title={tr('{0}通道', tr(names[c]))}
               onClick={() => {
                 setChannel(c)
                 select(0)
               }}
             >
               <i style={{ background: colors[c] }} />
-              {names[c]}
+              {tr(names[c])}
               {curves?.[c] && <b />}
             </button>
           ))}
@@ -159,7 +160,7 @@ export default function CurvePanel({ curves, onChange }: Props) {
           <svg
             viewBox="-7 -7 269 269"
             tabIndex={0}
-            aria-label={names[channel] + ' 曲线控制点'}
+            aria-label={tr('{0} 曲线控制点', tr(names[channel]))}
             onPointerDown={startDrag}
             onPointerMove={(e) => {
               const drag = dragging.current
@@ -218,13 +219,13 @@ export default function CurvePanel({ curves, onChange }: Props) {
         <div className="cv-values">
           {['输入', '输出'].map((label, axis) => (
             <label key={label}>
-              {label}
+              {tr(label)}
               <input
                 key={channel + ':' + active + ':' + points[active][axis]}
                 type="number"
                 min={0}
                 max={255}
-                aria-label={'曲线' + label}
+                aria-label={tr('曲线{0}', tr(label))}
                 defaultValue={points[active][axis]}
                 onBlur={(e) => {
                   const n = Math.round(e.target.valueAsNumber)
@@ -240,8 +241,8 @@ export default function CurvePanel({ curves, onChange }: Props) {
             </label>
           ))}
           <button
-            title="删除控制点"
-            aria-label="删除控制点"
+            title={tr('删除控制点')}
+            aria-label={tr('删除控制点')}
             disabled={active === 0 || active === points.length - 1}
             onClick={() => remove(active)}
           >
@@ -255,7 +256,7 @@ export default function CurvePanel({ curves, onChange }: Props) {
               update([], true)
             }}
           >
-            线性
+            {tr('线性')}
           </button>
           {Object.entries(styles).map(([name, points]) => (
             <button
@@ -265,7 +266,7 @@ export default function CurvePanel({ curves, onChange }: Props) {
                 update(points, true)
               }}
             >
-              {name}
+              {tr(name)}
             </button>
           ))}
         </div>

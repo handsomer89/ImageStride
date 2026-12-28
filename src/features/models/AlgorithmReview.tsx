@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -62,7 +63,7 @@ type Props = {
 const center = { x: 0.5, y: 0.5 }
 const limit = (n: number) => Math.min(1, Math.max(0, n))
 const duration = (n: number) =>
-  n < 1 ? '<1 ms' : n < 1000 ? Math.round(n) + ' ms' : (n / 1000).toFixed(2) + ' 秒'
+  n < 1 ? '<1 ms' : n < 1000 ? Math.round(n) + ' ms' : (n / 1000).toFixed(2) + ' ' + tr('秒')
 const decimal = (v: number | null) => (v === null ? '—' : v > 0 && v < 0.01 ? '<0.01' : v.toFixed(2))
 const views: Record<ComparisonFeature, [Display, string][]> = {
   faces: [],
@@ -247,8 +248,8 @@ function Navigator({
     <button
       type="button"
       className="ar-thumb"
-      aria-label="选择对比区域"
-      title={local ? '点击或拖动框选区，方向键微调' : '点击缩略图放大查看'}
+      aria-label={tr('选择对比区域')}
+      title={local ? tr('点击或拖动框选区，方向键微调') : tr('点击缩略图放大查看')}
       style={{ width, height }}
       onPointerDown={(e) => {
         if (e.button !== 0 || !e.isPrimary) return
@@ -330,7 +331,7 @@ function Pixels({
       ref={node}
       width={sample.width}
       height={sample.height}
-      aria-label={name}
+      aria-label={tr(name)}
       style={{
         left: -view.x,
         top: -view.y,
@@ -399,7 +400,7 @@ function Stage({ frame, peek, delta, zoom, focus, move, labels }: StageProps) {
           cursor: canPan ? 'grab' : delta ? 'default' : 'ew-resize',
         }}
         tabIndex={canPan ? 0 : -1}
-        aria-label="联动查看"
+        aria-label={tr('联动查看')}
         onPointerDown={(e) => {
           if (e.button !== 0 || !e.isPrimary || ((peek || delta) && !canPan)) return
           const pan = canPan && (!!peek || !(e.target as HTMLElement).closest('[role=slider]'))
@@ -448,7 +449,7 @@ function Stage({ frame, peek, delta, zoom, focus, move, labels }: StageProps) {
               <div
                 className="ar-grip"
                 role="slider"
-                aria-label="对比分割线"
+                aria-label={tr('对比分割线')}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={Math.round(pct)}
@@ -474,14 +475,14 @@ function Stage({ frame, peek, delta, zoom, focus, move, labels }: StageProps) {
       </div>
       {peek ? (
         <span className="ar-badge">
-          {peek === 'source' ? '原图' : peek === 'a' ? 'A　' + labels[0] : 'B　' + labels[1]}
+          {peek === 'source' ? tr('原图') : peek === 'a' ? 'A　' + tr(labels[0]) : 'B　' + tr(labels[1])}
         </span>
       ) : delta ? (
-        <span className="ar-badge">绝对差 × {frame.gain}</span>
+        <span className="ar-badge">{tr('绝对差 ×')} {frame.gain}</span>
       ) : (
         <>
-          {split > 0.05 && <span className="ar-badge">A　{labels[0]}</span>}
-          {split < 0.95 && <span className="ar-badge right">B　{labels[1]}</span>}
+          {split > 0.05 && <span className="ar-badge">A　{tr(labels[0])}</span>}
+          {split < 0.95 && <span className="ar-badge right">B　{tr(labels[1])}</span>}
         </>
       )}
     </div>
@@ -534,7 +535,7 @@ function Review({ feature, original: preview, photo, gpu, onClose, onSelect }: P
       .catch(() => {
         if (!live) return
         useFull(false)
-        warn('原片读取失败，显示工作区预览。')
+        warn(tr('原片读取失败，显示工作区预览。'))
       })
     return () => {
       live = false
@@ -599,7 +600,7 @@ function Review({ feature, original: preview, photo, gpu, onClose, onSelect }: P
     <dialog
       ref={dialog}
       className="algorithm-review"
-      aria-label="本图对比"
+      aria-label={tr('本图对比')}
       onCancel={(e) => {
         e.preventDefault()
         e.stopPropagation()
@@ -619,13 +620,13 @@ function Review({ feature, original: preview, photo, gpu, onClose, onSelect }: P
     >
       <header className="ar-head">
         <Columns2 size={17} />
-        <strong>本图对比</strong>
-        <span>{title}</span>
+        <strong>{tr('本图对比')}</strong>
+        <span>{tr(title)}</span>
         {allowOriginal && (
           <label className="ar-resolution">
             <input
               type="checkbox"
-              aria-label="原片取样"
+              aria-label={tr('原片取样')}
               checked={requestFull}
               onChange={(e) => {
                 useFull(e.target.checked)
@@ -633,30 +634,30 @@ function Review({ feature, original: preview, photo, gpu, onClose, onSelect }: P
                 pan(center)
               }}
             />
-            原片取样
+            {tr('原片取样')}
           </label>
         )}
-        <small>{fullSize ? '原尺寸局部' : '未调色预览'}　·　本机计算　·　不修改照片</small>
-        <button aria-label="关闭本图对比" onClick={onClose}>
+        <small>{fullSize ? tr('原尺寸局部') : tr('未调色预览')}　{tr('·　本机计算　·　不修改照片')}</small>
+        <button aria-label={tr('关闭本图对比')} onClick={onClose}>
           <X size={17} />
         </button>
       </header>
       <div className="ar-body">
-        <section className="ar-main" aria-label="算法效果">
+        <section className="ar-main" aria-label={tr('算法效果')}>
           <div className="ar-tools">
             <div>
               <button aria-pressed={!delta} onClick={() => inspect(false)}>
-                分割对比
+                {tr('分割对比')}
               </button>
               <button aria-pressed={delta} onClick={() => inspect(true)}>
-                查看差异
+                {tr('查看差异')}
               </button>
             </div>
             {!!views[feature].length && (
               <div>
                 {views[feature].map(([key, label]) => (
                   <button key={key} aria-pressed={display === key} onClick={() => show(key)}>
-                    {label}
+                    {tr(label)}
                   </button>
                 ))}
               </div>
@@ -665,14 +666,14 @@ function Review({ feature, original: preview, photo, gpu, onClose, onSelect }: P
               {[0, 1, 2, 4].map((n) => (
                 <button
                   key={n}
-                  aria-label={n ? n * 100 + '%' : '适合窗口'}
+                  aria-label={n ? n * 100 + '%' : tr('适合窗口')}
                   aria-pressed={zoom === n}
                   onClick={() => {
                     magnify(n)
                     if (!n) pan(center)
                   }}
                 >
-                  {n ? n * 100 + '%' : '适合'}
+                  {n ? n * 100 + '%' : tr('适合')}
                 </button>
               ))}
             </div>
@@ -694,18 +695,18 @@ function Review({ feature, original: preview, photo, gpu, onClose, onSelect }: P
                   <LoaderCircle className="mc-spin" size={22} />
                   <span>
                     {reading
-                      ? '正在读取原片…'
+                      ? tr('正在读取原片…')
                       : running
-                        ? '正在计算 ' + running.label
+                        ? tr('正在计算 {0}', tr(running.label))
                         : skinFeature(feature)
-                          ? '正在定位同一张脸…'
-                          : '准备同一份预览…'}
+                          ? tr('正在定位同一张脸…')
+                          : tr('准备同一份预览…')}
                   </span>
                 </>
               ) : (
                 <>
-                  <span>{error}</span>
-                  <button onClick={() => retry(pass + 1)}>重试</button>
+                  <span>{tr(error)}</span>
+                  <button onClick={() => retry(pass + 1)}>{tr('重试')}</button>
                 </>
               )}
             </div>
@@ -714,24 +715,24 @@ function Review({ feature, original: preview, photo, gpu, onClose, onSelect }: P
             {frame && buttons}
             <span>
               {peek
-                ? '松开返回对比'
+                ? tr('松开返回对比')
                 : delta
                   ? landmarks
-                    ? '高亮显示定位标记的差异。'
-                    : '越亮表示差异越大。亮度不代表画质。'
-                  : '拖动中线对比，按住 A、空格或 B 单独查看。'}
+                    ? tr('高亮显示定位标记的差异。')
+                    : tr('越亮表示差异越大。亮度不代表画质。')
+                  : tr('拖动中线对比，按住 A、空格或 B 单独查看。')}
             </span>
             {frame && !landmarks && (
-              <strong title="未放大的 RGB 平均绝对差，0 到 255。差值不表示画质高低。">
-                平均差 {decimal(frame.delta.mean)}　峰值 {frame.delta.peak}
+              <strong title={tr('未放大的 RGB 平均绝对差，0 到 255。差值不表示画质高低。')}>
+                {tr('平均差')} {decimal(frame.delta.mean)}　{tr('峰值')} {frame.delta.peak}
               </strong>
             )}
           </div>
         </section>
-        <aside className="ar-controls" aria-label="算法选择与取样">
+        <aside className="ar-controls" aria-label={tr('算法选择与取样')}>
           <div className="ar-locator">
             <div className="ar-row">
-              <strong>{local ? '选择局部' : '查看位置'}</strong>
+              <strong>{local ? tr('选择局部') : tr('查看位置')}</strong>
               {session.face() && (
                 <button
                   onClick={() => {
@@ -740,18 +741,18 @@ function Review({ feature, original: preview, photo, gpu, onClose, onSelect }: P
                   }}
                 >
                   <ScanFace size={13} />
-                  人脸
+                  {tr('人脸')}
                 </button>
               )}
               <button
-                aria-label="居中"
+                aria-label={tr('居中')}
                 onClick={() => {
                   locate(center)
                   if (!local) magnify(0)
                 }}
               >
                 <Crosshair size={13} />
-                居中
+                {tr('居中')}
               </button>
             </div>
             <Navigator
@@ -775,18 +776,18 @@ function Review({ feature, original: preview, photo, gpu, onClose, onSelect }: P
               />
             )}
             <div className="ar-row ar-size">
-              <span>{local ? '点击或拖动取样' : '点击缩略图放大'}</span>
+              <span>{local ? tr('点击或拖动取样') : tr('点击缩略图放大')}</span>
               <span>
                 {local ? session.box.w : size.width} × {local ? session.box.h : size.height}
-                {feature === 'upscale' ? ' → 2 倍' : ''}
+                {feature === 'upscale' ? tr(' → 2 倍') : ''}
               </span>
             </div>
           </div>
           <div className="ar-row ar-options">
-            <strong>对比算法</strong>
-            <button onClick={() => choose([pair[1], pair[0]])} aria-label="交换左右">
+            <strong>{tr('对比算法')}</strong>
+            <button onClick={() => choose([pair[1], pair[0]])} aria-label={tr('交换左右')}>
               <ArrowLeftRight size={13} />
-              交换左右
+              {tr('交换左右')}
             </button>
           </div>
           {([0, 1] as const).map((side) => {
@@ -796,75 +797,70 @@ function Review({ feature, original: preview, photo, gpu, onClose, onSelect }: P
             const result = state?.values.get(id)
             const label = side ? '右侧' : '左侧'
             return (
-              <section className="ar-card" key={side} aria-label={label + '方案'}>
+              <section className="ar-card" key={side} aria-label={tr('{0}方案', tr(label))}>
                 <div className="ar-row">
                   <b>{side ? 'B' : 'A'}</b>
                   <select
                     value={id}
-                    aria-label={label + '算法'}
+                    aria-label={tr('{0}算法', tr(label))}
                     onChange={(e) => choose(replaceSide(pair, side, e.target.value))}
                   >
                     {choices.map((c) => (
                       <option value={c.id} key={c.id}>
-                        {c.label}
+                        {tr(c.label)}
                       </option>
                     ))}
                   </select>
-                  {id === library.preferences[feature] && <small>当前默认</small>}
+                  {id === library.preferences[feature] && <small>{tr('当前默认')}</small>}
                 </div>
                 <p>
-                  {(result && 'summary' in result ? result.summary : undefined) ??
+                  {(result && 'summary' in result ? tr(result.summary) : undefined) ??
                     model?.model ??
                     (id === 'manual'
-                      ? '内置 · 自动亮度与颜色降噪'
+                      ? tr('内置 · 自动亮度与颜色降噪')
                       : id === 'bicubic'
-                        ? '内置 · 双三次插值'
-                        : choice.label)}
+                        ? tr('内置 · 双三次插值')
+                        : tr(choice.label))}
                 </p>
-                {result && 'error' in result && <p className="ar-error">{result.error}</p>}
+                {result && 'error' in result && <p className="ar-error">{tr(result.error)}</p>}
                 <div className="ar-row">
                   <span>
                     {result
                       ? 'sample' in result
-                        ? '本次 ' + duration(result.ms)
-                        : '未完成'
+                        ? tr('本次 {0}', duration(result.ms))
+                        : tr('未完成')
                       : running?.id === id
-                        ? '计算中…'
-                        : '待计算'}
+                        ? tr('计算中…')
+                        : tr('待计算')}
                   </span>
                   <button
                     disabled={!result || 'error' in result}
-                    aria-label={label + '设为默认'}
+                    aria-label={tr('{0}设为默认', tr(label))}
                     onClick={() => onSelect(id)}
                   >
-                    设为默认
+                    {tr('设为默认')}
                   </button>
                 </div>
               </section>
             )
           })}
-          {readError && <p className="ar-error">{readError}</p>}
-          <p className="ar-tip">{tip}</p>
-          <p className="ar-tip">设为默认只更新算法选择，已有编辑保留。</p>
+          {readError && <p className="ar-error">{tr(readError)}</p>}
+          <p className="ar-tip">{tr(tip)}</p>
+          <p className="ar-tip">{tr('设为默认只更新算法选择，已有编辑保留。')}</p>
         </aside>
       </div>
       <footer className="ar-foot">
-        <span title="仅测量本次算法调用的总时间，模型首次加载也会计入。">
+        <span title={tr('仅测量本次算法调用的总时间，模型首次加载也会计入。')}>
           {skinFeature(feature)
-            ? '本次耗时不含共用人脸定位、取样和显示。'
-            : '本次耗时含模型加载，不含公共取样和显示。'}
+            ? tr('本次耗时不含共用人脸定位、取样和显示。')
+            : tr('本次耗时含模型加载，不含公共取样和显示。')}
           {frame
-            ? (local ? '含边缘取样 ' + size.width + ' × ' + size.height + ' px · ' : '') +
-              '对比画面 ' +
-              visible.w +
-              ' × ' +
-              visible.h +
-              ' px。'
+            ? tr('{0}对比画面 {1} × {2} px。', local ? tr('含边缘取样 {0} × {1} px · ', size.width, size.height) : '', visible.w, visible.h)
             : ''}
         </span>
         <button onClick={() => retry(pass + 1)}>
           <RefreshCcw size={13} />
-          重新计算
+          {tr('重新计算')}
         </button>
       </footer>
     </dialog>,

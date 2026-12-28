@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.ts'
 import type { Preset } from '../../core/model.ts'
 import { uniquePresetName } from '../../core/presetFiles.ts'
 import { validLabel } from '../../core/presets/library.ts'
@@ -13,6 +14,6 @@ export function checkPresetName(value: string, presets: Preset[] = []): PresetNa
     return { name: '', error: '请用 1–20 字命名，不要包含路径符号或链接。' }
   }
   const name = uniquePresetName(requested, presets)
-  if (name !== requested) return { name, notice: '已有同名预设，将另存为「' + name + '」。' }
+  if (name !== requested) return { name, notice: tr('已有同名预设，将另存为「{0}」。', name) }
   return { name }
 }

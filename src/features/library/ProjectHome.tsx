@@ -1,3 +1,4 @@
+import { locale, tr, translate } from '../../i18n/index'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ImagePlus,
@@ -57,6 +58,11 @@ function readVisits() {
   }
 }
 
+const englishOrder = new Intl.Collator('en-US', { numeric: true, sensitivity: 'base' })
+export function projectTitle(project: { id: string; name: string }) {
+  return project.id === 'demo' && project.name === '夏日原野' ? tr(project.name) : project.name
+}
+
 export function ProjectHome({ library, open, create, trash, rename, onHelp, onImport }: HomeProps) {
   const [view, setView] = useState<HomeView>('local')
   const [state, filter] = useState<HomeState>('all')
@@ -77,7 +83,7 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
     if (key === 'all' || key === state) return true
     return available.some((row) => hasState(row, key)) && available.some((row) => !hasState(row, key))
   })
-  const items = findProjects(available, query, state, order)
+  const items = findProjects(available, query, state, order, projectTitle, locale() === 'en-US' ? englishOrder : undefined)
 
   function resetSearch() {
     setQuery('')
@@ -144,13 +150,13 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
           </svg>
           <strong>ImageStride</strong>
         </div>
-        <button aria-label="返回修图" onClick={() => open(library.active)}>
+        <button aria-label={tr('返回修图')} onClick={() => open(library.active)}>
           <ChevronLeft size={16} />
-          返回修图
-          {active && <span title={active.name}>{active.name}</span>}
+          {tr('返回修图')}
+          {active && <span title={projectTitle(active)}>{projectTitle(active)}</span>}
         </button>
       </div>
-      <nav aria-label="项目导航">
+      <nav aria-label={tr('项目导航')}>
         {(Object.keys(pages) as HomeView[]).map((key) => {
           const Icon = icons[key]
           return (
@@ -158,31 +164,31 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
               key={key}
               className={view === key ? 'active' : ''}
               aria-pressed={view === key}
-              title={key === 'recent' ? '仅列出本机有打开记录的项目' : pages[key]}
+              title={key === 'recent' ? tr('仅列出本机有打开记录的项目') : tr(pages[key])}
               onClick={() => navigate(key)}
             >
               <Icon size={17} />
-              {pages[key]}
+              {tr(pages[key])}
             </button>
           )
         })}
         <button onClick={onHelp}>
           <Keyboard size={17} />
-          帮助
+          {tr('帮助')}
         </button>
       </nav>
       <section className="home-shelf">
         <div className="shelf-heading">
-          <h1>{pages[view]}</h1>
+          <h1>{tr(pages[view])}</h1>
           <div className="home-filters">
             <label className="home-search">
               <Search size={15} />
               <input
                 ref={search}
                 type="search"
-                aria-label="搜索项目"
+                aria-label={tr('搜索项目')}
                 aria-keyshortcuts="Control+F"
-                placeholder="搜索项目"
+                placeholder={tr('搜索项目')}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
@@ -200,19 +206,19 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
                   }
                 }}
               />
-              {query.trim() && <small role="status">{items.length} 个项目</small>}
+              {query.trim() && <small role="status">{tr('{0} 个项目', items.length)}</small>}
             </label>
             {states.length > 1 && (
               <label className="home-picker" data-filtered={state !== 'all'}>
                 <ListFilter size={14} />
                 <select
                   value={state}
-                  aria-label="项目状态"
+                  aria-label={tr('项目状态')}
                   onChange={(e) => filter(e.target.value as HomeState)}
                 >
                   {states.map((key) => (
                     <option key={key} value={key}>
-                      {projectStates[key]}
+                      {tr(projectStates[key])}
                     </option>
                   ))}
                 </select>
@@ -223,12 +229,12 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
                 <ArrowDownWideNarrow size={14} />
                 <select
                   value={order}
-                  aria-label="项目排序"
+                  aria-label={tr('项目排序')}
                   onChange={(e) => sort(e.target.value as HomeOrder)}
                 >
                   {Object.entries(projectOrders).map(([key, label]) => (
                     <option key={key} value={key}>
-                      {key === 'default' ? headings[view] : label}
+                      {key === 'default' ? tr(headings[view]) : tr(label)}
                     </option>
                   ))}
                 </select>
@@ -243,23 +249,23 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
                 <button
                   type="button"
                   className="primary"
-                  title="从照片新建项目"
-                  aria-label="照片导入"
+                  title={tr('从照片新建项目')}
+                  aria-label={tr('照片导入')}
                   aria-keyshortcuts="Control+O"
                   onClick={() => onImport(false)}
                 >
                   <ImagePlus size={18} />
-                  照片导入
+                  {tr('照片导入')}
                 </button>
                 <button
                   type="button"
-                  title="从文件夹新建项目"
-                  aria-label="文件夹导入"
+                  title={tr('从文件夹新建项目')}
+                  aria-label={tr('文件夹导入')}
                   aria-keyshortcuts="Control+Shift+O"
                   onClick={() => onImport(true)}
                 >
                   <FolderInput size={18} />
-                  文件夹导入
+                  {tr('文件夹导入')}
                 </button>
               </div>
             )}
@@ -267,21 +273,21 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
               className="new-project"
               onSubmit={(e) => {
                 e.preventDefault()
-                create(name.trim() || '新项目 ' + (library.projects.length + 1))
+                create(name.trim() || tr('新项目') + ' ' + (library.projects.length + 1))
               }}
             >
               <input
                 ref={projectName}
-                aria-label="新项目名称"
+                aria-label={tr('新项目名称')}
                 aria-keyshortcuts="Control+N"
                 maxLength={36}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="新项目名称"
+                placeholder={tr('新项目名称')}
               />
-              <button className={onImport ? '' : 'primary'} title="先创建一个空项目">
+              <button className={onImport ? '' : 'primary'} title={tr('先创建一个空项目')}>
                 <Plus size={15} />
-                新建项目
+                {tr('新建项目')}
               </button>
             </form>
           </div>
@@ -293,7 +299,7 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
               <article key={p.id} data-current={p.id === library.active}>
                 <button
                   className="cover"
-                  aria-label={'打开项目「' + p.name + '」'}
+                  aria-label={tr('打开项目「{0}」', projectTitle(p))}
                   disabled={deleted}
                   onClick={() => open(p.id)}
                 >
@@ -303,8 +309,8 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
                     <FolderOpen size={40} />
                   )}
                   <span>
-                    {p.id === library.active && '当前项目 · '}
-                    {p.photos.length} 张
+                    {p.id === library.active && tr('当前项目 · ')}
+                    {tr('{0} 张', p.photos.length)}
                   </span>
                 </button>
                 <div>
@@ -320,28 +326,28 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
                       <input
                         autoFocus
                         name="name"
-                        aria-label="项目新名称"
+                        aria-label={tr('项目新名称')}
                         defaultValue={p.name}
                         maxLength={36}
                         onKeyDown={(e) => {
                           if (e.key === 'Escape') setEditing('')
                         }}
                       />
-                      <button aria-label="确认重命名">
+                      <button aria-label={tr('确认重命名')}>
                         <Check size={15} />
                       </button>
                     </form>
                   ) : (
                     <span className="home-project-text">
-                      <b title={p.name}>{p.name}</b>
+                      <b title={projectTitle(p)}>{projectTitle(p)}</b>
                       <small>
                         {!p.photos.length
-                          ? '空项目'
+                          ? tr('空项目')
                           : !edited && !exported
-                            ? '尚未修图'
+                            ? tr('尚未修图')
                             : [
-                                edited ? '已修 ' + edited + ' 张' : '',
-                                exported ? '已导出 ' + exported + ' 张' : '',
+                                edited ? tr('已修 {0} 张', edited) : '',
+                                exported ? tr('已导出 {0} 张', exported) : '',
                               ]
                                 .filter(Boolean)
                                 .join(' · ')}
@@ -351,17 +357,17 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
                   {deleted ? (
                     <button onClick={() => trash(p.id, false)}>
                       <RotateCcw size={15} />
-                      恢复
+                      {tr('恢复')}
                     </button>
                   ) : (
                     <>
                       {editing !== p.id && (
-                        <button title="重命名" onClick={() => setEditing(p.id)}>
+                        <button title={tr('重命名')} onClick={() => setEditing(p.id)}>
                           <Pencil size={14} />
                         </button>
                       )}
                       <button
-                        title={p.id === library.active ? '当前项目正在使用' : '移至回收站'}
+                        title={p.id === library.active ? tr('当前项目正在使用') : tr('移至回收站')}
                         disabled={p.id === library.active}
                         onClick={() => trash(p.id, true)}
                       >
@@ -376,8 +382,8 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
         </div>
         {!items.length && (
           <div className="muted-note home-empty">
-            <span>{deleted && !query.trim() && state === 'all' ? '回收站为空' : '没有匹配的项目'}</span>
-            {(query || state !== 'all') && <button onClick={resetSearch}>清除筛选</button>}
+            <span>{deleted && !query.trim() && state === 'all' ? tr('回收站为空') : tr('没有匹配的项目')}</span>
+            {(query || state !== 'all') && <button onClick={resetSearch}>{tr('清除筛选')}</button>}
           </div>
         )}
       </section>
@@ -405,7 +411,7 @@ const quick = {
   liquify: ['液化', '手动推拉 画笔变形'],
   guard: ['液化背景修复', '背景保护 保护背景 冻结 解冻'],
   help: ['帮助', '打开帮助文档 关于与许可 用户协议 作者 许可证 GitHub'],
-  settings: ['设置', '主题色 外观 性能 设置'],
+  settings: ['设置', '主题色 外观 性能 设置 语言 更新'],
   device: ['硬件加速', 'GPU 加速 NVIDIA AMD Intel 独显 核显 集成显卡 显存 内存 CUDA DirectML'],
   models: ['生成模型', '千问 Qwen INT8 INT4 ComfyUI 扩散模型 下载'],
   performance: ['模型性能设置', '内存 释放缓存 节省资源 连续精修 均衡 立即释放'],
@@ -440,9 +446,15 @@ export function SearchTools({
 }) {
   const [query, set] = useState('')
   const term = query.trim().toLowerCase()
+  const matches = (labels: readonly string[]) =>
+    labels.some((key) => [key, translate('en-US', key)].some((label) => label.toLowerCase().includes(term)))
   const keywords = (panel: Panel) => {
-    if (panel !== '调色') return tools[panel]
-    return tools[panel] + ' 暗角 颗粒' + (shortcuts ? ' 超清放大 超分辨率 双三次 细节增强 原有锐化' : '')
+    const words = [tools[panel]]
+    if (panel === '调色') {
+      words.push('暗角 颗粒')
+      if (shortcuts) words.push('超清放大 超分辨率 双三次 细节增强 原有锐化')
+    }
+    return words
   }
   return (
     <div
@@ -468,7 +480,7 @@ export function SearchTools({
       <input
         type="search"
         data-initial-focus
-        placeholder="搜索工具、参数或照片文件名"
+        placeholder={tr('搜索工具、参数或照片文件名')}
         value={query}
         onChange={(e) => set(e.target.value)}
       />
@@ -479,12 +491,12 @@ export function SearchTools({
             .filter((key) => {
               if (!shortcuts[key]) return false
               if (key === 'fill' && /^(ai生成|生成填充)$/.test(term)) return true
-              return quick[key].join(' ').toLowerCase().includes(term)
+              return matches(quick[key])
             })
             .map((key) => (
               <button key={key} onClick={shortcuts[key]}>
-                <b>{quick[key][0]}</b>
-                <small>{quick[key][1]}</small>
+                <b>{tr(quick[key][0])}</b>
+                <small>{tr(quick[key][1])}</small>
               </button>
             ))}
         {term &&
@@ -492,6 +504,9 @@ export function SearchTools({
             '模型',
             '算法',
             '下载',
+            'model',
+            'algorithm',
+            'download',
             'drunet',
             'nafnet',
             'yunet',
@@ -519,16 +534,16 @@ export function SearchTools({
                 )
               }
             >
-              <b>模型与算法</b>
-              <small>默认方案、本图对比与下载管理</small>
+              <b>{tr('模型与算法')}</b>
+              <small>{tr('默认方案、本图对比与下载管理')}</small>
             </button>
           )}
         {(Object.keys(tools) as Panel[])
-          .filter((p) => (shortcuts || p !== '衣物') && (p + keywords(p)).toLowerCase().includes(term))
+          .filter((p) => (shortcuts || p !== '衣物') && matches([p, ...keywords(p)]))
           .map((p) => (
             <button key={p} onClick={() => onPanel(p, term)}>
-              <b>{p}</b>
-              <small>{keywords(p)}</small>
+              <b>{tr(p)}</b>
+              <small>{keywords(p).map((key) => tr(key)).join(' ')}</small>
             </button>
           ))}
       </section>

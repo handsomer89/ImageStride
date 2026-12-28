@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.ts'
 import { renderPixels } from '../../engine/pipeline'
 import { analyze } from '../../engine/portrait/detect'
 import { prepareComplexion, prepareRepair } from '../../engine/portrait/learned'
@@ -45,14 +46,14 @@ export function createSkinReview(
       edit.repair = repair
       if (!repair.patches.some((p) => p.count))
         trial.summary = repair.mode === 'hybrid' ? 'AI 未检出，仅显示经典效果' : 'AI 未找到可修补区域'
-      if (reuse) trial.summary += ' · 复用检测'
+      if (reuse) trial.summary = tr(trial.summary) + tr(' · 复用检测')
     }
     if (trial.tone) {
       edit.complexion = await prepareComplexion(image, points, trial.tone, gpu, check, undefined, index)
       check()
       if (!edit.complexion.patches.some((p) => p.count)) trial.summary = 'AI 未找到待调整的肤色区域'
     }
-    return { image: renderPixels(pixels, edit), summary: trial.summary + (basic ? ' · 基础定位' : '') }
+    return { image: renderPixels(pixels, edit), summary: tr(trial.summary) + (basic ? tr(' · 基础定位') : '') }
   }
   function focus() {
     if (!subject) return

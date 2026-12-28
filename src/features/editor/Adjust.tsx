@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 export { default as Looks } from '../presets/LookBook'
 import { useEffect, useRef, useState, useMemo, type ReactNode, type CSSProperties } from 'react'
 import { ChevronDown, ChevronRight, RotateCcw, WandSparkles, UserRound, UsersRound } from 'lucide-react'
@@ -41,12 +42,12 @@ export function Slider({
   const restored = useRef(false)
   return (
     <div className="slide-row">
-      <label title="双击重置" onDoubleClick={() => onCommit(reset)}>
-        {name}
+      <label title={tr('双击重置')} onDoubleClick={() => onCommit(reset)}>
+        {tr(name)}
       </label>
       <input
         type="range"
-        aria-label={accessibleName}
+        aria-label={tr(accessibleName)}
         step={step}
         value={value}
         min={min}
@@ -75,7 +76,7 @@ export function Slider({
       />
       <input
         className="numeric"
-        aria-label={accessibleName + '数值'}
+        aria-label={tr('{0}数值', tr(accessibleName))}
         value={input ?? fmt(value)}
         onFocus={(e) => {
           restored.current = false
@@ -140,10 +141,10 @@ export function Fold({
         <button
           onClick={() => setOpen(!open)}
           aria-expanded={open}
-          aria-description={adjusted ? '已调整' : undefined}
+          aria-description={adjusted ? tr('已调整') : undefined}
         >
           {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-          {title}
+          {tr(title)}
           {adjusted && <i className="ac-edited" aria-hidden="true" />}
         </button>
         {actions}
@@ -173,8 +174,8 @@ export function Histogram({ image }: { image: HTMLCanvasElement }) {
     })
   }, [image])
   return (
-    <div className="histogram" title="RGB 直方图 · 当前预览">
-      <svg viewBox="0 0 255 80" preserveAspectRatio="none" role="img" aria-label="RGB 直方图">
+    <div className="histogram" title={tr('RGB 直方图 · 当前预览')}>
+      <svg viewBox="0 0 255 80" preserveAspectRatio="none" role="img" aria-label={tr('RGB 直方图')}>
         {[1, 2, 3, 4].map((i) => (
           <line key={i} x1={i * 51} x2={i * 51} y1="0" y2="80" stroke="#ffffff18" />
         ))}
@@ -254,20 +255,20 @@ export function FaceSelect({
     <div className="faces">
       <button className={!face ? 'chosen' : ''} onClick={() => onSelect(null)}>
         <UsersRound size={20} />
-        全部肤色
+        {tr('全部肤色')}
       </button>
       {people?.map(({ face: f, thumb }, i) => (
         <button key={i} onClick={() => onSelect(f)} className={face && sameFace(face, f) ? 'chosen' : ''}>
           <img src={thumb} alt="" />
-          人物 {i + 1}
+          {tr('人物')} {i + 1}
         </button>
       ))}
       {!people ? (
-        <small>正在本机检测…</small>
+        <small>{tr('正在本机检测…')}</small>
       ) : (
         !people.length && (
           <small>
-            <UserRound size={15} /> 未检测到正脸
+            <UserRound size={15} /> {tr('未检测到正脸')}
           </small>
         )
       )}
@@ -323,8 +324,8 @@ export function MixPanel({
   return (
     <>
       <div className="panel-title">
-        HSL 混色
-        <button title="重置全部颜色" onClick={() => update([], true)}>
+        {tr('HSL 混色')}
+        <button title={tr('重置全部颜色')} onClick={() => update([], true)}>
           <RotateCcw size={15} />
         </button>
       </div>
@@ -333,8 +334,8 @@ export function MixPanel({
         {colorNames.map((n, i) => (
           <button
             key={i}
-            aria-label={n + '色'}
-            title={n + '色'}
+            aria-label={tr('{0}色', tr(n))}
+            title={tr('{0}色', tr(n))}
             aria-pressed={i === index}
             style={{ backgroundColor: shades[i] }}
             onClick={() => setIndex(i)}
@@ -342,11 +343,11 @@ export function MixPanel({
         ))}
       </div>
       <Fold
-        title={colorNames[index] + '色'}
+        title={tr('{0}色', tr(colorNames[index]))}
         actions={
           <button
             className="reset"
-            title="重置此颜色"
+            title={tr('重置此颜色')}
             onClick={() =>
               update(
                 values.map((m, i) => (i === index ? { hue: 0, sat: 0, lum: 0 } : m)),
@@ -418,17 +419,17 @@ export function Adjust({ panel, original, processed, edit, drag, apply, selectFa
   return (
     <>
       <div className="panel-title">
-        {panel === '人像' ? '人像美化' : '色彩调节'}
+        {panel === '人像' ? tr('人像美化') : tr('色彩调节')}
         {panel === '调色' && (
           <button className="auto" onClick={() => apply(autoTone(original), '自动调色')}>
             <WandSparkles size={14} />
-            自动
+            {tr('自动')}
           </button>
         )}
         {panel === '人像' && (
           <button className="auto" onClick={() => apply({ smooth: 60, even: 45, brighten: 20 }, '自然美肤')}>
             <WandSparkles size={14} />
-            自然美肤
+            {tr('自然美肤')}
           </button>
         )}
       </div>
@@ -447,8 +448,8 @@ export function Adjust({ panel, original, processed, edit, drag, apply, selectFa
           actions={
             <button
               className="reset"
-              title={g.title === '效果' ? '重置效果组' : '重置' + g.title}
-              aria-label={g.title === '效果' ? '重置效果组' : '重置' + g.title}
+              title={g.title === '效果' ? tr('重置效果组') : tr('重置{0}', tr(g.title))}
+              aria-label={g.title === '效果' ? tr('重置效果组') : tr('重置{0}', tr(g.title))}
               onClick={() => clear(g.keys, g.title)}
             >
               <RotateCcw size={13} />
@@ -471,8 +472,8 @@ export function Adjust({ panel, original, processed, edit, drag, apply, selectFa
       {panel === '人像' && (
         <p className="muted-note">
           {edit.face
-            ? '此处只调整当前人物的脸部，单人设置不会同步至其他照片。'
-            : '选中头像可分别调整脸部。「全部肤色」会影响画面中的相近颜色，单独调整过的人脸保留自己的设置。'}
+            ? tr('此处只调整当前人物的脸部，单人设置不会同步至其他照片。')
+            : tr('选中头像可分别调整脸部。「全部肤色」会影响画面中的相近颜色，单独调整过的人脸保留自己的设置。')}
         </p>
       )}
     </>

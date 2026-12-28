@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.ts'
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react'
 import { keepFile, saveLibrary, removePhotos, loadFile, hasTemporaryPhotos } from '../platform/storage'
 import { desktop, type Source } from '../platform/desktop'
@@ -204,8 +205,8 @@ export function useStudio(initial: Library, persistent: boolean) {
       for (const file of files) {
         if (run.stop) break
         const progress = ++checked + ' / ' + files.length + ' · ' + file.name
-        if (count) setBackgroundImport('正在导入 ' + progress)
-        else setImporting(('raw' in file && file.raw ? '正在读取 RAW ' : '正在导入 ') + progress)
+        if (count) setBackgroundImport(tr('正在导入') + ' ' + progress)
+        else setImporting(tr('raw' in file && file.raw ? '正在读取 RAW' : '正在导入') + ' ' + progress)
         try {
           const photo = await readImport(file)
           if (photo) pending.push(photo)
@@ -222,11 +223,9 @@ export function useStudio(initial: Library, persistent: boolean) {
     }
     const invalid = checked - count
     say(
-      (checked < files.length ? '已停止，已导入 ' : '已导入 ') +
-        count +
-        ' 张' +
-        (invalid ? '，跳过 ' + invalid + ' 个损坏或不支持的文件' : '') +
-        (memory.current ? ' · 仅本次浏览可用' : ''),
+      tr(checked < files.length ? '已停止，已导入 {0} 张' : '已导入 {0} 张', count) +
+        (invalid ? tr('，跳过 {0} 个损坏或不支持的文件', invalid) : '') +
+        (memory.current ? tr(' · 仅本次浏览可用') : ''),
     )
     return count
   }
@@ -314,7 +313,7 @@ export function useStudio(initial: Library, persistent: boolean) {
         setHistory(empty)
       }
       setLibrary((live) => (live === before ? next : withoutPhotos(live)))
-      say('已移出 ' + ids.length + ' 张照片，磁盘原片未改动')
+      say(tr('已移出 {0} 张照片，磁盘原片未改动', ids.length))
     } catch {
       say('未能移出照片，请稍后重试')
     } finally {

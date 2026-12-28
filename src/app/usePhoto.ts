@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.ts'
 import { useEffect, useState, useMemo, useRef, useCallback } from 'react'
 import { PhotoSources } from './photoSources'
 import { previewEdge } from '../engine/analysisSize'
@@ -276,7 +277,7 @@ export function usePhoto(
           signal,
           undefined,
           (done, total) => {
-            if (!signal.aborted && total) report('AI 降噪 · ' + Math.round((100 * done) / total) + '%')
+            if (!signal.aborted && total) report(tr('AI 降噪') + ' · ' + Math.round((100 * done) / total) + '%')
           },
           hardware,
           model,

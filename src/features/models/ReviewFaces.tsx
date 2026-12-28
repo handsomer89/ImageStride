@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useLayoutEffect, useRef } from 'react'
 import type { FaceOption } from './skinRecipe'
 
@@ -42,14 +43,14 @@ export default function ReviewFaces({
     if (active) holder.scrollLeft = active.offsetLeft + (active.offsetWidth - holder.clientWidth) / 2
   }, [options, selected])
   return (
-    <div className="ar-faces" ref={row} role="group" aria-label="选择试算人脸">
+    <div className="ar-faces" ref={row} role="group" aria-label={tr('选择试算人脸')}>
       {options.map(({ index, face }, i) => (
         <button
           key={index}
           type="button"
-          aria-label={'试算人脸 ' + (i + 1)}
+          aria-label={tr('试算人脸 {0}', (i + 1))}
           aria-pressed={index === selected}
-          title={'只比较第 ' + (i + 1) + ' 张脸'}
+          title={tr('只比较第 {0} 张脸', (i + 1))}
           onClick={() => onSelect(index)}
         >
           <FaceIcon image={image} face={face} />

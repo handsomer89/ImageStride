@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useId, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import type { RegionChoice } from './choiceGroups'
@@ -29,22 +30,22 @@ export function ChoiceGroup({ title, checked, total, toggle, summary, children, 
           }}
           onChange={(e) => toggle(e.target.checked)}
         />
-        {title}
+        {tr(title)}
       </label>
       <div className="sy-choice">
         <button
           type="button"
           aria-controls={id}
           aria-expanded={show}
-          aria-label={(show ? '收起' : '展开') + title}
+          aria-label={tr(show ? '收起{0}' : '展开{0}', tr(title))}
           onClick={() => expand(!show)}
         >
           <Icon size={14} />
           <span>
-            已选 {checked} / {total} {regions ? '层' : '项'}
+            {tr(regions ? '已选 {0} / {1} 层' : '已选 {0} / {1} 项', checked, total)}
           </span>
-          <small title={summary}>
-            {show ? (regions ? '在新照片重新识别，不复制笔刷' : '收起') : summary}
+          <small title={tr(summary)}>
+            {show ? (regions ? tr('在新照片重新识别，不复制笔刷') : tr('收起')) : tr(summary)}
           </small>
         </button>
         <div id={id} hidden={!show}>
@@ -65,21 +66,21 @@ export function RegionChecks({
   change: (ids: number[]) => void
 }) {
   return (
-    <div className="preset-regions" role="group" aria-label="按层选择智能选区">
+    <div className="preset-regions" role="group" aria-label={tr('按层选择智能选区')}>
       {choices.map(({ index, target, summary }) => (
         <label key={index}>
           <input
             type="checkbox"
-            aria-label={'第 ' + (index + 1) + ' 层 ' + target}
+            aria-label={tr('第 {0} 层 {1}', (index + 1), tr(target))}
             checked={selected.includes(index)}
             onChange={(e) =>
               change(e.target.checked ? [...selected, index] : selected.filter((v) => v !== index))
             }
           />
           <span>
-            {String(index + 1).padStart(2, '0')}　{target}
+            {String(index + 1).padStart(2, '0')}　{tr(target)}
           </span>
-          <small>{summary}</small>
+          <small>{tr(summary)}</small>
         </label>
       ))}
     </div>

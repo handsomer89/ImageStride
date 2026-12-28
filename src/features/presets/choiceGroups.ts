@@ -1,3 +1,5 @@
+import { tr } from '../../i18n/index.ts'
+import { effectLabel } from './display.ts'
 import { labels, type Preset } from '../../core/model.ts'
 import { selectPortrait } from '../../engine/portrait/settings.ts'
 import { pairs, portraitKeys, type PortraitEdit } from '../../engine/portrait/types.ts'
@@ -36,12 +38,12 @@ export function portraitChoices(portrait?: PortraitEdit, captured?: Preset) {
 function layerDescription(layer: RegionSettings) {
   const description: string[] = []
   for (const k of ['exposure', 'temp', 'tint', 'contrast', 'saturation'] as const)
-    if (layer[k]) description.push(labels[k] + ' ' + (layer[k] > 0 ? '+' : '') + layer[k])
-  for (const k of localRetouchKeys) if (layer[k]) description.push(localRetouchLabels[k] + ' ' + layer[k])
-  if (layer.feather) description.push('羽化 ' + layer.feather)
-  if (layer.opacity !== 100) description.push('不透明度 ' + layer.opacity + '%')
-  if (!layer.enabled) description.unshift('已关闭')
-  return description.join(' · ') || '无调整'
+    if (layer[k]) description.push(tr(labels[k]) + ' ' + (layer[k] > 0 ? '+' : '') + layer[k])
+  for (const k of localRetouchKeys) if (layer[k]) description.push(tr(localRetouchLabels[k]) + ' ' + layer[k])
+  if (layer.feather) description.push(tr('羽化') + ' ' + layer.feather)
+  if (layer.opacity !== 100) description.push(tr('不透明度') + ' ' + layer.opacity + '%')
+  if (!layer.enabled) description.unshift(tr('已关闭'))
+  return description.join(' · ') || tr('无调整')
 }
 
 // Keep the source panel's original numbers even when an inactive layer is
@@ -50,7 +52,7 @@ export function regionChoices(layers: readonly RegionLayer[] = [], activeOnly = 
   return layers.flatMap((layer, index) => {
     if (activeOnly && !hasRegion(layer)) return []
     const settings = regionConfig(layer)
-    const target = targetName(layer.bits) + (layer.invert ? ' · 反选' : '')
+    const target = effectLabel(targetName(layer.bits)) + (layer.invert ? tr(' · 反选') : '')
     return [{ index, target, settings, summary: layerDescription(settings) }]
   })
 }

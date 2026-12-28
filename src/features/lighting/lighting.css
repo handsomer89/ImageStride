@@ -94,6 +94,12 @@
   font-size: 11.5px;
   color: #c2c4ca;
 }
+.il-templates:lang(en) button {
+  justify-content: flex-start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
 .il-example {
   position: relative;
   display: block;

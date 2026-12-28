@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useRef, useState } from 'react'
 import { Download, Heart, Star, X } from 'lucide-react'
 import type { HubEntry, HubKind } from '../../core/hub'
@@ -122,8 +123,8 @@ export function HubFeedback({
   if (!stats)
     return (
       <div className="hub-feedback" role="status">
-        {error ?? '正在读取统计…'}
-        {error && <button onClick={feedback.refresh}>重试统计</button>}
+        {tr(error) ?? tr('正在读取统计…')}
+        {error && <button onClick={feedback.refresh}>{tr('重试统计')}</button>}
       </div>
     )
   const row = rating(stats, entry)
@@ -135,54 +136,54 @@ export function HubFeedback({
   const reset = () => vote({ action: 'rate', value: 0 })
   return (
     <>
-      <div className="hub-feedback" role="group" aria-label="下载与评价" aria-busy={pending}>
-        <small title={community ? '统计此来源的社区数据' : '仅统计本机的下载、点赞与评分'}>
-          {community ? '社区统计' : '本机统计'}
+      <div className="hub-feedback" role="group" aria-label={tr('下载与评价')} aria-busy={pending}>
+        <small title={community ? tr('统计此来源的社区数据') : tr('仅统计本机的下载、点赞与评分')}>
+          {community ? tr('社区统计') : tr('本机统计')}
         </small>
         <span
           className="hub-downloads"
-          aria-label={'下载 ' + row.downloads + ' 次'}
-          title="同一安装对同一版本只计一次成功下载"
+          aria-label={tr('下载 {0} 次', row.downloads)}
+          title={tr('同一安装对同一版本只计一次成功下载')}
         >
           <Download size={14} /> {row.downloads}
         </span>
         <button
           className="hub-like"
           disabled={disabled || pending}
-          aria-label={row.liked ? '取消点赞' : '点赞'}
-          aria-description={row.likes + ' 次点赞'}
-          title={row.liked ? '取消点赞' : '点赞'}
+          aria-label={row.liked ? tr('取消点赞') : tr('点赞')}
+          aria-description={tr('{0} 次点赞', row.likes)}
+          title={row.liked ? tr('取消点赞') : tr('点赞')}
           aria-pressed={row.liked}
           onClick={() => vote({ action: 'like', value: !row.liked })}
         >
           <Heart size={14} fill={row.liked ? 'currentColor' : 'none'} /> {row.likes}
         </button>
-        <div className="hub-stars" role="group" aria-label="我的评分">
+        <div className="hub-stars" role="group" aria-label={tr('我的评分')}>
           {[1, 2, 3, 4, 5].map((n) => (
             <button
               key={n}
               disabled={disabled || pending}
               aria-pressed={row.myRating === n}
-              aria-label={n + ' 星'}
-              title={row.myRating === n ? '撤销评分' : '评 ' + n + ' 星'}
+              aria-label={tr('{0} 星', n)}
+              title={row.myRating === n ? tr('撤销评分') : tr('评 {0} 星', n)}
               onClick={row.myRating === n ? reset : () => vote({ action: 'rate', value: n })}
             >
               <Star size={15} fill={row.myRating >= n ? 'currentColor' : 'none'} />
             </button>
           ))}
           {row.myRating > 0 && (
-            <button aria-label="撤销评分" title="撤销评分" disabled={disabled || pending} onClick={reset}>
+            <button aria-label={tr('撤销评分')} title={tr('撤销评分')} disabled={disabled || pending} onClick={reset}>
               <X size={13} />
             </button>
           )}
         </div>
         <small className="hub-score">
-          {row.ratingCount ? score(row) + ' 分 · ' + row.ratingCount + ' 次评分' : '暂无评分'}
+          {row.ratingCount ? tr('{0} 分 · {1} 次评分', score(row), row.ratingCount) : tr('暂无评分')}
         </small>
       </div>
       {(error || stats.warning) && (
         <div role="status" className="hub-feedback-note">
-          {error || stats.warning}
+          {tr(error) || tr(stats.warning)}
         </div>
       )}
     </>

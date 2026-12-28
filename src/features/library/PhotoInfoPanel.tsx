@@ -1,3 +1,4 @@
+import { cameraTime, locale, tr } from '../../i18n/index'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Info, X } from 'lucide-react'
@@ -13,14 +14,21 @@ type Props = {
   close: () => void
 }
 
+function displayValue(name: string, value: string) {
+  if (['文件类型', '收藏', '色标', '状态'].includes(name))
+    return value.split(' · ').map((part) => tr(part)).join(' · ')
+  if (name === '拍摄时间' && locale() === 'en-US') return cameraTime(value)
+  return value
+}
+
 function InfoRows({ rows, label }: { rows: InfoRow[]; label: string }) {
   if (!rows.length) return null
   return (
-    <dl aria-label={label}>
+    <dl aria-label={tr(label)}>
       {rows.map(([name, value]) => (
         <div key={name}>
-          <dt>{name}</dt>
-          <dd>{value}</dd>
+          <dt>{tr(name)}</dt>
+          <dd>{displayValue(name, value)}</dd>
         </div>
       ))}
     </dl>
@@ -79,15 +87,15 @@ export default function PhotoInfoPanel({ host, photo, context, close }: Props) {
     <section
       ref={panel}
       className="fs-info"
-      aria-label="照片信息"
+      aria-label={tr('照片信息')}
       onKeyDown={(e) => {
         if (['Tab', ' ', 'Enter'].includes(e.key)) e.stopPropagation()
       }}
     >
       <header>
         <Info size={15} />
-        <strong>照片信息</strong>
-        <button type="button" aria-label="关闭照片信息" title="关闭照片信息 Esc" onClick={close}>
+        <strong>{tr('照片信息')}</strong>
+        <button type="button" aria-label={tr('关闭照片信息')} title={tr('关闭照片信息 Esc')} onClick={close}>
           <X size={15} />
         </button>
       </header>
@@ -95,7 +103,7 @@ export default function PhotoInfoPanel({ host, photo, context, close }: Props) {
         <b title={rows.name} aria-live="polite">
           {rows.name}
         </b>
-        {context && <small>右键查看，当前选择未改变</small>}
+        {context && <small>{tr('右键查看，当前选择未改变')}</small>}
       </div>
       <InfoRows label="文件信息" rows={rows.file} />
       <InfoRows label="相机信息" rows={rows.camera} />

@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useMemo, useRef, useState, type PointerEvent } from 'react'
 import { WandSparkles } from 'lucide-react'
 import {
@@ -61,7 +62,7 @@ function LevelChart({ value, channel, path, onChange }: Block<Level> & { channel
   return (
     <div
       className="fin-chart"
-      title="当前预览直方图 · 拖动黑、灰、白标记调整输入色阶"
+      title={tr('当前预览直方图 · 拖动黑、灰、白标记调整输入色阶')}
       onPointerDown={(evt) => {
         if (!evt.isPrimary || evt.button !== 0) return
         const x = xOf(evt)
@@ -84,7 +85,7 @@ function LevelChart({ value, channel, path, onChange }: Block<Level> & { channel
       <svg
         viewBox="0 0 255 75"
         role="img"
-        aria-label={labels[channel] + ' 预览直方图和色阶映射'}
+        aria-label={tr('{0} 预览直方图和色阶映射', tr(labels[channel]))}
         preserveAspectRatio="none"
       >
         {[64, 128, 192].map((x) => (
@@ -125,6 +126,7 @@ export default function Levels({
       <Control
         name={name}
         full={labels[channel] + ' ' + name}
+        accessibleName={tr(labels[channel]) + ' ' + tr(name)}
         min={min}
         max={max}
         value={selected[k]}
@@ -140,34 +142,34 @@ export default function Levels({
   return (
     <>
       <div className="fin-row">
-        <div className="fin-segment" role="group" aria-label="色阶通道">
+        <div className="fin-segment" role="group" aria-label={tr('色阶通道')}>
           {channels.map((k) => (
             <button
               key={k}
               type="button"
-              aria-label={labels[k] + '色阶'}
+              aria-label={tr('{0}色阶', tr(labels[k]))}
               aria-pressed={channel === k}
               style={{ color: colors[k] }}
               onClick={() => set(k)}
             >
-              {labels[k]}
+              {tr(labels[k])}
               {hasLevel(value[k]) && <i />}
             </button>
           ))}
         </div>
         <button
-          title="按当前预览自动估计输入黑白场，两端各忽略 0.3%"
+          title={tr('按当前预览自动估计输入黑白场，两端各忽略 0.3%')}
           type="button"
-          aria-label="自动色阶"
+          aria-label={tr('自动色阶')}
           className="fin-auto"
           disabled={!auto}
           onClick={() => auto && update(auto, '自动色阶 · ' + labels[channel])}
         >
           <WandSparkles size={13} />
-          自动
+          {tr('自动')}
         </button>
         <Reset
-          title={labels[channel] + '色阶'}
+          title={tr('{0}色阶', tr(labels[channel]))}
           active={hasLevel(selected)}
           onClick={() => update(neutral, '重置' + labels[channel] + '色阶')}
         />

@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useMemo, useState } from 'react'
 import { Brush, ChevronDown, RotateCcw, ScanLine, Shirt, ShieldCheck } from 'lucide-react'
 import { Fold, Slider } from '../editor/Adjust'
@@ -182,7 +183,7 @@ export default function GarmentPanel(props: Props) {
         (canDetect ? (
           <button className="mask-scan" onClick={() => detect()}>
             <ScanLine size={15} />
-            识别衣物
+            {tr('识别衣物')}
           </button>
         ) : (
           <ModelNeeded ids={['segment']} open={open} title="安装智能选区" />
@@ -190,19 +191,19 @@ export default function GarmentPanel(props: Props) {
       {!value && (
         <button className="garment-manual" onClick={manual}>
           <Brush size={14} />
-          手动选择衣物
+          {tr('手动选择衣物')}
         </button>
       )}
       {(canDetect || value) && (
-        <div className="garment-quick" role="group" aria-label="衣物快捷方案">
+        <div className="garment-quick" role="group" aria-label={tr('衣物快捷方案')}>
           {garmentQuick.map(([name, settings]) => (
             <button
               key={name}
-              title={'应用「' + name + '」并替换衣物参数，保留选区'}
+              title={tr('应用「{0}」并替换衣物参数，保留选区', tr(name))}
               aria-pressed={value ? matchesGarment(value, settings) : false}
               onClick={() => quick(name, settings)}
             >
-              {name}
+              {tr(name)}
             </button>
           ))}
         </div>
@@ -210,13 +211,13 @@ export default function GarmentPanel(props: Props) {
     </div>
   )
   return (
-    <section className={'garment-panel' + (embedded ? ' embedded' : '')} aria-label="衣物精修">
+    <section className={'garment-panel' + (embedded ? ' embedded' : '')} aria-label={tr('衣物精修')}>
       <div className="panel-title">
         <span>
           <Shirt size={16} />
-          衣物精修
+          {tr('衣物精修')}
         </span>
-        <button title="移除衣物精修" aria-label="移除衣物精修" disabled={!value} onClick={reset}>
+        <button title={tr('移除衣物精修')} aria-label={tr('移除衣物精修')} disabled={!value} onClick={reset}>
           <RotateCcw size={15} />
         </button>
       </div>
@@ -224,26 +225,26 @@ export default function GarmentPanel(props: Props) {
       {value && (
         <>
           <div className="garment-scope">
-            <div className="garment-switch" role="group" aria-label="衣物作用范围">
+            <div className="garment-switch" role="group" aria-label={tr('衣物作用范围')}>
               {(Object.keys(garmentRanges) as GarmentRange[]).map((id) => (
                 <button
                   key={id}
                   aria-pressed={(value.range ?? 'all') === id}
                   onClick={() => commit({ ...value, range: id }, '衣物范围 · ' + garmentRanges[id])}
                 >
-                  {garmentRanges[id]}
+                  {tr(garmentRanges[id])}
                 </button>
               ))}
             </div>
             <MaskTools layer="garment" controls={props} />
             {showing && (
-              <div className="garment-legend" role="group" aria-label="去皱分区">
-                去皱分区
+              <div className="garment-legend" role="group" aria-label={tr('去皱分区')}>
+                {tr('去皱分区')}
                 {parts.slice(1).map((name) => (
                   <button
                     key={name}
                     type="button"
-                    aria-label={(name === '上衣' ? '红色' : '蓝色') + name + '去皱'}
+                    aria-label={tr('{0}{1}去皱', (name === '上衣' ? tr('红色') : tr('蓝色')), tr(name))}
                     aria-pressed={part === name}
                     onClick={() => {
                       choose(name)
@@ -251,32 +252,32 @@ export default function GarmentPanel(props: Props) {
                     }}
                   >
                     <i aria-hidden="true" className={name === '上衣' ? 'upper' : 'lower'} />
-                    {name}
+                    {tr(name)}
                   </button>
                 ))}
-                <span>{divider.automatic ? '按姿态' : directions[from] + ' ' + dividerPosition + '%'}</span>
+                <span>{divider.automatic ? tr('按姿态') : tr(directions[from]) + ' ' + dividerPosition + '%'}</span>
               </div>
             )}
             {covered && (
               <div className="garment-protect">
                 <button
-                  aria-label="保护手持物"
+                  aria-label={tr('保护手持物')}
                   title={
                     canSelectObject
-                      ? '点选花束、手袋等物件，从衣物选区中排除'
-                      : '用擦除画笔保护花束、手袋等物件，无需安装模型'
+                      ? tr('点选花束、手袋等物件，从衣物选区中排除')
+                      : tr('用擦除画笔保护花束、手袋等物件，无需安装模型')
                   }
                   onClick={protect}
                 >
                   <ShieldCheck size={14} />
-                  保护手持物<small>{canSelectObject ? '点选物件' : '画笔擦除'}</small>
+                  {tr('保护手持物')}<small>{canSelectObject ? tr('点选物件') : tr('画笔擦除')}</small>
                 </button>
                 {!canSelectObject && (
                   <button
-                    title="可选的 SAM 2.1 点选物件，查看后自行决定是否安装"
+                    title={tr('可选的 SAM 2.1 点选物件，查看后自行决定是否安装')}
                     onClick={() => open(['sam-encoder', 'sam-decoder'])}
                   >
-                    查看点选模型
+                    {tr('查看点选模型')}
                   </button>
                 )}
               </div>
@@ -294,53 +295,53 @@ export default function GarmentPanel(props: Props) {
                 }}
               />
             )}
-            {!covered && <p role="status">请在画面上涂出衣物，再调节效果。</p>}
-            {value.manual && <p>手绘范围没有自动皮肤分区，请避开脸部和双手。</p>}
+            {!covered && <p role="status">{tr('请在画面上涂出衣物，再调节效果。')}</p>}
+            {value.manual && <p>{tr('手绘范围没有自动皮肤分区，请避开脸部和双手。')}</p>}
             <div className="garment-links">
               {value.custom && (
                 <button
-                  title="同时清除手持物保护，恢复最初选区"
+                  title={tr('同时清除手持物保护，恢复最初选区')}
                   onClick={() => commit({ ...value, custom: undefined }, '清除衣物笔画')}
                 >
-                  清除笔画
+                  {tr('清除笔画')}
                 </button>
               )}
               {value.manual && canDetect && (
-                <button onClick={() => detect(garmentConfig(value), '改用智能衣物选区')}>改用智能选区</button>
+                <button onClick={() => detect(garmentConfig(value), '改用智能衣物选区')}>{tr('改用智能选区')}</button>
               )}
               {hasGarment(value) && (
                 <button onClick={() => commit(withGarmentSettings(value, {}), '重置衣物参数')}>
-                  重置参数
+                  {tr('重置参数')}
                 </button>
               )}
             </div>
           </div>
           <Fold title="衣物去皱" reveal={revealPart} onReveal={() => reveal(false)}>
-            <div className="garment-switch" role="group" aria-label="去皱部位">
+            <div className="garment-switch" role="group" aria-label={tr('去皱部位')}>
               {parts.map((name) => (
                 <button key={name} aria-pressed={part === name} onClick={() => choose(name)}>
-                  {name}
+                  {tr(name)}
                 </button>
               ))}
             </div>
             {part !== '整体' && (
               <>
                 <div className="garment-divider">
-                  <span>{divider.automatic ? '按肩胯定位' : '手动分界 · ' + directions[from]}</span>
+                  <span>{divider.automatic ? tr('按肩胯定位') : tr('手动分界 · {0}', tr(directions[from]))}</span>
                   {divider.automatic && (
-                    <button onClick={() => boundary(defaultDivider, true)}>改为手动</button>
+                    <button onClick={() => boundary(defaultDivider, true)}>{tr('改为手动')}</button>
                   )}
                   {!divider.automatic && (divider.hasPose || pose) && (
-                    <button onClick={autoWaist}>按姿态分界</button>
+                    <button onClick={autoWaist}>{tr('按姿态分界')}</button>
                   )}
                   {!divider.hasPose && !pose && (
-                    <button onClick={() => open(['pose-lite'], 'pose')}>安装姿态模型</button>
+                    <button onClick={() => open(['pose-lite'], 'pose')}>{tr('安装姿态模型')}</button>
                   )}
                   <button
                     aria-pressed={showing}
                     onClick={() => onOverlay(showing ? false : { layer: 'garment' })}
                   >
-                    看分界
+                    {tr('看分界')}
                   </button>
                 </div>
                 {!divider.automatic && (
@@ -360,11 +361,11 @@ export default function GarmentPanel(props: Props) {
             <details>
               <summary>
                 <ChevronDown size={13} />
-                精细调节
+                {tr('精细调节')}
               </summary>
               {fold('fine', '细褶皱')}
               {fold('coarse', '粗褶皱')}
-              <p>强度显示所选部位的平均值。拖动主滑杆会统一细、粗褶皱。</p>
+              <p>{tr('强度显示所选部位的平均值。拖动主滑杆会统一细、粗褶皱。')}</p>
             </details>
             {slider('texture')}
             {slider('edge')}
@@ -378,18 +379,18 @@ export default function GarmentPanel(props: Props) {
             <details className="garment-dye">
               <summary>
                 <ChevronDown size={13} />
-                本地换色
+                {tr('本地换色')}
                 {!!value.dye && (
                   <span style={{ backgroundColor: 'hsl(' + (value.dyeHue ?? defaultDyeHue) + ' 65% 56%)' }} />
                 )}
               </summary>
-              <div role="group" aria-label="衣物目标颜色">
+              <div role="group" aria-label={tr('衣物目标颜色')}>
                 {dyes.map(([name, hue]) => (
                   <button
                     key={hue}
-                    aria-label={name}
+                    aria-label={tr(name)}
                     aria-pressed={!!value.dye && (value.dyeHue ?? defaultDyeHue) === hue}
-                    title={name}
+                    title={tr(name)}
                     style={{ backgroundColor: 'hsl(' + hue + ' 65% 56%)' }}
                     onClick={() => recolour(hue, true)}
                   />
@@ -406,7 +407,7 @@ export default function GarmentPanel(props: Props) {
                 onCommit={(v) => recolour(v, true)}
               />
               {slider('dye')}
-              <p>选色后直接预览。强度归零可恢复原色。</p>
+              <p>{tr('选色后直接预览。强度归零可恢复原色。')}</p>
             </details>
             {slider('white')}
             {slider('dark')}
@@ -426,7 +427,7 @@ export default function GarmentPanel(props: Props) {
             }}
           >
             <Shirt size={15} />
-            AI 服装换色
+            {tr('AI 服装换色')}
           </button>
         </div>
       )}

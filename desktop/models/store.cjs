@@ -377,6 +377,7 @@ function createModelStore({ dir, manifest, onEvent = () => {}, transport }) {
     }
   }
   return {
+    get busy() { return jobs.size > 0 },
     async list() {
       listing ??= Promise.all([...rows.values()].map(inspect))
         .then(() => [...states.values()])

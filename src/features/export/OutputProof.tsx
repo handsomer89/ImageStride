@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Maximize, ScanSearch, X, ZoomIn } from 'lucide-react'
@@ -18,15 +19,15 @@ export default function OutputProof(props: Props & { disabled: boolean }) {
       <button
         type="button"
         className="ex-proof-open"
-        aria-label="放大检查"
+        aria-label={tr('放大检查')}
         aria-haspopup="dialog"
-        title="查看本张已编码的成片"
+        title={tr('查看本张已编码的成片')}
         disabled={props.disabled}
         onClick={() => inspect(true)}
       >
         <span>
           <ZoomIn size={15} />
-          放大检查
+          {tr('放大检查')}
         </span>
       </button>
       {open && <Inspector {...props} close={() => inspect(false)} />}
@@ -166,7 +167,7 @@ function Inspector({ file, name, quality, look, close }: Props & { close: () => 
     <dialog
       ref={dialog}
       className="ep-dialog"
-      aria-label="成片检查"
+      aria-label={tr('成片检查')}
       onKeyDown={keys}
       onKeyUp={(event) => event.stopPropagation()}
       onCancel={(event) => {
@@ -177,25 +178,25 @@ function Inspector({ file, name, quality, look, close }: Props & { close: () => 
     >
       <header>
         <ScanSearch size={17} />
-        <strong>成片检查</strong>
+        <strong>{tr('成片检查')}</strong>
         <span className="ep-file" title={name}>
           {name}
         </span>
-        <span className="ep-spec" title={blob.size + ' 字节'}>
+        <span className="ep-spec" title={tr('{0} 字节', blob.size)}>
           {width} × {height} px · {png ? 'PNG' : 'JPEG ' + (file.quality ?? quality) + '%'} ·{' '}
           {fileSize(blob.size)}
         </span>
-        <button type="button" aria-label="关闭成片检查" title="返回导出设置（Esc）" onClick={close}>
+        <button type="button" aria-label={tr('关闭成片检查')} title={tr('返回导出设置（Esc）')} onClick={close}>
           <X size={17} />
         </button>
       </header>
-      <div ref={viewport} className="ep-viewport" role="region" aria-label="检查成片细节" tabIndex={0}>
+      <div ref={viewport} className="ep-viewport" role="region" aria-label={tr('检查成片细节')} tabIndex={0}>
         <canvas
           ref={canvas}
           hidden={!bitmap}
           width={w}
           height={h}
-          aria-label={png ? 'PNG 成片' : 'JPEG 成片'}
+          aria-label={png ? tr('PNG 成片') : tr('JPEG 成片')}
           data-actual={actual}
           data-pan={canPan}
           className={png ? 'is-png' : undefined}
@@ -243,27 +244,27 @@ function Inspector({ file, name, quality, look, close }: Props & { close: () => 
             drag.current = null
           }}
         />
-        {bitmap === undefined && <span role="status">正在读取成片…</span>}
-        {bitmap === null && <span role="alert">无法放大此成片。请返回导出设置后重试。</span>}
+        {bitmap === undefined && <span role="status">{tr('正在读取成片…')}</span>}
+        {bitmap === null && <span role="alert">{tr('无法放大此成片。请返回导出设置后重试。')}</span>}
       </div>
       <footer>
-        <div className="ep-zoom" role="group" aria-label="查看比例">
+        <div className="ep-zoom" role="group" aria-label={tr('查看比例')}>
           <button
             type="button"
-            aria-label="适应窗口"
+            aria-label={tr('适应窗口')}
             aria-keyshortcuts="0"
-            title="适应窗口（0）"
+            title={tr('适应窗口（0）')}
             disabled={!bitmap}
             aria-pressed={!actual}
             onClick={() => zoom(null)}
           >
             <Maximize size={14} />
-            适应
+            {tr('适应')}
           </button>
           <button
             type="button"
             aria-keyshortcuts="1"
-            title="成片 1 像素对应屏幕 1 像素（1）"
+            title={tr('成片 1 像素对应屏幕 1 像素（1）')}
             disabled={!bitmap}
             aria-pressed={actual}
             onClick={() => zoom(center ?? { x: width / 2, y: height / 2 })}
@@ -272,13 +273,13 @@ function Inspector({ file, name, quality, look, close }: Props & { close: () => 
           </button>
         </div>
         <span className="ep-help">
-          {actual ? (canPan ? '拖动或方向键平移 · 双击适应' : '实际像素 · 双击适应') : '双击局部查看实际像素'}
+          {actual ? (canPan ? tr('拖动或方向键平移 · 双击适应') : tr('实际像素 · 双击适应')) : tr('双击局部查看实际像素')}
         </span>
         <span className="ep-look" title={look}>
-          {look ?? '按当前编辑'}
+          {look ?? tr('按当前编辑')}
         </span>
         <button type="button" className="ep-back" onClick={close}>
-          返回导出
+          {tr('返回导出')}
         </button>
       </footer>
     </dialog>,

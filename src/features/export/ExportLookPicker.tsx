@@ -1,3 +1,5 @@
+import { aspectTitle, folderTitle, labelList, presetTitle } from '../presets/display'
+import { locale, tr } from '../../i18n/index'
 import { useState } from 'react'
 import type { Preset } from '../../core/model'
 import { presetIncludes } from '../../core/presets/capture'
@@ -43,11 +45,11 @@ export default function ExportLookPicker({
   const missing = preset && loaded ? modelRequirements(preset).filter((id) => !installed(id)) : []
   const names = missing.map((id) => catalog.find((entry) => entry.id === id)?.name ?? id)
   return (
-    <section className="ex-look" aria-label="导出修图预设">
+    <section className="ex-look" aria-label={tr('导出修图预设')}>
       <label className="ex-field">
-        <span>修图预设</span>
+        <span>{tr('修图预设')}</span>
         <select
-          aria-label="导出时套用预设"
+          aria-label={tr('导出时套用预设')}
           disabled={locked}
           value={value?.id ?? ''}
           onChange={(event) => {
@@ -55,12 +57,12 @@ export default function ExportLookPicker({
             onChange(item && { id: item.id, preset: item.preset, protect: value?.protect ?? true })
           }}
         >
-          <option value="">按当前编辑</option>
+          <option value="">{tr('按当前编辑')}</option>
           {groups.map(({ label, items }) => (
-            <optgroup label={label} key={label}>
+            <optgroup label={folderTitle(label, items)} key={label}>
               {items.map((item) => (
                 <option value={item.id} key={item.id}>
-                  {item.preset.name}
+                  {presetTitle(item.preset)}
                 </option>
               ))}
             </optgroup>
@@ -77,25 +79,26 @@ export default function ExportLookPicker({
                 checked={value.protect}
                 onChange={(event) => onChange({ ...value, protect: event.target.checked })}
               />
-              保留手调
+              {tr('保留手调')}
             </label>
-            <small>{locked ? '重试沿用此预设' : '仅输出 ' + count + ' 张 · 不改图库'}</small>
+            <small>{locked ? tr('重试沿用此预设') : tr('仅输出 {0} 张 · 不改图库', count)}</small>
           </div>
-          <small>包含{presetIncludes(value.preset).join('、')}</small>
+          <small>{tr('包含{0}', labelList(presetIncludes(value.preset)))}</small>
           {!!value.preset.cropRatio && (
             <small>
-              {ratioLabel(value.preset.cropRatio)} ·{' '}
-              {value.protect ? '保留手动裁剪' : '按每张照片的构图中心重新取景'}
+              {aspectTitle(ratioLabel(value.preset.cropRatio))} ·{' '}
+              {value.protect ? tr('保留手动裁剪') : tr('按每张照片的构图中心重新取景')}
             </small>
           )}
           {value.preset.detail && !savedSize && (
-            <small className="ex-look-warning">超清以「输出尺寸」为准，当前未使用预设中的放大参数。</small>
+            <small className="ex-look-warning">{tr('超清以「输出尺寸」为准，当前未使用预设中的放大参数。')}</small>
           )}
           {!!missing.length && (
             <small className="ex-look-warning" role="status">
-              缺少{names.join('、')}。{missingModelNotes(value.preset, missing).details}
+              {tr('缺少{0}。{1}', labelList(names), missingModelNotes(value.preset, missing).details)}
+              {locale() === 'en-US' && ' '}
               <button type="button" className="ex-models" onClick={() => onModels(missing)}>
-                打开模型中心
+                {tr('打开模型中心')}
               </button>
             </small>
           )}

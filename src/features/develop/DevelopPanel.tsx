@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useRef, useState } from 'react'
 import {
   Aperture,
@@ -215,18 +216,18 @@ export default function DevelopPanel({
     <div className="ac-panel" ref={panel}>
       <div className="ac-top">
         <div className="panel-title">
-          <span>调色 {photo.raw && <em>RAW</em>}</span>
+          <span>{tr('调色')} {photo.raw && <em>RAW</em>}</span>
           {onMatchColor && (
             <button
               type="button"
               className="ac-match"
-              aria-label="多图色彩统一"
+              aria-label={tr('多图色彩统一')}
               aria-haspopup="dialog"
-              title="多图色彩统一 · 选一张照片作参考，分别匹配曝光、白平衡和影调"
+              title={tr('多图色彩统一 · 选一张照片作参考，分别匹配曝光、白平衡和影调')}
               onClick={onMatchColor}
             >
               <Images size={14} />
-              多图对色
+              {tr('多图对色')}
             </button>
           )}
           <button
@@ -237,22 +238,22 @@ export default function DevelopPanel({
             }}
           >
             <WandSparkles size={14} />
-            自动
+            {tr('自动')}
           </button>
         </div>
         <div className="ac-hist">
           <Histogram image={processed} />
           <button
-            title="显示阴影剪切 · 蓝色"
-            aria-label="阴影剪切警告"
+            title={tr('显示阴影剪切 · 蓝色')}
+            aria-label={tr('阴影剪切警告')}
             aria-pressed={active === 'shadows' || active === 'clipping'}
             onClick={() => clip('shadows')}
           >
             <Triangle size={12} />
           </button>
           <button
-            title="显示高光溢出 · 红色"
-            aria-label="高光溢出警告"
+            title={tr('显示高光溢出 · 红色')}
+            aria-label={tr('高光溢出警告')}
             aria-pressed={active === 'highlights' || active === 'clipping'}
             onClick={() => clip('highlights')}
           >
@@ -277,9 +278,9 @@ export default function DevelopPanel({
         >
           <div className="ac-profile">
             <label>
-              <span>影调曲线</span>
+              <span>{tr('影调曲线')}</span>
               <select
-                aria-label="RAW 影调"
+                aria-label={tr('RAW 影调')}
                 value={v.profile?.kind ?? ''}
                 onChange={(e) => {
                   const id = e.target.value as ProfileId | ''
@@ -289,10 +290,10 @@ export default function DevelopPanel({
                   update(next, 'RAW 影调 · ' + (id ? profileLabels[id] : '原始解码'))
                 }}
               >
-                <option value="">原始解码</option>
+                <option value="">{tr('原始解码')}</option>
                 {Object.entries(profileLabels).map(([id, label]) => (
                   <option key={id} value={id}>
-                    {label}
+                    {tr(label)}
                   </option>
                 ))}
               </select>
@@ -312,7 +313,7 @@ export default function DevelopPanel({
             )}
             <label
               className="ac-recover"
-              title="从 RAW 重新解码，压缩强光，保留白纱和花瓣的层次。原始传感器已经过曝的部分无法完全恢复。"
+              title={tr('从 RAW 重新解码，压缩强光，保留白纱和花瓣的层次。原始传感器已经过曝的部分无法完全恢复。')}
             >
               <input
                 type="checkbox"
@@ -324,8 +325,8 @@ export default function DevelopPanel({
                   update(next, next.recover ? '开启 RAW 高光保护' : '关闭 RAW 高光保护')
                 }}
               />
-              高光保护
-              <small>重新解码 RAW</small>
+              {tr('高光保护')}
+              <small>{tr('重新解码 RAW')}</small>
             </label>
           </div>
         </DevelopSection>
@@ -337,7 +338,7 @@ export default function DevelopPanel({
             <div className="ac-choice ac-balance">
               <select
                 value={selected}
-                aria-label="白平衡预设"
+                aria-label={tr('白平衡预设')}
                 onChange={(e) => {
                   const i = +e.target.value
                   if (!wb[i]) return
@@ -346,18 +347,18 @@ export default function DevelopPanel({
                 }}
               >
                 <option value={-1} disabled>
-                  自定义
+                  {tr('自定义')}
                 </option>
                 {wb.map(([name], i) => (
                   <option key={name} value={i}>
-                    {name}
+                    {tr(name)}
                   </option>
                 ))}
               </select>
               <button
                 type="button"
-                aria-label="白平衡吸管"
-                title="在原片上取中性灰"
+                aria-label={tr('白平衡吸管')}
+                title={tr('在原片上取中性灰')}
                 aria-pressed={sampling}
                 onClick={() => sample(!sampling)}
               >
@@ -378,8 +379,8 @@ export default function DevelopPanel({
               aria-pressed={!!edit.softExposure}
               title={
                 edit.softExposure
-                  ? '提亮时保留更多高光层次，点击切换到线性曝光'
-                  : '当前为线性曝光，点击柔化亮部过渡'
+                  ? tr('提亮时保留更多高光层次，点击切换到线性曝光')
+                  : tr('当前为线性曝光，点击柔化亮部过渡')
               }
               onClick={() =>
                 onChange(
@@ -389,7 +390,7 @@ export default function DevelopPanel({
               }
             >
               {edit.softExposure ? <SquareCheck size={14} /> : <Square size={14} />}
-              柔和曝光
+              {tr('柔和曝光')}
             </button>
           )
         }
@@ -416,13 +417,13 @@ export default function DevelopPanel({
                 type="button"
                 className="ac-denoise"
                 disabled={controls.estimating}
-                title={controls.estimating ? '正在读取原片' : '按首选算法自动降噪，并展开细节参数'}
+                title={controls.estimating ? tr('正在读取原片') : tr('按首选算法自动降噪，并展开细节参数')}
                 onClick={() => {
                   reveal('细节 · 降噪')
                   controls.auto()
                 }}
               >
-                一键降噪
+                {tr('一键降噪')}
               </button>
             )}
             <button
@@ -432,10 +433,10 @@ export default function DevelopPanel({
                 reveal('细节 · 降噪')
                 setReview(v)
               }}
-              title="查看原片局部降噪前后"
+              title={tr('查看原片局部降噪前后')}
             >
               <Focus size={14} />
-              100% 对比
+              {tr('100% 对比')}
             </button>
           </>
         }
@@ -468,8 +469,8 @@ export default function DevelopPanel({
             <button
               type="button"
               className="reset"
-              aria-label="选择超清算法"
-              title="选择超清算法"
+              aria-label={tr('选择超清算法')}
+              title={tr('选择超清算法')}
               onClick={() => open([], 'upscale')}
             >
               <SlidersHorizontal size={14} />
@@ -487,9 +488,9 @@ export default function DevelopPanel({
           />
         ) : (
           <div className="detail-note">
-            当前为 {cropped.width} × {cropped.height}。裁至 838 万像素以内且长边不超过 5120 像素可用。
+            {tr('当前为')} {cropped.width} × {cropped.height}{tr('。裁至 838 万像素以内且长边不超过 5120 像素可用。')}
             <button type="button" onClick={onCrop}>
-              前往裁剪
+              {tr('前往裁剪')}
             </button>
           </div>
         )}
@@ -511,11 +512,11 @@ export default function DevelopPanel({
         <div className="ac-short">
           <button onClick={() => onLight('lighting')}>
             <SunMedium size={14} />
-            光影重塑
+            {tr('光影重塑')}
           </button>
           <button onClick={() => onLight('lens')}>
             <Aperture size={14} />
-            镜头虚化
+            {tr('镜头虚化')}
           </button>
         </div>
       </DevelopSection>

@@ -2,6 +2,7 @@
 
 const fs = require('node:fs')
 const path = require('node:path')
+const { tr } = require('./locale.cjs')
 const { createHash, randomUUID } = require('node:crypto')
 
 const url = 'stride://editor/agreement.html'
@@ -11,7 +12,7 @@ const escape = (text) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').r
 
 function readText(file) {
   const text = new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(file)).replace(/\r\n?/g, '\n')
-  if (!text.trim() || text.includes('\0')) throw Error('协议文件内容无效，请重新安装 ImageStride。')
+  if (!text.trim() || text.includes('\0')) throw Error(tr('协议文件内容无效，请重新安装 ImageStride。'))
   return text
 }
 function termsAt(root) {
@@ -63,6 +64,7 @@ function pageFor(terms, updated) {
   const nonce = randomUUID().replaceAll('-', '')
   const values = {
     nonce,
+    labels: JSON.stringify(require('./agreement/en-US.json')).replaceAll('<', '\\u003c'),
     style: load('style.css'),
     script: load('gate.js'),
     title: updated ? '条款已更新' : '欢迎使用 ImageStride',
@@ -136,7 +138,7 @@ function createAgreement({ app, dir }) {
             event.senderFrame.url !== url ||
             typeof decision !== 'boolean'
           )
-            throw Error('无效的协议确认请求')
+            throw Error(tr('无效的协议确认请求'))
           if (!decision) {
             finish(false)
             win.close()

@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import {
   useEffect,
   useLayoutEffect,
@@ -497,7 +498,7 @@ function Review({ photo, iso, settings, render, onApply, onClose, controls }: Pr
     <dialog
       ref={dialog}
       className="noise-review"
-      aria-label="降噪细节对比"
+      aria-label={tr('降噪细节对比')}
       onCancel={(event) => {
         event.preventDefault()
         event.stopPropagation()
@@ -529,21 +530,21 @@ function Review({ photo, iso, settings, render, onApply, onClose, controls }: Pr
     >
       <header className="nr-head">
         <Focus size={17} />
-        <strong>降噪细节对比</strong>
+        <strong>{tr('降噪细节对比')}</strong>
         <span title={photo.name}>{photo.name}</span>
         {image && (
           <small>
             {image.width} × {image.height} px
           </small>
         )}
-        <button type="button" aria-label="关闭降噪对比" onClick={() => leave()}>
+        <button type="button" aria-label={tr('关闭降噪对比')} onClick={() => leave()}>
           <X size={17} />
         </button>
       </header>
       <div className="nr-body">
         <section className="nr-main">
           <div className="nr-toolbar">
-            <div className="nr-segment" role="group" aria-label="预览倍率">
+            <div className="nr-segment" role="group" aria-label={tr('预览倍率')}>
               {[1, 2].map((n) => (
                 <button type="button" key={n} aria-pressed={n === zoom} onClick={() => magnify(n)}>
                   {n * 100}%
@@ -552,25 +553,25 @@ function Review({ photo, iso, settings, render, onApply, onClose, controls }: Pr
             </div>
             <button type="button" onClick={recenter}>
               <Crosshair size={14} />
-              居中
+              {tr('居中')}
             </button>
-            <div className="nr-segment" role="group" aria-label="比较方式">
+            <div className="nr-segment" role="group" aria-label={tr('比较方式')}>
               <button type="button" aria-pressed={!side} onClick={() => sideBySide(false)}>
                 <SquareSplitHorizontal size={14} />
-                滑动对比
+                {tr('滑动对比')}
               </button>
               <button type="button" aria-pressed={side} onClick={() => sideBySide(true)}>
                 <Columns2 size={14} />
-                并排对比
+                {tr('并排对比')}
               </button>
             </div>
             <button
               type="button"
               aria-pressed={difference}
-              title="查看四倍像素差异，不改变输出"
+              title={tr('查看四倍像素差异，不改变输出')}
               onClick={() => setDifference((v) => !v)}
             >
-              差异 ×4
+              {tr('差异 ×4')}
             </button>
           </div>
           <div ref={area} className="nr-view" aria-busy={busy}>
@@ -578,7 +579,7 @@ function Review({ photo, iso, settings, render, onApply, onClose, controls }: Pr
               <div
                 className={'nr-pair' + (side ? ' nr-side' : '')}
                 role="group"
-                aria-label="拖动查看原图局部"
+                aria-label={tr('拖动查看原图局部')}
                 tabIndex={0}
                 onPointerDown={(e) => pan(e, false)}
                 {...gesture}
@@ -588,13 +589,13 @@ function Review({ photo, iso, settings, render, onApply, onClose, controls }: Pr
                     ref={before}
                     width={box.w}
                     height={box.h}
-                    aria-label="降噪前"
+                    aria-label={tr('降噪前')}
                     style={{
                       clipPath: side || held || !show ? undefined : 'inset(0 ' + (100 - split) + '% 0 0)',
                     }}
                   />
                   {(!show || side || held || split > 16) && (
-                    <span>{held || !show ? '原片' : tile?.classic ? '经典降噪' : '降噪前'}</span>
+                    <span>{held || !show ? tr('原片') : tile?.classic ? tr('经典降噪') : tr('降噪前')}</span>
                   )}
                 </div>
                 <div className="nr-picture nr-result" style={display}>
@@ -602,7 +603,7 @@ function Review({ photo, iso, settings, render, onApply, onClose, controls }: Pr
                     ref={after}
                     width={box.w}
                     height={box.h}
-                    aria-label="降噪后"
+                    aria-label={tr('降噪后')}
                     hidden={!show || held}
                     style={{ clipPath: side ? undefined : 'inset(0 0 0 ' + split + '%)' }}
                   />
@@ -610,16 +611,16 @@ function Review({ photo, iso, settings, render, onApply, onClose, controls }: Pr
                   {((side && held) || (show && (side || (!held && split < 84)))) && (
                     <span>
                       {held
-                        ? '原片'
+                        ? tr('原片')
                         : !fresh
-                          ? '上次结果'
+                          ? tr('上次结果')
                           : difference
-                            ? '差异 ×4'
+                            ? tr('差异 ×4')
                             : tile?.classic
                               ? settings.luminance || settings.colorNoise || settings.blotches
-                                ? '混合降噪'
-                                : 'AI 降噪'
-                              : '降噪后'}
+                                ? tr('混合降噪')
+                                : tr('AI 降噪')
+                              : tr('降噪后')}
                     </span>
                   )}
                 </div>
@@ -628,7 +629,7 @@ function Review({ photo, iso, settings, render, onApply, onClose, controls }: Pr
                     className="nr-divider"
                     role="slider"
                     tabIndex={0}
-                    aria-label="降噪对比位置"
+                    aria-label={tr('降噪对比位置')}
                     aria-valuenow={Math.round(split)}
                     aria-valuemin={0}
                     aria-valuemax={100}
@@ -663,7 +664,7 @@ function Review({ photo, iso, settings, render, onApply, onClose, controls }: Pr
             {busy && !moving && (
               <span className="nr-pending">
                 <LoaderCircle size={14} />
-                {stage === 'reading' ? '读取原片' : '局部处理中'}
+                {stage === 'reading' ? tr('读取原片') : tr('局部处理中')}
               </span>
             )}
           </div>
@@ -671,9 +672,9 @@ function Review({ photo, iso, settings, render, onApply, onClose, controls }: Pr
             <button
               type="button"
               className="nr-map"
-              aria-label="选择降噪预览区域"
+              aria-label={tr('选择降噪预览区域')}
               disabled={!image}
-              title="点击重定位，拖动选框或用方向键平移"
+              title={tr('点击重定位，拖动选框或用方向键平移')}
               onPointerDown={(e) => pan(e, true)}
               {...gesture}
             >
@@ -701,18 +702,18 @@ function Review({ photo, iso, settings, render, onApply, onClose, controls }: Pr
               )}
             </button>
             <div>
-              <b>选取局部</b>
+              <b>{tr('选取局部')}</b>
               {box && (
                 <span>
                   {box.w} × {box.h} px
                 </span>
               )}
               <p>
-                点击缩略图或拖动选框查看噪点、细纹与边缘。
+                {tr('点击缩略图或拖动选框查看噪点、细纹与边缘。')}
                 <br />
                 {photo.raw
-                  ? '两侧保留相同的 RAW 影调和高光设置，按住原图查看未处理版本。'
-                  : '按原片分辨率检查，不叠加调色、人像或裁剪。'}
+                  ? tr('两侧保留相同的 RAW 影调和高光设置，按住原图查看未处理版本。')
+                  : tr('按原片分辨率检查，不叠加调色、人像或裁剪。')}
               </p>
             </div>
             <button
@@ -736,11 +737,11 @@ function Review({ photo, iso, settings, render, onApply, onClose, controls }: Pr
               onBlur={() => hold(false)}
             >
               <Eye size={14} />
-              按住原图
+              {tr('按住原图')}
             </button>
           </div>
         </section>
-        <aside className="nr-controls" aria-label="降噪预览参数">
+        <aside className="nr-controls" aria-label={tr('降噪预览参数')}>
           {settings.neural > 0 && (
             <label className="nr-classic">
               <input
@@ -748,26 +749,26 @@ function Review({ photo, iso, settings, render, onApply, onClose, controls }: Pr
                 checked={useClassic}
                 onChange={(e) => compareClassic(e.target.checked)}
               />
-              与经典对比
+              {tr('与经典对比')}
             </label>
           )}
           {controls(levels[decodeVariant(settings)])}
         </aside>
       </div>
       <footer className="nr-foot">
-        <span role={error ? 'alert' : 'status'} title={note}>
-          {note}
+        <span role={error ? 'alert' : 'status'} title={tr(note)}>
+          {tr(note)}
         </span>
         {error && (
           <button type="button" onClick={() => attempt((n) => n + 1)}>
-            重试
+            {tr('重试')}
           </button>
         )}
         <button type="button" onClick={() => leave()}>
-          取消
+          {tr('取消')}
         </button>
         <button type="button" className="primary" disabled={!fresh} onClick={() => leave(true)}>
-          应用
+          {tr('应用')}
         </button>
       </footer>
     </dialog>

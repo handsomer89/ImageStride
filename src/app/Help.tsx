@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { BookOpen, ChevronLeft, ExternalLink, Github, X } from 'lucide-react'
 import { desktop } from '../platform/desktop'
@@ -18,11 +19,13 @@ export function Popup({
   children,
   close,
   back,
+  locked = false,
 }: {
   title: string
   children: ReactNode
   close: () => void
   back?: () => void
+  locked?: boolean
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -36,21 +39,24 @@ export function Popup({
     <dialog
       className="popup"
       ref={dialog}
-      onCancel={close}
-      aria-label={title}
+      onCancel={(event) => {
+        if (locked) event.preventDefault()
+        else close()
+      }}
+      aria-label={tr(title)}
       onClick={(e) => {
-        if (e.target === dialog.current) close()
+        if (!locked && e.target === dialog.current) close()
       }}
     >
-      <div>
+      <div inert={locked}>
         <div className="modal-head">
           {back && (
-            <button onClick={back} title="返回设置" aria-label="返回设置">
+            <button onClick={back} title={tr('返回设置')} aria-label={tr('返回设置')}>
               <ChevronLeft size={17} />
             </button>
           )}
-          <b>{title}</b>
-          <button onClick={close} aria-label="关闭">
+          <b>{tr(title)}</b>
+          <button onClick={close} aria-label={tr('关闭')}>
             <X size={17} />
           </button>
         </div>
@@ -94,12 +100,12 @@ export function Help() {
         }}
       >
         <BookOpen size={17} />
-        打开帮助文档
+        {tr('打开帮助文档')}
         <ExternalLink size={14} />
       </a>
-      {error && <p role="alert">{error}</p>}
-      <section className="is-about" aria-label="关于与许可">
-        <h2>关于与许可</h2>
+      {error && <p role="alert">{tr(error)}</p>}
+      <section className="is-about" aria-label={tr('关于与许可')}>
+        <h2>{tr('关于与许可')}</h2>
         <div className="help-brand">
           <svg viewBox="0 0 32 28" width="29" height="26" aria-hidden="true">
             <path fill="currentColor" d="M1 24 13 4h8L9 24zm12 0L25 4h7L20 24z" />
@@ -107,7 +113,7 @@ export function Help() {
           <strong>ImageStride</strong>
           <span>{desktop ? desktop.version + ' · Windows x64' : 'Web'}</span>
         </div>
-        <p>作者　<strong>handsomer89</strong>　·　© 2026　·　自有内容采用 CC BY-NC-SA 4.0</p>
+        <p>{tr('作者')}　<strong>handsomer89</strong>　{tr('·　© 2026　·　自有内容采用 CC BY-NC-SA 4.0')}</p>
         <div className="help-links">
           <a
             href={repository}
@@ -143,14 +149,14 @@ function Licenses() {
   }
   return (
     <div className="help-licenses">
-      <nav aria-label="协议和许可目录">
+      <nav aria-label={tr('协议和许可目录')}>
         {licenses.map(([title], index) => (
           <button
             key={title}
             aria-current={current === index ? 'location' : undefined}
             onClick={() => jump(index)}
           >
-            {title}
+            {tr(title)}
           </button>
         ))}
       </nav>
@@ -158,7 +164,7 @@ function Licenses() {
         ref={reader}
         className="help-reader"
         role="region"
-        aria-label="协议和许可正文"
+        aria-label={tr('协议和许可正文')}
         tabIndex={0}
         onScroll={({ currentTarget }) => {
           const sections = Array.from(currentTarget.children) as HTMLElement[]
@@ -168,7 +174,7 @@ function Licenses() {
       >
         {licenses.map(([title, text]) => (
           <section key={title}>
-            <h3>{title}</h3>
+            <h3>{tr(title)}</h3>
             <pre>{text}</pre>
           </section>
         ))}

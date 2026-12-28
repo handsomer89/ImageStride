@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.ts'
 import { analyze } from '../../engine/portrait/detect.ts'
 import { supportedBody } from '../../engine/portrait/shape.ts'
 import { midpoint, pixels, type XY } from '../../engine/portrait/shapeGeometry.ts'
@@ -122,14 +123,14 @@ export async function compareLandmarks(
   let summary: string
   if (feature === 'faces') {
     for (const face of points.faces) markFace(ctx, face, unit)
-    summary = '定位 ' + points.faces.length + ' 张脸'
+    summary = tr('定位 {0} 张脸', points.faces.length)
   } else {
     const count = (key: 'waist' | 'legs') =>
       points.bodies.filter((body) => supportedBody(body, width, height, key)).length
     for (const pose of points.bodies) markPose(ctx, pose, unit)
-    summary = points.bodies.length + ' 个姿态'
+    summary = tr('{0} 个姿态', points.bodies.length)
     if (points.bodies.length)
-      summary += ' · 可瘦腰 ' + count('waist') + ' 人 · 可瘦腿 ' + count('legs') + ' 人'
+      summary += tr(' · 可瘦腰 {0} 人 · 可瘦腿 {1} 人', count('waist'), count('legs'))
   }
   return { image: ctx.getImageData(0, 0, width, height), summary }
 }

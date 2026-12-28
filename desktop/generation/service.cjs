@@ -2,6 +2,7 @@
 
 const fs = require('node:fs/promises')
 const path = require('node:path')
+const { language, tr } = require('../locale.cjs')
 const { randomUUID } = require('node:crypto')
 const { isUint8Array } = require('node:util/types')
 const { isPng, sameFile } = require('../exports.cjs')
@@ -42,32 +43,32 @@ const variantLabels = [
 ]
 
 function removalPrompt({ id, name, file, bytes }, partial, resident) {
-  const action = partial ? '清理未完成下载' : '移除本机组件'
-  const users = variantLabels.filter(([variant]) => required(variant).includes(id)).map(([, label]) => label)
+  const action = partial ? tr('清理未完成下载') : tr('移除本机组件')
+  const users = variantLabels.filter(([variant]) => required(variant).includes(id)).map(([, label]) => tr(label))
   const rounded =
     bytes >= 2 ** 30
       ? (bytes / 2 ** 30).toFixed(2) + ' GiB'
       : bytes >= 2 ** 20
         ? (bytes / 2 ** 20).toFixed(1) + ' MiB'
         : ''
-  const exact = bytes.toLocaleString('zh-CN') + ' 字节'
+  const exact = tr('{0} 字节', bytes)
   return {
     type: 'warning',
-    title: 'ImageStride · 生成模型',
-    message: partial ? '清理这份未完成的下载？' : '移除这份本机模型文件？',
+    title: tr('ImageStride · 生成模型'),
+    message: partial ? tr('清理这份未完成的下载？') : tr('移除这份本机模型文件？'),
     detail: [
-      name,
+      tr(name),
       file,
-      '文件大小　' + (rounded ? rounded + '（' + exact + '）' : exact),
-      '依赖此组件的方案　' + users.join('、'),
+      tr('文件大小　{0}', rounded ? tr('{0}（{1}）', rounded, exact) : exact),
+      tr('依赖此组件的方案　{0}', users.join(language() === 'en-US' ? ', ' : '、')),
       '',
-      '仅永久删除 ImageStride 专用缓存中的上述文件。外部模型库、INT4 文件夹和照片不受影响。',
+      tr('仅永久删除 ImageStride 专用缓存中的上述文件。外部模型库、INT4 文件夹和照片不受影响。'),
       partial
-        ? '该文件的下载进度将丢失，已安装的组件会保留。'
-        : '若没有其他可用副本，相关方案需要重新下载或关联此组件。',
-      ...(resident ? ['确认后将先释放驻留的生成引擎。'] : []),
+        ? tr('该文件的下载进度将丢失，已安装的组件会保留。')
+        : tr('若没有其他可用副本，相关方案需要重新下载或关联此组件。'),
+      ...(resident ? [tr('确认后将先释放驻留的生成引擎。')] : []),
     ].join('\n'),
-    buttons: ['取消', action],
+    buttons: [tr('取消'), action],
     cancelId: 0,
     defaultId: 0,
     noLink: true,
@@ -377,17 +378,17 @@ function createGeneration({
           if (closed || win.isDestroyed()) return false
           const result = await dialog.showMessageBox(win, {
             type: 'warning',
-            title: 'ImageStride · 生成引擎',
-            message: archive ? '清理此引擎的下载缓存？' : '移除此专用引擎及其目录？',
+            title: tr('ImageStride · 生成引擎'),
+            message: archive ? tr('清理此引擎的下载缓存？') : tr('移除此专用引擎及其目录？'),
             detail: [
               pack.name + ' · ' + pack.version,
               archive ? pack.file : folder,
               archive
-                ? '将丢失这份下载的进度。已安装的引擎会保留。'
-                : '将永久删除上述专用目录内的文件。使用此引擎的设备需要重新安装才能继续生成。',
-              '模型权重、外部资料和照片均会保留。',
+                ? tr('将丢失这份下载的进度。已安装的引擎会保留。')
+                : tr('将永久删除上述专用目录内的文件。使用此引擎的设备需要重新安装才能继续生成。'),
+              tr('模型权重、外部资料和照片均会保留。'),
             ].join('\n'),
-            buttons: ['取消', archive ? '清理下载' : '移除引擎'],
+            buttons: [tr('取消'), archive ? tr('清理下载') : tr('移除引擎')],
             cancelId: 0,
             defaultId: 0,
             noLink: true,
@@ -408,9 +409,9 @@ function createGeneration({
       let source
       if (action === 'importEngine') {
         const { filePaths, canceled } = await dialog.showOpenDialog(win, {
-          title: '导入所选设备的官方离线引擎包',
+          title: tr('导入所选设备的官方离线引擎包'),
           properties: ['openFile'],
-          filters: [{ name: '已支持的官方生成引擎', extensions: ['7z'] }],
+          filters: [{ name: tr('已支持的官方生成引擎'), extensions: ['7z'] }],
         })
         if (canceled || !filePaths.length) return
         idle(true)
@@ -450,8 +451,8 @@ function createGeneration({
       const { filePaths, canceled } = await dialog.showOpenDialog(win, {
         title:
           action === 'int4Folder'
-            ? '选择已有千问 INT4 扩散模型和编码器的文件夹（只读）'
-            : '选择已有的千问模型库文件夹（只读）',
+            ? tr('选择已有千问 INT4 扩散模型和编码器的文件夹（只读）')
+            : tr('选择已有的千问模型库文件夹（只读）'),
         properties: ['openDirectory'],
       })
       if (canceled || !filePaths.length) return
@@ -542,6 +543,9 @@ function createGeneration({
     }
   }
   return {
+    get busy() {
+      return !!(active || assets?.snapshot().busy || engines.busy || settingsPending || pool.snapshot().busy)
+    },
     release() {
       if (active) stop(active.id)
       return pool.release()

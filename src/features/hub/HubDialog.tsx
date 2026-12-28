@@ -1,3 +1,4 @@
+import { tr, locale } from '../../i18n/index'
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -84,14 +85,14 @@ export function ShareCode({ code }: { code: string }) {
       <input
         ref={field}
         readOnly
-        aria-label="共享口令"
+        aria-label={tr('共享口令')}
         value={code}
         title={code}
         onFocus={(e) => e.currentTarget.select()}
       />
       <button onClick={copy} aria-live="polite">
         {copied ? <Check size={14} /> : <Copy size={14} />}
-        {copied ? '已复制' : copied === false ? '请按 Ctrl+C' : '复制口令'}
+        {copied ? tr('已复制') : copied === false ? tr('请按 Ctrl+C') : tr('复制口令')}
       </button>
     </div>
   )
@@ -291,25 +292,25 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
     }
   }
 
-  const library = names[kind] + '共享库'
+  const library = tr('{0}共享库', tr(names[kind]))
   const importing = kind !== 'model'
-  const title = importing ? '导入' + names[kind] : library
+  const title = importing ? tr(kind === 'preset' ? '导入预设' : '导入工作流') : library
   function emptyState() {
     if (target && target.kind !== kind)
-      return '这是' + names[target.kind] + '口令，请在' + names[target.kind] + '共享库中打开。'
+      return tr('这是{0}口令，请在{0}共享库中打开。', tr(names[target.kind]))
     if (invalid) return '口令格式有误，请粘贴完整的 IS2 共享口令。'
     if (directory.missing) return '未添加此共享库来源，请先在设置中添加对应来源。'
     if (loading) return '正在读取共享库…'
     if (!catalog)
       return localImport
-        ? '点击右上角「从文件导入」即可离线导入' + names[kind] + '。'
+        ? tr('点击右上角「从文件导入」即可离线导入{0}。', tr(names[kind]))
         : '暂时无法读取共享库，请稍后刷新。'
     if (pages.searchPending) return '正在检索共享库…'
-    if (pages.searchError) return '无法读取检索表。' + pages.searchError
+    if (pages.searchError) return tr('无法读取检索表。') + tr(pages.searchError)
     if (ranking?.pending) return '正在读取排行…'
-    if (ranking?.error) return '无法读取排行。' + ranking.error
+    if (ranking?.error) return tr('无法读取排行。') + tr(ranking.error)
     if (target) return '目录中没有口令指定的版本，请核对口令或刷新目录。'
-    return term || category || tags.length ? '没有符合条件的' + names[kind] : '共享库暂时没有' + names[kind]
+    return term || category || tags.length ? tr('没有符合条件的{0}', tr(names[kind])) : tr('共享库暂时没有{0}', tr(names[kind]))
   }
   function visit() {
     try {
@@ -321,10 +322,10 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
   const warning =
     directory.sourceError ||
     linkError ||
-    (failure ? (catalog ? '刷新失败，仍显示上次的目录。' : '') + failure : catalog?.warning)
+    (failure ? (catalog ? tr('刷新失败，仍显示上次的目录。') : '') + tr(failure) : catalog?.warning)
   const repository = (
-    <button className="hub-link" onClick={visit} title="前往 ImageStride Hub 查看资源或通过 PR 投稿">
-      <Github size={15} /> GitHub 投稿 <ExternalLink size={12} />
+    <button className="hub-link" onClick={visit} title={tr('前往 ImageStride Hub 查看资源或通过 PR 投稿')}>
+      <Github size={15} /> {tr('GitHub 投稿')} <ExternalLink size={12} />
     </button>
   )
   return createPortal(
@@ -362,7 +363,7 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
           </div>
         )}
         {!importing && repository}
-        <button aria-label="关闭共享库" onClick={close}>
+        <button aria-label={tr('关闭共享库')} onClick={close}>
           <X size={18} />
         </button>
       </header>
@@ -370,18 +371,18 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
         <div className="hub-source">
           <LibraryBig size={15} /> <strong>{library}</strong>
           <select
-            aria-label="共享库来源"
+            aria-label={tr('共享库来源')}
             disabled={busy || !directory.sources.length}
             value={directory.selected ?? ''}
             title={directory.sources.find((s) => s.id === source)?.url}
             onChange={(e) => changeSource(e.target.value)}
           >
             {!directory.sources.length && (
-              <option value="">{directory.sourceError ? '来源不可用' : '读取来源…'}</option>
+              <option value="">{directory.sourceError ? tr('来源不可用') : tr('读取来源…')}</option>
             )}
             {directory.missing && (
               <option value={directory.selected} disabled>
-                未添加的来源
+                {tr('未添加的来源')}
               </option>
             )}
             {directory.sources.map((s) => (
@@ -390,11 +391,11 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
               </option>
             ))}
           </select>
-          {pinned && source && source !== directory.preferred && <small>口令指定</small>}
+          {pinned && source && source !== directory.preferred && <small>{tr('口令指定')}</small>}
           {directory.preferred && (directory.preferred !== defaultSource || source !== defaultSource) && (
             <button className="hub-reset" disabled={busy} onClick={() => changeSource(defaultSource)}>
               <RotateCcw size={13} />
-              恢复默认
+              {tr('恢复默认')}
             </button>
           )}
           {repository}
@@ -406,8 +407,8 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
           {tags.length > 0 && (
             <button
               className="hub-tag-filter"
-              aria-label="清除标签筛选"
-              title={tags.join('、') + ' · 点击清除标签筛选'}
+              aria-label={tr('清除标签筛选')}
+              title={tr('{0} · 点击清除标签筛选', tags.join(locale() === 'zh-CN' ? '、' : ', '))}
               disabled={busy}
               onClick={() => {
                 clearTags()
@@ -415,16 +416,16 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
                 search.current?.focus()
               }}
             >
-              <span>{tags.length === 1 ? tags[0] : tags.length + ' 个标签'}</span>
+              <span>{tags.length === 1 ? tags[0] : tr('{0} 个标签', tags.length)}</span>
               <X size={12} />
             </button>
           )}
           <input
             type="search"
             ref={search}
-            placeholder="搜索名称、作者、#标签，或粘贴 IS2 口令"
-            aria-label="搜索共享库"
-            title="用空格、逗号、顿号或 # 分隔关键词"
+            placeholder={tr('搜索名称、作者、#标签，或粘贴 IS2 口令')}
+            aria-label={tr('搜索共享库')}
+            title={tr('用空格、逗号、顿号或 # 分隔关键词')}
             value={query}
             maxLength={256}
             spellCheck={false}
@@ -433,7 +434,7 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
           />
           {query && (
             <button
-              aria-label="清除搜索"
+              aria-label={tr('清除搜索')}
               disabled={busy}
               onClick={() => {
                 filter('', category)
@@ -445,12 +446,12 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
           )}
         </div>
         <select
-          aria-label="资源分类"
+          aria-label={tr('资源分类')}
           value={category}
           disabled={busy || !!target}
           onChange={(e) => filter(query, e.target.value)}
         >
-          <option value="">全部分类</option>
+          <option value="">{tr('全部分类')}</option>
           {categories.map((name) => (
             <option value={name} key={name}>
               {name}
@@ -458,7 +459,7 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
           ))}
         </select>
         <span role="status">
-          {loading ? '读取中' : !catalog ? '目录不可用' : failure || catalog.cached ? '本地缓存' : '最新目录'}
+          {tr(loading ? '读取中' : !catalog ? '目录不可用' : failure || catalog.cached ? '本地缓存' : '最新目录')}
         </span>
         <button
           disabled={busy || !!loading}
@@ -469,12 +470,12 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
             if (ranked && catalog && !feedback.pending) feedback.refresh()
           }}
         >
-          <RefreshCw size={14} className={loading ? 'hub-spin' : ''} /> 刷新
+          <RefreshCw size={14} className={loading ? 'hub-spin' : ''} /> {tr('刷新')}
         </button>
       </div>
       {warning && (
         <p className="hub-warning" role="alert">
-          {warning}
+          {tr(warning)}
         </p>
       )}
       {entry ? (
@@ -482,10 +483,10 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
           <div className="hub-body">
             <div className="hub-results">
               <div className="hub-list-head">
-                <small>共 {ranking?.total ?? pages.total ?? results.length} 项</small>
+                <small>{tr('共 {0} 项', ranking?.total ?? pages.total ?? results.length)}</small>
                 {ranked && (
                   <select
-                    aria-label="共享库排序"
+                    aria-label={tr('共享库排序')}
                     disabled={busy || (!feedback.stats && order === 'default') || !!target}
                     value={target ? 'default' : order}
                     onChange={(e) => {
@@ -495,10 +496,10 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
                       list.current?.reset()
                     }}
                   >
-                    <option value="default">默认顺序</option>
-                    <option value="downloads">下载最多</option>
-                    <option value="likes">点赞最多</option>
-                    <option value="rating">评分最高</option>
+                    <option value="default">{tr('默认顺序')}</option>
+                    <option value="downloads">{tr('下载最多')}</option>
+                    <option value="likes">{tr('点赞最多')}</option>
+                    <option value="rating">{tr('评分最高')}</option>
                   </select>
                 )}
               </div>
@@ -517,7 +518,7 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
                 back={() => search.current?.focus()}
               />
             </div>
-            <section className="hub-detail" key={code} aria-label="资源详情">
+            <section className="hub-detail" key={code} aria-label={tr('资源详情')}>
               <div className="hub-heading">
                 <div className="hub-title">
                   <strong>{entry.title}</strong>
@@ -530,16 +531,16 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
               {preview.waiting ? (
                 <div className="hub-wait" role="status">
                   <LoaderCircle size={16} className="hub-spin" />
-                  正在读取预览图
+                  {tr('正在读取预览图')}
                 </div>
               ) : (
                 <PreviewPair preview={preview.asset?.pair} label={entry.title} />
               )}
               {preview.error && (
                 <p className="hub-warning" role="status">
-                  预览图不可用。{preview.error}
+                  {tr('预览图不可用。')}{tr(preview.error)}
                   <button onClick={preview.retry} disabled={busy}>
-                    重试预览
+                    {tr('重试预览')}
                   </button>
                 </p>
               )}
@@ -553,12 +554,12 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
               )}
               <p>{entry.description}</p>
               {!!entry.tags.length && (
-                <div className="hub-tags" role="group" aria-label="标签筛选">
+                <div className="hub-tags" role="group" aria-label={tr('标签筛选')}>
                   {[...new Set(entry.tags)].map((tag) => (
                     <button
                       key={tag}
                       aria-pressed={tags.includes(tag)}
-                      title={tags.includes(tag) ? '取消筛选「' + tag + '」' : '按「' + tag + '」筛选'}
+                      title={tr(tags.includes(tag) ? '取消筛选「{0}」' : '按「{0}」筛选', tag)}
                       disabled={busy}
                       onClick={() => toggleTag(tag)}
                     >
@@ -571,23 +572,23 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
           </div>
           {error && (
             <p className="hub-warning" role="alert">
-              {error}
+              {tr(error)}
             </p>
           )}
           <footer>
             <ShareCode key={code} code={code} />
-            {kind !== 'preset' && <small>{hints[kind]}</small>}
+            {kind !== 'preset' && <small>{tr(hints[kind])}</small>}
             <button className="primary" disabled={busy || !!loading} onClick={accept}>
-              {saving ? '正在校验…' : importing ? '下载到本地' : '前往模型管理'}
+              {saving ? tr('正在校验…') : importing ? tr('下载到本地') : tr('前往模型管理')}
             </button>
           </footer>
         </>
       ) : (
         <div className="hub-empty">
-          <p role="status">{emptyState()}</p>
-          {pages.searchError && <button onClick={pages.retry}>重试检索</button>}
-          {ranking?.error && <button onClick={ranking.retry}>重试排行</button>}
-          {sorting && <button onClick={() => setOrder('default')}>返回默认顺序</button>}
+          <p role="status">{tr(emptyState())}</p>
+          {pages.searchError && <button onClick={pages.retry}>{tr('重试检索')}</button>}
+          {ranking?.error && <button onClick={ranking.retry}>{tr('重试排行')}</button>}
+          {sorting && <button onClick={() => setOrder('default')}>{tr('返回默认顺序')}</button>}
           {filtered && (
             <button
               onClick={() => {
@@ -596,7 +597,7 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
                 filter('', '')
               }}
             >
-              清除筛选
+              {tr('清除筛选')}
             </button>
           )}
         </div>

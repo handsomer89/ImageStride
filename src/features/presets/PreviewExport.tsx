@@ -1,3 +1,5 @@
+import { presetTitle } from './display'
+import { tr } from '../../i18n/index'
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Check, FileDown, ImagePlus, RotateCcw } from 'lucide-react'
 import type { Photo, Preset } from '../../core/model'
@@ -50,7 +52,7 @@ function useFileFrame(label: string) {
           ref={input}
           accept="image/jpeg,image/png,image/webp"
           hidden
-          aria-label={label + '图片'}
+          aria-label={tr('{0}图片', tr(label))}
           onChange={(e) => {
             const next = e.target.files?.[0]
             e.target.value = ''
@@ -61,8 +63,8 @@ function useFileFrame(label: string) {
         />
         <button onClick={() => input.current?.click()}>
           <ImagePlus size={14} />
-          {label}
-          <span>{file ? (result ? file.name : '读取中…') : '选择图片'}</span>
+          {tr(label)}
+          <span>{file ? (result ? file.name : tr('读取中…')) : tr('选择图片')}</span>
         </button>
       </div>
     ),
@@ -87,7 +89,7 @@ function CropArea({ frame, session }: { frame: HTMLCanvasElement; session: CropS
   return (
     <div
       className="lb-preview-crop"
-      title="拖动选框或边角调整范围。方向键移动，Alt + 方向键调整大小。"
+      title={tr('拖动选框或边角调整范围。方向键移动，Alt + 方向键调整大小。')}
       onKeyDown={(e) => {
         if (e.altKey && e.key.startsWith('Arrow')) {
           e.preventDefault()
@@ -180,27 +182,27 @@ export default function PreviewExport({ preset, folder, photo, frames, close, sa
   return (
     <Dialog title={confirmLabel ? '设置预览图和关键词' : '导出预设'} close={close}>
       <div className="lb-preview-export">
-        <strong>{preset.name}</strong>
+        <strong>{presetTitle(preset)}</strong>
         {keywords.input}
-        <div className="lb-dialog-tabs" role="group" aria-label="预览图来源">
+        <div className="lb-dialog-tabs" role="group" aria-label={tr('预览图来源')}>
           {existing && (
             <button aria-pressed={source === 'original'} onClick={() => pick('original')}>
-              保留预览
+              {tr('保留预览')}
             </button>
           )}
           <button
             disabled={!frames || !photo}
-            title={!frames || !photo ? '请等待当前照片加载完成或结束临时预览。' : undefined}
+            title={!frames || !photo ? tr('请等待当前照片加载完成或结束临时预览。') : undefined}
             aria-pressed={source === 'photo'}
             onClick={() => pick('photo')}
           >
-            当前照片
+            {tr('当前照片')}
           </button>
           <button aria-pressed={local} onClick={() => pick('files')}>
-            本地图片
+            {tr('本地图片')}
           </button>
           <button aria-pressed={source === 'none'} onClick={() => pick('none')}>
-            不带预览
+            {tr('不带预览')}
           </button>
         </div>
         {local && (
@@ -212,15 +214,15 @@ export default function PreviewExport({ preset, folder, photo, frames, close, sa
         {images && (
           <div className="lb-preview-tools">
             <button aria-pressed={!cropping} onClick={() => crop(false)}>
-              整张
+              {tr('整张')}
             </button>
             <button aria-pressed={cropping} onClick={() => crop(true)}>
-              截取局部
+              {tr('截取局部')}
             </button>
             {cropping && (
               <button onClick={() => session.update(initial)}>
                 <RotateCcw size={13} />
-                重置选框
+                {tr('重置选框')}
               </button>
             )}
             {encoded?.width && (
@@ -230,38 +232,38 @@ export default function PreviewExport({ preset, folder, photo, frames, close, sa
         )}
         <div className="lb-preview-stage" ref={stage}>
           {images && cropping && <CropArea session={session} frame={images.after} />}
-          <PreviewPair key={source} preview={preview} label={preset.name} />
+          <PreviewPair key={source} preview={preview} label={presetTitle(preset)} />
         </div>
         {error ? (
           <p role="alert" className="lb-error">
-            {error}
+            {tr(error)}
           </p>
         ) : (
           <p>
             {source === 'none'
-              ? '分享预设参数、关键词和内含滤镜，不附图片。'
+              ? tr('分享预设参数、关键词和内含滤镜，不附图片。')
               : source === 'original'
-                ? '保留这款预设自带的两张缩略图。'
+                ? tr('保留这款预设自带的两张缩略图。')
                 : source === 'photo'
                   ? current
-                    ? '使用原图和当前效果（含可见图层），请确认与预设相符。'
-                    : '当前画面尚未就绪，请先结束编辑或等待照片加载。'
-                  : '请选择构图一致的两张图片。支持 JPG、PNG、WebP，单张最多 32 MiB。'}
-            {images && cropping && ' 拖动选框或边角调整范围。'}
-            {preview && ' 拖动分隔线对比。'}
+                    ? tr('使用原图和当前效果（含可见图层），请确认与预设相符。')
+                    : tr('当前画面尚未就绪，请先结束编辑或等待照片加载。')
+                  : tr('请选择构图一致的两张图片。支持 JPG、PNG、WebP，单张最多 32 MiB。')}
+            {images && cropping && tr(' 拖动选框或边角调整范围。')}
+            {preview && tr(' 拖动分隔线对比。')}
           </p>
         )}
       </div>
       <footer>
-        {preview && <span className="lb-preview-notice">将附带两张缩略图</span>}
-        <button onClick={close}>取消</button>
+        {preview && <span className="lb-preview-notice">{tr('将附带两张缩略图')}</span>}
+        <button onClick={close}>{tr('取消')}</button>
         <button
           className="primary"
           disabled={keywords.invalid || deferred !== box || (!preview && source !== 'none')}
           onClick={submit}
         >
           {confirmLabel ? <Check size={14} /> : <FileDown size={14} />}
-          {confirmLabel || '保存 ISLOOK'}
+          {tr(confirmLabel) || tr('保存 ISLOOK')}
         </button>
       </footer>
     </Dialog>

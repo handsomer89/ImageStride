@@ -1,3 +1,4 @@
+import { tr } from '../../../i18n/index'
 import { useLayoutEffect, useRef, type PointerEvent } from 'react'
 import type { Crop } from '../../../core/model'
 import { dragCrop, drawCrop, guideLines, handles, type Edge, type Point, type Size } from './crop'
@@ -69,7 +70,7 @@ export default function CropFrame({ session, frame }: { session: CropSession; fr
       className="isv-crop-frame"
       tabIndex={0}
       role="group"
-      aria-label="裁剪画布"
+      aria-label={tr('裁剪画布')}
       aria-describedby="isv-crop-size"
       aria-keyshortcuts="Enter Escape R X O ArrowUp ArrowDown ArrowLeft ArrowRight"
       onPointerDown={begin}

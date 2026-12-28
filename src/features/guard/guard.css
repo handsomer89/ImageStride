@@ -37,6 +37,12 @@
   font-size: 14px;
   font-weight: 600;
 }
+.guard-panel:lang(en) .guard-title {
+  min-height: 27px;
+  height: auto;
+  white-space: normal;
+  text-align: left;
+}
 .guard-panel .guard-title:hover {
   color: var(--guard-tone);
   background: transparent;

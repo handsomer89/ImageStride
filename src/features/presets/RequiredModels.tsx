@@ -1,3 +1,5 @@
+import { labelList } from './display'
+import { tr } from '../../i18n/index'
 import { Download } from 'lucide-react'
 import type { Preset } from '../../core/model'
 import { lightingNeeds } from '../../engine/lighting/settings'
@@ -44,25 +46,25 @@ export function RequiredModels({ preset, open }: { preset: Preset; open?: OpenMo
   const library = useModels()
   const needed = modelRequirements(preset).filter((id) => !installed(id))
   if (!needed.length) return null
-  if (!desktop) return <p className="lb-dependency">模型步骤需使用桌面版</p>
+  if (!desktop) return <p className="lb-dependency">{tr('模型步骤需使用桌面版')}</p>
   if (!library.loaded) return null
-  const names = needed.map((id) => library.catalog.find((m) => m.id === id)?.name ?? id).join('、')
+  const names = labelList(needed.map((id) => library.catalog.find((m) => m.id === id)?.name ?? id))
   const note = missingModelNotes(preset, needed)
   if (!open)
     return (
       <p className="lb-dependency">
-        尚未安装 {names}。{note.details}
+        {tr('尚未安装 {0}。{1}', names, note.details)}
       </p>
     )
   return (
     <button
       className="lb-dependency"
       onClick={() => open(needed)}
-      title={'新照片可能需要 ' + names + '。' + note.details}
+      title={tr('新照片可能需要 {0}。{1}', names, note.details)}
     >
       <Download size={12} />
       <span>
-        {needed.every(busy) ? '模型准备中' : '补装 ' + needed.length + ' 款模型'} · {note.short}
+        {needed.every(busy) ? tr('模型准备中') : tr('补装 {0} 款模型', needed.length)} · {note.short}
       </span>
     </button>
   )

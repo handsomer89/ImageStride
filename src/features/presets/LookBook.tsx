@@ -1,3 +1,5 @@
+import { aspectTitle, folderTitle, matchingItems, presetTitle } from './display'
+import { tr } from '../../i18n/index'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ChevronsDownUp,
@@ -28,7 +30,6 @@ import {
   stack,
   toggleFavorite,
   userItems,
-  visibleItems,
   type Entry,
   type Item,
   type Kind,
@@ -168,7 +169,7 @@ export default function LookBook({
   const previous = useRef(presets)
   const mine = useMemo(() => userItems(presets, shelf), [presets, shelf])
   const items = useMemo(() => {
-    const filtered = visibleItems(page, mine, shelf, kind, query, folder)
+    const filtered = matchingItems(page, mine, shelf, kind, query, folder)
     if (effect === '生态') return filtered.filter((item) => item.folder === '自然生态')
     return effect ? filtered.filter((item) => presetIncludes(item.preset).includes(effect)) : filtered
   }, [page, mine, shelf, kind, query, folder, effect])
@@ -237,7 +238,7 @@ export default function LookBook({
     list.current?.querySelector('.lb-cell.is-current')?.scrollIntoView({ block: 'nearest' })
   }, [activeKey, photo?.id])
   const expanded = sections.some(([name]) => !folded.has(name))
-  const filterName = [folder, kind === 'all' ? '' : kindLabels[kind]].filter(Boolean).join(' · ')
+  const filterName = [folderTitle(folder, mine), kind === 'all' ? '' : tr(kindLabels[kind])].filter(Boolean).join(' · ')
   function updateShelf(next: Shelf) {
     update(next)
     try {
@@ -367,47 +368,47 @@ export default function LookBook({
           canPack={items.length > 0}
           onDismiss={onDismiss}
         />
-        {!count && <p role="status">没有可见照片，请先清除照片筛选。</p>}
+        {!count && <p role="status">{tr('没有可见照片，请先清除照片筛选。')}</p>}
         {batchMode && (
-          <div className="lb-batch-scope" role="group" aria-label="预设应用范围">
-            <strong title="点预设应用到已选照片，保留各张手调" aria-live="polite">
-              已选 {count} 张
+          <div className="lb-batch-scope" role="group" aria-label={tr('预设应用范围')}>
+            <strong title={tr('点预设应用到已选照片，保留各张手调')} aria-live="polite">
+              {tr('已选 {0} 张', count)}
             </strong>
-            <button type="button" onClick={onSelectAll} title="全选可见照片 · Ctrl+A">
-              全选可见
+            <button type="button" onClick={onSelectAll} title={tr('全选可见照片 · Ctrl+A')}>
+              {tr('全选可见')}
             </button>
-            <button type="button" onClick={onSingle} title="只选当前照片 · Ctrl+D">
-              只选本张
+            <button type="button" onClick={onSingle} title={tr('只选当前照片 · Ctrl+D')}>
+              {tr('只选本张')}
             </button>
           </div>
         )}
-        <div role="group" aria-label="预设来源" className="look-tab">
+        <div role="group" aria-label={tr('预设来源')} className="look-tab">
           {tabs.map(([key, label]) => (
             <button
               key={key}
               className={key === page ? 'active' : ''}
-              aria-label={label}
-              title={label}
+              aria-label={tr(label)}
+              title={tr(label)}
               aria-pressed={key === page}
               onClick={() => setPage(key)}
             >
-              {key === 'favorites' ? <Heart size={15} /> : key === 'recent' ? <Clock3 size={15} /> : label}
+              {key === 'favorites' ? <Heart size={15} /> : key === 'recent' ? <Clock3 size={15} /> : tr(label)}
             </button>
           ))}
           <button
             className="lb-combine"
-            aria-label={pair ? '退出组合' : '组合预设'}
+            aria-label={pair ? tr('退出组合') : tr('组合预设')}
             aria-pressed={!!pair}
             onClick={() => mix(pair ? undefined : initialPair(active, amount))}
-            title="分别选择色彩和人像预设，独立设置强度"
+            title={tr('分别选择色彩和人像预设，独立设置强度')}
           >
             <Layers size={14} />
-            {pair ? '退出' : '组合'}
+            {pair ? tr('退出') : tr('组合')}
           </button>
           <button
             className="lb-find"
-            aria-label="查找预设"
-            title="搜索、筛选与排序"
+            aria-label={tr('查找预设')}
+            title={tr('搜索、筛选与排序')}
             aria-expanded={searching}
             onClick={toggleSearch}
           >
@@ -423,8 +424,8 @@ export default function LookBook({
                   type="search"
                   autoFocus
                   value={query}
-                  placeholder="搜索预设、关键词或效果"
-                  aria-label="搜索预设"
+                  placeholder={tr('搜索预设、关键词或效果')}
+                  aria-label={tr('搜索预设')}
                   maxLength={50}
                   onKeyDown={(e) => {
                     if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
@@ -442,8 +443,8 @@ export default function LookBook({
                 {filterName && (
                   <button
                     className="lb-filter-tag"
-                    aria-label="移除分类与类型筛选"
-                    title={filterName + ' · 点击移除'}
+                    aria-label={tr('移除分类与类型筛选')}
+                    title={tr('{0} · 点击移除', filterName)}
                     onClick={() => {
                       resetList()
                       filter('all')
@@ -463,9 +464,9 @@ export default function LookBook({
                 trigger={<ListFilter size={16} />}
               >
                 <label>
-                  预设类型
+                  {tr('预设类型')}
                   <select
-                    aria-label="预设类型"
+                    aria-label={tr('预设类型')}
                     value={kind}
                     onChange={(e) => {
                       resetList()
@@ -473,34 +474,34 @@ export default function LookBook({
                       chooseEffect(undefined)
                     }}
                   >
-                    <option value="all">全部预设</option>
-                    <option value="color">色彩预设</option>
-                    <option value="portrait">人像预设</option>
-                    <option value="full">全效果预设</option>
+                    <option value="all">{tr('全部预设')}</option>
+                    <option value="color">{tr('色彩预设')}</option>
+                    <option value="portrait">{tr('人像预设')}</option>
+                    <option value="full">{tr('全效果预设')}</option>
                   </select>
                 </label>
                 {page === 'mine' && (
                   <>
                     <label>
-                      分类
+                      {tr('分类')}
                       <select
-                        aria-label="筛选预设分类"
+                        aria-label={tr('筛选预设分类')}
                         value={folder}
                         onChange={(e) => {
                           resetList()
                           scope(e.target.value)
                         }}
                       >
-                        <option value="">全部分类</option>
+                        <option value="">{tr('全部分类')}</option>
                         {[...shelf.folders, mainFolder].map((f) => (
-                          <option key={f}>{f}</option>
+                          <option key={f} value={f}>{folderTitle(f, mine)}</option>
                         ))}
                       </select>
                     </label>
                     <label>
-                      组内排序
+                      {tr('组内排序')}
                       <select
-                        aria-label="分类内排序"
+                        aria-label={tr('分类内排序')}
                         value={shelf.order}
                         onChange={(e) => {
                           updateShelf({ ...shelf, order: e.target.value as Order })
@@ -509,7 +510,7 @@ export default function LookBook({
                       >
                         {Object.entries(orders).map(([value, name]) => (
                           <option key={value} value={value}>
-                            {name}
+                            {tr(name)}
                           </option>
                         ))}
                       </select>
@@ -518,10 +519,10 @@ export default function LookBook({
                     <button
                       onClick={() => open({ mode: 'move' })}
                       disabled={!items.length}
-                      title="将当前结果中的多款预设移动到其他分类"
+                      title={tr('将当前结果中的多款预设移动到其他分类')}
                     >
                       <FolderInput size={15} />
-                      批量移动
+                      {tr('批量移动')}
                     </button>
                   </>
                 )}
@@ -530,23 +531,23 @@ export default function LookBook({
                   onClick={() => fold(new Set(expanded ? sections.map(([name]) => name) : []))}
                 >
                   {expanded ? <ChevronsDownUp size={15} /> : <ChevronsUpDown size={15} />}
-                  {expanded ? '收起全部分类' : '展开全部分类'}
+                  {expanded ? tr('收起全部分类') : tr('展开全部分类')}
                 </button>
                 {count === 1 && (
                   <>
                     <hr />
-                    <button onClick={onSelectAll} aria-label="全选可见照片">
+                    <button onClick={onSelectAll} aria-label={tr('全选可见照片')}>
                       <SquareCheck size={15} />
-                      全选可见照片<span>Ctrl+A</span>
+                      {tr('全选可见照片')}<span>Ctrl+A</span>
                     </button>
                   </>
                 )}
               </Popover>
-              <button aria-label="关闭搜索" title="清空筛选并关闭搜索" onClick={toggleSearch}>
+              <button aria-label={tr('关闭搜索')} title={tr('清空筛选并关闭搜索')} onClick={toggleSearch}>
                 <X size={15} />
               </button>
             </div>
-            <div className="lb-scopes" data-page={page} role="group" aria-label="快速筛选预设">
+            <div className="lb-scopes" data-page={page} role="group" aria-label={tr('快速筛选预设')}>
               {scopes
                 .filter((scope) => scope !== '生态' || mine.some((i) => i.folder === '自然生态'))
                 .map((scope) => (
@@ -556,22 +557,22 @@ export default function LookBook({
                     onClick={() => shortcut(scope)}
                     title={
                       scope === '全部'
-                        ? '清空筛选'
+                        ? tr('清空筛选')
                         : scope === '全效果'
-                          ? '同时包含调色和人像的预设'
+                          ? tr('同时包含调色和人像的预设')
                           : scope === '生态'
-                            ? '自然生态预设'
-                            : '查看所有包含' + scope + '的预设'
+                            ? tr('自然生态预设')
+                            : tr('查看所有包含{0}的预设', tr(scope))
                     }
                   >
-                    {scope}
+                    {tr(scope)}
                   </button>
                 ))}
             </div>
           </>
         )}
-        {storageProblem && <p role="alert">无法保存分类和收藏，本次会话仍可使用。</p>}
-        {notice && <p role="status">{notice}</p>}
+        {storageProblem && <p role="alert">{tr('无法保存分类和收藏，本次会话仍可使用。')}</p>}
+        {notice && <p role="status">{tr(notice)}</p>}
       </div>
       <div
         className="lb-scroll"
@@ -597,9 +598,8 @@ export default function LookBook({
             disabled={!count || !onClearLook}
             title={
               onClearLook && count
-                ? (batchMode ? '已选 ' + count + ' 张' : '当前照片') +
-                  '返回应用预设前的编辑，保留原有手调和图层'
-                : '本次没有可移除的预设'
+                ? tr('{0}返回应用预设前的编辑，保留原有手调和图层', (batchMode ? tr('已选 {0} 张', count) : tr('当前照片')))
+                : tr('本次没有可移除的预设')
             }
             onClick={() => {
               pick(undefined)
@@ -607,13 +607,13 @@ export default function LookBook({
               onClearLook?.()
             }}
           >
-            无效果
+            {tr('无效果')}
           </button>
         )}
         {sections.map(([group, entries]) => (
           <LookRows
             key={group}
-            group={group}
+            group={page === 'mine' ? folderTitle(group, mine) : tr(group)}
             entries={entries}
             pack={() => open({ mode: 'pack', entries })}
             remove={(item) => open({ mode: 'item', item, remove: true })}
@@ -652,11 +652,11 @@ export default function LookBook({
         {!sections.length && (
           <div className="lb-none">
             <Layers size={24} />
-            <strong>{query || kind !== 'all' || folder || effect ? '没有匹配的预设' : '暂无预设'}</strong>
+            <strong>{query || kind !== 'all' || folder || effect ? tr('没有匹配的预设') : tr('暂无预设')}</strong>
             {query || kind !== 'all' || folder || effect ? (
-              <button onClick={clearFilters}>清空筛选</button>
+              <button onClick={clearFilters}>{tr('清空筛选')}</button>
             ) : (
-              <p>{suggestions[page]}</p>
+              <p>{tr(suggestions[page])}</p>
             )}
           </div>
         )}
@@ -671,14 +671,14 @@ export default function LookBook({
                 onClick={() => {
                   if (!combined) return
                   add([{ preset: combined }])
-                  say('组合已保存到本地')
+                  say(tr('组合已保存到本地'))
                 }}
               >
                 <CopyPlus size={14} />
-                保存组合
+                {tr('保存组合')}
               </button>
             ) : (
-              <strong title={active?.preset.name}>{active?.preset.name}</strong>
+              <strong title={active && presetTitle(active.preset)}>{active && presetTitle(active.preset)}</strong>
             )}
             {result && (
               <RecipeSummary preset={result} open={() => open({ mode: 'contents', preset: result })} />
@@ -688,12 +688,12 @@ export default function LookBook({
                 type="button"
                 className="lb-strength primary"
                 disabled={!result || !count}
-                title={result?.name + ' · ' + amount + '%'}
+                title={(active && presetTitle(active.preset)) + ' · ' + amount + '%'}
                 onClick={(e) => {
                   if (e.detail <= 1) useLook()
                 }}
               >
-                应用强度
+                {tr('应用强度')}
               </button>
             )}
           </div>
@@ -704,18 +704,18 @@ export default function LookBook({
                 return (
                   <div key={k} className={pair.active === k ? 'is-active' : ''}>
                     <button
-                      aria-label={'选择组合' + label}
+                      aria-label={tr('选择组合{0}', tr(label))}
                       aria-pressed={pair.active === k}
                       onClick={() => {
                         mix({ ...pair, active: k })
                       }}
                     >
-                      <small>{label}</small>
-                      <span>{pair[k]?.preset.name ?? '选择预设'}</span>
+                      <small>{tr(label)}</small>
+                      <span>{pair[k] ? presetTitle(pair[k].preset) : tr('选择预设')}</span>
                     </button>
                     {pair[k] && (
                       <button
-                        aria-label={'移除组合' + label}
+                        aria-label={tr('移除组合{0}', tr(label))}
                         onClick={() => {
                           mix({ ...pair, active: k, [k]: undefined })
                         }}
@@ -729,18 +729,18 @@ export default function LookBook({
             </div>
           )}
           {pair && !!pairRatio && (
-            <label className="lb-pair-crop" title="只传递宽高比。目标照片保留自己的构图中心。">
+            <label className="lb-pair-crop" title={tr('只传递宽高比。目标照片保留自己的构图中心。')}>
               <input
                 type="checkbox"
-                aria-label="组合裁剪比例"
+                aria-label={tr('组合裁剪比例')}
                 checked={!!pair.withCrop}
                 onChange={(e) => {
                   mix({ ...pair, withCrop: e.target.checked })
                 }}
               />
-              裁剪比例
+              {tr('裁剪比例')}
               <small>
-                {ratioLabel(pairRatio)} · {colorRatio(pair) ? '色彩预设' : '当前照片'}
+                {aspectTitle(ratioLabel(pairRatio))} · {colorRatio(pair) ? tr('色彩预设') : tr('当前照片')}
               </small>
             </label>
           )}
@@ -756,7 +756,7 @@ export default function LookBook({
               onCommit={intensity}
             />
           ) : (
-            <p>选一款预设填入高亮位置</p>
+            <p>{tr('选一款预设填入高亮位置')}</p>
           )}
           {pair && (
             <div className="lb-go">
@@ -768,11 +768,11 @@ export default function LookBook({
                   if (e.detail <= 1) useLook()
                 }}
               >
-                {batchMode ? '应用组合到 ' + count + ' 张' : '应用组合'}
+                {batchMode ? tr('应用组合到 {0} 张', count) : tr('应用组合')}
               </button>
             </div>
           )}
-          {pair && <p>全效果只替换高亮一侧。衣物随人像，智能选区随色彩。</p>}
+          {pair && <p>{tr('全效果只替换高亮一侧。衣物随人像，智能选区随色彩。')}</p>}
         </div>
       )}
       {modal?.mode === 'contents' && (
@@ -788,12 +788,13 @@ export default function LookBook({
           }}
           save={(preset) => {
             const [saved] = add([{ preset }])
-            say('已另存「' + saved.name + '」')
+            say(tr('已另存「{0}」', saved.name))
           }}
         />
       )}
       {modal?.mode === 'folder' && (
         <FolderDialog
+          items={mine}
           shelf={shelf}
           folder={modal.folder}
           close={exit}
@@ -804,9 +805,9 @@ export default function LookBook({
             setPage('mine')
             say(
               name
-                ? '已保存分类「' + name + '」'
+                ? tr('已保存分类「{0}」', name)
                 : remaining
-                  ? remaining + ' 款预设已移至「未分类」'
+                  ? tr('{0} 款预设已移至「未分类」', remaining)
                   : '已删除空分类',
             )
           }}
@@ -822,12 +823,13 @@ export default function LookBook({
           save={(next, name, ids) => {
             updateShelf(next)
             afterEdit(ids[0])
-            say(ids.length + ' 款预设已移至「' + name + '」')
+            say(tr('{0} 款预设已移至「{1}」', ids.length, folderTitle(name, mine)))
           }}
         />
       )}
       {modal?.mode === 'item' && (
         <ItemDialog
+          items={mine}
           shelf={shelf}
           presets={presets}
           item={modal.item}
@@ -838,8 +840,8 @@ export default function LookBook({
             const [saved] = add(entries)
             say(
               saved.name === entries[0].preset.name
-                ? '已保存到本地'
-                : '同名预设已另存为「' + saved.name + '」',
+                ? tr('已保存到本地')
+                : tr('同名预设已另存为「{0}」', saved.name),
             )
           }}
           save={(changes) => {
@@ -847,7 +849,7 @@ export default function LookBook({
             onReplace(changes.presets)
             updateShelf(changes.shelf)
             afterEdit(changes.id)
-            say(changes.presets.length < presets.length ? '已删除预设' : '已更新预设')
+            say(changes.presets.length < presets.length ? tr('已删除预设') : tr('已更新预设'))
           }}
         />
       )}
@@ -876,7 +878,7 @@ export default function LookBook({
           }
           onPreset={(preset, code, category) => {
             const [added] = add([{ preset: { ...preset, hubCode: code }, folder: folder || category }])
-            say('「' + added.name + '」已导入本地')
+            say(tr('「{0}」已导入本地', added.name))
           }}
         />
       )}
@@ -891,7 +893,7 @@ export default function LookBook({
             const file = presetFileName(preset)
             downloadPreset(serializePreset(preset), file)
             exit()
-            say('已发起导出 · ' + file)
+            say(tr('已发起导出 · {0}', file))
           }}
         />
       )}
@@ -904,7 +906,7 @@ export default function LookBook({
           close={exit}
           done={(n) => {
             exit()
-            say('已发起导出 · ' + n + ' 款预设')
+            say(tr('已发起导出 · {0} 款预设', n))
           }}
         />
       )}
@@ -914,7 +916,7 @@ export default function LookBook({
           close={exit}
           done={(file) => {
             exit()
-            say('已发起导出 · ' + file)
+            say(tr('已发起导出 · {0}', file))
           }}
         />
       )}

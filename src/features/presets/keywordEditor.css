@@ -116,6 +116,10 @@
   white-space: nowrap;
   font-weight: 400;
 }
+.lb-pack-entries:lang(en) small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .lb-pack-entries small {
   font-size: 11px;
   color: var(--sub);

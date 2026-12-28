@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import {
   useCallback,
   useEffect,
@@ -105,17 +106,17 @@ const modes = [
 function ColorChoices({ photo, mark, batch }: { photo: Photo; mark: SetMark; batch?: boolean }) {
   return (
     <div className="fs-menu-colors">
-      色标
+      {tr('色标')}
       {Object.entries(colors).map(([label, color]) => (
         <button
           key={label}
-          title={label + '色标'}
+          title={tr('{0}色标', tr(label))}
           aria-pressed={photo.label === label}
           style={{ background: color }}
           onClick={(e) => mark(photo.id, { label: !batch && photo.label === label ? '' : label }, e.shiftKey)}
         />
       ))}
-      <button title="清除色标" onClick={(e) => mark(photo.id, { label: '' }, e.shiftKey)}>
+      <button title={tr('清除色标')} onClick={(e) => mark(photo.id, { label: '' }, e.shiftKey)}>
         ×
       </button>
     </div>
@@ -136,20 +137,20 @@ function Picker({
   const Icon = title === '排序' ? ArrowDownWideNarrow : ListFilter
   const active = value !== options[0]
   return (
-    <label className="fs-picker" data-active={active} title={title + ' · ' + value}>
+    <label className="fs-picker" data-active={active} title={tr(title) + ' · ' + tr(value)}>
       <Icon size={15} />
-      <span>{active ? value : title}</span>
+      <span>{active ? tr(value) : tr(title)}</span>
       <ChevronDown size={12} />
       <select
         value={value}
-        aria-label={title}
+        aria-label={tr(title)}
         onChange={(e) => {
           onChange(e.currentTarget.value)
           e.currentTarget.blur()
         }}
       >
         {options.map((o) => (
-          <option key={o}>{o}</option>
+          <option key={o} value={o}>{tr(o)}</option>
         ))}
       </select>
     </label>
@@ -320,7 +321,7 @@ export default function Filmstrip({
     const changed = onCommitMarks?.(plan.ids, plan.changes, plan.title)
     if (!onCommitMarks) onMark(id, plan.changes)
     if (plan.ids.length > 1) {
-      notify(changed ? '已标记 ' + changed + ' 张 · Ctrl+Z 撤销' : '所选照片已是此标记')
+      notify(changed ? tr('已标记 {0} 张 · Ctrl+Z 撤销', changed) : '所选照片已是此标记')
     } else if (selected.length === 1 && advance !== shift) {
       if (plan.next) onSelect(plan.next, false, false)
       else notify('已到最后一张')
@@ -473,13 +474,13 @@ export default function Filmstrip({
     <button
       type="button"
       className="fs-import"
-      title="导入照片"
-      aria-label="导入照片"
+      title={tr('导入照片')}
+      aria-label={tr('导入照片')}
       aria-keyshortcuts="Control+O"
       onClick={onImport}
     >
       <Plus size={17} />
-      {gallery && <span>导入照片</span>}
+      {gallery && <span>{tr('导入照片')}</span>}
     </button>
   )
   const actions = (
@@ -496,8 +497,8 @@ export default function Filmstrip({
       type="button"
       className="fs-heart"
       disabled={!inView}
-      title={heartTitle + (batch ? ' · ' + count + ' 张' : '') + ' · P'}
-      aria-label={heartTitle}
+      title={tr(heartTitle) + (batch ? tr(' · {0} 张', count) : '') + ' · P'}
+      aria-label={tr(heartTitle)}
       aria-keyshortcuts="P"
       aria-pressed={mixed ? 'mixed' : favorite}
       onClick={(e) => mark(current.id, { favorite: !favorite }, e.shiftKey, batch)}
@@ -511,13 +512,13 @@ export default function Filmstrip({
         <button
           type="button"
           key={value}
-          title={label + '视图'}
-          aria-label={label + '视图'}
+          title={tr('{0}视图', tr(label))}
+          aria-label={tr('{0}视图', tr(label))}
           aria-pressed={mode === value}
           onClick={() => onMode(value)}
         >
           <Icon size={15} />
-          <span>{label}</span>
+          <span>{tr(label)}</span>
         </button>
       ))}
     </div>
@@ -558,15 +559,15 @@ export default function Filmstrip({
         <div className="fs-divider" />
         {!folded && importButton}
         {desktop && gallery && (
-          <button className="fs-folder" title="导入文件夹" aria-label="导入文件夹" onClick={onFolder}>
+          <button className="fs-folder" title={tr('导入文件夹')} aria-label={tr('导入文件夹')} onClick={onFolder}>
             <FolderOpen size={15} />
-            <span>导入文件夹</span>
+            <span>{tr('导入文件夹')}</span>
           </button>
         )}
         {!folded && importButton && <div className="fs-divider" />}
-        <button className="fs-cull" title="智能挑图" onClick={onCull}>
+        <button className="fs-cull" title={tr('智能挑图')} onClick={onCull}>
           <WandSparkles size={14} />
-          <span>去挑图</span>
+          <span>{tr('去挑图')}</span>
         </button>
         <Picker title="筛选" options={Object.keys(filters)} value={filter} onChange={setFilter} />
         <Picker
@@ -578,70 +579,68 @@ export default function Filmstrip({
         <button
           type="button"
           className="fs-all"
-          title={allTitle}
+          title={tr(allTitle)}
           disabled={!items.length}
           onClick={toggleAll}
         >
           {all ? <SquareCheck size={14} /> : count > 1 ? <SquareMinus size={14} /> : <Square size={14} />}
-          <span>全选</span>
+          <span>{tr('全选')}</span>
         </button>
         {compact ? (
           !vertical &&
           selected.length > 1 && (
             <span className="fs-tight-selection" data-batch={batch}>
-              {batch ? '批量 ' + count : '已选 ' + selected.length}
+              {batch ? tr('批量 {0}', count) : tr('已选 {0}', selected.length)}
             </span>
           )
         ) : (
           <span
             className="fs-count"
-            title={`共 ${photos.length} 张，当前显示 ${items.length} 张，已选 ${selected.length} 张`}
+            title={tr('共 {0} 张，当前显示 {1} 张，已选 {2} 张', photos.length, items.length, selected.length)}
           >
-            已选 <b>{selected.length}</b> / {photos.length}
-            {filter !== defaults.filter && <span> · 显示 {items.length}</span>}
+            {tr('已选')} <b>{selected.length}</b> / {photos.length}
+            {filter !== defaults.filter && <span> {tr('· 显示')} {items.length}</span>}
           </span>
         )}
         <div className="fs-spacer" />
         {canBatch && !compact && (
           <label
             className="fs-picker fs-scope"
-            title="控制键盘与工具栏的标记范围。单张缩略图上的操作只改该照片。"
+            title={tr('控制键盘与工具栏的标记范围。单张缩略图上的操作只改该照片。')}
             data-active={batch}
           >
-            {batch ? '标记 ' + count + ' 张' : '标记本张'}
+            {batch ? tr('标记 {0} 张', count) : tr('标记本张')}
             <ChevronDown size={12} />
             <select
-              aria-label="标记范围"
+              aria-label={tr('标记范围')}
               value={batch ? 'selected' : 'current'}
               onChange={(e) => {
                 setBulk(e.target.value === 'selected')
                 e.currentTarget.blur()
               }}
             >
-              <option value="current">仅标记当前照片</option>
-              <option value="selected">标记选中可见的 {count} 张</option>
+              <option value="current">{tr('仅标记当前照片')}</option>
+              <option value="selected">{tr('标记选中可见的 {0} 张', count)}</option>
             </select>
           </label>
         )}
         <button
           className="fs-advance"
           aria-pressed={advance}
-          aria-label="标记后自动下一张"
+          aria-label={tr('标记后自动下一张')}
           title={
-            '标记后自动下一张 · ' +
-            (advance ? '已开' : '已关') +
-            (selected.length > 1 ? '，多选时暂停' : '，按住 Shift 临时反转')
+            tr('标记后自动下一张 · {0}{1}', (advance ? tr('已开') : tr('已关')), (selected.length > 1 ? tr('，多选时暂停') : tr('，按住 Shift 临时反转')))
           }
           onClick={toggleAutoAdvance}
         >
           <ArrowRightToLine size={15} />
-          <span>自动下一张</span>
+          <span>{tr('自动下一张')}</span>
         </button>
         {!folded && heart}
-        <label className="fs-picker fs-color" title="色标 · 数字 6–9">
+        <label className="fs-picker fs-color" title={tr('色标 · 数字 6–9')}>
           <Tag size={14} style={{ color: colors[current.label ?? ''] }} />
           <select
-            aria-label="照片色标"
+            aria-label={tr('照片色标')}
             value="pick"
             disabled={!inView}
             onPointerDown={(e) => {
@@ -658,23 +657,23 @@ export default function Filmstrip({
             }}
           >
             <option value="pick" disabled>
-              色标
+              {tr('色标')}
             </option>
             {Object.keys(colors).map((label) => (
               <option key={label} value={label}>
-                {label}色标
+                {tr('{0}色标', tr(label))}
               </option>
             ))}
-            <option value="">清除色标</option>
+            <option value="">{tr('清除色标')}</option>
           </select>
         </label>
         <button
           ref={options}
           className="fs-options-toggle"
-          aria-label="收藏与显示"
+          aria-label={tr('收藏与显示')}
           aria-haspopup="menu"
           aria-expanded={popup?.kind === 'options'}
-          title={compact ? '更多 · 挑图、选择、收藏与缩略图显示' : '收藏与缩略图显示'}
+          title={compact ? tr('更多 · 挑图、选择、收藏与缩略图显示') : tr('收藏与缩略图显示')}
           onClick={(e) =>
             setPopup(
               popup?.kind === 'options'
@@ -695,10 +694,10 @@ export default function Filmstrip({
               type="button"
               aria-pressed={originals}
               onClick={() => setOriginals(!originals)}
-              title={originals ? '显示编辑效果' : '查看原图'}
+              title={originals ? tr('显示编辑效果') : tr('查看原图')}
             >
               {originals ? <EyeOff size={15} /> : <Eye size={15} />}
-              <span>{originals ? '原图' : '效果图'}</span>
+              <span>{originals ? tr('原图') : tr('效果图')}</span>
             </button>
             <div className="fs-scale">
               <ZoomOut size={14} />
@@ -706,7 +705,7 @@ export default function Filmstrip({
                 type="range"
                 min={148}
                 max={385}
-                aria-label="图库缩略图大小"
+                aria-label={tr('图库缩略图大小')}
                 value={size}
                 style={{ backgroundSize: ((size - 148) * 100) / (385 - 148) + '% 100%' }}
                 onChange={(e) => setSize(e.target.valueAsNumber)}
@@ -781,7 +780,7 @@ export default function Filmstrip({
                 type="button"
                 className="fs-photo"
                 aria-label={photo.name}
-                title={photo.name + (gallery ? ' · 双击精修' : '')}
+                title={photo.name + (gallery ? tr(' · 双击精修') : '')}
                 aria-pressed={picked}
                 onClick={(e) => choose(photo.id, e.ctrlKey || e.metaKey, e.shiftKey)}
                 onDoubleClick={() => {
@@ -798,27 +797,27 @@ export default function Filmstrip({
                   {photo.label && (
                     <i
                       className="color-badge"
-                      title={photo.label + '色标'}
+                      title={tr('{0}色标', tr(photo.label))}
                       style={{ background: colors[photo.label] }}
                     />
                   )}
                   {badges.copy && photo.copyOf && (
-                    <i title="虚拟副本">
+                    <i title={tr('虚拟副本')}>
                       <CopyPlus size={11} />
                     </i>
                   )}
                   {picked && !active && (
-                    <i className="fs-chosen" title="已选择">
+                    <i className="fs-chosen" title={tr('已选择')}>
                       <Check size={12} strokeWidth={3} />
                     </i>
                   )}
                   {badges.edited && changed && (
-                    <i title="已编辑">
+                    <i title={tr('已编辑')}>
                       <SlidersHorizontal size={11} />
                     </i>
                   )}
                   {badges.exported && photo.exported && (
-                    <i title="已导出">
+                    <i title={tr('已导出')}>
                       <Download size={11} />
                     </i>
                   )}
@@ -832,7 +831,7 @@ export default function Filmstrip({
               <button
                 type="button"
                 className="fs-favorite"
-                title={kept(photo) ? '取消收藏' : '收藏'}
+                title={kept(photo) ? tr('取消收藏') : tr('收藏')}
                 aria-pressed={kept(photo)}
                 onClick={(e) => mark(photo.id, { favorite: !kept(photo) }, e.shiftKey)}
               >
@@ -843,9 +842,9 @@ export default function Filmstrip({
         })}
         {!items.length && (
           <div className="fs-empty">
-            没有符合条件的照片
+            {tr('没有符合条件的照片')}
             <button type="button" onClick={() => setFilter(defaults.filter)}>
-              清除筛选
+              {tr('清除筛选')}
             </button>
           </div>
         )}
@@ -853,7 +852,7 @@ export default function Filmstrip({
       {vertical && !folded && viewButtons}
       {message && (
         <div className="fs-message" role="status">
-          {message}
+          {tr(message)}
         </div>
       )}
       {renamed && (
@@ -875,8 +874,8 @@ export default function Filmstrip({
         />
       )}
       {popup?.kind === 'options' && (
-        <FilmMenu anchor={popup} name="收藏与显示" close={() => setPopup(null)}>
-          <p>{batch ? '标记选中可见的 ' + count + ' 张' : inView ? '仅标记当前照片' : '请先选择可见照片'}</p>
+        <FilmMenu anchor={popup} name={tr('收藏与显示')} close={() => setPopup(null)}>
+          <p>{batch ? tr('标记选中可见的 {0} 张', count) : inView ? tr('仅标记当前照片') : tr('请先选择可见照片')}</p>
           <FavoriteAction
             targets={batch ? picked : inView ? [current] : []}
             change={(patch, held) => mark(current.id, patch, held, batch)}
@@ -891,14 +890,14 @@ export default function Filmstrip({
           )}
           {compact && (
             <>
-              <p>选片</p>
+              <p>{tr('选片')}</p>
               <button type="button" role="menuitem" onClick={onCull}>
                 <WandSparkles size={15} />
-                去挑图
+                {tr('去挑图')}
               </button>
               <button type="button" role="menuitem" disabled={!items.length} onClick={toggleAll}>
                 <SquareCheck size={15} />
-                {allTitle}
+                {tr(allTitle)}
               </button>
               {canBatch && (
                 <button
@@ -908,7 +907,7 @@ export default function Filmstrip({
                   onClick={() => setBulk(!batch)}
                 >
                   <Check size={15} />
-                  批量标记选中 {count} 张
+                  {tr('批量标记选中 {0} 张', count)}
                 </button>
               )}
               <button
@@ -918,7 +917,7 @@ export default function Filmstrip({
                 onClick={toggleAutoAdvance}
               >
                 <Check size={15} />
-                标记后自动下一张
+                {tr('标记后自动下一张')}
               </button>
             </>
           )}
@@ -936,16 +935,16 @@ export default function Filmstrip({
         <FilmMenu anchor={popup} name={menuPhoto.name} close={() => setPopup(null)}>
           <button type="button" role="menuitem" onClick={() => onOpen(menuPhoto.id)}>
             <Scan size={15} />
-            打开精修
+            {tr('打开精修')}
           </button>
           <InfoAction open={() => openInfo(menuPhoto)} />
           <button type="button" role="menuitem" onClick={() => onRef(menuPhoto.id)}>
             <ImagePlus size={15} />
-            设为参考图
+            {tr('设为参考图')}
           </button>
           <button type="button" role="menuitem" onClick={() => onCopy(menuPhoto.id)}>
             <CopyPlus size={15} />
-            创建虚拟副本
+            {tr('创建虚拟副本')}
           </button>
           {menuPhoto.copyOf && (
             <button
@@ -955,7 +954,7 @@ export default function Filmstrip({
               onClick={() => setNaming(menuPhoto.id)}
             >
               <Pencil size={15} />
-              重命名副本
+              {tr('重命名副本')}
               <kbd aria-hidden="true">F2</kbd>
             </button>
           )}
@@ -964,16 +963,16 @@ export default function Filmstrip({
               type="button"
               role="menuitem"
               onClick={() => onCopyMany(contextBatch)}
-              title="仅复制选中且可见的照片 Ctrl+Shift+'"
+              title={tr('仅复制选中且可见的照片 Ctrl+Shift+\'')}
             >
               <CopyPlus size={15} />
-              批量创建副本（{contextBatch.length} 张）
+              {tr('批量创建副本（{0} 张）', contextBatch.length)}
             </button>
           )}
           {desktop && menuPhoto.sample === undefined && (
             <button type="button" role="menuitem" onClick={() => desktop!.revealPhoto(menuPhoto.id)}>
               <FolderOpen size={15} />
-              在文件夹中显示
+              {tr('在文件夹中显示')}
             </button>
           )}
           <FavoriteAction targets={[menuPhoto]} change={(patch, held) => mark(menuPhoto.id, patch, held)} />
@@ -984,7 +983,7 @@ export default function Filmstrip({
             onClick={() => onRemove(contextBatch.length ? contextBatch : [menuPhoto.id])}
           >
             <Trash2 size={15} />
-            {contextBatch.length ? '移出项目（' + contextBatch.length + ' 张）' : '移出项目'}
+            {contextBatch.length ? tr('移出项目（{0} 张）', contextBatch.length) : tr('移出项目')}
           </button>
         </FilmMenu>
       )}

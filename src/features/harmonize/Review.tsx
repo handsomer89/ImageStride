@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowLeftRight,
@@ -30,21 +31,21 @@ export function Thumbnail({
   return (
     <figure className="hm-picture">
       <figcaption>
-        <strong>{role}</strong>
+        <strong>{tr(role)}</strong>
         <span title={photo.name}>{photo.name}</span>
       </figcaption>
       <div>
         {problem ? (
           <span className="hm-error">
             <TriangleAlert size={18} />
-            {problem}
+            {tr(problem)}
           </span>
         ) : image ? (
-          <canvas width={image.width} height={image.height} ref={ref} aria-label={role + '预览'} />
+          <canvas width={image.width} height={image.height} ref={ref} aria-label={tr('{0}预览', tr(role))} />
         ) : (
           <span className="hm-wait">
             <LoaderCircle size={17} />
-            正在生成预览
+            {tr('正在生成预览')}
           </span>
         )}
       </div>
@@ -95,19 +96,19 @@ export function Review({
   return (
     <>
       <div className="hm-tools">
-        <div className="hm-tabs" role="group" aria-label="统一效果对比">
+        <div className="hm-tabs" role="group" aria-label={tr('统一效果对比')}>
           <button aria-pressed={!compare} onClick={() => setCompare(false)}>
-            对照参考
+            {tr('对照参考')}
           </button>
           <button aria-pressed={compare} onClick={() => setCompare(true)}>
-            调整前后
+            {tr('调整前后')}
           </button>
         </div>
         <button
           type="button"
           className="hm-peek"
           aria-pressed={peek}
-          title="按住空格查看调整前"
+          title={tr('按住空格查看调整前')}
           onPointerDown={(e) => {
             if (e.button !== 0) return
             e.currentTarget.setPointerCapture(e.pointerId)
@@ -124,12 +125,12 @@ export function Review({
           onBlur={() => hold(false)}
         >
           <Eye size={15} />
-          按住看调整前
+          {tr('按住看调整前')}
         </button>
         <div className="hm-pager">
           <button
-            title="上一张（←）"
-            aria-label="上一张目标"
+            title={tr('上一张（←）')}
+            aria-label={tr('上一张目标')}
             disabled={position <= 0}
             onClick={() => navigate(-1)}
           >
@@ -139,8 +140,8 @@ export function Review({
             {position + 1} / {count}
           </span>
           <button
-            title="下一张（→）"
-            aria-label="下一张目标"
+            title={tr('下一张（→）')}
+            aria-label={tr('下一张目标')}
             disabled={position >= count - 1}
             onClick={() => navigate(1)}
           >
@@ -166,17 +167,17 @@ export function Review({
         {notice ? (
           <span className="hm-watch">
             <TriangleAlert size={14} />
-            {notice}
+            {tr(notice)}
           </span>
         ) : (
           <span>
             <ArrowLeftRight size={14} />
-            左右键切换照片，按住空格查看调整前
+            {tr('左右键切换照片，按住空格查看调整前')}
           </span>
         )}
-        <button disabled={!before} onClick={choose} title="用这张照片当前保存的调整作为参考">
+        <button disabled={!before} onClick={choose} title={tr('用这张照片当前保存的调整作为参考')}>
           <Repeat2 size={14} />
-          设为参考
+          {tr('设为参考')}
         </button>
       </div>
     </>
@@ -188,10 +189,10 @@ function state(row: Row) {
   if (!row.reading) return '待分析'
   if ('error' in row.reading) return '已跳过'
   if (!row.plan) return '等待参考'
-  if (row.individual !== undefined) return '本张 ' + row.individual
+  if (row.individual !== undefined) return tr('本张 {0}', row.individual)
   if (row.plan.review) return '待复核'
   if (!row.plan.fields.length) return row.plan.protected.length ? '已保护' : '无变化'
-  return row.plan.fields.length + ' 项'
+  return tr('{0} 项', row.plan.fields.length)
 }
 
 type FilmProps = {
@@ -228,7 +229,7 @@ export function Film({ list, source, reference, active, rows, show, toggle }: Fi
   }, [active.id, page])
   return (
     <div className="hm-film">
-      <div className="hm-pinned" title={'参考图 · ' + source.name}>
+      <div className="hm-pinned" title={tr('参考图 · {0}', source.name)}>
         {reference ? (
           <canvas ref={pinned} width={reference.width} height={reference.height} aria-hidden="true" />
         ) : (
@@ -236,11 +237,11 @@ export function Film({ list, source, reference, active, rows, show, toggle }: Fi
         )}
         <span>
           <Star size={11} fill="currentColor" />
-          参考
+          {tr('参考')}
         </span>
       </div>
       {pages > 1 && (
-        <button aria-label="上一组" disabled={!page} onClick={() => setPage(page - 1)}>
+        <button aria-label={tr('上一组')} disabled={!page} onClick={() => setPage(page - 1)}>
           <ChevronLeft size={15} />
         </button>
       )}
@@ -258,17 +259,17 @@ export function Film({ list, source, reference, active, rows, show, toggle }: Fi
             <div key={photo.id} className={'hm-item' + (!row.included ? ' hm-off' : '')}>
               <button
                 aria-pressed={photo.id === active.id}
-                aria-label={'查看 ' + photo.name}
-                title={[photo.name, fail, ...(row.plan?.notes ?? [])].filter(Boolean).join(' · ')}
+                aria-label={tr('查看 {0}', photo.name)}
+                title={[photo.name, tr(fail), ...(row.plan?.notes ?? []).map((note) => tr(note))].filter(Boolean).join(' · ')}
                 onClick={() => show(photo)}
               >
                 <img src={photo.thumb} alt="" loading="lazy" />
-                <span className={fail || row.plan?.review ? 'hm-warn' : ''}>{state(row)}</span>
+                <span className={fail || row.plan?.review ? 'hm-warn' : ''}>{tr(state(row))}</span>
               </button>
               <input
                 type="checkbox"
                 checked={row.included}
-                aria-label={'参与统一 ' + photo.name}
+                aria-label={tr('参与统一 {0}', photo.name)}
                 onChange={() => toggle(photo.id)}
               />
             </div>
@@ -276,7 +277,7 @@ export function Film({ list, source, reference, active, rows, show, toggle }: Fi
         })}
       </div>
       {pages > 1 && (
-        <button aria-label="下一组" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>
+        <button aria-label={tr('下一组')} disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>
           <ChevronRight size={15} />
         </button>
       )}

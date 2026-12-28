@@ -11,6 +11,33 @@ const accept = byId('accept')
 const decline = byId('decline')
 const alertText = document.querySelector('[role=alert]')
 
+// The editor shares this origin, but it is not loaded until consent succeeds.
+// Only explicitly marked controls are localized. The two legal texts are inert.
+const language = byId('language')
+const languageKey = 'imagestride.language'
+const english = JSON.parse(byId('labels').textContent)
+const controls = [...document.querySelectorAll('[data-i18n]')].map((node) => ({
+  node,
+  key: node.getAttribute('aria-label') ?? node.textContent.trim(),
+}))
+let error = ''
+function displayLanguage() {
+  document.documentElement.lang = language.value
+  const tr = (key) => (language.value === 'en-US' ? english[key] ?? key : key)
+  for (const { node, key } of controls) {
+    if (node.hasAttribute('aria-label')) node.setAttribute('aria-label', tr(key))
+    else node.textContent = tr(key)
+    if (node.hasAttribute('title')) node.title = tr(key)
+  }
+  alertText.textContent = tr(error)
+}
+try {
+  if (localStorage.getItem(languageKey) === 'en-US') language.value = 'en-US'
+} catch {}
+const initialLanguage = language.value
+language.addEventListener('change', displayLanguage)
+displayLanguage()
+
 function select(active) {
   tabs.forEach((tab, i) => {
     tab.setAttribute('aria-selected', String(i === active))
@@ -49,16 +76,31 @@ async function decide(yes) {
   if (pending || (yes && !consent.checked)) return
   pending = true
   alertText.hidden = true
-  consent.disabled = accept.disabled = decline.disabled = true
+  language.disabled = consent.disabled = accept.disabled = decline.disabled = true
+  let previousLanguage
+  if (yes && language.value !== initialLanguage) {
+    // The editor may start navigating as soon as the main process gets the decision.
+    try {
+      previousLanguage = localStorage.getItem(languageKey)
+      localStorage.setItem(languageKey, language.value)
+    } catch {}
+  }
   try {
     if (await window.imageStrideAgreement.decide(yes)) return
-    alertText.textContent = '无法保存同意记录。请检查本机用户目录的写入权限和可用空间，然后重试。'
+    error = '无法保存同意记录。请检查本机用户目录的写入权限和可用空间，然后重试。'
   } catch {
-    alertText.textContent = '无法确认选择。请关闭窗口后重新启动 ImageStride。'
+    error = '无法确认选择。请关闭窗口后重新启动 ImageStride。'
+  }
+  if (previousLanguage !== undefined) {
+    try {
+      if (previousLanguage === null) localStorage.removeItem(languageKey)
+      else localStorage.setItem(languageKey, previousLanguage)
+    } catch {}
   }
   pending = false
-  consent.disabled = decline.disabled = false
+  language.disabled = consent.disabled = decline.disabled = false
   accept.disabled = !consent.checked
+  displayLanguage()
   alertText.hidden = false
 }
 accept.addEventListener('click', () => decide(true))

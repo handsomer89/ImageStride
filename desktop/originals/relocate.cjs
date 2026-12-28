@@ -1,3 +1,4 @@
+const { tr } = require('../locale.cjs')
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { sampleFile, sameFile, unchanged } = require('./sample.cjs')
@@ -186,7 +187,7 @@ function createRelocator(db, detach) {
       if (!active()) return cancelled
       const name = path.basename(original)
       const picked = await dialog.showOpenDialog(win, {
-        title: '重新定位 ' + name,
+        title: tr('重新定位') + ' ' + name,
         properties: ['openFile', 'dontAddToRecent'],
         filters,
       })
@@ -206,22 +207,22 @@ function createRelocator(db, detach) {
       if (!active()) return cancelled
       const choice = await dialog.showMessageBox(win, {
         type: verified ? 'question' : 'warning',
-        message: '将「' + name + '」重新关联到当前项目？',
+        message: tr('将「{0}」重新关联到当前项目？', name),
         detail:
           (verified
-            ? '文件大小和抽样内容一致。将更新此原片的 ' + linked.length + ' 条照片记录，包含关联副本。'
-            : '这张旧照片没有识别记录，无法核对原片内容。请自行确认同名文件正确。仅更新当前一张。') +
-          '\n\n新位置  ' +
+            ? tr('文件大小和抽样内容一致。将更新此原片的 {0} 条照片记录，包含关联副本。', linked.length)
+            : tr('这张旧照片没有识别记录，无法核对原片内容。请自行确认同名文件正确。仅更新当前一张。')) +
+          '\n\n' + tr('新位置') + '  ' +
           destination +
           (offer
-            ? '\n可同时检查同一原目录的其他记录，仅关联原位置已丢失且同名、大小与抽样内容一致的照片。'
+            ? '\n' + tr('可同时检查同一原目录的其他记录，仅关联原位置已丢失且同名、大小与抽样内容一致的照片。')
             : '') +
-          '\n不会移动、覆盖或删除任何原片。',
+          '\n' + tr('不会移动、覆盖或删除任何原片。'),
         ...(offer && {
-          checkboxLabel: '一并检查同目录其他 ' + nearby.size + ' 张原片',
+          checkboxLabel: tr('一并检查同目录其他 {0} 张原片', nearby.size),
           checkboxChecked: false,
         }),
-        buttons: ['重新定位', '取消'],
+        buttons: [tr('重新定位'), tr('取消')],
         defaultId: verified ? 0 : 1,
         cancelId: 1,
         noLink: true,

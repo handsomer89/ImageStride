@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import type { Edit, Photo } from '../../core/model'
@@ -48,7 +49,7 @@ export default function PanelRail({
     if (!onOrder || next === all) return
     restore.current = visible[from]
     onOrder(next)
-    announce(visible[from] + '已移至第 ' + (to + 1) + ' 位')
+    announce(tr('{0}已移至第 {1} 位', tr(visible[from]), (to + 1)))
   }
   const { press, insert, ignoreClick } = useRailDrag(movable ? move : undefined)
   useLayoutEffect(() => {
@@ -79,7 +80,7 @@ export default function PanelRail({
     <nav
       ref={rail}
       className="panel-rail"
-      aria-label="精修面板"
+      aria-label={tr('精修面板')}
       data-side={side}
       data-collapsed={collapsed}
       data-sorting={!!insert}
@@ -98,9 +99,9 @@ export default function PanelRail({
             data-drop={drop ? (insert.from > i ? 'before' : 'after') : undefined}
             data-adjusted={!!changed}
             aria-current={active === name ? 'page' : undefined}
-            aria-description={changed ? '已调整' : undefined}
+            aria-description={changed ? tr('已调整') : undefined}
             aria-keyshortcuts={movable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
-            title={insert ? undefined : name + (changed ? ' · 已调整' : '')}
+            title={insert ? undefined : changed ? tr('{0} · 已调整', tr(name)) : tr(name)}
             onPointerDown={(e) => press(e, i)}
             onClick={(e) => {
               if (!ignoreClick(e.detail)) onSelect(name)
@@ -118,12 +119,12 @@ export default function PanelRail({
               <Icon size={21} />
               {changed && <i className="rail-adjusted" />}
             </span>
-            {name}
+            {tr(name)}
           </button>
         )
       })}
       <span className="rail-position" aria-live="polite" aria-atomic="true">
-        {announcement}
+        {tr(announcement)}
       </span>
     </nav>
   )

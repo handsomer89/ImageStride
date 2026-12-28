@@ -1,3 +1,6 @@
+import { usePendingEdit } from '../../app/pendingEdit'
+import { folderTitle, presetTitle } from './display'
+import { tr } from '../../i18n/index'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Dialog } from './PresetDialog'
 export { Dialog } from './PresetDialog'
@@ -24,18 +27,20 @@ const reason = (e: unknown) => (e instanceof Error ? e.message : '操作未完�
 function Warning({ error }: Problem) {
   return error ? (
     <p className="lb-error" role="alert">
-      {error}
+      {tr(error)}
     </p>
   ) : null
 }
 
 export function FolderDialog({
+  items,
   close,
   shelf,
   folder,
   save,
 }: WindowProps & {
   shelf: Shelf
+  items: Item[]
   folder?: string
   save: (next: Shelf, name?: string) => void
 }) {
@@ -59,16 +64,16 @@ export function FolderDialog({
         {removing ? (
           <p>
             {count
-              ? '删除「' + folder + '」后，' + count + ' 款预设将保留并移至「未分类」。'
-              : '「' + folder + '」中没有预设，确认删除这个空分类？'}
+              ? tr('删除「{0}」后，{1} 款预设将保留并移至「未分类」。', folder, count)
+              : tr('「{0}」中没有预设，确认删除这个空分类？', folder)}
           </p>
         ) : (
           <label>
-            分类名称
+            {tr('分类名称')}
             <input
               type="text"
               maxLength={20}
-              placeholder="例如 · 秋季婚礼"
+              placeholder={tr('例如 · 秋季婚礼')}
               value={name}
               onChange={(e) => {
                 warn('')
@@ -85,12 +90,12 @@ export function FolderDialog({
         )}
         {!removing && others.length > 0 && (
           <label>
-            分类位置
+            {tr('分类位置')}
             <select value={position} onChange={(e) => place(Number(e.target.value))}>
-              <option value={0}>首位</option>
+              <option value={0}>{tr('首位')}</option>
               {others.map((f, i) => (
                 <option key={f} value={i + 1}>
-                  排在「{f}」之后
+                  {tr('排在「{0}」之后', folderTitle(f, items))}
                 </option>
               ))}
             </select>
@@ -108,12 +113,12 @@ export function FolderDialog({
             }}
           >
             <Trash2 size={14} />
-            删除分类
+            {tr('删除分类')}
           </button>
         )}
-        <button onClick={close}>取消</button>
+        <button onClick={close}>{tr('取消')}</button>
         <button className="primary" disabled={!removing && !name.trim()} onClick={submit}>
-          {removing ? '确认删除' : folder ? '保存' : '新建'}
+          {removing ? tr('确认删除') : folder ? tr('保存') : tr('新建')}
         </button>
       </footer>
     </Dialog>
@@ -122,33 +127,35 @@ export function FolderDialog({
 
 export type Destination = { folder: string; draft?: string }
 export function FolderPicker({
+  items,
   folders,
   target,
   choose,
 }: {
   folders: string[]
+  items: Item[]
   target: Destination
   choose: (target: Destination) => void
 }) {
   return (
     <>
       <label>
-        移动到分类
+        {tr('移动到分类')}
         <select value={target.folder} onChange={(e) => choose({ ...target, folder: e.target.value })}>
           {[...folders, mainFolder].map((f) => (
-            <option key={f}>{f}</option>
+            <option key={f} value={f}>{folderTitle(f, items)}</option>
           ))}
-          <option value="">＋ 新建分类…</option>
+          <option value="">{tr('＋ 新建分类…')}</option>
         </select>
       </label>
       {!target.folder && (
         <label>
-          新分类名称
+          {tr('新分类名称')}
           <input
             type="text"
             maxLength={20}
             value={target.draft ?? ''}
-            placeholder="例如 · 婚礼精修"
+            placeholder={tr('例如 · 婚礼精修')}
             onChange={(e) => choose({ ...target, draft: e.target.value })}
           />
         </label>
@@ -164,6 +171,7 @@ export function resolveTarget(shelf: Shelf, target: Destination) {
 }
 
 export function ItemDialog({
+  items,
   close,
   item,
   shelf,
@@ -174,6 +182,7 @@ export function ItemDialog({
   confirmRemove,
 }: WindowProps & {
   confirmRemove?: boolean
+  items: Item[]
   item: Item
   shelf: Shelf
   presets: Preset[]
@@ -212,11 +221,11 @@ export function ItemDialog({
     <Dialog title={removing ? '删除预设' : '管理预设'} close={close}>
       <div>
         {removing ? (
-          <p>从本地删除「{item.preset.name}」？已套用这款预设的照片保持不变。</p>
+          <p>{tr('从本地删除「')}{presetTitle(item.preset)}{tr('」？已套用这款预设的照片保持不变。')}</p>
         ) : (
           <>
             <label>
-              预设名称
+              {tr('预设名称')}
               <input
                 type="text"
                 maxLength={20}
@@ -234,6 +243,7 @@ export function ItemDialog({
               />
             </label>
             <FolderPicker
+              items={items}
               folders={shelf.folders}
               target={target}
               choose={(value) => {
@@ -242,9 +252,9 @@ export function ItemDialog({
               }}
             />
             {keywords.input}
-            <button className="lb-share-link" onClick={share} title="分享原始预设">
+            <button className="lb-share-link" onClick={share} title={tr('分享原始预设')}>
               <Copy size={14} />
-              分享预设
+              {tr('分享预设')}
             </button>
           </>
         )}
@@ -261,20 +271,20 @@ export function ItemDialog({
               }}
             >
               <Trash2 size={14} />
-              删除预设
+              {tr('删除预设')}
             </button>
             <button onClick={() => submit(true)} disabled={!name.trim() || keywords.invalid}>
-              另存副本
+              {tr('另存副本')}
             </button>
           </>
         )}
-        <button onClick={close}>取消</button>
+        <button onClick={close}>{tr('取消')}</button>
         <button
           className="primary"
           disabled={!removing && (!name.trim() || keywords.invalid)}
           onClick={() => submit()}
         >
-          {removing ? '确认删除' : '保存'}
+          {removing ? tr('确认删除') : tr('保存')}
         </button>
       </footer>
     </Dialog>
@@ -285,18 +295,18 @@ export function CodeDialog({active, close, save}: WindowProps & {active:Preset;s
   const code = active.hubCode && parseHubCode(active.hubCode)?.kind === 'preset' ? active.hubCode : undefined
   return <Dialog title={code ? '共享口令' : '分享到共享库'} close={close}>
     <div>
-      <strong>{active.name}</strong>
+      <strong>{presetTitle(active)}</strong>
       {code ? <>
-        <p>口令指向共享库中的原版。对方在预设面板按 Ctrl+V 即可查看。</p>
+        <p>{tr('口令指向共享库中的原版。对方在预设面板按 Ctrl+V 即可查看。')}</p>
         <ShareCode code={code} />
       </> : <>
-        <p>先导出预设，确认预览图可以公开，再前往 GitHub 提交。收录后可在共享库复制口令。</p>
-        <p>只想私下分享时，直接发送导出的文件即可。</p>
+        <p>{tr('先导出预设，确认预览图可以公开，再前往 GitHub 提交。收录后可在共享库复制口令。')}</p>
+        <p>{tr('只想私下分享时，直接发送导出的文件即可。')}</p>
       </>}
     </div>
     <footer>
-      {!code && <button onClick={openHub}>前往 GitHub</button>}
-      <button className="primary" onClick={save}><FileDown size={14}/>导出预设</button>
+      {!code && <button onClick={openHub}>{tr('前往 GitHub')}</button>}
+      <button className="primary" onClick={save}><FileDown size={14}/>{tr('导出预设')}</button>
     </footer>
   </Dialog>
 }
@@ -310,17 +320,17 @@ function PackKeywords({
   return (
     <Dialog title="设置关键词" close={close}>
       <div>
-        <strong>{item.preset.name}</strong>
+        <strong>{presetTitle(item.preset)}</strong>
         {keywords.input}
       </div>
       <footer>
-        <button onClick={close}>取消</button>
+        <button onClick={close}>{tr('取消')}</button>
         <button
           className="primary"
           disabled={keywords.invalid}
           onClick={() => save({ ...item.preset, keywords: keywords.value })}
         >
-          完成
+          {tr('完成')}
         </button>
       </footer>
     </Dialog>
@@ -344,6 +354,7 @@ export function PackDialog({
   const folders = Array.from(new Set(items.map((item) => item.folder)))
   const [chosen, choose] = useState(() => new Set(selected ? [selected.folder] : folders))
   const [busy, loading] = useState(false)
+  usePendingEdit(busy)
   const [error, warn] = useState('')
   const [editing, edit] = useState<Item>()
   const [drafts, setDrafts] = useState<Record<string, Preset>>({})
@@ -402,12 +413,12 @@ export function PackDialog({
     <Dialog title="导出预设包" close={close}>
       <div>
         <div className="lb-pack-head">
-          <strong>当前列表 · 已选 {entries.length} 款</strong>
+          <strong>{tr('当前列表 · 已选 {0} 款', entries.length)}</strong>
           <button
             disabled={busy}
             onClick={() => choose(new Set(chosen.size === folders.length ? [] : folders))}
           >
-            {chosen.size === folders.length ? '清空选择' : '全选'}
+            {chosen.size === folders.length ? tr('清空选择') : tr('全选')}
           </button>
         </div>
         <div className="lb-pack-groups">
@@ -418,9 +429,9 @@ export function PackDialog({
                 checked={chosen.has(folder)}
                 disabled={busy}
                 onChange={() => toggle(folder)}
-                aria-label={folder}
+                aria-label={folderTitle(folder, items)}
               />
-              <span>{folder}</span>
+              <span>{folderTitle(folder, items)}</span>
               <small>{items.filter((item) => item.folder === folder).length}</small>
             </label>
           ))}
@@ -435,34 +446,34 @@ export function PackDialog({
               warn('')
             }}
           />
-          包含预览图
+          {tr('包含预览图')}
         </label>
         {!!entries.length && (
           <details className="lb-pack-previews">
             <summary>
               {include
-                ? '逐项设置关键词和预览图 · ' + entries.filter((e) => e.preset.preview).length + ' 款带图'
-                : '逐项设置关键词'}
+                ? tr('逐项设置关键词和预览图 · {0} 款带图', entries.filter((e) => e.preset.preview).length)
+                : tr('逐项设置关键词')}
             </summary>
             <div className="lb-pack-entries">
               {entries.map((item) => (
                 <button
                   key={item.id}
                   disabled={busy}
-                  aria-label={'编辑「' + item.preset.name + '」关键词' + (include ? '和预览图' : '')}
+                  aria-label={tr('编辑「{0}」关键词{1}', presetTitle(item.preset), (include ? tr('和预览图') : ''))}
                   onClick={() => edit(item)}
                 >
                   <div>
-                    <strong>{item.preset.name}</strong>
-                    <small>{item.preset.keywords?.join(' · ') || '无关键词'}</small>
+                    <strong>{presetTitle(item.preset)}</strong>
+                    <small>{item.preset.keywords?.join(' · ') || tr('无关键词')}</small>
                   </div>
-                  <span>{include && item.preset.preview ? '有预览图 · ' : ''}编辑</span>
+                  <span>{include && item.preset.preview ? tr('有预览图 · ') : ''}{tr('编辑')}</span>
                 </button>
               ))}
             </div>
           </details>
         )}
-        <p>每包最多 128 款、8 MiB。分享前请核对分类名、建议关键词和预览图。</p>
+        <p>{tr('每包最多 128 款、8 MiB。分享前请核对分类名、建议关键词和预览图。')}</p>
         {editing && (include ? (
           <PreviewExport
             preset={editing.preset}
@@ -479,14 +490,14 @@ export function PackDialog({
         <Warning error={entries.length > itemLimit ? '请减少选择的分类，或先用搜索筛选。' : error} />
       </div>
       <footer>
-        <button onClick={close}>取消</button>
+        <button onClick={close}>{tr('取消')}</button>
         <button
           className="primary"
           disabled={busy || !entries.length || entries.length > itemLimit}
           onClick={save}
         >
           <FileDown size={14} />
-          {busy ? '打包中' : '导出 ' + entries.length + ' 款'}
+          {busy ? tr('打包中') : tr('导出 {0} 款', entries.length)}
         </button>
       </footer>
     </Dialog>

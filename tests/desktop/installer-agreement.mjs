@@ -3,12 +3,12 @@
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
-import { join, dirname } from 'node:path'
+import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { termsAt } from '../../desktop/agreement.cjs'
 import { prepareAgreement } from '../../desktop/installer/agreement.cjs'
 
-export async function verifyAgreementWizard(root, compiler, work) {
+export async function verifyAgreementWizard(root, compile, work, compileOnly) {
   const terms = termsAt(root)
   const combined = join(work, 'terms.txt')
   await prepareAgreement(root, combined)
@@ -23,6 +23,7 @@ RequestExecutionLevel user
 !include "real-pages.nsh"
 !include MUI2.nsh
 !include nsDialogs.nsh
+!include FileFunc.nsh
 !define MUI_CUSTOMFUNCTION_GUIINIT HideTest
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW ReadTerms
 !insertmacro MUI_PAGE_LICENSE "terms.txt"
@@ -32,8 +33,14 @@ RequestExecutionLevel user
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishScreen
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_LANGUAGE "SimpChinese"
+!insertmacro MUI_LANGUAGE "English"
 
 Function .onInit
+  #{GetParameters} $7
+  StrCpy $LANGUAGE 2052
+  #{If} $7 == "en"
+    StrCpy $LANGUAGE 1033
+  #{EndIf}
   StrCpy $INSTDIR "$EXEDIR\fixture"
 FunctionEnd
 Function HideTest
@@ -48,7 +55,9 @@ Function ReadTerms
   FileWriteUTF16LE $6 "$2$\r$\n"
   SendMessage $mui.LicensePage.LicenseText #{WM_GETTEXTLENGTH} 0 0 $2
   FileWriteUTF16LE $6 "length=$2$\r$\n"
-  FindWindow $0 "Button" "我已阅读并同意《用户协议》和《软件许可证》" $mui.LicensePage
+  FindWindow $0 "Button" "$(IS_Accept)" $mui.LicensePage
+  #{NSD_GetText} $0 $3
+  FileWriteUTF16LE $6 "$3$\r$\n"
   GetDlgItem $1 $HWNDPARENT 1
   System::Call 'user32::IsWindowEnabled(p r1)i.r2'
   FileWriteUTF16LE $6 "initial=$2$\r$\n"
@@ -74,10 +83,8 @@ Section
 SectionEnd`.replaceAll('#{', '$' + '{')
   await writeFile(join(work, 'agreement.nsi'), '\uFEFF' + script)
   const options = { cwd: work, windowsHide: true, timeout: 15_000 }
-  execFileSync(compiler, ['/WX', '/INPUTCHARSET', 'UTF8', '/V2', 'agreement.nsi'], {
-    ...options,
-    env: { ...process.env, NSISDIR: dirname(compiler) },
-  })
+  compile('agreement.nsi')
+  if (compileOnly) return
   const run = (args) => execFileSync(join(work, 'agreement.exe'), args, options)
   const license = join(work, 'agreement.log')
   const finish = join(work, 'finish.log')
@@ -92,5 +99,14 @@ SectionEnd`.replaceAll('#{', '$' + '{')
   const screen = await readFile(finish, 'utf16le')
   assert.match(screen, /再次阅读用户协议和软件许可证/)
   assert.match(screen, /确认前不会打开项目或下载模型/)
-  console.log('安装器原生中文协议、勾选后可继续、完成页链接、静默模式全部通过')
+  assert.match(log, /我已阅读并同意/)
+  run(['en'])
+  const english = await readFile(license, 'utf16le')
+  assert.ok(english.startsWith(terms.agreement.split('\n')[0]), '英文界面保留原始协议正文')
+  assert.match(english, /I have read and accept the User Agreement/)
+  assert.match(english, /initial=0\r\nclicked=1/)
+  const completed = await readFile(finish, 'utf16le')
+  assert.match(completed, /Review the agreement and license/)
+  assert.match(completed, /Confirm the terms at first launch/)
+  console.log('安装器双语协议控件、勾选后可继续、完成页链接、静默模式全部通过')
 }

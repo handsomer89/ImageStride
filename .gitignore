@@ -11,3 +11,4 @@ playwright-report/
 *.log
 .env*
 !.env.example
+ImageStride-update-private.pem

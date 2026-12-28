@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useState } from 'react'
 import { Eye, EyeOff, RotateCcw, FileDown } from 'lucide-react'
 import { labels } from '../../core/model'
@@ -58,23 +59,23 @@ export default function FinishPanel({ value, onChange, onPreview, image }: Props
   return (
     <div className="fin-panel">
       <div className="panel-title">
-        <span>后调色</span>
+        <span>{tr('后调色')}</span>
         <button
           type="button"
           className="fin-open-export"
           aria-expanded={exporting}
           onClick={() => expand(!exporting)}
-          title="将本面板效果另存为 3D LUT"
+          title={tr('将本面板效果另存为 3D LUT')}
         >
           <FileDown size={14} />
-          导出 LUT
+          {tr('导出 LUT')}
         </button>
         <button
           type="button"
           className="fin-bypass"
           aria-pressed={current.enabled}
-          aria-label="启用后调色"
-          title={current.enabled ? '暂时关闭本面板效果' : '恢复本面板效果'}
+          aria-label={tr('启用后调色')}
+          title={current.enabled ? tr('暂时关闭本面板效果') : tr('恢复本面板效果')}
           disabled={!value}
           onClick={() =>
             onChange({ ...current, enabled: !current.enabled }, current.enabled ? '暂停后调色' : '恢复后调色')
@@ -84,8 +85,8 @@ export default function FinishPanel({ value, onChange, onPreview, image }: Props
         </button>
         <button
           type="button"
-          aria-label="重置后调色"
-          title="重置本面板全部参数"
+          aria-label={tr('重置后调色')}
+          title={tr('重置本面板全部参数')}
           disabled={!value}
           onClick={() => onChange(undefined, '重置后调色')}
         >
@@ -103,13 +104,14 @@ export default function FinishPanel({ value, onChange, onPreview, image }: Props
           step={0.01}
           update={(n, title) => update({ ...current, strength: n }, title)}
         />
-        {!current.enabled && <p className="fin-note">已暂停。再次调整参数会恢复本面板的效果。</p>}
+        {!current.enabled && <p className="fin-note">{tr('已暂停。再次调整参数会恢复本面板的效果。')}</p>}
       </div>
       <Fold title={sections.post} actions={actions('post')}>
         {postKeys.map((key) => (
           <Control
             name={labels[key]}
             full={'后调色' + labels[key]}
+            accessibleName={tr('后调色{0}', tr(labels[key]))}
             key={key}
             value={current.post[key]}
             {...range(key)}

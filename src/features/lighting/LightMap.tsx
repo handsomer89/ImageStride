@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useId, useRef, useState, type PointerEvent } from 'react'
 import { reliefGuide, type LightingEdit, type Light } from '../../engine/lighting'
 
@@ -32,8 +33,8 @@ export function Compass({ light, adjust, cancel }: CompassProps) {
   return (
     <button
       className="il-compass"
-      aria-label="拖动光球调整光向"
-      title="拖动光球调整方位和高度，中心为正面光。方向键微调。"
+      aria-label={tr('拖动光球调整光向')}
+      title={tr('拖动光球调整方位和高度，中心为正面光。方向键微调。')}
       onKeyDown={(e) => {
         const step = e.shiftKey ? 10 : 1
         const angle = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
@@ -136,10 +137,10 @@ export function LightMap({ original, value, selected, select, move, cancel }: Pr
   return (
     <div className="il-map">
       {!!value.depth && value.useDepth && (
-        <div className="il-toggle" role="group" aria-label="灯位图显示">
+        <div className="il-toggle" role="group" aria-label={tr('灯位图显示')}>
           {['照片', '深度图', '法线图'].map((name, i) => (
             <button key={name} aria-pressed={visible === i} onClick={() => view(i)}>
-              {name}
+              {tr(name)}
             </button>
           ))}
         </div>
@@ -173,13 +174,13 @@ export function LightMap({ original, value, selected, select, move, cancel }: Pr
             }
           }}
         >
-          <canvas ref={canvas} width={width} height={height} aria-label="灯位预览" />
+          <canvas ref={canvas} width={width} height={height} aria-label={tr('灯位预览')} />
           {value.lights.map((lamp, i) => (
             <button
               key={i}
               data-light={i}
               aria-pressed={i === selected}
-              aria-label={'灯位 ' + (i + 1)}
+              aria-label={tr('灯位 {0}', (i + 1))}
               className={lamp.enabled ? '' : 'muted'}
               style={{ left: lamp.x * 100 + '%', top: lamp.y * 100 + '%' }}
               onKeyDown={(e) => {
@@ -205,10 +206,10 @@ export function LightMap({ original, value, selected, select, move, cancel }: Pr
       </div>
       <p>
         {visible === 1
-          ? '亮处靠近相机，暗处更远。'
+          ? tr('亮处靠近相机，暗处更远。')
           : visible === 2
-            ? '颜色表示估算的表面朝向。'
-            : '点击或拖动圆点调整光斑中心。'}
+            ? tr('颜色表示估算的表面朝向。')
+            : tr('点击或拖动圆点调整光斑中心。')}
       </p>
     </div>
   )

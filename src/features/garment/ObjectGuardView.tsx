@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { Maximize, Minus, Plus } from 'lucide-react'
 import { applyGarment, type GarmentEdit } from '../../engine/garment'
@@ -182,7 +183,7 @@ export default function ObjectGuardView({
       <canvas
         ref={el}
         tabIndex={0}
-        aria-label="手持物选择画面"
+        aria-label={tr('手持物选择画面')}
         onPointerDown={start}
         onPointerMove={pan}
         onPointerUp={end}
@@ -191,14 +192,14 @@ export default function ObjectGuardView({
         }}
       />
       <div className="gg-zoom">
-        <button aria-label="缩小" onClick={() => zoom(1 / 1.35)}>
+        <button aria-label={tr('缩小')} onClick={() => zoom(1 / 1.35)}>
           <Minus size={14} />
         </button>
         <span>{Math.round(frame.scale * dpr * 100)}%</span>
-        <button aria-label="放大" onClick={() => zoom(1.35)}>
+        <button aria-label={tr('放大')} onClick={() => zoom(1.35)}>
           <Plus size={14} />
         </button>
-        <button aria-label="适应窗口" onClick={() => update(fit)}>
+        <button aria-label={tr('适应窗口')} onClick={() => update(fit)}>
           <Maximize size={14} />
         </button>
       </div>

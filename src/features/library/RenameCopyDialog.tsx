@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Copy, X } from 'lucide-react'
@@ -31,7 +32,7 @@ export default function RenameCopyDialog({ photos, photo, rename, close }: Props
   return createPortal(
     <dialog
       className="fs-copy-name"
-      aria-label="重命名副本"
+      aria-label={tr('重命名副本')}
       ref={dialog}
       onCancel={(event) => {
         event.preventDefault()
@@ -51,12 +52,12 @@ export default function RenameCopyDialog({ photos, photo, rename, close }: Props
       >
         <header>
           <Copy size={16} />
-          <strong>重命名副本</strong>
-          <button type="button" aria-label="关闭" onClick={close}>
+          <strong>{tr('重命名副本')}</strong>
+          <button type="button" aria-label={tr('关闭')} onClick={close}>
             <X size={16} />
           </button>
         </header>
-        <label htmlFor="fs-copy-input">副本名称</label>
+        <label htmlFor="fs-copy-input">{tr('副本名称')}</label>
         <div className="fs-copy-field">
           <input
             id="fs-copy-input"
@@ -74,15 +75,15 @@ export default function RenameCopyDialog({ photos, photo, rename, close }: Props
           {context.extension && <span>{context.extension}</span>}
         </div>
         <p id="fs-copy-message" role={problem ? 'alert' : undefined}>
-          {problem || '仅修改这张副本的显示名和默认导出名，原片文件不变。'}
+          {tr(problem) || tr('仅修改这张副本的显示名和默认导出名，原片文件不变。')}
         </p>
-        {context.source && <small title={context.source}>原片　{context.source}</small>}
+        {context.source && <small title={context.source}>{tr('原片')}　{context.source}</small>}
         <footer>
           <button type="button" onClick={close}>
-            取消
+            {tr('取消')}
           </button>
           <button type="submit" className="primary" disabled={!changed || !!problem}>
-            确认重命名
+            {tr('确认重命名')}
           </button>
         </footer>
       </form>

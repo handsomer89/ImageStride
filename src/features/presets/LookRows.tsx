@@ -1,3 +1,5 @@
+import { labelList, presetTitle } from './display'
+import { locale, tr } from '../../i18n/index'
 import { useEffect, useState } from 'react'
 import { Heart, ListChecks, Settings2, Trash2 } from 'lucide-react'
 import { kindLabels, type Item } from '../../core/presets/library'
@@ -91,7 +93,7 @@ export default function LookRows({
   const action = combining
     ? '加入组合'
     : count > 1
-      ? '应用到已选 ' + count + ' 张，保留各张手调'
+      ? tr('应用到已选 {0} 张，保留各张手调', count)
       : count
         ? '应用到当前照片'
         : '没有可见照片'
@@ -102,7 +104,7 @@ export default function LookRows({
           aria-label={group}
           aria-expanded={!collapsed}
           onClick={toggle}
-          title={entries.length ? '展开或收起，右键批量分享' : undefined}
+          title={entries.length ? tr('展开或收起，右键批量分享') : undefined}
           onContextMenu={(e) => {
             e.preventDefault()
             if (entries.length) pack()
@@ -113,7 +115,7 @@ export default function LookRows({
           <small>{entries.length}</small>
         </button>
         {settings && (
-          <button aria-label={'管理分类「' + group + '」'} title="重命名或删除分类" onClick={settings}>
+          <button aria-label={tr('管理分类「{0}」', group)} title={tr('重命名或删除分类')} onClick={settings}>
             <Settings2 size={14} />
           </button>
         )}
@@ -123,6 +125,7 @@ export default function LookRows({
           <div className="lb-rows">
             {entries.map((item, index) => {
               const { id, preset: p, kind } = item
+              const title = presetTitle(p)
               const current = selected === id
               const active = combining ? picks.includes(id) : applied === id
               const star = favorites.includes(id)
@@ -141,9 +144,9 @@ export default function LookRows({
                     className="lb-name"
                     disabled={!combining && !count}
                     aria-pressed={active}
-                    aria-label={p.name}
-                    aria-description={[kindLabels[kind], presetIncludes(p).join('、'), action, '右键管理'].join(
-                      '。',
+                    aria-label={title}
+                    aria-description={[tr(kindLabels[kind]), labelList(presetIncludes(p)), tr(action), tr('右键管理')].join(
+                      locale() === 'zh-CN' ? '。' : '. ',
                     )}
                     onPointerEnter={(event) => {
                       if (event.pointerType === 'mouse' && !event.buttons)
@@ -172,16 +175,16 @@ export default function LookRows({
                       }
                     }}
                   >
-                    <span>{p.name}</span>
-                    {badge && <small className="lb-kind">{badge}</small>}
+                    <span>{title}</span>
+                    {badge && <small className="lb-kind">{tr(badge)}</small>}
                   </button>
                   {hint?.id === id && <PreviewHint anchor={hint.anchor} item={item} action={action} />}
                   {!combining && (
                     <button
                       type="button"
                       className="lb-info"
-                      aria-label={'查看「' + p.name + '」明细'}
-                      title="查看明细或只选部分效果"
+                      aria-label={tr('查看「{0}」明细', title)}
+                      title={tr('查看明细或只选部分效果')}
                       onClick={() => details(item)}
                     >
                       <ListChecks size={15} />
@@ -191,8 +194,8 @@ export default function LookRows({
                     type="button"
                     className={'lb-heart' + (star ? ' is-marked' : '')}
                     onClick={() => favorite(item)}
-                    aria-label={'收藏「' + p.name + '」'}
-                    title={star ? '取消收藏' : '添加到收藏'}
+                    aria-label={tr('收藏「{0}」', title)}
+                    title={star ? tr('取消收藏') : tr('添加到收藏')}
                     aria-pressed={star}
                   >
                     <Heart size={14} fill={star ? 'currentColor' : 'none'} />
@@ -201,9 +204,9 @@ export default function LookRows({
                     <button
                       type="button"
                       className="lb-remove-preset"
-                      aria-label={'删除预设「' + p.name + '」'}
+                      aria-label={tr('删除预设「{0}」', title)}
                       aria-haspopup="dialog"
-                      title="删除预设"
+                      title={tr('删除预设')}
                       onKeyDown={(e) => {
                         // The editor normally uses Space to show the original.
                         if (e.key === ' ' || e.key === 'Enter') e.stopPropagation()
@@ -220,11 +223,11 @@ export default function LookRows({
         ) : (
           <p>
             {moveHere ? (
-              <button className="lb-move-here" aria-label={'移入预设到「' + group + '」'} onClick={moveHere}>
-                ＋ 移入预设
+              <button className="lb-move-here" aria-label={tr('移入预设到「{0}」', group)} onClick={moveHere}>
+                {tr('＋ 移入预设')}
               </button>
             ) : (
-              '选择这个分类后，可直接导入 XMP 或 ISLOOK。'
+              tr('选择这个分类后，可直接导入 XMP 或 ISLOOK。')
             )}
           </p>
         ))}

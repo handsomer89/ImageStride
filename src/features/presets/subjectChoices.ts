@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.ts'
 import { sameFace, type Edit } from '../../core/model.ts'
 import { capturePreset, captureOmissions } from '../../core/presets/capture.ts'
 import { faceArea } from '../../engine/matching/alignment.ts'
@@ -35,14 +36,14 @@ export function recipeSources(edit: Edit, aspect: number) {
               size: Math.max(0.06, Math.hypot(body[11].x - body[12].x, (body[11].y - body[12].y) / aspect)),
             }
           : undefined)
-      choices.push({ label: (face ? '人物 ' : '身形 ') + (index + 1), person, area })
+      choices.push({ label: tr(face ? '人物 {0}' : '身形 {0}', index + 1), person, area })
     })
   }
   // A classic skin-only edit may predate saved landmark data. Reuse those
   // three numbers, not the original crop or any other person's settings.
   edit.individuals.forEach((area, individual) => {
     if (matched.has(individual)) return
-    choices.push({ label: '肤色 ' + (individual + 1), individual, area })
+    choices.push({ label: tr('肤色 {0}', individual + 1), individual, area })
   })
   return choices
 }

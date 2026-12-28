@@ -1,3 +1,5 @@
+import { tr } from '../../i18n/index'
+import { toolLabel } from '../editor/toolLabels'
 import type { Field, FieldGroup } from '../../engine/matching/style'
 import { ChevronDown } from 'lucide-react'
 
@@ -11,7 +13,7 @@ export default function Fields({ groups, excluded, onChange }: Props) {
       else next.add(key)
     onChange(next)
   }
-  if (!groups.length) return <p className="mt-subtle">样片人物暂无调整，可先查找其他照片中的同一人。</p>
+  if (!groups.length) return <p className="mt-subtle">{tr('样片人物暂无调整，可先查找其他照片中的同一人。')}</p>
   return (
     <div className="mt-fields">
       {groups.map((group) => {
@@ -21,7 +23,7 @@ export default function Fields({ groups, excluded, onChange }: Props) {
           <div key={group.title}>
             <input
               type="checkbox"
-              aria-label={'同步' + group.title}
+              aria-label={tr('同步{0}', toolLabel(group.title))}
               ref={(el) => {
                 if (el) el.indeterminate = used > 0 && used < fields.length
               }}
@@ -30,7 +32,7 @@ export default function Fields({ groups, excluded, onChange }: Props) {
             />
             <details>
               <summary>
-                <span>{group.title}</span>
+                <span>{toolLabel(group.title)}</span>
                 <small>
                   {used}/{fields.length}
                 </small>
@@ -43,7 +45,7 @@ export default function Fields({ groups, excluded, onChange }: Props) {
                     checked={!excluded.has(key)}
                     onChange={(e) => toggle([key], e.target.checked)}
                   />
-                  <span>{name}</span>
+                  <span>{toolLabel(name)}</span>
                   <small>{value}</small>
                 </label>
               ))}

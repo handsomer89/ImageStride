@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.ts'
 import { canComposite, type Box, type Size } from '../../engine/generation/geometry.ts'
 import { modelTitle, upscalePlan, type Device, type SuperModel } from '../../engine/generation/quality.ts'
 import type { FlowMode } from '../../engine/generation/workflow.ts'
@@ -29,7 +30,7 @@ export function backgroundDetailStatus(
   if (choice.selected.id === 'bicubic') return '已选经典'
   const model = localModel(choice)
   if (!model) return '未安装超清模型'
-  return (model === choice.selected.id ? '按需 · ' : '改用 ') + modelTitle(model)
+  return tr(model === choice.selected.id ? '按需 · {0}' : '改用 {0}', modelTitle(model))
 }
 
 // Plan against the original cropped frame, never the smaller editor preview.

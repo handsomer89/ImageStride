@@ -1,3 +1,5 @@
+import { tr } from '../../i18n/index'
+import { toolList } from '../editor/toolLabels'
 import { useState, useEffect, useCallback, type ComponentProps } from 'react'
 import { Slider } from '../editor/Adjust'
 import {
@@ -167,7 +169,7 @@ export default function PortraitWorkspace({
           skipped.push('AI 匀肤')
         }
       }
-      if (skipped.length) warn(skipped.join('、') + ' 未能更新，已保留原设置并应用基础美肤。')
+      if (skipped.length) warn(tr('{0} 未能更新，已保留原设置并应用基础美肤。', toolList(skipped)))
       return naturalResult(base, result, who)
     })
   }
@@ -180,7 +182,7 @@ export default function PortraitWorkspace({
             return await selectRepair(original, edit, { mode: suggested, protect }, gpu, report, who)
           } catch (error) {
             if (error instanceof Error && error.message === '已取消') throw error
-            warn('此处无法使用首选模型，已保留滑杆值并采用经典祛瑕。')
+            warn(tr('此处无法使用首选模型，已保留滑杆值并采用经典祛瑕。'))
             return edit
           }
         })
@@ -216,39 +218,39 @@ export default function PortraitWorkspace({
   const skinTool =
     who === -1 || needTone ? null : (
       <div className="tone-tool">
-        <div className="repair-modes" role="group" aria-label="匀肤方式">
+        <div className="repair-modes" role="group" aria-label={tr('匀肤方式')}>
           <button
-            aria-label="经典匀肤"
+            aria-label={tr('经典匀肤')}
             aria-pressed={!tone.neural}
             onClick={() => selectTone(false)}
-            title="保留基础磨皮和肤色调整，关闭当前范围的 AI 匀肤"
+            title={tr('保留基础磨皮和肤色调整，关闭当前范围的 AI 匀肤')}
           >
-            经典
+            {tr('经典')}
           </button>
           <button
             aria-pressed={tone.neural}
             onClick={() => selectTone(true)}
-            title="在基础调整上校正面部肤色与光影"
+            title={tr('在基础调整上校正面部肤色与光影')}
           >
-            <Sparkles size={13} /> AI 匀肤
+            <Sparkles size={13} /> {tr('AI 匀肤')}
           </button>
         </div>
         {tone.neural && tone.computed && skin ? (
           <>
             <div className="repair-options">
-              <button title="重置 AI 匀肤" aria-label="重置 AI 匀肤" onClick={clearTone}>
+              <button title={tr('重置 AI 匀肤')} aria-label={tr('重置 AI 匀肤')} onClick={clearTone}>
                 <RotateCcw size={13} />
-                重置
+                {tr('重置')}
               </button>
               <button
                 aria-pressed={compareTone}
                 disabled={!canCompareTone}
-                aria-label={compareTone ? '退出匀肤对比' : '匀肤与经典对比'}
-                title="左侧沿用经典磨皮与均匀肤色，未调时使用当前脸同强度的经典均匀肤色。"
+                aria-label={compareTone ? tr('退出匀肤对比') : tr('匀肤与经典对比')}
+                title={tr('左侧沿用经典磨皮与均匀肤色，未调时使用当前脸同强度的经典均匀肤色。')}
                 onClick={() => onCompareTone(!compareTone)}
               >
                 <Columns2 size={13} />
-                {compareTone ? '退出对比' : '与经典对比'}
+                {compareTone ? tr('退出对比') : tr('与经典对比')}
               </button>
             </div>
             {(
@@ -270,12 +272,12 @@ export default function PortraitWorkspace({
                 className="mask-scan"
                 onClick={() => generate('AI 匀肤', (report) => createTone(base, report, true))}
               >
-                补算其他人脸 · 已处理 {skin.patches.length} / {known?.faces.length}
+                {tr('补算其他人脸 · 已处理')} {skin.patches.length} / {known?.faces.length}
               </button>
             )}
           </>
         ) : (
-          tone.neural && <small>当前人脸未计算，请点击 AI 匀肤重试。</small>
+          tone.neural && <small>{tr('当前人脸未计算，请点击 AI 匀肤重试。')}</small>
         )}
       </div>
     )
@@ -286,6 +288,7 @@ export default function PortraitWorkspace({
         plan.pose === 'pose-heavy' ? '精细姿态' : plan.pose ? '轻量姿态' : '',
       ]
         .filter(Boolean)
+        .map((name) => tr(name))
         .join(' · ') || '未安装人像模型'
     : '正在检查模型'
   const ready = plan.face || saved?.faces.length
@@ -326,16 +329,16 @@ export default function PortraitWorkspace({
   const tool =
     who === -1 ? null : ready && (installed('abpn') || repair) ? (
       <div className="ai-repair">
-        <div className="repair-modes" role="group" aria-label="祛瑕方式">
+        <div className="repair-modes" role="group" aria-label={tr('祛瑕方式')}>
           {(Object.keys(modeNames) as RepairMode[]).map((m) => (
             <button key={m} aria-pressed={visibleMode === m} onClick={() => select(m)}>
-              {modeNames[m]}
+              {tr(modeNames[m])}
             </button>
           ))}
         </div>
         {visibleMode !== 'classic' && (
           <div className="repair-options">
-            <label title="在模型修补区域保留局部特别深的色点，仍建议放大复核">
+            <label title={tr('在模型修补区域保留局部特别深的色点，仍建议放大复核')}>
               <input
                 type="checkbox"
                 checked={protect}
@@ -349,12 +352,12 @@ export default function PortraitWorkspace({
                     )
                 }}
               />
-              保留深色痣
+              {tr('保留深色痣')}
             </label>
             {!suggested && repair?.patches.some((p) => who === null || p.face === who) && (
               <button aria-pressed={compare} onClick={() => onCompare(!compare)}>
                 <Columns2 size={13} />
-                {compare ? '退出对比' : '与经典对比'}
+                {compare ? tr('退出对比') : tr('与经典对比')}
               </button>
             )}
           </div>
@@ -366,10 +369,10 @@ export default function PortraitWorkspace({
               ? repair.patches.length < (saved?.faces.length ?? 0)
               : !repair.patches.some((p) => p.face === who)
           ) ? (
-            <small>部分人脸使用经典修补。点击当前祛瑕方式可重新尝试。</small>
+            <small>{tr('部分人脸使用经典修补。点击当前祛瑕方式可重新尝试。')}</small>
           ) : (
             repair.patches.filter((p) => who === null || who === p.face).every((p) => !p.count) && (
-              <small>模型未找到可修补区域，可改用经典算法。</small>
+              <small>{tr('模型未找到可修补区域，可改用经典算法。')}</small>
             )
           ))}
       </div>
@@ -384,21 +387,21 @@ export default function PortraitWorkspace({
           <ModelNeeded ids={preferred('pose').selected.requires} title="启用全身美型" open={open} />
         )}
         <div>
-          <button aria-haspopup="dialog" aria-description={modelSummary} onClick={() => open([], 'faces')}>
+          <button aria-haspopup="dialog" aria-description={tr(modelSummary)} onClick={() => open([], 'faces')}>
             <Box size={14} />
-            算法·模型选择
+            {tr('算法·模型选择')}
           </button>
           {saved && ((plan.face && saved.faces.length > 0) || plan.pose) && (
             <button onClick={() => generate('重新识别', () => redetect(original, base, gpu))}>
               <ScanLine size={13} />
-              重新识别
+              {tr('重新识别')}
             </button>
           )}
         </div>
       </div>
       {notice && (
         <p role="status" className="pt-notice">
-          {notice}
+          {tr(notice)}
         </p>
       )}
       {lib.loaded && (

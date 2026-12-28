@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Images, Pause, Play, RefreshCcw, X } from 'lucide-react'
@@ -124,7 +125,7 @@ export default function HarmonizeDialog({ current, photos, selected, onApply, on
     <dialog
       ref={dialog}
       className="hm-dialog"
-      aria-label="多图色彩统一"
+      aria-label={tr('多图色彩统一')}
       onCancel={(e) => {
         e.preventDefault()
         onClose()
@@ -150,27 +151,27 @@ export default function HarmonizeDialog({ current, photos, selected, onApply, on
     >
       <header className="hm-header">
         <Images size={18} />
-        <strong>多图色彩统一</strong>
-        <span>{scope.chosen.length > 1 ? '以已编辑的参考图为准，逐张调整' : '勾选下方照片参与统一'}</span>
-        <div className="hm-tabs" role="group" aria-label="统一范围">
+        <strong>{tr('多图色彩统一')}</strong>
+        <span>{scope.chosen.length > 1 ? tr('以已编辑的参考图为准，逐张调整') : tr('勾选下方照片参与统一')}</span>
+        <div className="hm-tabs" role="group" aria-label={tr('统一范围')}>
           <button
             aria-pressed={!project}
             disabled={scope.chosen.length < 2}
             onClick={() => changeScope(false)}
           >
-            选中照片 · {scope.chosen.length}
+            {tr('选中照片 ·')} {scope.chosen.length}
           </button>
           <button aria-pressed={project} onClick={() => changeScope(true)}>
-            整个项目 · {scope.all.length}
+            {tr('整个项目 ·')} {scope.all.length}
           </button>
         </div>
-        <button className="hm-close" title="关闭" aria-label="关闭" onClick={onClose}>
+        <button className="hm-close" title={tr('关闭')} aria-label={tr('关闭')} onClick={onClose}>
           <X size={17} />
         </button>
       </header>
       <div className="hm-work">
         {active ? (
-          <section className="hm-main" aria-label="统一预览">
+          <section className="hm-main" aria-label={tr('统一预览')}>
             <Review
               source={source}
               target={active}
@@ -200,34 +201,34 @@ export default function HarmonizeDialog({ current, photos, selected, onApply, on
                     }}
                     onChange={(e) => omit(e.target.checked ? empty : new Set(targets.map((p) => p.id)))}
                   />
-                  全选目标
+                  {tr('全选目标')}
                 </label>
                 <span>
-                  已选 {batch.included} / {targets.length}
+                  {tr('已选')} {batch.included} / {targets.length}
                 </span>
                 {batch.review.length > 0 && (
                   <button
                     className="hm-inspect"
-                    title="切换到下一张混合光源、过曝或暗部不足的照片"
+                    title={tr('切换到下一张混合光源、过曝或暗部不足的照片')}
                     onClick={checkNext}
                   >
-                    待复核 {batch.review.length}
+                    {tr('待复核')} {batch.review.length}
                   </button>
                 )}
                 {working && <progress value={done} max={total} />}
                 <span role="status">
                   {broken
-                    ? '请更换参考图'
+                    ? tr('请更换参考图')
                     : working
-                      ? (scan ? '分析中 ' : '已分析 ') + done + ' / ' + total
+                      ? (scan ? tr('分析中 ') : tr('已分析 ')) + done + ' / ' + total
                       : batch.included === 0
-                        ? '请选择目标照片'
-                        : '分析完成'}
+                        ? tr('请选择目标照片')
+                        : tr('分析完成')}
                 </span>
                 {failed && (
-                  <button onClick={retry} title="重新读取并分析">
+                  <button onClick={retry} title={tr('重新读取并分析')}>
                     <RefreshCcw size={13} />
-                    重试
+                    {tr('重试')}
                   </button>
                 )}
                 {working && (
@@ -235,12 +236,12 @@ export default function HarmonizeDialog({ current, photos, selected, onApply, on
                     {scan ? (
                       <>
                         <Pause size={13} />
-                        暂停
+                        {tr('暂停')}
                       </>
                     ) : (
                       <>
                         <Play size={13} />
-                        继续分析
+                        {tr('继续分析')}
                       </>
                     )}
                   </button>
@@ -261,7 +262,7 @@ export default function HarmonizeDialog({ current, photos, selected, onApply, on
         ) : (
           <div className="hm-empty">
             <Images size={28} />
-            请在同一项目中准备至少两张照片。
+            {tr('请在同一项目中准备至少两张照片。')}
           </div>
         )}
         <Controls
@@ -286,14 +287,14 @@ export default function HarmonizeDialog({ current, photos, selected, onApply, on
       </div>
       <footer className="hm-foot">
         <div>
-          <span>参考图保持不变，应用后可整批撤销</span>
-          {!!batch.skipped && <span className="hm-warn">已跳过 {batch.skipped} 张</span>}
-          {!!batch.protectedCount && <span>保留手调 {batch.protectedCount} 张</span>}
-          {!!batch.unchanged && <span>无变化 {batch.unchanged} 张</span>}
+          <span>{tr('参考图保持不变，应用后可整批撤销')}</span>
+          {!!batch.skipped && <span className="hm-warn">{tr('已跳过')} {tr('{0} 张', batch.skipped)}</span>}
+          {!!batch.protectedCount && <span>{tr('保留手调')} {tr('{0} 张', batch.protectedCount)}</span>}
+          {!!batch.unchanged && <span>{tr('无变化')} {tr('{0} 张', batch.unchanged)}</span>}
         </div>
-        <button onClick={onClose}>取消</button>
+        <button onClick={onClose}>{tr('取消')}</button>
         <button className="primary" disabled={!ready} onClick={apply}>
-          应用到 {batch.items.length} 张
+          {tr('应用到')} {tr('{0} 张', batch.items.length)}
         </button>
       </footer>
     </dialog>,

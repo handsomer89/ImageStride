@@ -78,9 +78,10 @@ function createExporter({ dialog, shell, window }) {
   }
 
   async function pickExportFolder() {
+    const { tr } = require('./locale.cjs')
     const { canceled, filePaths } = await dialog.showOpenDialog(window, {
-      title: '选择导出文件夹',
-      buttonLabel: '选择文件夹',
+      title: tr('选择导出文件夹'),
+      buttonLabel: tr('选择文件夹'),
       properties: ['openDirectory'],
     })
     if (canceled || !filePaths.length) return null

@@ -1,3 +1,5 @@
+import { tr } from '../../i18n/index'
+import { toolLabel } from '../editor/toolLabels'
 import { useMemo, useState } from 'react'
 import { Scan, Link2, Plus, X, Eye, EyeOff, RotateCcw, FlipHorizontal2, WandSparkles } from 'lucide-react'
 import { Fold, Slider } from '../editor/Adjust'
@@ -95,7 +97,7 @@ export default function SemanticPanel(props: MaskProps) {
       return
     }
     void generate(title, async (report) => {
-      report('正在识别' + targetName(style.bits))
+      report(tr('正在识别{0}', toolLabel(targetName(style.bits))))
       const map = await separate(original, gpu)
       return { ...base, semantic: { map, layers: next.layers } }
     })
@@ -152,8 +154,8 @@ export default function SemanticPanel(props: MaskProps) {
         actions={
           current && (
             <button
-              title="新建蒙版"
-              aria-label="新建蒙版"
+              title={tr('新建蒙版')}
+              aria-label={tr('新建蒙版')}
               className="reset"
               disabled={layers.length >= 8}
               onClick={create}
@@ -174,15 +176,15 @@ export default function SemanticPanel(props: MaskProps) {
                   disabled={full}
                   title={
                     full
-                      ? '已达 8 个蒙版，请先删除一个'
+                      ? tr('已达 8 个蒙版，请先删除一个')
                       : style.bits === 2
-                        ? '增强发丝质感与头发光泽'
-                        : '匀肤、磨皮和提亮身体皮肤，包含裸露的手臂和手部'
+                        ? tr('增强发丝质感与头发光泽')
+                        : tr('匀肤、磨皮和提亮身体皮肤，包含裸露的手臂和手部')
                   }
                   onClick={() => quick(style)}
                 >
                   <WandSparkles size={13} />
-                  {style.name}
+                  {tr(style.name)}
                 </button>
               )
             })}
@@ -192,13 +194,13 @@ export default function SemanticPanel(props: MaskProps) {
           map || haveModel ? (
             <button className="mask-scan" onClick={create}>
               <Scan size={15} />
-              识别人物与背景
+              {tr('识别人物与背景')}
             </button>
           ) : (
             <>
               <ModelNeeded open={open} ids={['segment']} title="安装智能选区" />
               <small className="mask-caption">
-                识别头发和身体皮肤后，可一键亮发或柔肤，包含裸露的手臂与手部。
+                {tr('识别头发和身体皮肤后，可一键亮发或柔肤，包含裸露的手臂与手部。')}
               </small>
             </>
           )
@@ -208,8 +210,8 @@ export default function SemanticPanel(props: MaskProps) {
               {layers.map((l, i) => (
                 <div key={i} className={index === i ? 'current' : ''}>
                   <button
-                    title={l.enabled ? '隐藏' : '启用'}
-                    aria-label={'切换蒙版 ' + (i + 1)}
+                    title={l.enabled ? tr('隐藏') : tr('启用')}
+                    aria-label={tr('切换蒙版 {0}', (i + 1))}
                     onClick={() =>
                       change(
                         layers.map((v, j) => (i === j ? { ...v, enabled: !v.enabled } : v)),
@@ -219,17 +221,17 @@ export default function SemanticPanel(props: MaskProps) {
                   >
                     {l.enabled ? <Eye size={14} /> : <EyeOff size={14} />}
                   </button>
-                  <button title={targetName(l.bits)} onClick={() => focus(i)}>
+                  <button title={toolLabel(targetName(l.bits))} onClick={() => focus(i)}>
                     <small>{String(i + 1).padStart(2, '0')}</small>
                     <span>
-                      {targetName(l.bits)}
-                      {l.invert ? ' · 反选' : ''}
-                      {l.custom ? ' · 笔刷' : ''}
+                      {toolLabel(targetName(l.bits))}
+                      {l.invert ? tr(' · 反选') : ''}
+                      {l.custom ? tr(' · 笔刷') : ''}
                     </span>
                   </button>
                   <button
-                    title="删除蒙版"
-                    aria-label={'删除蒙版 ' + (i + 1)}
+                    title={tr('删除蒙版')}
+                    aria-label={tr('删除蒙版 {0}', (i + 1))}
                     onClick={() => {
                       setBrush(null)
                       onOverlay(false)
@@ -248,14 +250,14 @@ export default function SemanticPanel(props: MaskProps) {
             <div className="mask-tools">
               <button aria-pressed={linked} onClick={() => link(!linked)}>
                 <Link2 size={14} />
-                联动选择
+                {tr('联动选择')}
               </button>
               <button
                 aria-pressed={current.invert}
                 onClick={() => adjust({ invert: !current.invert }, '智能选区反选')}
               >
                 <FlipHorizontal2 size={14} />
-                反选
+                {tr('反选')}
               </button>
             </div>
             <div className="mask-targets">
@@ -272,7 +274,7 @@ export default function SemanticPanel(props: MaskProps) {
                       adjust({ bits: next, custom: undefined }, '选择' + label)
                     }}
                   >
-                    {label}
+                    {tr(label)}
                   </button>
                 )
               })}
@@ -280,37 +282,37 @@ export default function SemanticPanel(props: MaskProps) {
             <MaskTools layer={index} controls={props} />
             {current.custom ? (
               <button className="mask-clear" onClick={() => adjust({ custom: undefined }, '清除选区笔刷')}>
-                清除笔刷修正
+                {tr('清除笔刷修正')}
               </button>
             ) : (
               (activeBits === 2 || activeBits === 4) && (
-                <button className="mask-clear" title="从空白选区开始，只调整画笔涂到的位置" onClick={partial}>
-                  只涂局部
+                <button className="mask-clear" title={tr('从空白选区开始，只调整画笔涂到的位置')} onClick={partial}>
+                  {tr('只涂局部')}
                 </button>
               )
             )}
             <div className="mask-values">
               <div>
-                <span>选区调整</span>
-                <button aria-label="重置选区参数" title="重置选区参数" onClick={reset}>
+                <span>{tr('选区调整')}</span>
+                <button aria-label={tr('重置选区参数')} title={tr('重置选区参数')} onClick={reset}>
                   <RotateCcw size={13} />
                 </button>
               </div>
               {empty && (
                 <small className="mask-caption mask-empty" role="status">
                   {current.custom
-                    ? '选区为空，请用「添加」刷过要调整的部位。'
-                    : '未识别到清晰的' + targetName(activeBits) + '，可用「添加」补画选区。'}
+                    ? tr('选区为空，请用「添加」刷过要调整的部位。')
+                    : tr('未识别到清晰的{0}，可用「添加」补画选区。', toolLabel(targetName(activeBits)))}
                 </small>
               )}
               {hair && hairKeys.map(retouch)}
               {skin && bodyKeys.map(retouch)}
               {skin && (
                 <small className="mask-caption">
-                  身体皮肤包含裸露的手臂、手部。
+                  {tr('身体皮肤包含裸露的手臂、手部。')}
                   {!current.custom && activeBits === 4
-                    ? '只修手部可点「只涂局部」，再刷过手部。'
-                    : '用「擦除」排除其他区域。'}
+                    ? tr('只修手部可点「只涂局部」，再刷过手部。')
+                    : tr('用「擦除」排除其他区域。')}
                 </small>
               )}
               {setting('exposure', '选区曝光', -5, 5, 0.01)}
@@ -321,7 +323,7 @@ export default function SemanticPanel(props: MaskProps) {
               {setting('feather', '选区羽化', 0)}
               {setting('opacity', '不透明度', 0)}
             </div>
-            <small className="mask-caption">可叠加 8 个蒙版。改选区域会清空该蒙版的笔刷修正。</small>
+            <small className="mask-caption">{tr('可叠加 8 个蒙版。改选区域会清空该蒙版的笔刷修正。')}</small>
           </>
         )}
       </Fold>

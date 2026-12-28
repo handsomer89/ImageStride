@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { BookmarkPlus, RotateCcw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import {
@@ -61,7 +62,7 @@ export default function ExportPicker({
     const reason = unavailable(value, options)
     if (reason) {
       setUnusable(presets.find((p) => p.name === label)?.name ?? '')
-      setWarning(reason + '，当前参数未更改')
+      setWarning(tr('{0}，当前参数未更改', tr(reason)))
       return
     }
     close()
@@ -102,7 +103,7 @@ export default function ExportPicker({
       <div className="ex-plan">
         {mode === 'pick' ? (
           <>
-            <label htmlFor="ex-plan">导出方案</label>
+            <label htmlFor="ex-plan">{tr('导出方案')}</label>
             <select
               id="ex-plan"
               value={selected?.name ?? ''}
@@ -112,10 +113,10 @@ export default function ExportPicker({
               }}
             >
               <option value="" disabled>
-                自定设置
+                {tr('自定设置')}
               </option>
               {presets.length > 0 && (
-                <optgroup label="我的方案">
+                <optgroup label={tr('我的方案')}>
                   {presets.map((p) => (
                     <option key={p.name} value={p.name}>
                       {p.name}
@@ -123,10 +124,10 @@ export default function ExportPicker({
                   ))}
                 </optgroup>
               )}
-              <optgroup label="常用方案">
+              <optgroup label={tr('常用方案')}>
                 {defaults.map((p) => (
                   <option key={p.name} value={p.name}>
-                    {p.name}
+                    {tr(p.name)}
                   </option>
                 ))}
               </optgroup>
@@ -135,22 +136,22 @@ export default function ExportPicker({
               <button
                 type="button"
                 onClick={() => choose(last)}
-                title="沿用上次成功导出的参数，导出位置需另选"
+                title={tr('沿用上次成功导出的参数，导出位置需另选')}
               >
                 <RotateCcw size={14} />
-                沿用上次
+                {tr('沿用上次')}
               </button>
             )}
             <button type="button" onClick={() => edit('save')} disabled={!settings}>
               <BookmarkPlus size={15} />
-              保存方案
+              {tr('保存方案')}
             </button>
             {selected && presets.includes(selected) && (
               <button
                 type="button"
                 onClick={() => edit('remove', selected.name)}
-                aria-label="删除导出方案"
-                title="删除此方案"
+                aria-label={tr('删除导出方案')}
+                title={tr('删除此方案')}
               >
                 <Trash2 size={15} />
               </button>
@@ -160,14 +161,14 @@ export default function ExportPicker({
           <>
             {mode === 'save' ? (
               <>
-                <label htmlFor="ex-plan-name">方案名称</label>
+                <label htmlFor="ex-plan-name">{tr('方案名称')}</label>
                 <input
                   autoFocus
                   id="ex-plan-name"
                   maxLength={32}
                   value={draft}
                   onFocus={(e) => e.target.select()}
-                  placeholder="例如 婚礼交付"
+                  placeholder={tr('例如 婚礼交付')}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.nativeEvent.isComposing && !replace) {
@@ -178,10 +179,10 @@ export default function ExportPicker({
                 />
               </>
             ) : (
-              <span>删除方案「{draft}」？</span>
+              <span>{tr('删除方案「')}{draft}」？</span>
             )}
             <button type="button" onClick={close}>
-              返回
+              {tr('返回')}
             </button>
             <button
               type="button"
@@ -189,17 +190,17 @@ export default function ExportPicker({
               onClick={commit}
               className="ex-plan-confirm"
             >
-              {mode === 'remove' ? '确认删除' : replace ? '替换同名方案' : '确认保存'}
+              {mode === 'remove' ? tr('确认删除') : replace ? tr('替换同名方案') : tr('确认保存')}
             </button>
           </>
         )}
       </div>
       {(warning || (mode === 'save' && !!draft && !name)) && (
         <small role="alert">
-          {warning || '请填写有效名称，避开文件路径符号和内置方案名称'}
+          {tr(warning) || tr('请填写有效名称，避开文件路径符号和内置方案名称')}
           {unusable && (
             <button type="button" onClick={() => edit('remove', unusable)}>
-              删除「{unusable}」
+              {tr('删除「')}{unusable}」
             </button>
           )}
         </small>

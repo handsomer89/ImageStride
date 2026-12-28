@@ -94,22 +94,26 @@ export function availablePortrait(
 
 // This replaces the existing one-shot notification, never one popup per
 // photo or detector. A fallback and a fully skipped step are both notices.
-export function recipeSummary(updated: number, byPhoto: readonly ReadonlySet<string>[]) {
+export function recipeNotices(byPhoto: readonly ReadonlySet<string>[]) {
   const counts = new Map<string, number>()
   let affected = 0
   for (const issues of byPhoto) {
     if (issues.size) affected++
     for (const issue of issues) counts.set(issue, (counts.get(issue) ?? 0) + 1)
   }
+  const top = [...counts].sort(([, a], [, b]) => b - a).slice(0, 3)
+  return { affected, top, total: counts.size }
+}
+
+export function recipeSummary(updated: number, byPhoto: readonly ReadonlySet<string>[]) {
+  const { affected, top, total } = recipeNotices(byPhoto)
   const result = updated ? '已应用到 ' + updated + ' 张照片，可一次撤销' : '没有需要更新的参数'
   if (!affected) return result
   const single = byPhoto.length === 1
-  const details = [...counts]
-    .sort(([, a], [, b]) => b - a)
-    .slice(0, 3)
+  const details = top
     .map(([issue, n]) => issue + (single || n === affected ? '' : '（' + n + ' 张）'))
     .join(' · ')
-  const extra = counts.size > 3 ? ' 等 ' + counts.size + ' 项提示' : ''
+  const extra = total > top.length ? ' 等 ' + total + ' 项提示' : ''
   if (single) return details + extra + ' · ' + (updated ? '其余可用调整已应用' : result)
   return result + ' · ' + affected + ' 张有提示 · ' + details + extra
 }

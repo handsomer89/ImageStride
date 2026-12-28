@@ -23,13 +23,15 @@ async function verifyLayout(root) {
   const items = await readdir(folder, { recursive: true, withFileTypes: true })
   for (const item of items) {
     const name = relative(folder, join(item.parentPath, item.name))
+    // distribute.cjs adds this file only after NSIS compiled the inventory.
+    if (name.replaceAll('\\', '/') === 'resources/ImageStride-inventory.json') continue
     assert.equal(listed.get(name), item.isFile() ? 'File' : 'Directory', version + ' 清单缺少 ' + name)
   }
   console.log(version + ' 安装目录清单核对通过，' + items.length + ' 项')
 }
 
-export async function verifyDirectoryGuard(root, compiler, work) {
-  await verifyLayout(root)
+export async function verifyDirectoryGuard(root, compile, work, compileOnly) {
+  if (!compileOnly) await verifyLayout(root)
   // Include APP_FILENAME in the path exactly as the real directory page
   // would. Its choice of suffix must not depend on the checkout folder.
   const sandbox = join(work, 'ImageStride 安装目录')
@@ -56,25 +58,27 @@ export async function verifyDirectoryGuard(root, compiler, work) {
     }
     return destination
   }
-  await prepareLayout(await fixture('package', app), layout)
-  await fixture('empty', [])
-  await fixture('other', ['照片.nef'])
-  await fixture('repo', ['.git/config'])
-  await fixture('profile', ['library.sqlite3'])
-  await fixture('existing', [
-    ...app,
-    'resources/model-selection.ini',
-    'resources/elevate.exe',
-    'resources/app-update.yml',
-  ])
-  await fixture('detached', app)
-  await fixture('extra', [...app, '原片.jpg'])
-  await fixture('nested', [...app, 'resources/licenses/照片.jpg'])
-  await fixture('broken', app.slice(1))
-  await fixture('named-file', [...app.slice(0, 3), 'resources/licenses'])
-  await fixture('aliased', app.slice(0, 3))
-  await symlink(join(sandbox, 'empty'), join(sandbox, 'aliased', 'resources', 'licenses'), 'junction')
-  await symlink(join(sandbox, 'empty'), join(sandbox, 'link'), 'junction')
+  await prepareLayout(await fixture('package', compileOnly ? app.slice(0, 3) : app), layout)
+  if (!compileOnly) {
+    await fixture('empty', [])
+    await fixture('other', ['照片.nef'])
+    await fixture('repo', ['.git/config'])
+    await fixture('profile', ['library.sqlite3'])
+    await fixture('existing', [
+      ...app,
+      'resources/model-selection.ini',
+      'resources/elevate.exe',
+      'resources/app-update.yml',
+    ])
+    await fixture('detached', app)
+    await fixture('extra', [...app, '原片.jpg'])
+    await fixture('nested', [...app, 'resources/licenses/照片.jpg'])
+    await fixture('broken', app.slice(1))
+    await fixture('named-file', [...app.slice(0, 3), 'resources/licenses'])
+    await fixture('aliased', app.slice(0, 3))
+    await symlink(join(sandbox, 'empty'), join(sandbox, 'aliased', 'resources', 'licenses'), 'junction')
+    await symlink(join(sandbox, 'empty'), join(sandbox, 'link'), 'junction')
+  }
   const include = join(root, 'node_modules', 'app-builder-lib', 'templates', 'nsis', 'include')
   const harness = String.raw`Unicode true
 Name "ImageStride 目录保护隔离测试"
@@ -99,12 +103,18 @@ Var installMode
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
+!insertmacro MUI_LANGUAGE "English"
 !insertmacro customHeader
 Function HideTest
   System::Call 'user32::SetWindowPos(p $HWNDPARENT,p 0,i -32000,i -32000,i 0,i 0,i 0x15)'
 FunctionEnd
 Function TestPage
   FileOpen $6 "$EXEDIR\location.log" w
+  StrCpy $ISCandidate "$EXEDIR\ImageStride 安装目录\extra"
+  StrCpy $PerUserInstallationFolder "$ISCandidate"
+  Call ISValidate
+  FileWriteUTF16LE $6 "$ISError$\r$\n"
+  StrCpy $PerUserInstallationFolder ""
   #{NSD_GetText} $mui.DirectoryPage.Text $1
   FileWriteUTF16LE $6 "$1$\r$\n"
   GetDlgItem $1 $HWNDPARENT 1
@@ -119,6 +129,11 @@ Function TestPage
 FunctionEnd
 Function .onInit
   #{GetParameters} $0
+  StrCpy $LANGUAGE 2052
+  #{If} $0 == "en"
+    StrCpy $LANGUAGE 1033
+    StrCpy $0 ""
+  #{EndIf}
   StrCpy $0 $0 "" 3
   StrCpy $installMode "CurrentUser"
   StrCpy $INSTDIR "$EXEDIR\ImageStride 安装目录\$0"
@@ -161,54 +176,59 @@ SectionEnd`
       .replaceAll('@version@', version)
       .replaceAll('@includes@', include)
       .replaceAll('#{', '$' + '{')
-    return writeFile(join(work, name), '\uFEFF' + source).then(() =>
-      execFileSync(compiler, ['/WX', '/INPUTCHARSET', 'UTF8', '/V2', name], {
-        cwd: work,
-        windowsHide: true,
-        timeout: 15_000,
-        env: { ...process.env, NSISDIR: dirname(compiler) },
-      }),
-    )
+    return writeFile(join(work, name), '\uFEFF' + source).then(() => compile(name))
   }
   await build('guard.nsi', harness)
-  for (const name of [
-    'new',
-    'empty',
-    'existing',
-    'old',
-    'all',
-    'other',
-    'repo',
-    'profile',
-    'reserved',
-    'reserved-nested',
-    'photos',
-    'old-extra',
-    'detached',
-    'broken',
-    'extra',
-    'nested',
-    'named-file',
-    'link',
-    'aliased',
-  ]) {
-    const result = spawnSync(join(work, 'guard.exe'), ['/S', name], {
-      cwd: work,
-      windowsHide: true,
-      timeout: 8000,
-    })
-    if (result.error) throw result.error
+  if (!compileOnly) {
+    for (const name of [
+      'new',
+      'empty',
+      'existing',
+      'old',
+      'all',
+      'other',
+      'repo',
+      'profile',
+      'reserved',
+      'reserved-nested',
+      'photos',
+      'old-extra',
+      'detached',
+      'broken',
+      'extra',
+      'nested',
+      'named-file',
+      'link',
+      'aliased',
+    ]) {
+      const result = spawnSync(join(work, 'guard.exe'), ['/S', name], {
+        cwd: work,
+        windowsHide: true,
+        timeout: 8000,
+      })
+      if (result.error) throw result.error
+      assert.equal(
+        result.status,
+        ['new', 'empty', 'existing', 'old', 'all'].includes(name) ? 0 : 32,
+        '目录保护 ' + name + ' ' + (await readFile(join(work, 'guard.log'), 'utf16le')),
+      )
+    }
     assert.equal(
-      result.status,
-      ['new', 'empty', 'existing', 'old', 'all'].includes(name) ? 0 : 32,
-      '目录保护 ' + name + ' ' + (await readFile(join(work, 'guard.log'), 'utf16le')),
+      await readFile(join(sandbox, 'nested', 'resources', 'licenses', '照片.jpg'), 'utf8'),
+      'dummy',
     )
+    execFileSync(join(work, 'guard.exe'), [], { cwd: work, windowsHide: true, timeout: 8000 })
+    const page = await readFile(join(work, 'location.log'), 'utf16le')
+    assert.match(page, /安装目录中还有其他文件或链接/)
+    assert.match(page, /请使用默认目录/)
+    assert.match(page, /repo=0\r\nempty=1/)
+
+    execFileSync(join(work, 'guard.exe'), ['en'], { cwd: work, windowsHide: true, timeout: 8000 })
+    const english = await readFile(join(work, 'location.log'), 'utf16le')
+    assert.match(english, /Move extra files or links/)
+    assert.match(english, /Use the default or an empty folder/)
+    assert.match(english, /repo=0\r\nempty=1/)
   }
-  assert.equal(await readFile(join(sandbox, 'nested', 'resources', 'licenses', '照片.jpg'), 'utf8'), 'dummy')
-  execFileSync(join(work, 'guard.exe'), [], { cwd: work, windowsHide: true, timeout: 8000 })
-  const page = await readFile(join(work, 'location.log'), 'utf16le')
-  assert.match(page, /请使用默认目录/)
-  assert.match(page, /repo=0\r\nempty=1/)
 
   // Syntax-check the corresponding uninstaller branch without invoking it.
   const uninstall = String.raw`Unicode true
@@ -223,6 +243,7 @@ RequestExecutionLevel user
 !include MUI2.nsh
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
+!insertmacro MUI_LANGUAGE "English"
 !insertmacro customHeader
 Section
   WriteUninstaller "$EXEDIR\not-run.exe"
@@ -231,5 +252,5 @@ Section "uninstall"
   !insertmacro customUnInstall
 SectionEnd`
   await build('syntax.nsi', uninstall)
-  console.log('安装目录保护、迁移与重装、非空目录、旧目录额外文件、图库和目录链接检查通过')
+  if (!compileOnly) console.log('安装目录保护、迁移与重装、非空目录、旧目录额外文件、图库和目录链接检查通过')
 }

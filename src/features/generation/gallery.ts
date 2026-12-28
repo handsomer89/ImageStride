@@ -1,3 +1,4 @@
+import { translate } from '../../i18n/index.ts'
 import { details, type Example } from './templateInfo.ts'
 import type { SavedWorkflow } from './workflowLibrary.ts'
 import { modes, regionActions, regionTaskOf, regions } from '../../engine/generation/workflow.ts'
@@ -19,8 +20,12 @@ export function catalog(items: SavedWorkflow[]): Entry[] {
     const info = item.starter ? details[item.starter] : undefined
     const description = info?.description ?? ''
     const hint = mode === 'fill' ? regionActions[regionTaskOf(item.workflow)] : modes[mode]
+    // Index built-in labels in both languages. Keep imported names, prompts
+    // and codes literal, even when they happen to match a built-in string.
+    const labels: string[] = [hint, modes[mode], regions[region]]
+    if (info) labels.push(name, prompt, info.keywords, description)
     const search = normalize(
-      [name, hint, modes[mode], regions[region], prompt, item.code, info?.keywords, description].join(' '),
+      [name, prompt, item.code, ...labels, ...labels.map((text) => translate('en-US', text))].join(' '),
     )
     return { ...item, key: name, description, example: info?.example, hint, search }
   })

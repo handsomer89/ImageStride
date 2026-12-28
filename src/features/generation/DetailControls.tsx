@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { ScanSearch, Settings2, Columns2 } from 'lucide-react'
 import { useSyncExternalStore } from 'react'
 import { installed, observeModels, preferred } from '../../platform/models'
@@ -34,13 +35,13 @@ export function BackgroundDetailToggle({ enabled, keep, output, change, disabled
     <label className="gw-check">
       <input
         type="checkbox"
-        aria-label="背景自动超分"
-        aria-description={status}
+        aria-label={tr('背景自动超分')}
+        aria-description={tr(status)}
         checked={enabled}
         disabled={disabled}
         onChange={(e) => change(e.target.checked)}
       />
-      背景自动超分<span>{status}</span>
+      {tr('背景自动超分')}<span>{tr(status)}</span>
     </label>
   )
 }
@@ -83,17 +84,17 @@ export function AdvancedDetail({ preserve, change, models, start, result, plan, 
     <>
       <label className="gw-check">
         <input type="checkbox" checked={preserve} onChange={(e) => change(e.target.checked)} />
-        超分保留细纹
+        {tr('超分保留细纹')}
         <span>
-          {classic ? '已选经典' : modelTitle(model) + ' ' + detailStrength(model, 0, preserve) + '%'}
+          {classic ? tr('已选经典') : modelTitle(model) + ' ' + detailStrength(model, 0, preserve) + '%'}
         </span>
       </label>
-      <p>开启后降低神经超分强度，减轻织物或皮肤纹理被抹平的情况。仅影响下次超分。</p>
+      <p>{tr('开启后降低神经超分强度，减轻织物或皮肤纹理被抹平的情况。仅影响下次超分。')}</p>
       <div className="gw-inline">
-        <button onClick={() => models(model)}>选择超清算法</button>
+        <button onClick={() => models(model)}>{tr('选择超清算法')}</button>
         {result && plan && (
           <button disabled={disabled || !ready} className="is-intensive" onClick={() => start(model)}>
-            重新超分
+            {tr('重新超分')}
           </button>
         )}
       </div>
@@ -128,50 +129,50 @@ export default function DetailControls({
       model !== result.model ||
       preserve !== result.preserve)
   return (
-    <div className="gw-detail" role="group" aria-label="生成细节">
+    <div className="gw-detail" role="group" aria-label={tr('生成细节')}>
       <p className="gw-sizes">
         <span>
-          千问原生 <b data-native>{sizeText(original.native)}</b>
+          {tr('千问原生')} <b data-native>{sizeText(original.native)}</b>
         </span>
         {target && (
           <span>
-            {region ? '取景目标' : original.workflow.mode === 'insert' ? '物件目标' : '合成目标'}{' '}
+            {region ? tr('取景目标') : original.workflow.mode === 'insert' ? tr('物件目标') : tr('合成目标')}{' '}
             <b data-target>{sizeText(target)}</b>
           </span>
         )}
       </p>
       {original.sampled && (
         <p>
-          {original.sampled.reused ? '复用原片取景' : original.sampled.original ? '原片取景' : '编辑预览取景'}{' '}
+          {original.sampled.reused ? tr('复用原片取景') : original.sampled.original ? tr('原片取景') : tr('编辑预览取景')}{' '}
           {sizeText(original.sampled)}
-          {original.sampled.constrained ? ' · 内存保护' : ''}
+          {original.sampled.constrained ? tr(' · 内存保护') : ''}
         </p>
       )}
-      {original.workflow.mode === 'insert' && <p>透明物件去除留白后 {sizeText(original.image)}</p>}
+      {original.workflow.mode === 'insert' && <p>{tr('透明物件去除留白后')} {sizeText(original.image)}</p>}
       {show && needed && (
         <>
           <div className="gw-inline">
             <button
               className="is-intensive"
-              aria-label="原片细节"
-              title="只增强这次的生成内容，不重新运行千问"
+              aria-label={tr('原片细节')}
+              title={tr('只增强这次的生成内容，不重新运行千问')}
               disabled={disabled || !ready}
               onClick={() => start(model)}
             >
               <ScanSearch size={14} />
-              原片细节
+              {tr('原片细节')}
             </button>
-            <button onClick={() => models(model)} title="算法选择 · 二倍超清" aria-label="查看超清模型">
+            <button className="gw-detail-model" onClick={() => models(model)} title={tr('算法选择 · 二倍超清')} aria-label={tr('查看超清模型')}>
               <Settings2 size={14} />
-              {ready ? modelTitle(model) : '选择超清算法'}
+              {ready ? modelTitle(model) : tr('选择超清算法')}
             </button>
           </div>
           <p>
             {ready
-              ? '预计 ' + plan.steps.length + ' 轮分块超分至 ' + sizeText(plan.result) + '，细节由模型推测。'
+              ? tr('预计 {0} 轮分块超分至 {1}，细节由模型推测。', plan.steps.length, sizeText(plan.result))
               : classic
-                ? '已选择经典插值。需要 AI 超分时，请在算法选择中切换。'
-                : '未安装超清模型。当前按原选区合成，放大使用插值。'}
+                ? tr('已选择经典插值。需要 AI 超分时，请在算法选择中切换。')
+                : tr('未安装超清模型。当前按原选区合成，放大使用插值。')}
           </p>
         </>
       )}
@@ -179,32 +180,33 @@ export default function DetailControls({
         <>
           <div className="gw-inline gw-hd-actions">
             <button aria-pressed={!enabled} disabled={disabled} onClick={() => select(false)}>
-              原生成
+              {tr('原生成')}
             </button>
             <button aria-pressed={enabled} disabled={disabled} onClick={() => select(true)}>
-              AI 超分
+              {tr('AI 超分')}
             </button>
             <button aria-pressed={comparing} disabled={disabled} onClick={compare}>
               <Columns2 size={13} />
-              {comparing ? '看合成结果' : '细节对比'}
+              {comparing ? tr('看合成结果') : tr('细节对比')}
             </button>
           </div>
           <p>
             {modelTitle(result.model)}
-            {result.preserve ? ' · 保留细纹' : ''} · <b data-enhanced>{sizeText(result.image)}</b> ·{' '}
-            {result.seconds} 秒
+            {result.preserve ? tr(' · 保留细纹') : ''} · <b data-enhanced>{sizeText(result.image)}</b> ·{' '}
+            {result.seconds} {tr('秒')}
           </p>
           <p>
-            {result.backend} · {result.passes} 轮分块超分。{comparing ? '对比显示未合成的取景。' : ''}将使用
-            {enabled ? '超分结果' : '原生成'}合成。
+            {tr(result.backend)} · {tr('{0} 轮分块超分。', result.passes)}
+            {comparing && tr('对比显示未合成的取景。')}
+            {tr(enabled ? '将使用超分结果合成。' : '将使用原生成合成。')}
           </p>
-          {stale && ready && <p>设置或目标尺寸已变化，可在高级设置里重新超分。</p>}
+          {stale && ready && <p>{tr('设置或目标尺寸已变化，可在高级设置里重新超分。')}</p>}
         </>
       )}
       {show && (result ? enabled && outputShort : plan.limited && ready) && (
-        <p className="gw-hint">超分未覆盖全部目标像素，剩余尺寸用插值补齐。</p>
+        <p className="gw-hint">{tr('超分未覆盖全部目标像素，剩余尺寸用插值补齐。')}</p>
       )}
-      {target && !plan && <p>生成尺寸已满足当前用途，无需超分。</p>}
+      {target && !plan && <p>{tr('生成尺寸已满足当前用途，无需超分。')}</p>}
     </div>
   )
 }

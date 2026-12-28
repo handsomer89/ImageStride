@@ -1,7 +1,10 @@
+import { usePendingEdit } from '../../app/pendingEdit'
+import { locale, tr } from '../../i18n/index'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Copy, FileDown, FileUp, FolderPlus, PackageOpen, Plus, Share2, X } from 'lucide-react'
 import Popover from '../presets/Popover'
+import { presetTitle } from '../presets/display'
 import type { Preset } from '../../core/model'
 import { parseHubCode } from '../../core/hub'
 import { readFiles } from '../../core/presets/exchange'
@@ -46,18 +49,34 @@ export function downloadPreset(text: string, name: string) {
   }
 }
 
+// readFiles prefixes each diagnostic with its source filename. Keep that
+// prefix opaque even when a filename contains separators or a translated term.
+function importNote(line: string) {
+  if (locale() === 'zh-CN') return line
+  const file = /^([\s\S]*\.(?:xmp|islook|ispack) · )(.+)$/i.exec(line)
+  if (!file) return tr(line)
+  const notes = file[2].split(/(?<=。) /).map((text) => {
+    const xmp = /^XMP 数值格式错误 · (.+)$/.exec(text)
+    if (xmp) return tr('XMP 数值格式错误 ·') + ' ' + xmp[1]
+    if (text.startsWith('已跳过 '))
+      return tr('已跳过') + ' ' + text.slice(4).replaceAll('、', ', ').replace(/ 等$/, ' ' + tr('等'))
+    return tr(text)
+  })
+  return file[1] + notes.join(' ')
+}
+
 function Notice({ lines, close }: { lines: string[]; close: () => void }) {
   return (
     <div className="pf-notice" role="alert">
-      <button type="button" aria-label="关闭预设提示" onClick={close}>
+      <button type="button" aria-label={tr('关闭预设提示')} onClick={close}>
         <X size={14} />
       </button>
-      {lines[0]}
+      {importNote(lines[0])}
       {lines.length > 1 && (
         <details>
-          <summary>其余 {lines.length - 1} 个文件</summary>
+          <summary>{tr('其余 {0} 个文件', lines.length - 1)}</summary>
           {lines.slice(1).map((text, i) => (
-            <div key={i}>{text}</div>
+            <div key={i}>{importNote(text)}</div>
           ))}
         </details>
       )}
@@ -73,6 +92,7 @@ export function LocalPresetImport({ add, folder, done, createFolder }: LocalImpo
   latest.current = { add, done }
   const task = useRef<symbol>(undefined)
   const [busy, loading] = useState(false)
+  usePendingEdit(busy)
   const [error, warn] = useState<{ lines: string[]; dialog?: HTMLDialogElement | null }>()
   useEffect(
     () => () => {
@@ -97,13 +117,13 @@ export function LocalPresetImport({ add, folder, done, createFolder }: LocalImpo
       }
       const added = latest.current.add(placeImports(entries, folder))
       const notes = [
-        added.length === 1 ? '已导入「' + added[0].name + '」' : '已导入 ' + added.length + ' 款预设',
+        added.length === 1 ? tr('已导入「{0}」', added[0].name) : tr('已导入 {0} 款预设', added.length),
       ]
-      if (xmp) notes.push('XMP 按近似值转换')
-      if (skipped) notes.push('已跳过 ' + skipped + ' 项')
-      if (failures.length) notes.push(failures.length + ' 个文件导入失败', failures[0])
-      else if (warnings.length) notes.push(warnings[0])
-      latest.current.done(notes.join('。'))
+      if (xmp) notes.push(tr('XMP 按近似值转换'))
+      if (skipped) notes.push(tr('已跳过 {0} 项', skipped))
+      if (failures.length) notes.push(tr('{0} 个文件导入失败', failures.length), importNote(failures[0]))
+      else if (warnings.length) notes.push(importNote(warnings[0]))
+      latest.current.done(notes.join(locale() === 'en-US' ? '. ' : '。'))
     } catch (e) {
       if (id === task.current) warn({ lines: [e instanceof Error ? e.message : '读取预设失败。'], dialog })
     } finally {
@@ -122,7 +142,7 @@ export function LocalPresetImport({ add, folder, done, createFolder }: LocalImpo
         type="file"
         multiple
         accept=".xmp,.islook,.ispack"
-        aria-label="选择 XMP 或 ISLOOK 预设"
+        aria-label={tr('选择 XMP 或 ISLOOK 预设')}
         onChange={(e) => {
           const files = Array.from(e.target.files ?? [])
           e.target.value = ''
@@ -137,19 +157,19 @@ export function LocalPresetImport({ add, folder, done, createFolder }: LocalImpo
         onClick={() => input.current?.click()}
         title={
           folder
-            ? 'XMP 和 ISLOOK 将导入「' + folder + '」，ISPACK 保留原分类。'
-            : '可多选 XMP、ISLOOK 和 ISPACK 文件，支持离线导入'
+            ? tr('XMP 和 ISLOOK 将导入「{0}」，ISPACK 保留原分类。', folder)
+            : tr('可多选 XMP、ISLOOK 和 ISPACK 文件，支持离线导入')
         }
       >
         <FileUp size={15} />
-        {busy ? '读取中…' : '从文件导入'}
+        {busy ? tr('读取中…') : tr('从文件导入')}
       </button>
       {createFolder && (
         <button
           type="button"
           disabled={busy}
-          title="新建分类"
-          aria-label="新建分类"
+          title={tr('新建分类')}
+          aria-label={tr('新建分类')}
           onClick={createFolder}
         >
           <FolderPlus size={15} />
@@ -208,45 +228,47 @@ export default function PresetFiles({
   }, [])
 
   return (
-    <section className="preset-files" aria-label="本地预设文件">
+    <section className="preset-files" aria-label={tr('本地预设文件')}>
       <div className="panel-title pf-title">
-        <strong title={'共 ' + count + ' 款'}>{heading}</strong>
+        <strong title={tr('共 {0} 款', count)}>{tr(heading)}</strong>
         <button
           type="button"
           className="pf-browse"
-          title="浏览共享库或从文件导入 · Ctrl+V 粘贴预设口令"
+          title={tr('浏览共享库或从文件导入 · Ctrl+V 粘贴预设口令')}
           aria-keyshortcuts="Control+V"
           aria-haspopup="dialog"
           onClick={() => browse()}
         >
-          导入
+          {tr('导入')}
         </button>
         <Popover label="导出" title="保存当前效果、导出或分享预设" trigger="导出">
           <button onClick={capture}>
             <Plus size={15} />
-            保存当前效果为预设
+            {tr('保存当前效果为预设')}
           </button>
           <hr />
-          <p title={active?.name}>{active?.name ?? '选择预设后可导出单款'}</p>
-          <button disabled={!active} aria-label="导出预设" onClick={() => active && exportFile(active)}>
+          <p title={active && presetTitle(active)}>
+            {active ? presetTitle(active) : tr('选择预设后可导出单款')}
+          </p>
+          <button disabled={!active} aria-label={tr('导出预设')} onClick={() => active && exportFile(active)}>
             <FileDown size={15} />
-            导出预设<span>.islook</span>
+            {tr('导出预设')}<span>.islook</span>
           </button>
-          <button onClick={pack} disabled={!canPack} aria-label="导出预设包">
+          <button onClick={pack} disabled={!canPack} aria-label={tr('导出预设包')}>
             <PackageOpen size={15} />
-            导出预设包<span>.ispack</span>
+            {tr('导出预设包')}<span>.ispack</span>
           </button>
-          <button onClick={() => active && xmp(active)} disabled={!active} aria-label="导出 XMP">
+          <button onClick={() => active && xmp(active)} disabled={!active} aria-label={tr('导出 XMP')}>
             <FileDown size={15} />
-            导出调色<span>.xmp</span>
+            {tr('导出调色')}<span>.xmp</span>
           </button>
           <button onClick={() => active && code(active)} disabled={!active}>
             {active?.hubCode ? <Copy size={15} /> : <Share2 size={15} />}
-            {active?.hubCode ? '复制共享口令' : '分享到共享库'}
+            {active?.hubCode ? tr('复制共享口令') : tr('分享到共享库')}
           </button>
         </Popover>
         {onDismiss && (
-          <button aria-label="关闭预设" title="关闭预设 Esc" onClick={onDismiss}>
+          <button aria-label={tr('关闭预设')} title={tr('关闭预设 Esc')} onClick={onDismiss}>
             <X size={16} />
           </button>
         )}

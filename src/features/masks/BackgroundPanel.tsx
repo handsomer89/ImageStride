@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useRef, useState } from 'react'
 import {
   RotateCcw,
@@ -65,16 +66,16 @@ function ColorValue({
   const [input, type] = useState<string>()
   return (
     <div className="bg-value">
-      <label>{name}</label>
+      <label>{tr(name)}</label>
       <input
         type="color"
-        aria-label={name + '取色'}
+        aria-label={tr('{0}取色', tr(name))}
         value={value}
         onChange={(e) => change(e.target.value, true)}
       />
       <input
         type="text"
-        aria-label={name + ' HEX'}
+        aria-label={tr(name) + ' HEX'}
         value={input ?? value.toUpperCase()}
         maxLength={7}
         onChange={(e) => type(e.target.value)}
@@ -108,7 +109,7 @@ function ImagePreview({ image }: { image: Raster }) {
       }
     ctx.putImageData(frame, 0, 0)
   }, [image])
-  return <canvas ref={ref} aria-label="背景照片缩略图" />
+  return <canvas ref={ref} aria-label={tr('背景照片缩略图')} />
 }
 export default function BackgroundPanel(props: MaskProps & { onGenerate: () => void }) {
   const { edit, base, onChange, original, gpu, generate, open, onOverlay, setBrush } = props
@@ -193,7 +194,7 @@ export default function BackgroundPanel(props: MaskProps & { onGenerate: () => v
             key={c}
             style={{ backgroundColor: c }}
             title={c.toUpperCase()}
-            aria-label={'底色 ' + c}
+            aria-label={tr('底色 {0}', c)}
             aria-pressed={settings?.color === c}
             onClick={() => update({ color: c }, '更换底色')}
           />
@@ -206,7 +207,7 @@ export default function BackgroundPanel(props: MaskProps & { onGenerate: () => v
   return (
     <div className="background-panel">
       <div className="panel-title">
-        背景调整
+        {tr('背景调整')}
         <button
           type="button"
           className="is-intensive bg-generate"
@@ -214,12 +215,12 @@ export default function BackgroundPanel(props: MaskProps & { onGenerate: () => v
           onClick={props.onGenerate}
         >
           <Sparkles size={14} />
-          AI 背景
+          {tr('AI 背景')}
         </button>
         <button
-          aria-label="移除背景调整"
+          aria-label={tr('移除背景调整')}
           disabled={!settings}
-          title="移除背景调整"
+          title={tr('移除背景调整')}
           onClick={() => {
             setBrowse(false)
             onOverlay(false)
@@ -234,8 +235,8 @@ export default function BackgroundPanel(props: MaskProps & { onGenerate: () => v
         title="人物抠图"
         actions={
           <button
-            aria-label="选择抠图算法"
-            title="在模型与算法中对比抠图效果"
+            aria-label={tr('选择抠图算法')}
+            title={tr('在模型与算法中对比抠图效果')}
             onClick={() => open([], 'cutout')}
           >
             <SlidersHorizontal size={14} />
@@ -243,16 +244,16 @@ export default function BackgroundPanel(props: MaskProps & { onGenerate: () => v
         }
       >
         {choice ? (
-          <button className="mask-scan" onClick={() => extract(choice)} title={cutoutLabels[choice]}>
+          <button className="mask-scan" onClick={() => extract(choice)} title={tr(cutoutLabels[choice])}>
             <Scissors size={14} />
-            {settings ? '重新抠图' : '一键抠图'}
+            {settings ? tr('重新抠图') : tr('一键抠图')}
           </button>
         ) : (
           <ModelNeeded ids={cutout.selected.requires} title="安装人物抠图" open={open} />
         )}
         <small className="mask-caption">
-          {choice && cutoutLabels[choice] + ' · '}
-          {settings ? '重新抠图会清除笔刷修正，保留换底设置。' : '自动分离人物与背景，可继续修正发丝和边缘。'}
+          {choice && tr(cutoutLabels[choice]) + ' · '}
+          {settings ? tr('重新抠图会清除笔刷修正，保留换底设置。') : tr('自动分离人物与背景，可继续修正发丝和边缘。')}
         </small>
       </Fold>
       {settings && (
@@ -260,7 +261,7 @@ export default function BackgroundPanel(props: MaskProps & { onGenerate: () => v
           <div className="bg-modes">
             {modes.map(([value, title]) => (
               <button key={value} aria-pressed={mode === value} onClick={() => choose(value, title)}>
-                {title}
+                {tr(title)}
               </button>
             ))}
           </div>
@@ -271,7 +272,7 @@ export default function BackgroundPanel(props: MaskProps & { onGenerate: () => v
                 hidden
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
-                aria-label="导入背景照片"
+                aria-label={tr('导入背景照片')}
                 onChange={(e) => {
                   const file = e.currentTarget.files?.[0]
                   e.currentTarget.value = ''
@@ -281,23 +282,23 @@ export default function BackgroundPanel(props: MaskProps & { onGenerate: () => v
               {!settings.image ? (
                 <button className="bg-choose" onClick={() => picker.current?.click()}>
                   <ImagePlus size={22} />
-                  <span>选择背景照片</span>
-                  <small title="最长边 16384 像素，最多 6400 万像素">PNG、JPEG、WebP · 256 MiB 以内</small>
-                  {!desktop && <small>网页预览最多保存长边 1600 像素</small>}
+                  <span>{tr('选择背景照片')}</span>
+                  <small title={tr('最长边 16384 像素，最多 6400 万像素')}>{tr('PNG、JPEG、WebP · 256 MiB 以内')}</small>
+                  {!desktop && <small>{tr('网页预览最多保存长边 1600 像素')}</small>}
                 </button>
               ) : (
                 <>
                   <div className="bg-photo">
                     <ImagePreview image={settings.image} />
                     <div>
-                      <button onClick={() => picker.current?.click()}>替换背景照片</button>
+                      <button onClick={() => picker.current?.click()}>{tr('替换背景照片')}</button>
                       <small>
                         {imageSize?.w} × {imageSize?.h} px
                       </small>
                     </div>
                     <button
-                      title="移除背景照片"
-                      aria-label="移除背景照片"
+                      title={tr('移除背景照片')}
+                      aria-label={tr('移除背景照片')}
                       onClick={() => {
                         setBrowse(false)
                         onChange({ ...base, background: withoutImage(settings) }, '移除背景照片')
@@ -306,28 +307,28 @@ export default function BackgroundPanel(props: MaskProps & { onGenerate: () => v
                       <Trash2 size={15} />
                     </button>
                   </div>
-                  <div className="bg-fit" role="group" aria-label="填充模式">
+                  <div className="bg-fit" role="group" aria-label={tr('填充模式')}>
                     <button
                       aria-pressed={settings.imageFit !== 'stretch'}
                       onClick={() => update({ imageFit: 'center' }, '居中对齐')}
                     >
-                      居中对齐
+                      {tr('居中对齐')}
                     </button>
                     <button
                       aria-pressed={settings.imageFit === 'stretch'}
                       onClick={() => update({ imageFit: 'stretch' }, '拉伸填充')}
                     >
-                      拉伸填充
+                      {tr('拉伸填充')}
                     </button>
                   </div>
                   {settings.imageFit !== 'stretch' && (
                     <>
                       <div className="bg-position">
-                        位置与大小
+                        {tr('位置与大小')}
                         <button
                           className="reset"
-                          aria-label="重置背景位置和大小"
-                          title="重置背景位置和大小"
+                          aria-label={tr('重置背景位置和大小')}
+                          title={tr('重置背景位置和大小')}
                           onClick={() => update(centeredImage, '重置背景位置和大小')}
                         >
                           <RotateCcw size={13} />
@@ -345,11 +346,11 @@ export default function BackgroundPanel(props: MaskProps & { onGenerate: () => v
                   />
                   <small className="mask-caption">
                     {settings.image.master
-                      ? '导出时使用原尺寸背景照片。'
+                      ? tr('导出时使用原尺寸背景照片。')
                       : desktop && Math.max(settings.image.w, settings.image.h) === 1600
-                        ? '如原图更大，重新导入可保留原尺寸。'
+                        ? tr('如原图更大，重新导入可保留原尺寸。')
                         : ''}
-                    透明或未覆盖的区域显示衬底色。背景照片不会写入预设。
+                    {tr('透明或未覆盖的区域显示衬底色。背景照片不会写入预设。')}
                   </small>
                 </>
               )}
@@ -377,7 +378,7 @@ export default function BackgroundPanel(props: MaskProps & { onGenerate: () => v
                 <button
                   onClick={() => {
                     if (!stored && favorite.length >= 6) {
-                      say('最多收藏 6 个底色，请先取消一个收藏')
+                      say(tr('最多收藏 6 个底色，请先取消一个收藏'))
                       return
                     }
                     const colors = stored
@@ -389,7 +390,7 @@ export default function BackgroundPanel(props: MaskProps & { onGenerate: () => v
                   }}
                 >
                   <Star size={14} fill={stored ? 'currentColor' : 'none'} />
-                  {stored ? '取消收藏' : '收藏颜色'}
+                  {stored ? tr('取消收藏') : tr('收藏颜色')}
                 </button>
                 {'EyeDropper' in window && (
                   <button
@@ -405,24 +406,24 @@ export default function BackgroundPanel(props: MaskProps & { onGenerate: () => v
                     }}
                   >
                     <Pipette size={14} />
-                    吸管取色
+                    {tr('吸管取色')}
                   </button>
                 )}
               </div>
-              {notice && <small>{notice}</small>}
+              {notice && <small>{tr(notice)}</small>}
               {swatches(favorite)}
             </Fold>
           )}
           {mode === 'blur' && <Fold title="背景虚化">{slider('blur', '虚化强度')}</Fold>}
           {mode === 'transparent' && (
-            <p className="muted-note">导出自动使用 PNG，保留透明度。灰色棋盘格只在预览中显示。</p>
+            <p className="muted-note">{tr('导出自动使用 PNG，保留透明度。灰色棋盘格只在预览中显示。')}</p>
           )}
           <Fold
             title="边缘调整"
             actions={
               <button
                 className="reset"
-                title="重置边缘"
+                title={tr('重置边缘')}
                 onClick={() => {
                   const { edge, softness, clean }: BackgroundSettings = backgroundDefaults
                   update({ edge, softness, clean }, '重置边缘')

@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useRef } from 'react'
 import { UsersRound } from 'lucide-react'
 import type { RecipeSource } from './subjectChoices'
@@ -31,29 +32,27 @@ export default function SubjectPicker({
   if (!choices.length) return null
   return (
     <section className="sy-person">
-      <div className="sy-subjects" role="group" aria-label="人像参数来源">
+      <div className="sy-subjects" role="group" aria-label={tr('人像参数来源')}>
         <button aria-pressed={index === -1} onClick={() => select(-1)}>
           <UsersRound size={16} />
-          共用参数
+          {tr('共用参数')}
         </button>
         {choices.map((source, i) => (
           <button
-            aria-label={'提取' + source.label + '的调整'}
+            aria-label={tr('提取{0}的调整', tr(source.label))}
             aria-pressed={i === index}
             key={i}
             onClick={() => select(i)}
           >
             {image && source.area && <Avatar image={image} source={source} />}
-            {source.label}
+            {tr(source.label)}
           </button>
         ))}
       </div>
       <p>
         {index === -1
-          ? '检测到单人调整。点头像可把该人的精修参数保存为通用效果。'
-          : '将' +
-            choices[index].label +
-            '的调整合并到共用参数。套用时对所有可识别的人生效，不保存头像或身份。'}
+          ? tr('检测到单人调整。点头像可把该人的精修参数保存为通用效果。')
+          : tr('将{0}的调整合并到共用参数。套用时对所有可识别的人生效，不保存头像或身份。', tr(choices[index].label))}
       </p>
     </section>
   )

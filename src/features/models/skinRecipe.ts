@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.ts'
 import { adjust, blank, type Edit } from '../../core/model.ts'
 import type { Face } from '../../engine/faces'
 import { faceArea } from '../../engine/matching/alignment.ts'
@@ -63,9 +64,9 @@ export function skinTrial(feature: SkinFeature, id: string, { points, face, inde
   if (feature === 'tone') {
     const { strength, texture } = complexionDefaults
     if (id === 'classic')
-      return { edit: adjust({ ...edit, face }, { even: strength }), summary: '局部均匀肤色 ' + strength }
+      return { edit: adjust({ ...edit, face }, { even: strength }), summary: tr('局部均匀肤色 {0}', strength) }
     if (id === 'neural')
-      return { edit, tone: { strength, texture }, summary: `AI 匀肤 ${strength} · 肌理保留 ${texture}` }
+      return { edit, tone: { strength, texture }, summary: tr('AI 匀肤 {0} · 肌理保留 {1}', strength, texture) }
   }
   if (feature === 'texture') {
     if (id === 'smooth') return { edit: adjust({ ...edit, face }, { smooth: 60 }), summary: '质感磨皮 60' }

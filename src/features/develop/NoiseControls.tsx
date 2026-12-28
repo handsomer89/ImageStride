@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Eye, SlidersHorizontal, Columns2, EyeOff, RotateCcw, WandSparkles } from 'lucide-react'
 import {
@@ -72,8 +73,8 @@ function reset({ value, onChange }: Pick<Controls, 'value' | 'onChange'>, keys: 
   return (
     <button
       className="reset"
-      aria-label={'重置' + title}
-      title={'重置' + title}
+      aria-label={tr('重置{0}', tr(title))}
+      title={tr('重置{0}', tr(title))}
       onClick={() => {
         const next = { ...value }
         for (const k of keys) next[k] = developDefaults[k]
@@ -179,25 +180,25 @@ export function NoiseControls(props: Controls) {
   }
   const fbdd = raw && camera?.bayer !== false
   return (
-    <section className="ac-noise" aria-label="细节与降噪">
+    <section className="ac-noise" aria-label={tr('细节与降噪')}>
       {raw && (
-        <div role="group" aria-label="RAW 细节起点" className="ac-raw-start">
-          <span>起点</span>
+        <div role="group" aria-label={tr('RAW 细节起点')} className="ac-raw-start">
+          <span>{tr('起点')}</span>
           {rawStarts.map((name) => {
             const next = rawStart(name, v, camera)
             const active = sameDetails(v, next)
             const hint =
               name === '原始'
-                ? '仅还原降噪和锐化，保留调色与效果'
+                ? tr('仅还原降噪和锐化，保留调色与效果')
                 : [
                     name === '高感人像' &&
-                      (camera?.iso ? 'ISO ' + Math.round(camera.iso) : '缺少 ISO，按 800 估算'),
-                    next.fbdd && '轻度 RAW 降噪',
-                    '亮度 ' + next.luminance,
-                    '颜色 ' + next.colorNoise,
-                    next.blotches && '彩斑 ' + next.blotches,
-                    '锐化 ' + next.amount,
-                    '蒙版 ' + next.masking,
+                      (camera?.iso ? 'ISO ' + Math.round(camera.iso) : tr('缺少 ISO，按 800 估算')),
+                    next.fbdd && tr('轻度 RAW 降噪'),
+                    tr('亮度 ') + next.luminance,
+                    tr('颜色 ') + next.colorNoise,
+                    next.blotches && tr('彩斑 ') + next.blotches,
+                    tr('锐化 ') + next.amount,
+                    tr('蒙版 ') + next.masking,
                   ]
                     .filter(Boolean)
                     .join(' · ')
@@ -206,42 +207,42 @@ export function NoiseControls(props: Controls) {
                 type="button"
                 key={name}
                 aria-pressed={active}
-                title={hint + (next.fbdd !== v.fbdd ? ' · 重新解码原片' : '')}
+                title={hint + (next.fbdd !== v.fbdd ? tr(' · 重新解码原片') : '')}
                 onClick={() => {
                   clearMode(next)
                   if (!active) onChange(next, 'RAW 细节 · ' + name)
                 }}
               >
-                {name}
+                {tr(name)}
               </button>
             )
           })}
         </div>
       )}
       <div className="ac-line">
-        <strong>减少杂色</strong>
+        <strong>{tr('减少杂色')}</strong>
         <button
           disabled={props.estimating}
-          title={props.estimating ? '正在读取原片' : '根据首选算法设置降噪初始值'}
+          title={props.estimating ? tr('正在读取原片') : tr('根据首选算法设置降噪初始值')}
           onClick={() => {
             clearMode()
             auto()
           }}
         >
           <WandSparkles size={13} />
-          自动降噪
+          {tr('自动降噪')}
         </button>
         {open && toggle && (
           <button
-            aria-label="选择降噪算法"
-            title="在模型与算法中对比并设置默认降噪"
+            aria-label={tr('选择降噪算法')}
+            title={tr('在模型与算法中对比并设置默认降噪')}
             onClick={() => open([], 'noise')}
           >
             <SlidersHorizontal size={14} />
           </button>
         )}
         {toggle && (
-          <button aria-label="对比降噪前后" aria-pressed={beforeAfter} title="对比降噪前后" onClick={toggle}>
+          <button aria-label={tr('对比降噪前后')} aria-pressed={beforeAfter} title={tr('对比降噪前后')} onClick={toggle}>
             {beforeAfter ? <EyeOff size={14} /> : <Eye size={14} />}
           </button>
         )}
@@ -259,28 +260,28 @@ export function NoiseControls(props: Controls) {
         )}
       </div>
       {fbdd && (
-        <label className="ac-choice" title="仅适用于拜耳阵列。改变此项会重新解码原片。">
-          RAW 降噪
+        <label className="ac-choice" title={tr('仅适用于拜耳阵列。改变此项会重新解码原片。')}>
+          {tr('RAW 降噪')}
           <select
-            aria-label="RAW 降噪"
+            aria-label={tr('RAW 降噪')}
             value={v.fbdd}
             onChange={(e) => onChange({ ...v, fbdd: Number(e.target.value) }, 'RAW 降噪')}
           >
-            <option value={0}>关闭</option>
-            <option value={1}>轻度 · 解码时</option>
-            <option value={2}>强力 · 解码时</option>
+            <option value={0}>{tr('关闭')}</option>
+            <option value={1}>{tr('轻度 · 解码时')}</option>
+            <option value={2}>{tr('强力 · 解码时')}</option>
           </select>
         </label>
       )}
-      {raw && !fbdd && <small>此传感器不适用拜耳降噪，可用下方工具处理。</small>}
-      <div className="repair-modes ac-method" role="group" aria-label="降噪方式">
+      {raw && !fbdd && <small>{tr('此传感器不适用拜耳降噪，可用下方工具处理。')}</small>}
+      <div className="repair-modes ac-method" role="group" aria-label={tr('降噪方式')}>
         <button
           type="button"
           disabled={props.estimating}
           aria-pressed={now === 'classic'}
           onClick={() => changeMode('classic')}
         >
-          经典
+          {tr('经典')}
         </button>
         <button
           type="button"
@@ -288,7 +289,7 @@ export function NoiseControls(props: Controls) {
           aria-pressed={now === 'ai'}
           onClick={() => changeMode('ai')}
         >
-          AI 降噪
+          {tr('AI 降噪')}
         </button>
         <button
           type="button"
@@ -296,13 +297,13 @@ export function NoiseControls(props: Controls) {
           aria-pressed={now === 'hybrid'}
           onClick={() => changeMode('hybrid')}
         >
-          混合
+          {tr('混合')}
         </button>
       </div>
       {props.tooLarge ? (
-        <small>超过 6400 万像素或长边 12000 px，可用经典降噪。</small>
+        <small>{tr('超过 6400 万像素或长边 12000 px，可用经典降噪。')}</small>
       ) : !hasAI ? (
-        <small>经典降噪可直接使用。点击 AI 降噪可选择下载模型。</small>
+        <small>{tr('经典降噪可直接使用。点击 AI 降噪可选择下载模型。')}</small>
       ) : null}
       {now !== 'classic' && (
         <>
@@ -310,26 +311,26 @@ export function NoiseControls(props: Controls) {
           <div className="effect-ab">
             <span>
               {!v.neural
-                ? '调节强度或点自动降噪开始处理'
+                ? tr('调节强度或点自动降噪开始处理')
                 : now === 'hybrid'
-                  ? '先用 AI，再微调亮度与颜色'
-                  : '建议按 100% 查看纹理'}
+                  ? tr('先用 AI，再微调亮度与颜色')
+                  : tr('建议按 100% 查看纹理')}
             </span>
             {props.onClassic && v.neural > 0 && (
               <button
                 type="button"
-                aria-label="降噪与经典对比"
+                aria-label={tr('降噪与经典对比')}
                 aria-pressed={props.comparing}
                 onClick={() => props.onClassic?.(!props.comparing)}
               >
                 <Columns2 size={13} />
-                {props.comparing ? '退出对比' : '与经典对比'}
+                {props.comparing ? tr('退出对比') : tr('与经典对比')}
               </button>
             )}
           </div>
           {v.neural > 0 && !!v.model && !installed(v.model) && (
             <button className="ac-install" type="button" onClick={() => open?.([v.model!])}>
-              补装这张照片用过的模型
+              {tr('补装这张照片用过的模型')}
             </button>
           )}
         </>
@@ -357,10 +358,10 @@ export function NoiseControls(props: Controls) {
         </>
       )}
       <div className="ac-line">
-        <strong>锐化</strong>
+        <strong>{tr('锐化')}</strong>
         {previewEdges && (
-          <button onClick={() => previewEdges(!edges)} aria-pressed={edges} title="白色区域应用锐化">
-            查看蒙版
+          <button onClick={() => previewEdges(!edges)} aria-pressed={edges} title={tr('白色区域应用锐化')}>
+            {tr('查看蒙版')}
           </button>
         )}
         {reset(props, detailKeys, '锐化')}
@@ -380,10 +381,10 @@ export function NoiseControls(props: Controls) {
       />
       <small>
         {edges
-          ? '白色区域应用锐化，黑色区域受保护。'
+          ? tr('白色区域应用锐化，黑色区域受保护。')
           : v.brightDetail
-            ? '按 100% 查看浅色衣料和花瓣的层次。纯白区域没有可增强的纹理。'
-            : '建议按 100% 检查亮度颗粒、彩色斑点和边缘。'}
+            ? tr('按 100% 查看浅色衣料和花瓣的层次。纯白区域没有可增强的纹理。')
+            : tr('建议按 100% 检查亮度颗粒、彩色斑点和边缘。')}
       </small>
     </section>
   )

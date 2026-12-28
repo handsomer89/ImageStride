@@ -1,3 +1,4 @@
+import { locale, tr } from '../../i18n/index'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import { Check, FileText, Heart, KeyRound, Search, Trash2, X } from 'lucide-react'
 import { parseHubCode } from '../../core/hub'
@@ -7,6 +8,8 @@ import ToolExample from './ToolExample'
 import { examples } from './examples'
 import { tabs, filterEntries, type Entry, type Preferences, type Tab } from './gallery'
 import type { PreviewReader } from './workflowPreviews'
+
+const displayName = (row: Entry) => row.starter ? tr(row.workflow.name) : row.workflow.name
 
 const toolLabels = new Map([
   ['擦除杂物', '生成式消除'],
@@ -43,7 +46,7 @@ export function Illustration({
           <img alt="" decoding="async" src={pair.after} onError={() => reject(entry)} />
         </span>
       )
-    if (!tool) return <span className="gw-illustration gw-no-preview">无预览图</span>
+    if (!tool) return <span className="gw-illustration gw-no-preview">{tr('无预览图')}</span>
     return <FileText size={19} aria-hidden="true" />
   }
   const label = entry?.example?.label ?? (tool && (toolLabels.get(tool) ?? tool))
@@ -140,7 +143,7 @@ export default function TemplateGallery({
       cancelRemoval()
       input.current?.focus()
     } catch (e) {
-      warn(e instanceof Error ? e.message : '删除工作流失败，请重试。')
+      warn(e instanceof Error ? tr(e.message) : tr('删除工作流失败，请重试。'))
     }
   }
   function reset(next: Tab, term = '') {
@@ -204,17 +207,17 @@ export default function TemplateGallery({
         id={id}
         className="gw-gallery"
         role="dialog"
-        aria-label="工作流库"
+        aria-label={tr('工作流库')}
         onKeyDown={(e) => {
           e.stopPropagation()
           move(e)
         }}
       >
         <div className="gw-gallery-head">
-          <div role="group" aria-label="工作流列表">
+          <div role="group" aria-label={tr('工作流列表')}>
             {tabs.map((t) => (
               <button key={t} aria-pressed={tab === t} onClick={() => reset(t)}>
-                {t}
+                {tr(t)}
               </button>
             ))}
           </div>
@@ -222,8 +225,8 @@ export default function TemplateGallery({
             <Search size={14} />
             <input
               type="search"
-              aria-label="搜索工作流"
-              placeholder="搜索工作流或粘贴口令"
+              aria-label={tr('搜索工作流')}
+              placeholder={tr('搜索工作流或粘贴口令')}
               autoFocus
               value={query}
               ref={input}
@@ -231,7 +234,7 @@ export default function TemplateGallery({
             />
             {!!query && (
               <button
-                aria-label="清除工作流搜索"
+                aria-label={tr('清除工作流搜索')}
                 onClick={() => {
                   reset(tab)
                   input.current?.focus()
@@ -241,7 +244,7 @@ export default function TemplateGallery({
               </button>
             )}
           </div>
-          <button onClick={close} aria-label="收起工作流库" title="收起工作流库">
+          <button onClick={close} aria-label={tr('收起工作流库')} title={tr('收起工作流库')}>
             <X size={17} />
           </button>
         </div>
@@ -251,7 +254,7 @@ export default function TemplateGallery({
               rows.map((row) => {
                 const saved = prefs.favorites.includes(row.key)
                 const chosen = row.key === current?.key
-                const { name } = row.workflow
+                const name = displayName(row)
                 return (
                   <div
                     className="gw-gallery-card"
@@ -268,7 +271,7 @@ export default function TemplateGallery({
                       aria-current={chosen || undefined}
                       disabled={!enabled(row)}
                       onClick={() => select(row)}
-                      title={enabled(row) ? name : '需要先打开照片'}
+                      title={enabled(row) ? name : tr('需要先打开照片')}
                     >
                       {!row.code || near.has(row.key) ? (
                         <Illustration previews={previews} entry={row} />
@@ -279,14 +282,14 @@ export default function TemplateGallery({
                         <b>{name}</b>
                         <small>
                           {chosen && <Check size={12} />}
-                          {!enabled(row) ? '需要照片' : row.hint}
+                          {!enabled(row) ? tr('需要照片') : tr(row.hint)}
                         </small>
                       </span>
                     </button>
                     {row.code && (
                       <button
-                        aria-label={'查看「' + name + '」共享口令'}
-                        title="查看并复制共享口令"
+                        aria-label={tr('查看「{0}」共享口令', name)}
+                        title={tr('查看并复制共享口令')}
                         aria-pressed={source === row}
                         className="gw-gallery-code"
                         onClick={() => pin(source === row ? undefined : row.key)}
@@ -296,19 +299,19 @@ export default function TemplateGallery({
                     )}
                     <div className="gw-gallery-actions">
                       <button
-                        aria-label={'收藏工作流「' + name + '」'}
+                        aria-label={tr('收藏工作流「{0}」', name)}
                         aria-pressed={saved}
-                        title={saved ? '取消收藏' : '收藏工作流'}
+                        title={saved ? tr('取消收藏') : tr('收藏工作流')}
                         className="gw-gallery-heart"
                         onClick={() => favorite(row)}
                       >
                         <Heart size={14} fill={saved ? 'currentColor' : 'none'} />
                       </button>
                       <button
-                        aria-label={'删除工作流「' + name + '」'}
+                        aria-label={tr('删除工作流「{0}」', name)}
                         aria-haspopup="dialog"
                         aria-keyshortcuts="Delete"
-                        title="从本机删除工作流 · Delete"
+                        title={tr('从本机删除工作流 · Delete')}
                         className="gw-gallery-delete"
                         onClick={() => ask(row)}
                       >
@@ -322,17 +325,17 @@ export default function TemplateGallery({
               <div className="gw-gallery-empty">
                 <p role="status">
                   {code
-                    ? '已识别工作流口令'
+                    ? tr('已识别工作流口令')
                     : query
-                      ? '未找到相关工作流'
+                      ? tr('未找到相关工作流')
                       : tab === '所有'
-                        ? '还没有工作流。可以保存当前设置，也可以导入工作流。'
+                        ? tr('还没有工作流。可以保存当前设置，也可以导入工作流。')
                         : tab === '收藏'
-                          ? '点工作流旁的爱心即可收藏'
-                          : '还没有使用过的工作流'}
+                          ? tr('点工作流旁的爱心即可收藏')
+                          : tr('还没有使用过的工作流')}
                 </p>
-                <button onClick={() => hub(query.trim())}>{code ? '预览工作流' : '导入工作流'}</button>
-                {!code && tab !== '所有' && <button onClick={() => reset('所有')}>查看所有</button>}
+                <button onClick={() => hub(query.trim())}>{code ? tr('预览工作流') : tr('导入工作流')}</button>
+                {!code && tab !== '所有' && <button onClick={() => reset('所有')}>{tr('查看所有')}</button>}
               </div>
             )}
           </div>
@@ -343,30 +346,30 @@ export default function TemplateGallery({
                   <Illustration previews={previews} entry={active} />
                   <div>
                     {active.workflow.mode === 'draw' ? (
-                      '生图示例'
+                      tr('生图示例')
                     ) : (
                       <>
-                        <span>处理前</span>
-                        <span>处理后</span>
+                        <span>{tr('处理前')}</span>
+                        <span>{tr('处理后')}</span>
                       </>
                     )}
                   </div>
                 </div>
               )}
               {!active.starter && <PreviewPair preview={pair} label={active.workflow.name} />}
-              <h3>{active.workflow.name}</h3>
-              {active.description && <p>{active.description}</p>}
-              <h4>生成指令</h4>
-              <p>{active.workflow.prompt}</p>
+              <h3>{displayName(active)}</h3>
+              {active.description && <p>{tr(active.description)}</p>}
+              <h4>{tr(active.starter && locale() === 'en-US' ? '生成指令（载入中文原文）' : '生成指令')}</h4>
+              <p>{active.starter ? tr(active.workflow.prompt) : active.workflow.prompt}</p>
               <small>
-                {(active.example || pair) && '图片仅为示意。'}点击工作流载入指令，确认后再生成。
+                {(active.example || pair) && tr('图片仅为示意。')}{tr('点击工作流载入指令，确认后再生成。')}
               </small>
             </div>
           )}
         </div>
         {source?.code && (
           <div className="gw-source-code">
-            <span title={source.workflow.name}>{source.workflow.name} · 原版口令</span>
+            <span title={displayName(source)}>{displayName(source)} {tr('· 原版口令')}</span>
             <ShareCode key={source.code} code={source.code} />
           </div>
         )}
@@ -374,7 +377,7 @@ export default function TemplateGallery({
           <dialog
             ref={confirmation}
             className="gw-confirm-delete"
-            aria-label="删除工作流"
+            aria-label={tr('删除工作流')}
             aria-describedby={id + '-remove'}
             onKeyDown={(event) => event.stopPropagation()}
             onCancel={(event) => {
@@ -383,13 +386,13 @@ export default function TemplateGallery({
               cancelRemoval()
             }}
           >
-            <strong id={id + '-remove'}>从本机删除工作流「{pending.workflow.name}」？</strong>
-            <p>同时移除收藏和最近记录。当前编辑、生成结果和原文件都会保留。</p>
+            <strong id={id + '-remove'}>{tr('从本机删除工作流「{0}」？', displayName(pending))}</strong>
+            <p>{tr('同时移除收藏和最近记录。当前编辑、生成结果和原文件都会保留。')}</p>
             <div>
-              <button onClick={cancelRemoval}>取消</button>
-              <button onClick={confirmRemoval}>确认删除</button>
+              <button onClick={cancelRemoval}>{tr('取消')}</button>
+              <button onClick={confirmRemoval}>{tr('确认删除')}</button>
             </div>
-            {error && <p role="alert">{error}</p>}
+            {error && <p role="alert">{tr(error)}</p>}
           </dialog>
         )}
       </section>

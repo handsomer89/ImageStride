@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronsLeftRight, Crosshair, LoaderCircle, ScanSearch, X } from 'lucide-react'
@@ -93,7 +94,7 @@ export default function DetailReview({ image, run, onClose }: Props) {
     try {
       classicCrop(image, box, before.current!)
     } catch {
-      setError('无法读取选区，请重新选择照片')
+      setError(tr('无法读取选区，请重新选择照片'))
     }
   }, [image, box])
 
@@ -120,7 +121,7 @@ export default function DetailReview({ image, run, onClose }: Props) {
     } catch (reason) {
       if (controller.signal.aborted) return
       setStage('idle')
-      setError(reason instanceof Error ? reason.message : '预览失败，请重试')
+      setError(reason instanceof Error ? tr(reason.message) : tr('预览失败，请重试'))
     } finally {
       if (job.current === controller) job.current = null
     }
@@ -171,7 +172,7 @@ export default function DetailReview({ image, run, onClose }: Props) {
     <dialog
       ref={dialog}
       className="detail-review"
-      aria-label="高清细节对比"
+      aria-label={tr('高清细节对比')}
       onCancel={(event) => {
         event.preventDefault()
         event.stopPropagation()
@@ -182,16 +183,16 @@ export default function DetailReview({ image, run, onClose }: Props) {
     >
       <header>
         <ScanSearch size={17} />
-        <strong>高清细节对比</strong>
-        <span>AI 超清 · 2 倍</span>
-        <button type="button" aria-label="关闭高清细节对比" onClick={close}>
+        <strong>{tr('高清细节对比')}</strong>
+        <span>{tr('AI 超清 · 2 倍')}</span>
+        <button type="button" aria-label={tr('关闭高清细节对比')} onClick={close}>
           <X size={17} />
         </button>
       </header>
       <div className="dr-body">
-        <section className="dr-nav" aria-label="选取预览区域">
+        <section className="dr-nav" aria-label={tr('选取预览区域')}>
           <div className="dr-heading">
-            选择局部
+            {tr('选择局部')}
             <button
               type="button"
               onClick={() => {
@@ -200,13 +201,13 @@ export default function DetailReview({ image, run, onClose }: Props) {
               }}
             >
               <Crosshair size={14} />
-              居中
+              {tr('居中')}
             </button>
           </div>
           <button
             type="button"
             className="dr-map"
-            aria-label="预览选区，方向键移动，回车预览"
+            aria-label={tr('预览选区，方向键移动，回车预览')}
             onPointerDown={pan}
             onPointerMove={(event) => move(event)}
             onPointerUp={(event) => move(event, true)}
@@ -248,29 +249,29 @@ export default function DetailReview({ image, run, onClose }: Props) {
             </span>
           </button>
           <div className="dr-meta">
-            <span>原图</span>
+            <span>{tr('原图')}</span>
             {image.width} × {image.height} px
           </div>
           <div className="dr-meta">
-            <span>选区</span>
+            <span>{tr('选区')}</span>
             {box.w} × {box.h} px
           </div>
-          <p>点击缩略图或拖动选框，松开后计算该区域的超清效果。</p>
+          <p>{tr('点击缩略图或拖动选框，松开后计算该区域的超清效果。')}</p>
         </section>
-        <section className="dr-stage" aria-label="局部二倍预览" aria-busy={pending}>
+        <section className="dr-stage" aria-label={tr('局部二倍预览')} aria-busy={pending}>
           <div className="dr-pair" style={{ width, height }}>
             <canvas
               ref={before}
               width={width}
               height={height}
-              aria-label="双三次插值"
+              aria-label={tr('双三次插值')}
               style={{ clipPath: ready ? 'inset(0 ' + (100 - split) + '% 0 0)' : undefined }}
             />
             <canvas
               ref={after}
               width={width}
               height={height}
-              aria-label="AI 超清"
+              aria-label={tr('AI 超清')}
               hidden={!ready}
               style={{ clipPath: 'inset(0 0 0 ' + split + '%)' }}
             />
@@ -279,7 +280,7 @@ export default function DetailReview({ image, run, onClose }: Props) {
                 role="slider"
                 tabIndex={0}
                 className="dr-slider"
-                aria-label="对比位置"
+                aria-label={tr('对比位置')}
                 aria-valuenow={Math.round(split)}
                 aria-valuemin={0}
                 aria-valuemax={100}
@@ -305,32 +306,32 @@ export default function DetailReview({ image, run, onClose }: Props) {
               </div>
             )}
           </div>
-          {(!ready || split > 15) && <span className="dr-tag">双三次</span>}
-          {ready && split < 85 && <span className="dr-tag dr-ai">AI 超清</span>}
+          {(!ready || split > 15) && <span className="dr-tag">{tr('双三次')}</span>}
+          {ready && split < 85 && <span className="dr-tag dr-ai">{tr('AI 超清')}</span>}
           {pending && (
             <span className="dr-wait">
               <LoaderCircle size={16} />
-              本机处理中…
+              {tr('本机处理中…')}
             </span>
           )}
         </section>
       </div>
       <footer>
-        <span role={error ? 'alert' : 'status'} title={error}>
-          {error ||
+        <span role={error ? 'alert' : 'status'} title={tr(error)}>
+          {tr(error) ||
             (ready
-              ? '左右拖动分隔线比较，双击恢复居中'
+              ? tr('左右拖动分隔线比较，双击恢复居中')
               : pending
-                ? '正在计算选区，请稍候…'
-                : '仅预览所选局部，不修改原图')}
+                ? tr('正在计算选区，请稍候…')
+                : tr('仅预览所选局部，不修改原图'))}
         </span>
         {ready ? (
           <button type="button" className="dr-primary" onClick={close}>
-            完成
+            {tr('完成')}
           </button>
         ) : (
           <button type="button" className="dr-primary" onClick={pending ? stop : () => void preview(box)}>
-            {pending ? '取消预览' : error ? '重试' : '预览选区'}
+            {pending ? tr('取消预览') : error ? tr('重试') : tr('预览选区')}
           </button>
         )}
       </footer>

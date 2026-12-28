@@ -57,6 +57,24 @@ h1 {
   letter-spacing: 0.01em;
   line-height: 1.4;
 }
+.intro-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+#language {
+  color: inherit;
+  background: #27282d;
+  border: 1px solid #51535a;
+  border-radius: 6px;
+  padding: 5px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+.intro p:lang(en) span + span {
+  margin-inline-start: 0.3em;
+}
 .intro p {
   margin-top: 5px;
   color: #b8bbc3;
@@ -161,6 +179,7 @@ input {
   accent-color: var(--accent);
 }
 .actions {
+  flex-shrink: 0;
   gap: 12px;
 }
 .actions button {

@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useState } from 'react'
 import {
   Box,
@@ -260,84 +261,84 @@ export default function LightingPanel({
   return (
     <div className="il-panel">
       <div className="panel-title">
-        光影重塑
+        {tr('光影重塑')}
         <div className="il-actions">
-          <button aria-label="选择光影算法" title="在模型与算法中对比深度" onClick={chooseAlgorithm}>
+          <button aria-label={tr('选择光影算法')} title={tr('在模型与算法中对比深度')} onClick={chooseAlgorithm}>
             <SlidersHorizontal size={14} />
           </button>
           <button
-            aria-label="启用光影"
+            aria-label={tr('启用光影')}
             aria-pressed={!!value?.enabled}
             disabled={!value}
-            title={value?.enabled ? '隐藏光影' : '显示光影'}
+            title={value?.enabled ? tr('隐藏光影') : tr('显示光影')}
             onClick={() =>
               value && change({ ...value, enabled: !value.enabled }, value.enabled ? '隐藏光影' : '显示光影')
             }
           >
             {value?.enabled ? <Eye size={16} /> : <EyeOff size={16} />}
           </button>
-          <button disabled={!value} aria-label="重置光影" title="移除当前照片的所有灯光" onClick={reset}>
+          <button disabled={!value} aria-label={tr('重置光影')} title={tr('移除当前照片的所有灯光')} onClick={reset}>
             <RotateCcw size={15} />
           </button>
         </div>
       </div>
       <div className="il-presets">
-        <div className="il-toggle" role="group" aria-label="打光方式">
+        <div className="il-toggle" role="group" aria-label={tr('打光方式')}>
           <button aria-pressed={!useDepth} onClick={() => depthSelect(false)}>
-            经典打光
+            {tr('经典打光')}
           </button>
           <button
             aria-pressed={useDepth}
             onClick={() => depthSelect(true)}
-            title={depthAvailable || value?.depth ? '用单目深度估算表面朝向与投影' : '打开模型中心'}
+            title={depthAvailable || value?.depth ? tr('用单目深度估算表面朝向与投影') : tr('打开模型中心')}
           >
             {depthAvailable || value?.depth ? <Sparkles size={13} /> : <Box size={13} />}
-            AI 深度重建
+            {tr('AI 深度重建')}
           </button>
         </div>
         {value?.useDepth && value.enabled && depth && (
           <div className="effect-ab">
-            <span>同一灯位与亮度</span>
-            <button aria-pressed={compare} aria-label="打光与经典对比" onClick={() => onCompare(!compare)}>
+            <span>{tr('同一灯位与亮度')}</span>
+            <button aria-pressed={compare} aria-label={tr('打光与经典对比')} onClick={() => onCompare(!compare)}>
               <Columns2 size={13} />
-              {compare ? '退出对比' : '与经典对比'}
+              {compare ? tr('退出对比') : tr('与经典对比')}
             </button>
           </div>
         )}
         <div className="il-tabs">
           <button aria-pressed={!multiple} onClick={() => showMultiple(false)}>
-            单灯
+            {tr('单灯')}
           </button>
           <button aria-pressed={multiple} onClick={() => showMultiple(true)}>
-            棚拍布光
+            {tr('棚拍布光')}
           </button>
           {depth && (
             <button
               className="il-rebuild"
-              title="从原片重新计算深度"
+              title={tr('从原片重新计算深度')}
               onClick={() => value && change(value, '重新计算深度', true)}
             >
               <RefreshCcw size={12} />
-              重算深度
+              {tr('重算深度')}
             </button>
           )}
         </div>
         <div className="il-templates">
           {multiple
             ? studioPresets.map((p, i) => (
-                <button key={p.name} onClick={() => group(i)} title={p.hint}>
+                <button key={p.name} onClick={() => group(i)} title={tr(p.hint)}>
                   <LightExample kind={p.name} />
-                  <span>{p.name}</span>
+                  <span>{tr(p.name)}</span>
                 </button>
               ))
             : lightKinds.map((k) => (
-                <button key={k} aria-pressed={lamp?.kind === k} onClick={() => choose(k)} title={tips[k]}>
+                <button key={k} aria-pressed={lamp?.kind === k} onClick={() => choose(k)} title={tr(tips[k])}>
                   <LightExample kind={k} />
-                  <span>{lightNames[k]}</span>
+                  <span>{tr(lightNames[k])}</span>
                 </button>
               ))}
         </div>
-        {value && !value.enabled && <p className="il-muted">光影已隐藏，点击上方眼睛恢复。</p>}
+        {value && !value.enabled && <p className="il-muted">{tr('光影已隐藏，点击上方眼睛恢复。')}</p>}
       </div>
       {value && lamp && (
         <>
@@ -347,12 +348,12 @@ export default function LightingPanel({
             {value.useDepth && global('relief', '立体程度', 62)}
           </div>
           <div className="il-row">
-            <div role="group" aria-label="选择灯光">
+            <div role="group" aria-label={tr('选择灯光')}>
               {value.lights.map((light, i) => (
                 <button
                   key={i}
-                  title={'灯光 ' + (i + 1) + ' · ' + lightNames[light.kind]}
-                  aria-label={'灯光 ' + (i + 1)}
+                  title={tr('灯光 {0} · {1}', (i + 1), tr(lightNames[light.kind]))}
+                  aria-label={tr('灯光 {0}', (i + 1))}
                   aria-pressed={i === selected}
                   className={light.enabled ? '' : 'muted'}
                   onClick={() => select(i)}
@@ -361,8 +362,8 @@ export default function LightingPanel({
                 </button>
               ))}
               <button
-                title="添加灯光"
-                aria-label="添加灯光"
+                title={tr('添加灯光')}
+                aria-label={tr('添加灯光')}
                 disabled={value.lights.length >= maxLights}
                 onClick={() => add(false)}
               >
@@ -371,49 +372,49 @@ export default function LightingPanel({
             </div>
             <div className="il-actions">
               <button
-                aria-label="启用当前灯光"
+                aria-label={tr('启用当前灯光')}
                 aria-pressed={lamp.enabled}
-                title={lamp.enabled ? '关闭此灯' : '打开此灯'}
+                title={lamp.enabled ? tr('关闭此灯') : tr('打开此灯')}
                 onClick={() => update({ enabled: !lamp.enabled }, lamp.enabled ? '关闭灯光' : '打开灯光')}
               >
                 {lamp.enabled ? <Eye size={15} /> : <EyeOff size={15} />}
               </button>
               <button
-                title="复制当前灯光"
-                aria-label="复制灯光"
+                title={tr('复制当前灯光')}
+                aria-label={tr('复制灯光')}
                 disabled={value.lights.length >= maxLights}
                 onClick={() => add(true)}
               >
                 <Copy size={14} />
               </button>
               <button
-                title="重置当前灯光"
-                aria-label="重置当前灯光"
+                title={tr('重置当前灯光')}
+                aria-label={tr('重置当前灯光')}
                 onClick={() => update({ ...lightPreset(lamp.kind), target: lamp.target }, '重置当前灯光')}
               >
                 <RotateCcw size={14} />
               </button>
-              <button title="删除当前灯光" aria-label="删除灯光" onClick={remove}>
+              <button title={tr('删除当前灯光')} aria-label={tr('删除灯光')} onClick={remove}>
                 <Trash2 size={14} />
               </button>
             </div>
           </div>
           <div className="il-settings">
-            <div className="il-toggle" role="group" aria-label="灯光范围">
+            <div className="il-toggle" role="group" aria-label={tr('灯光范围')}>
               {targets.map((scope) => (
                 <button
                   key={scope}
                   aria-pressed={lamp.target === scope}
                   onClick={() => update({ target: scope }, '灯光范围 · ' + targetNames[scope])}
                 >
-                  {targetNames[scope]}
+                  {tr(targetNames[scope])}
                 </button>
               ))}
             </div>
             <div className="il-name">
               <b>
-                {lightNames[lamp.kind]}
-                {!lamp.enabled ? ' · 已关闭' : ''}
+                {tr(lightNames[lamp.kind])}
+                {!lamp.enabled ? tr(' · 已关闭') : ''}
               </b>
               {onPlace && (
                 <button
@@ -421,7 +422,7 @@ export default function LightingPanel({
                   onClick={() => onPlace(placing === null ? selected : null)}
                 >
                   <SquareDashedMousePointer size={14} />
-                  {placing === null ? '画布定位' : '结束定位'}
+                  {placing === null ? tr('画布定位') : tr('结束定位')}
                 </button>
               )}
             </div>
@@ -447,14 +448,14 @@ export default function LightingPanel({
               <input
                 type="color"
                 value={lamp.color}
-                aria-label="灯光颜色"
-                title="自定义灯光颜色"
+                aria-label={tr('灯光颜色')}
+                title={tr('自定义灯光颜色')}
                 onChange={(e) => update({ color: e.target.value }, '灯光颜色')}
               />
               {colours.map((color) => (
                 <button
                   key={color}
-                  aria-label={'灯光色板 ' + color}
+                  aria-label={tr('灯光色板 {0}', color)}
                   title={color}
                   aria-pressed={lamp.color === color}
                   style={{ background: color }}
@@ -463,7 +464,7 @@ export default function LightingPanel({
               ))}
             </div>
             {lamp.kind === 'rim' && !depth && lamp.target === 'full' && (
-              <p>当前沿明暗边缘打光。可选人物范围或启用深度重建。</p>
+              <p>{tr('当前沿明暗边缘打光。可选人物范围或启用深度重建。')}</p>
             )}
           </div>
           <Fold title={depth ? '灯位与深度' : '灯位图'} closed={!!onPlace}>

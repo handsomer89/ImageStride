@@ -57,7 +57,7 @@ Function ${IS_PREFIX}ISScan
     Call ${IS_PREFIX}ISScan
     StrCmp $ISError "" next close
   unexpected:
-    StrCpy $ISError "安装目录中还有其他文件或链接。请先将它们移到安装目录外，再继续。$\r$\n$ISPath"
+    StrCpy $ISError "$(IS_ExtraFiles)$\r$\n$ISPath"
     Goto close
   knownFile:
   next:
@@ -67,7 +67,7 @@ Function ${IS_PREFIX}ISScan
     FindClose $1
     Goto done
   unreadable:
-    StrCpy $ISError "无法确认安装目录内容，请检查访问权限后重试。"
+    StrCpy $ISError "$(IS_Unreadable)"
   done:
   Pop $4
   Pop $3
@@ -88,7 +88,7 @@ Function ${IS_PREFIX}ISValidate
   Push $1
   Push $2
   Push $3
-  StrCpy $ISError "请使用独立的应用目录。不能选择磁盘根目录、个人图库或 ImageStride 用户数据目录。"
+  StrCpy $ISError "$(IS_Protected)"
   StrCpy $0 $ISCandidate
   System::Call 'shlwapi::PathIsRelativeW(w r0)i.r1'
   StrCmp $1 0 0 done
@@ -107,7 +107,7 @@ Function ${IS_PREFIX}ISValidate
   !insertmacro ISProtectData "$APPDATA\ImageStride"
   !insertmacro ISProtectData "$LOCALAPPDATA\ImageStride"
 
-  StrCpy $ISError "无法安全使用这个目录。请改选专用的空目录。"
+  StrCpy $ISError "$(IS_Unsafe)"
   System::Call 'kernel32::GetFileAttributesW(w r0)i.r1 ?e'
   Pop $2
   StrCmp $1 -1 0 existing
@@ -119,7 +119,7 @@ Function ${IS_PREFIX}ISValidate
     StrCmp $1 16 0 done
     System::Call 'shlwapi::PathIsDirectoryEmptyW(w r0)i.r1'
     StrCmp $1 0 0 allowed
-    StrCpy $ISError "目录已有其他内容。请改用默认目录或专用的空目录，避免升级或卸载时丢失文件。"
+    StrCpy $ISError "$(IS_NotEmpty)"
     !ifndef BUILD_UNINSTALLER
       StrCmp $ISRoot "$PerUserInstallationFolder" installed
       StrCmp $ISRoot "$perMachineInstallationFolder" installed done

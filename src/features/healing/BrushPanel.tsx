@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useLayoutEffect, useRef } from 'react'
 import { Bandage, Crosshair, Eraser, RefreshCcw, RotateCcw, Stamp, Trash2 } from 'lucide-react'
 import { Slider } from '../editor/Adjust'
@@ -55,7 +56,7 @@ function Sample({
   return (
     <figure>
       <canvas ref={ref} width={216} height={216} />
-      <figcaption>{label}</figcaption>
+      <figcaption>{tr(label)}</figcaption>
     </figure>
   )
 }
@@ -136,35 +137,35 @@ export default function BrushPanel({
     )
   }
   return (
-    <aside className="hs-controls" aria-label="手动精修设置">
-      <div className="hs-tabs" role="group" aria-label="修复方式">
+    <aside className="hs-controls" aria-label={tr('手动精修设置')}>
+      <div className="hs-tabs" role="group" aria-label={tr('修复方式')}>
         {(Object.keys(tools) as HealingMode[]).map((key) => {
           const { name, icon: Icon } = tools[key]
           return (
             <button key={key} aria-pressed={mode === key} onClick={() => onTool(key)}>
               <Icon size={19} />
-              {name}
+              {tr(name)}
             </button>
           )
         })}
       </div>
-      <p className="hs-description">{tools[mode].help}</p>
+      <p className="hs-description">{tr(tools[mode].help)}</p>
       <div className="hs-part">
         <div className="hs-heading">
           {mode === 'clone' ? (
-            <strong>画笔</strong>
+            <strong>{tr('画笔')}</strong>
           ) : (
-            <div className="hs-shape" role="group" aria-label="选择方式">
+            <div className="hs-shape" role="group" aria-label={tr('选择方式')}>
               <button aria-pressed={!lasso} onClick={() => shape(false)}>
-                画笔
+                {tr('画笔')}
               </button>
-              <button aria-pressed={lasso} title="沿轮廓画出选区（L）" onClick={() => shape(true)}>
-                圈选
+              <button aria-pressed={lasso} title={tr('沿轮廓画出选区（L）')} onClick={() => shape(true)}>
+                {tr('圈选')}
               </button>
             </div>
           )}
-          <span>{lasso ? '向内羽化' : '预览像素'}</span>
-          <button title="恢复画笔默认值" aria-label="重置修复画笔" onClick={() => setValue(standard)}>
+          <span>{lasso ? tr('向内羽化') : tr('预览像素')}</span>
+          <button title={tr('恢复画笔默认值')} aria-label={tr('重置修复画笔')} onClick={() => setValue(standard)}>
             <RotateCcw size={14} />
           </button>
         </div>
@@ -173,28 +174,28 @@ export default function BrushPanel({
         {slider('opacity', '不透明度', 1)}
         <div className="hs-checks">
           {!lasso && mode !== 'remove' && (
-            <label title="连续涂抹时，取样点随笔画平移。取消后每一笔都从同一点开始。">
+            <label title={tr('连续涂抹时，取样点随笔画平移。取消后每一笔都从同一点开始。')}>
               <input type="checkbox" checked={aligned} onChange={(e) => align(e.target.checked)} />
-              对齐取样
+              {tr('对齐取样')}
             </label>
           )}
           <label>
             <input type="checkbox" checked={visible} onChange={(e) => toggle(e.target.checked)} />
-            显示标记
+            {tr('显示标记')}
           </label>
         </div>
       </div>
       <div className="hs-part">
         <div className="hs-heading">
-          <strong>取样</strong>
+          <strong>{tr('取样')}</strong>
           <span>
             {picking
-              ? '等待点选'
+              ? tr('等待点选')
               : sample
-                ? '手动取样'
+                ? tr('手动取样')
                 : lasso || mode === 'remove'
-                  ? '自动取样'
-                  : 'Alt + 单击'}
+                  ? tr('自动取样')
+                  : tr('Alt + 单击')}
           </span>
         </div>
         <div className="hs-actions">
@@ -206,26 +207,26 @@ export default function BrushPanel({
             }}
           >
             <Crosshair size={14} />
-            {picking === 'next' ? '取消取样' : '选取样本'}
+            {picking === 'next' ? tr('取消取样') : tr('选取样本')}
           </button>
           {sample && (
-            <button onClick={session.reset}>{lasso || mode === 'remove' ? '自动取样' : '清除样本'}</button>
+            <button onClick={session.reset}>{lasso || mode === 'remove' ? tr('自动取样') : tr('清除样本')}</button>
           )}
         </div>
         <p>
           {lasso
-            ? '沿目标画圈后松开，自动寻找样本。也可以从圈内拖到合适的位置重新取样。'
+            ? tr('沿目标画圈后松开，自动寻找样本。也可以从圈内拖到合适的位置重新取样。')
             : mode === 'remove'
-              ? '直接涂满待移除区域，留一点余量。也可按 Alt 取样，单独指定下一笔的来源。'
-              : '按住 Alt 单击干净区域取样，再涂抹要修复的位置。青色十字是取样点。'}
+              ? tr('直接涂满待移除区域，留一点余量。也可按 Alt 取样，单独指定下一笔的来源。')
+              : tr('按住 Alt 单击干净区域取样，再涂抹要修复的位置。青色十字是取样点。')}
         </p>
       </div>
       {same && target && samplePoint && (
         <div className="hs-part hs-last">
           <div className="hs-heading">
-            <strong>上一笔</strong>
-            <span>{last.source ? '拖动青色十字微调' : '边界补色'}</span>
-            <button onClick={session.discardLast} aria-label="移除上一笔" title="只移除上一笔，可撤销">
+            <strong>{tr('上一笔')}</strong>
+            <span>{last.source ? tr('拖动青色十字微调') : tr('边界补色')}</span>
+            <button onClick={session.discardLast} aria-label={tr('移除上一笔')} title={tr('只移除上一笔，可撤销')}>
               <Trash2 size={14} />
             </button>
           </div>
@@ -255,11 +256,11 @@ export default function BrushPanel({
               }}
             >
               <Crosshair size={14} />
-              {picking === 'last' ? '取消重选' : '重选上笔样本'}
+              {picking === 'last' ? tr('取消重选') : tr('重选上笔样本')}
             </button>
             <button onClick={session.resample}>
               <RefreshCcw size={14} />
-              换一处
+              {tr('换一处')}
             </button>
           </div>
         </div>

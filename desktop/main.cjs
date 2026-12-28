@@ -11,6 +11,9 @@ const {
   utilityProcess,
 } = require('electron')
 const path = require('node:path')
+const { createUpdater } = require('./updates.cjs')
+const { updateBridge } = require('./update-bridge.cjs')
+const { setLanguage, tr } = require('./locale.cjs')
 const fs = require('node:fs')
 const { openLibrary } = require('./library.cjs')
 const { thumbnailBase } = require('./thumbnail-url.mjs')
@@ -44,11 +47,12 @@ app.commandLine.appendSwitch('force_high_performance_gpu')
 app.commandLine.appendSwitch('disable-background-networking')
 const primary = app.requestSingleInstanceLock()
 if (!primary) app.quit()
-let win, catalog, models, generation
+let win, catalog, models, generation, updater, updates
 let ready = false,
   quitting = false,
   waiting = false
 let queued = []
+let pending = 0
 function requestedFiles(argv) {
   return argv
     .slice(app.isPackaged ? 1 : 2)
@@ -60,8 +64,15 @@ async function openFiles(files) {
     queued.push(...files)
     return
   }
-  const sources = await catalog.scan(files)
-  if (sources.length) win.webContents.send('studio:open', sources)
+  // Shell-opened photos bypass the IPC bridge. Count their scan as work too.
+  if (updates?.locked || quitting) throw Error(tr('正在更新，请稍候。'))
+  pending++
+  try {
+    const sources = await catalog.scan(files)
+    if (sources.length) win.webContents.send('studio:open', sources)
+  } finally {
+    pending--
+  }
 }
 function local(e) {
   return (
@@ -75,11 +86,31 @@ function local(e) {
 function bridge(setProfile, moveInspector, rawCache) {
   const exporter = createExporter({ dialog, shell, window: win })
   const hub = createHub(path.join(app.getPath('userData'), 'hub'), () => session.fromPartition('imagestride-library'))
-  const filters = [
-    { name: '照片与相机 RAW', extensions: catalog.extensions },
-    { name: '相机 RAW', extensions: raw.rawExtensions },
+  updater = createUpdater({
+    app,
+    shell,
+    emit(state) {
+      if (!win.isDestroyed() && !win.webContents.isDestroyed())
+        win.webContents.send('studio:update-state', state)
+    },
+  })
+  updates = updateBridge({
+    updater,
+    dialog,
+    win,
+    busy: () => !ready || quitting || waiting || pending > 0 || generation.busy || models.store.busy,
+    finish() {
+      quitting = true
+      win.close()
+    },
+  })
+  const filters = () => [
+    { name: tr('照片与相机 RAW'), extensions: catalog.extensions },
+    { name: tr('相机 RAW'), extensions: raw.rawExtensions },
   ]
   const handlers = {
+    ...updates.handlers,
+    setLanguage,
     ...models.handlers,
     ...generation.handlers,
     moveInspector,
@@ -88,7 +119,7 @@ function bridge(setProfile, moveInspector, rawCache) {
     openHelp: async () => {
       const folder = app.isPackaged ? process.resourcesPath : path.resolve(__dirname, '../public')
       const error = await shell.openPath(path.join(folder, 'help', 'index.html'))
-      if (error) throw Error('无法打开本地帮助文档，请检查安装文件。')
+      if (error) throw Error(tr('无法打开本地帮助文档，请检查安装文件。'))
     },
     hubPage: () => shell.openExternal('https://github.com/handsomer89/ImageStride-Hub'),
     hubRead: (request) => hub.read(request),
@@ -100,7 +131,7 @@ function bridge(setProfile, moveInspector, rawCache) {
     cameraInfo: (id) => catalog.cameraInfo(id),
     rawCache: (enabled) => rawCache.configure(enabled),
     rawIndex: (id) => catalog.rawIndex(id).catch(() => {
-      throw Error('原片无法读取或在导入期间发生了变化')
+      throw Error(tr('原片无法读取或在导入期间发生了变化'))
     }),
     photoInfo: (id) => catalog.photoInfo(id),
     save: (lib) => catalog.saveTransfer(lib),
@@ -108,8 +139,8 @@ function bridge(setProfile, moveInspector, rawCache) {
       const result = await dialog.showOpenDialog(
         win,
         folder
-          ? { title: '导入文件夹中的照片', properties: ['openDirectory'] }
-          : { title: '导入照片', properties: ['openFile', 'multiSelections'], filters },
+          ? { title: tr('导入文件夹中的照片'), properties: ['openDirectory'] }
+          : { title: tr('导入照片'), properties: ['openFile', 'multiSelections'], filters: filters() },
       )
       if (result.canceled) return []
       const sources = await catalog.scan(result.filePaths)
@@ -119,21 +150,28 @@ function bridge(setProfile, moveInspector, rawCache) {
     drop: (files) => catalog.scan(files),
     show: (id) => shell.showItemInFolder(catalog.original(id)),
     copy: (id) => catalog.copy(id),
-    locate: (id) => catalog.relocate(id, dialog, win, filters),
+    locate: (id) => catalog.relocate(id, dialog, win, filters()),
     output: () => exporter.pickExportFolder(),
     write: (folder, name, bytes) => exporter.writeExport(folder, name, bytes),
     reveal: (folder) => exporter.revealExport(folder),
   }
   for (const [name, handler] of Object.entries(handlers)) {
-    ipcMain.handle('studio:' + name, (event, ...args) => {
-      if (!local(event)) throw new Error('无法识别请求的窗口')
-      return handler(...args)
+    ipcMain.handle('studio:' + name, async (event, ...args) => {
+      if (!local(event)) throw new Error(tr('无法识别请求的窗口'))
+      if (updates.locked) throw Error(tr('正在更新，请稍候。'))
+      if (Object.hasOwn(updates.handlers, name)) return handler(...args)
+      pending++
+      try {
+        return await handler(...args)
+      } finally {
+        pending--
+      }
     })
   }
   ipcMain.on('studio:ready', (e) => {
     if (!local(e)) return
     ready = true
-    openFiles(queued.splice(0)).catch(() => dialog.showErrorBox('导入失败', '无法读取指定的照片。'))
+    openFiles(queued.splice(0)).catch(() => dialog.showErrorBox(tr('导入失败'), tr('无法读取指定的照片。')))
   })
   ipcMain.on('studio:closed', (e, ok) => {
     if (!local(e) || !waiting) return
@@ -278,6 +316,10 @@ async function boot() {
     ready = false
   })
   win.on('close', (e) => {
+    if (updates?.locked && !quitting) {
+      e.preventDefault()
+      return
+    }
     if (!catalog) {
       quitting = true
       return
@@ -291,8 +333,8 @@ async function boot() {
         if (!waiting || win.isDestroyed()) return
         waiting = false
         const choice = dialog.showMessageBoxSync(win, {
-          message: '项目尚未确认保存，仍要退出吗？',
-          buttons: ['继续等待', '退出'],
+          message: tr('项目尚未确认保存，仍要退出吗？'),
+          buttons: [tr('继续等待'), tr('退出')],
           defaultId: 0,
           cancelId: 0,
         })
@@ -329,7 +371,7 @@ async function boot() {
     beforeRun: () => models.releaseIdle(),
   })
   bridge((next) => {
-    if (!profiles.has(next)) throw Error('无效的内存模式')
+    if (!profiles.has(next)) throw Error(tr('无效的内存模式'))
     const { width, height } = win.getNormalBounds()
     saveSettings(width, height, next)
     return profile
@@ -345,13 +387,13 @@ if (primary) {
   app.on('second-instance', (_, argv) => {
     if (win?.isMinimized()) win.restore()
     win?.focus()
-    openFiles(requestedFiles(argv)).catch(() => dialog.showErrorBox('导入失败', '无法读取指定的照片。'))
+    openFiles(requestedFiles(argv)).catch(() => dialog.showErrorBox(tr('导入失败'), tr('无法读取指定的照片。')))
   })
   app
     .whenReady()
     .then(boot)
     .catch((e) => {
-      dialog.showErrorBox('ImageStride 启动失败', e.message)
+      dialog.showErrorBox(tr('ImageStride 启动失败'), e.message)
       app.exit(1)
     })
   app.on('window-all-closed', () => app.quit())
@@ -370,7 +412,10 @@ if (primary) {
     // renderer or a blocked driver must never strand the exit handshake.
     const timeout = setTimeout(finish, 5500)
     Promise.allSettled(
-      [generation, models, catalog].map((owner) => Promise.resolve().then(() => owner?.close())),
+      [
+        ...[generation, models, catalog].map((owner) => Promise.resolve().then(() => owner?.close())),
+        updater?.cancel(),
+      ],
     ).finally(() => {
       clearTimeout(timeout)
       finish()

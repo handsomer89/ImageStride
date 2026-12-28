@@ -78,17 +78,24 @@ export function projectsInView(rows: ProjectRow[], view: HomeView, recent: strin
 
 const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
 const normalize = (value: string) => value.normalize('NFKC').toLowerCase()
-export function findProjects(rows: ProjectRow[], query: string, state: HomeState, order: HomeOrder) {
+export function findProjects(
+  rows: ProjectRow[],
+  query: string,
+  state: HomeState,
+  order: HomeOrder,
+  title: (project: Project) => string = (project) => project.name,
+  sortBy = collator,
+) {
   const terms = normalize(query.trim()).split(/\s+/)
   const result = rows.filter((row) => {
     if (!hasState(row, state)) return false
-    const name = normalize(row.project.name)
+    const name = normalize(row.project.name + ' ' + title(row.project))
     return terms.every((term) => name.includes(term))
   })
   if (order === 'default') return result
   return result.sort(({ project: a }, { project: b }) => {
     if (order === 'ascending' || order === 'descending')
-      return collator.compare(a.name, b.name) * (order === 'ascending' ? 1 : -1)
+      return sortBy.compare(title(a), title(b)) * (order === 'ascending' ? 1 : -1)
     return (a.photos.length - b.photos.length) * (order === 'most' ? -1 : 1)
   })
 }

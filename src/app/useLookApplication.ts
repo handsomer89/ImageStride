@@ -1,7 +1,9 @@
+import { tr } from '../i18n/index.ts'
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { Photo, Edit } from '../core/model'
 import { sameEdit } from '../core/equality'
-import { recipeSummary } from '../core/presets/feedback'
+import { recipeSummary } from '../features/presets/feedback'
+import { presetTitle } from '../features/presets/display'
 import { kindOf, type Kind } from '../core/presets/library'
 import { prepareEffects, withPreset } from '../features/editor/recipe'
 import type { LookApplication } from '../features/presets/choiceGroups'
@@ -65,8 +67,8 @@ export function useLookApplication({
     const controller = new AbortController()
     active.current = controller
     const { signal } = controller
-    const name = preset?.name ?? '无效果'
-    const title = !preset ? '移除预设' : (protect ? '批量应用' : '应用') + '「' + name + '」'
+    const name = preset ? presetTitle(preset) : tr('无效果')
+    const title = !preset ? '移除预设' : (protect ? '批量应用' : '应用') + '「' + preset.name + '」'
     const report = (label: string) => {
       signal.throwIfAborted()
       setPending({ name, label })
@@ -87,7 +89,7 @@ export function useLookApplication({
         const replace = !!key && (previous?.key === key || (kind === 'full' && previous?.kind === 'full'))
         const before = base && replace ? base : photo.edit
         const status = (text: string) =>
-          report(items.length === 1 ? text : text + ' · ' + (i + 1) + ' / ' + items.length)
+          report(items.length === 1 ? text : tr(text) + ' · ' + (i + 1) + ' / ' + items.length)
         let next: Edit
         if (preset) {
           status('准备参数')
@@ -130,7 +132,7 @@ export function useLookApplication({
       say(!preset && n ? '已恢复预设前的调整' : recipeSummary(n, notices))
     } catch (error) {
       if (!signal.aborted)
-        say('预设应用失败' + (error instanceof Error && error.message ? ' · ' + error.message : ''))
+        say(tr('预设应用失败') + (error instanceof Error && error.message ? ' · ' + tr(error.message) : ''))
     } finally {
       if (active.current === controller) {
         active.current = null

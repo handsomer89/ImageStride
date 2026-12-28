@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useRef, useState } from 'react'
 import { ScanSearch } from 'lucide-react'
 import type { Photo } from '../../core/model'
@@ -80,7 +81,7 @@ export default function DetailPanel({ photo, open, onChange }: Props) {
       const source = await detailSource(photo)
       if (token === request.current) setImage(source)
     } catch {
-      if (token === request.current) setError('读取失败，请检查原片和编辑设置。')
+      if (token === request.current) setError(tr('读取失败，请检查原片和编辑设置。'))
     } finally {
       if (token === request.current) setPending(false)
     }
@@ -90,12 +91,12 @@ export default function DetailPanel({ photo, open, onChange }: Props) {
   const ready = state[needed]?.state === 'ready'
   return (
     <>
-      <div role="group" aria-label="放大方式" className="repair-modes">
+      <div role="group" aria-label={tr('放大方式')} className="repair-modes">
         <button aria-pressed={!!active && classic} onClick={() => select(false)}>
-          经典放大
+          {tr('经典放大')}
         </button>
         <button aria-pressed={!!active && !classic} onClick={() => select(true)}>
-          AI 超清
+          {tr('AI 超清')}
         </button>
       </div>
       {!ready && <ModelNeeded ids={[needed]} title="安装 AI 超清" open={open} />}
@@ -106,7 +107,7 @@ export default function DetailPanel({ photo, open, onChange }: Props) {
               aria-pressed={!value.regions}
               onClick={() => change({ ...value, regions: undefined }, true)}
             >
-              全图
+              {tr('全图')}
             </button>
             <button
               aria-pressed={!!value.regions}
@@ -116,7 +117,7 @@ export default function DetailPanel({ photo, open, onChange }: Props) {
                   : open(['segment'])
               }
             >
-              {segmented ? '分区' : '安装智能选区'}
+              {segmented ? tr('分区') : tr('安装智能选区')}
             </button>
           </div>
           {value.regions ? (
@@ -131,7 +132,7 @@ export default function DetailPanel({ photo, open, onChange }: Props) {
                 change({ ...value, regions: { ...value.regions!, [key]: n } }, done)
               return (
                 <Slider
-                  name={label + '超清'}
+                  name={tr('{0}超清', tr(label))}
                   key={key}
                   value={value.regions![key]}
                   reset={defaultRegions[key]}
@@ -151,18 +152,18 @@ export default function DetailPanel({ photo, open, onChange }: Props) {
           )}
           <button
             className="detail-open is-intensive"
-            title="使用 AI 模型放大局部，计算量较高"
+            title={tr('使用 AI 模型放大局部，计算量较高')}
             disabled={pending || (!!value.regions && !segmented)}
             onClick={review}
           >
             <ScanSearch size={14} />
-            {pending ? '正在读取原图…' : '预览细节'}
+            {pending ? tr('正在读取原图…') : tr('预览细节')}
           </button>
         </>
       )}
       {error && (
         <p className="detail-note" role="alert">
-          {error}
+          {tr(error)}
         </p>
       )}
       {image && (

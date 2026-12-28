@@ -8,6 +8,9 @@
   background: var(--dark);
   color: #f2f3f5;
 }
+.gw-shelf:lang(en) button.gw-template-button {
+  width: clamp(224px, 17vw, 252px);
+}
 .gw-shelf .gw-template-button:hover:enabled,
 .gw-shelf .gw-template-button[aria-expanded='true'] {
   border-color: var(--accent-border);
@@ -224,6 +227,11 @@
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.gw-gallery-item:lang(en) b,
+.gw-gallery-item:lang(en) small {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .gw-gallery-item b {
   font-size: 13px;

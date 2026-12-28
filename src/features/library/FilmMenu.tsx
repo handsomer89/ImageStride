@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Heart, Info } from 'lucide-react'
@@ -73,7 +74,7 @@ export function InfoAction({ open, disabled }: { open: () => void; disabled?: bo
   return (
     <button type="button" role="menuitem" aria-keyshortcuts="I" onClick={open} disabled={disabled}>
       <Info size={15} />
-      照片信息<kbd aria-hidden="true">I</kbd>
+      {tr('照片信息')}<kbd aria-hidden="true">I</kbd>
     </button>
   )
 }
@@ -95,7 +96,7 @@ export function FavoriteAction({
       onClick={(e) => change({ favorite: !keep }, e.shiftKey)}
     >
       <Heart size={15} fill={keep ? 'currentColor' : 'none'} />
-      {keep ? '取消收藏' : '收藏'}
+      {keep ? tr('取消收藏') : tr('收藏')}
       <kbd aria-hidden="true">P</kbd>
     </button>
   )
@@ -104,7 +105,7 @@ export function FavoriteAction({
 export function BadgeChoices({ options, toggle }: { options: BadgeOptions; toggle: (key: Badge) => void }) {
   return (
     <>
-      <p>缩略图显示</p>
+      <p>{tr('缩略图显示')}</p>
       {(Object.keys(badgeLabels) as Badge[]).map((key) => (
         <button
           key={key}
@@ -114,7 +115,7 @@ export function BadgeChoices({ options, toggle }: { options: BadgeOptions; toggl
           onClick={() => toggle(key)}
         >
           <Check size={15} aria-hidden="true" />
-          {badgeLabels[key]}
+          {tr(badgeLabels[key])}
         </button>
       ))}
     </>

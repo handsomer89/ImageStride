@@ -23,6 +23,12 @@
 
 新增调整先定义默认值、逐人覆盖、同步范围和旧数据兼容规则，再接入预览与导出共用的像素路径。GPU 实现同时检查 CPU 误差与失败回退。新增大字段时核对[去重字段](../desktop/asset-fields.mjs)。原生文件操作留在主进程，预加载只暴露用途明确的调用。
 
+## 维护界面语言
+
+在 [src/i18n](../src/i18n/index.ts) 的语言列表注册语言，使用按功能划分的本地目录。简体中文作为原文与回退。新增固定文案时用 `tr('设置')`，动态消息使用 `tr('已导入 {0} 张', count)` 这样的完整模板，在英文目录写入 `Imported {0} photo{0:s}`。可调换参数位置，复数后缀支持 `s`、`es`、`ies`。元数据、项目名和用户输入放在参数中，内部枚举和存储值不翻译。对子菜单、空状态、校验错误、标题、无障碍名称和原生窗口一并检查。日期使用当前界面区域，拍摄时间保留相机本地时刻。
+
+[首次确认页面](../desktop/agreement/)和[主进程](../desktop/locale.cjs)单独加载静态文案，需同步维护。系统对话框的系统按钮随操作系统。许可原文、用户协议、模型和共享库作者的内容保留原语言。更新离线手册时维护中文版本。运行 `npm test` 检查目录冲突、插值、复数和用户输入，再用英文检索工具并确认小窗口可完整操作。
+
 ## 扩展修图预设
 
 [初始目录](../src/core/presets/catalog.ts)包含 [7 款基础预设](looks.md)。[6 个基础生成工作流](workflows.md)使用独立的 `.isflow` v1 格式。新增公共资源放在独立的 [ImageStride-Hub](https://github.com/handsomer89/ImageStride-Hub) 条目中，口令包含资源类型、标识和版本。预设和工作流分别使用 `IS2.P.`、`IS2.W.`。本地导出不发布条目。
@@ -33,6 +39,8 @@
 4. **输出**　[导出窗口](../src/features/export/ExportDialog.tsx) 的临时修图预设只作用于本批快照，按张处理。[导出准备](../src/features/export/prepareLook.ts) 在确定 RAW 解码参数后按需读取原片，复用解码结果。[编码器](../src/features/export/encodeOutput.ts) 只在输出参数与配方仍一致时复用试算字节。验证尺寸、透明度、失败重试和图库「已导出」标记。
 
 ## 构建和验证
+
+Windows 签名更新构建需显式配置 `IMAGESTRIDE_UPDATE_PUBLIC_KEY`。请先阅读[离线生成密钥、签署清单和发布检查](updates.md)。没有公钥的构建只检查版本，并提供手动更新入口。不要将私钥、密码或测试密钥写入仓库。
 
 正式版使用 [package.json](../package.json) 的 `version` 作为唯一版本号。`1.0.0` 对应 `release/1.0.0/`、安装包和免安装包及 Git 标签 `v1.0.0`。不要将构建产物、工作目录、个人素材、测试资料或模型权重提交到源码仓库。公开下载使用 GitHub Releases，上传前核对校验和与[随包许可](agreement.md)。
 
@@ -61,6 +69,8 @@
 正文来自根目录 [USER_AGREEMENT.txt](../USER_AGREEMENT.txt) 和 [LICENSE](../LICENSE)。[打包配置](../electron-builder.cjs)为 NSIS 生成合并文本，保留程序包内原文并在安装目录提供可读副本。运行 `node tests/desktop/installer.mjs <makensis.exe 路径>` 可单独编译隔离向导，验证协议页、完成页、模型选择和静默路径。详见[协议验收](agreement.md)。打包依赖 Electron Windows 运行时与 NSIS 工具。可以用 `ELECTRON_BUILDER_CACHE` 指向已核验的本机缓存。
 
 ## 桌面测试与模型准备
+
+执行 `npm run build` 后运行 `npm run test:updates`。该测试使用本地 Electron、独立资料目录、模拟的 GitHub 响应和临时 Ed25519 密钥，从设置入口验证两种版本。只替代网络、原生确认选择和最终平台切换，不调用真实安装器。
 
 改工作区时，先根据变更选择 [几何测试](../tests/unit/workspaceLayout.test.ts)、[停靠与排序](../tests/desktop/workspace.mjs)、[构图与快捷入口](../tests/desktop/workspace-editing.mjs) 或 [液化保护](../tests/desktop/guard-default.mjs)。例如 `node tests/desktop/workspace.mjs - dock film` 只运行停靠和胶片条。`node tests/desktop/workspace-editing.mjs - shortcut` 和 `node tests/desktop/guard-default.mjs -` 使用本地 face、pose-lite 和 segment 模型。相同输入和代码的检查复用记录。
 

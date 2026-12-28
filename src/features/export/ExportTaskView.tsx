@@ -1,3 +1,6 @@
+import { presetTitle } from '../presets/display'
+import { recipeWarnings } from '../presets/feedback'
+import { tr } from '../../i18n/index'
 import { useMemo, useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, Download, ListChecks, TriangleAlert } from 'lucide-react'
 import type { Photo } from '../../core/model'
@@ -12,7 +15,7 @@ export function ExportAction({ task, count, onClick }: Action) {
     return (
       <button className="primary export-action" onClick={onClick} disabled={count === 0}>
         <Download size={16} />
-        导出
+        {tr('导出')}
         {count > 1 ? ' (' + count + ')' : ''}
       </button>
     )
@@ -31,24 +34,24 @@ export function ExportAction({ task, count, onClick }: Action) {
       : kind === 'done'
         ? Check
         : ListChecks
-  const note = incomplete ? ' · ' + incomplete + ' 张有预设提示' : ''
+  const note = incomplete ? tr(' · {0} 张有预设提示', incomplete) : ''
   return (
     <button
       className="primary export-action ex-activity"
-      title={status + ' · ' + finished + ' / ' + total + note + '，点击查看导出列表'}
-      aria-label={'导出列表 · ' + status + ' ' + finished + ' / ' + total + note}
+      title={tr('{0} · {1} / {2}{3}，点击查看导出列表', tr(status), finished, total, note)}
+      aria-label={tr('导出列表 · {0} {1} / {2}{3}', tr(status), finished, total, note)}
       onClick={onClick}
     >
       <Icon size={16} />
       {kind === 'running'
-        ? '导出 ' + percent + '%'
+        ? tr('导出 {0}%', percent)
         : kind === 'paused'
-          ? '已暂停'
+          ? tr('已暂停')
           : kind === 'failed'
-            ? failed + ' 张失败'
+            ? tr('{0} 张失败', failed)
             : incomplete
-              ? '导出有提示'
-              : '已导出'}
+              ? tr('导出有提示')
+              : tr('已导出')}
       {kind === 'running' && <span style={{ width: percent + '%' }} />}
     </button>
   )
@@ -96,10 +99,10 @@ export default function ExportTaskView({
   const offset = shown * pageSize
   const mixed = Array.from(written.values()).some((saved) => saved.folder !== folder)
   return (
-    <section className="ex-run" aria-label="导出列表">
+    <section className="ex-run" aria-label={tr('导出列表')}>
       <div className="ex-run-head">
         <button aria-pressed={!matches?.size} onClick={() => filter('all')}>
-          全部 {items.length}
+          {tr('全部')} {items.length}
         </button>
         <button
           aria-pressed={scope === 'failed' && !!errors.size}
@@ -114,7 +117,7 @@ export default function ExportTaskView({
             )
           }}
         >
-          失败 {errors.size}
+          {tr('失败')} {errors.size}
         </button>
         {!!partial.size && (
           <button
@@ -124,11 +127,11 @@ export default function ExportTaskView({
               onSelect(items.findIndex((item) => partial.has(item.id)))
             }}
           >
-            预设提示 {partial.size}
+            {tr('预设提示')} {partial.size}
           </button>
         )}
         <span>
-          已写入 {written.size} / {items.length}
+          {tr('已写入')} {written.size} / {items.length}
         </span>
       </div>
       <div className="ex-run-items">
@@ -138,7 +141,7 @@ export default function ExportTaskView({
           const reason = errors.get(id)
           const writing = running === id
           const filename = saved?.name ?? files[i].name
-          const skipped = saved?.warnings?.join('、')
+          const skipped = saved?.warnings && recipeWarnings(saved.warnings)
           const status = skipped ? '已写入' : saved ? '完成' : writing ? '处理中' : reason ? '失败' : '待处理'
           return (
             <button
@@ -150,10 +153,10 @@ export default function ExportTaskView({
             >
               <span>{i + 1}</span>
               <span>{filename}</span>
-              <b>{status}</b>
-              {reason && <small>{reason}</small>}
+              <b>{tr(status)}</b>
+              {reason && <small>{tr(reason)}</small>}
               {skipped && <small>{skipped}</small>}
-              {saved && saved.folder !== folder && <small>已写入 {saved.folder}</small>}
+              {saved && saved.folder !== folder && <small>{tr('已写入')} {saved.folder}</small>}
             </button>
           )
         })}
@@ -161,7 +164,7 @@ export default function ExportTaskView({
       {pages > 1 && (
         <div className="ex-run-pager">
           <button
-            aria-label="上一页任务"
+            aria-label={tr('上一页任务')}
             disabled={shown === 0}
             onClick={() => onSelect(rows[offset - pageSize])}
           >
@@ -169,7 +172,7 @@ export default function ExportTaskView({
           </button>
           {shown + 1} / {pages}
           <button
-            aria-label="下一页任务"
+            aria-label={tr('下一页任务')}
             disabled={shown === pages - 1}
             onClick={() => onSelect(rows[offset + pageSize])}
           >
@@ -180,12 +183,12 @@ export default function ExportTaskView({
       <small>
         {look && (
           <>
-            仅输出套用「{look.preset.name}」{look.protect ? '，保留手调' : ''}，图库不变。
+            {tr(look.protect ? '仅输出套用「{0}」，保留手调，图库不变。' : '仅输出套用「{0}」，图库不变。', presetTitle(look.preset))}
           </>
         )}
         {mixed
-          ? '已写入的照片保留在先前选择的文件夹。'
-          : !look && '按开始导出时的修图结果输出。之后的编辑请另行导出。'}
+          ? tr('已写入的照片保留在先前选择的文件夹。')
+          : !look && tr('按开始导出时的修图结果输出。之后的编辑请另行导出。')}
       </small>
     </section>
   )

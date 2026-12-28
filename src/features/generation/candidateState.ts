@@ -1,3 +1,4 @@
+import { tr, locale } from '../../i18n/index.ts'
 import { allowsReference, sampling, type Workflow } from '../../engine/generation/workflow.ts'
 import type { Reference } from './reference.ts'
 
@@ -35,16 +36,16 @@ export function candidateChanges(
     (next.mode === 'fill' && current.compact !== compact)
   )
     changes.push('采样设置')
-  return changes.join('、')
+  return changes.map((label) => tr(label)).join(locale() === 'zh-CN' ? '、' : ', ')
 }
 
 export function candidateTitle({ workflow, reference }: Inputs) {
   return [
     workflow.name,
     workflow.prompt.trim(),
-    sampling(workflow).cfg > 1 && workflow.negative.trim() && '反向提示词 · ' + workflow.negative.trim(),
-    reference && allowsReference(workflow) && '参考图 · ' + reference.name,
-    '单击恢复本次生成设置',
+    sampling(workflow).cfg > 1 && workflow.negative.trim() && tr('反向提示词 · {0}', workflow.negative.trim()),
+    reference && allowsReference(workflow) && tr('参考图 · {0}', reference.name),
+    tr('单击恢复本次生成设置'),
   ]
     .filter(Boolean)
     .join('\n')

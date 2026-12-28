@@ -1,3 +1,5 @@
+import { usePendingEdit } from '../../app/pendingEdit'
+import { tr } from '../../i18n/index'
 import { useRef, useState } from 'react'
 import {
   ArrowDown,
@@ -45,6 +47,19 @@ const blends = {
   lighten: '变亮',
   difference: '差值',
   luminosity: '明度',
+}
+
+// Generated text-layer names and copy suffixes are UI labels. A title
+// derived from the user's first line or an image filename stays verbatim.
+function layerTitle(layer: Layer) {
+  if (layer.kind !== 'text') return layer.name
+  const firstLine = layer.text.trim().split('\n')[0]
+  const placeholder = !firstLine || (layer.text === 'ImageStride' && layer.name.startsWith('文字'))
+  const base = placeholder ? '文字' : firstLine
+  if (!layer.name.startsWith(base)) return layer.name
+  const copies = layer.name.slice(base.length)
+  if (!/^(?: 副本)*$/.test(copies)) return layer.name
+  return (placeholder ? tr(base) : base) + copies.replaceAll('副本', tr('副本'))
 }
 
 function Properties({
@@ -100,8 +115,8 @@ function Properties({
             rows={2}
             maxLength={360}
             value={selected.text}
-            aria-label="图层文字"
-            placeholder="输入文字，可换行"
+            aria-label={tr('图层文字')}
+            placeholder={tr('输入文字，可换行')}
             onKeyDown={(e) => {
               e.stopPropagation()
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) e.currentTarget.blur()
@@ -116,25 +131,25 @@ function Properties({
           <div className="cr-row cr-text">
             <select
               value={selected.font}
-              aria-label="字体"
+              aria-label={tr('字体')}
               onChange={(e) => change({ font: e.target.value }, '更改字体')}
             >
               {Object.entries(fonts).map(([k, name]) => (
                 <option key={k} value={k}>
-                  {name}
+                  {tr(name)}
                 </option>
               ))}
             </select>
             <input
               type="color"
-              title="文字颜色"
-              aria-label="文字颜色"
+              title={tr('文字颜色')}
+              aria-label={tr('文字颜色')}
               value={selected.color}
               onChange={(e) => change({ color: e.target.value }, '更改文字颜色')}
             />
             <button
               type="button"
-              title="加粗"
+              title={tr('加粗')}
               aria-pressed={selected.bold}
               onClick={() => change({ bold: !selected.bold }, '更改字重')}
             >
@@ -145,13 +160,13 @@ function Properties({
       )}
       <div className="cr-row">
         <select
-          aria-label="混合模式"
+          aria-label={tr('混合模式')}
           value={selected.blend}
           onChange={(e) => change({ blend: e.target.value as GlobalCompositeOperation }, '设置混合模式')}
         >
           {Object.entries(blends).map(([k, name]) => (
             <option key={k} value={k}>
-              {name}
+              {tr(name)}
             </option>
           ))}
         </select>
@@ -161,7 +176,7 @@ function Properties({
             checked={!!selected.shadow}
             onChange={(e) => change({ shadow: e.target.checked }, '调整图层投影')}
           />
-          投影
+          {tr('投影')}
         </label>
       </div>
       {slider('opacity', '不透明度', 100)}
@@ -174,10 +189,10 @@ function Properties({
         0.1,
       )}
       <div className="cr-row cr-position">
-        <b>{layer.photoFrame ? '贴合原图 · 跟随裁剪和旋转' : '位置与旋转'}</b>
+        <b>{layer.photoFrame ? tr('贴合原图 · 跟随裁剪和旋转') : tr('位置与旋转')}</b>
         <button
           type="button"
-          title={layer.photoFrame ? '恢复原图贴合' : '重置位置与旋转'}
+          title={layer.photoFrame ? tr('恢复原图贴合') : tr('重置位置与旋转')}
           onClick={() =>
             change({ x: 0.5, y: 0.5, rotation: 0, ...(layer.photoFrame ? { size: 1 } : {}) }, '重置图层位置')
           }
@@ -197,6 +212,7 @@ export default function LayerPanel(props: LayerPanelProps) {
   const [chosen, choose] = useState('')
   const [warning, setWarning] = useState('')
   const [busy, setBusy] = useState(false)
+  usePendingEdit(busy)
   const file = useRef<HTMLInputElement>(null)
   const latest = useRef(props)
   latest.current = props
@@ -243,27 +259,27 @@ export default function LayerPanel(props: LayerPanelProps) {
   return (
     <section className="cr-layers">
       <div className="panel-title">
-        图层<span>{layers.length} 个 · 当前照片</span>
+        {tr('图层')}<span>{tr('{0} 个 · 当前照片', layers.length)}</span>
       </div>
       <div className="cr-add">
         <button type="button" onClick={() => insert(createLayer('text'))}>
           <Type size={16} />
-          添加文字
+          {tr('添加文字')}
         </button>
         <button type="button" onClick={() => file.current?.click()} disabled={busy}>
           <ImagePlus size={16} />
-          {busy ? '读取中…' : '图片水印'}
+          {busy ? tr('读取中…') : tr('图片水印')}
         </button>
         <input
           hidden
           ref={file}
           type="file"
-          aria-label="选择图片水印"
+          aria-label={tr('选择图片水印')}
           accept="image/png,image/jpeg,image/webp"
           onChange={(e) => addImage(e.currentTarget)}
         />
       </div>
-      {warning && <p role="alert">{warning}</p>}
+      {warning && <p role="alert">{tr(warning)}</p>}
       {active && (
         <>
           <div className="cr-stack">
@@ -271,7 +287,7 @@ export default function LayerPanel(props: LayerPanelProps) {
               <div key={layer.id} className="cr-item" data-active={layer.id === active.id}>
                 <button
                   type="button"
-                  title={layer.visible ? '隐藏图层' : '显示图层'}
+                  title={layer.visible ? tr('隐藏图层') : tr('显示图层')}
                   onClick={() =>
                     onChange(
                       replace({ ...layer, visible: !layer.visible }),
@@ -283,7 +299,7 @@ export default function LayerPanel(props: LayerPanelProps) {
                 </button>
                 <button
                   type="button"
-                  title={layer.name}
+                  title={layerTitle(layer)}
                   onClick={() => select(layer.id)}
                   aria-pressed={layer.id === active.id}
                 >
@@ -294,7 +310,7 @@ export default function LayerPanel(props: LayerPanelProps) {
                   ) : (
                     <ImageIcon size={16} />
                   )}
-                  <span>{layer.name}</span>
+                  <span>{layerTitle(layer)}</span>
                   <small>{Math.round(layer.opacity * 100)}%</small>
                 </button>
               </div>
@@ -303,18 +319,18 @@ export default function LayerPanel(props: LayerPanelProps) {
           <div className="cr-row cr-order">
             <button
               type="button"
-              title="上移图层"
+              title={tr('上移图层')}
               disabled={index === layers.length - 1}
               onClick={() => shift(1)}
             >
               <ArrowUp size={16} />
             </button>
-            <button type="button" title="下移图层" disabled={!index} onClick={() => shift(-1)}>
+            <button type="button" title={tr('下移图层')} disabled={!index} onClick={() => shift(-1)}>
               <ArrowDown size={16} />
             </button>
             <button
               type="button"
-              title="复制图层"
+              title={tr('复制图层')}
               onClick={() => {
                 const clone = duplicateLayer(active)
                 const next = [...layers]
@@ -327,7 +343,7 @@ export default function LayerPanel(props: LayerPanelProps) {
             </button>
             <button
               type="button"
-              title="删除图层"
+              title={tr('删除图层')}
               onClick={() => {
                 const next = layers.filter((layer) => layer !== active)
                 onChange(next, '删除图层')
@@ -338,8 +354,8 @@ export default function LayerPanel(props: LayerPanelProps) {
             </button>
           </div>
           {active.master && (
-            <p className="cr-master" title="仅在编辑时缩小预览，导出会使用完整图层">
-              高清图层 · {active.master.width} × {active.master.height}
+            <p className="cr-master" title={tr('仅在编辑时缩小预览，导出会使用完整图层')}>
+              {tr('高清图层 ·')} {active.master.width} × {active.master.height}
             </p>
           )}
           <Properties

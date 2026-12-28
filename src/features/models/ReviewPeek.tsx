@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import { Eye } from 'lucide-react'
 
@@ -26,15 +27,15 @@ export function usePeek() {
     if (!event.repeat) hold((prev) => (pressed ? view : prev === view ? undefined : prev))
   }
   const buttons = (
-    <div className="ar-peek" role="group" aria-label="按住临时查看">
+    <div className="ar-peek" role="group" aria-label={tr('按住临时查看')}>
       {(['a', 'source', 'b'] as const).map((view) => (
         <button
           key={view}
           type="button"
           data-peek={view}
-          aria-label={'按住查看' + names[view]}
+          aria-label={tr('按住查看{0}', tr(names[view]))}
           aria-pressed={peek === view}
-          title={'按住查看' + names[view] + '（' + keys[view] + '）'}
+          title={tr('按住查看{0}（{1}）', tr(names[view]), tr(keys[view]))}
           onPointerDown={(e) => {
             if (e.button !== 0 || !e.isPrimary) return
             e.preventDefault()
@@ -47,7 +48,7 @@ export function usePeek() {
           {view === 'source' ? (
             <>
               <Eye size={13} />
-              按住原图
+              {tr('按住原图')}
             </>
           ) : (
             keys[view]

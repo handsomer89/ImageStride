@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { Eye, EyeOff, FlipHorizontal2, RotateCcw } from 'lucide-react'
 import { Fold, Slider } from './Adjust'
 import { localDefaults, type LocalAdjust } from '../../engine/localAdjust'
@@ -48,10 +49,10 @@ export default function LocalPanel({ value, onChange, overlay, onOverlay }: Prop
   return (
     <div className="local-panel">
       <div className="panel-title">
-        局部调色
+        {tr('局部调色')}
         <button
-          title="重置局部调色"
-          aria-label="重置局部调色"
+          title={tr('重置局部调色')}
+          aria-label={tr('重置局部调色')}
           disabled={!value && !overlay}
           onClick={() => {
             onOverlay(false)
@@ -61,21 +62,21 @@ export default function LocalPanel({ value, onChange, overlay, onOverlay }: Prop
           <RotateCcw size={15} />
         </button>
       </div>
-      <div className="local-kinds" role="group" aria-label="蒙版类型">
+      <div className="local-kinds" role="group" aria-label={tr('蒙版类型')}>
         {choices.map(([kind, name]) => (
           <button key={kind} aria-pressed={kind === p.kind} onClick={() => choose(kind)}>
             <span aria-hidden className={'local-symbol ' + kind} />
-            {name}
+            {tr(name)}
           </button>
         ))}
       </div>
       <div className="local-actions">
-        <button aria-pressed={overlay} onClick={() => onOverlay(!overlay)} title="只在画布上显示红色选区">
-          {overlay ? <Eye size={15} /> : <EyeOff size={15} />}显示蒙版
+        <button aria-pressed={overlay} onClick={() => onOverlay(!overlay)} title={tr('只在画布上显示红色选区')}>
+          {overlay ? <Eye size={15} /> : <EyeOff size={15} />}{tr('显示蒙版')}
         </button>
         <button aria-pressed={p.invert} onClick={() => onChange({ ...p, invert: !p.invert }, true)}>
           <FlipHorizontal2 size={15} />
-          反选
+          {tr('反选')}
         </button>
       </div>
       <Fold
@@ -83,8 +84,8 @@ export default function LocalPanel({ value, onChange, overlay, onOverlay }: Prop
         actions={
           <button
             className="reset"
-            aria-label="仅重置局部参数"
-            title="保留蒙版，重置调色参数"
+            aria-label={tr('仅重置局部参数')}
+            title={tr('保留蒙版，重置调色参数')}
             disabled={!adjusted}
             onClick={() => onChange({ ...p, exposure: 0, temp: 0, saturation: 0 }, true)}
           >

@@ -89,11 +89,11 @@
   width: 17px;
   margin-left: -3px;
 }
-.lb-tools .panel-title > button[aria-label='关闭预设'] {
+.lb-tools .pf-title > button:last-child {
   position: relative;
   margin-left: 5px;
 }
-.lb-tools .panel-title > button[aria-label='关闭预设']::before {
+.lb-tools .pf-title > button:last-child::before {
   content: '';
   position: absolute;
   left: -4px;
@@ -245,6 +245,9 @@
   font-size: 12px;
   gap: 4px;
 }
+.lb-book:lang(en) .look-tab .lb-combine {
+  flex-basis: 80px;
+}
 .lb-book .look-tab button[aria-pressed='true'] {
   color: var(--accent);
   background: #393a3e;
@@ -252,6 +255,9 @@
 @container looks (max-width: 255px) {
   .lb-book .look-tab .lb-combine {
     flex: 0 0 36px;
+  }
+  .lb-book:lang(en) .look-tab .lb-combine {
+    flex-basis: 56px;
   }
   .lb-combine svg {
     display: none;
@@ -514,6 +520,14 @@
 }
 .lb-current {
   min-height: 26px;
+}
+@container looks (max-width: 415px) {
+  .lb-current:lang(en) .lb-contents span {
+    display: none;
+  }
+  .lb-current:lang(en) strong {
+    max-width: none;
+  }
 }
 .lb-current:has(.lb-strength) .lb-contents span {
   display: none;
@@ -925,6 +939,9 @@
   border-left: 2px solid var(--accent-border);
   border-radius: 0 5px 5px 0;
   margin-bottom: 8px;
+}
+.lb-batch-scope:lang(en) {
+  flex-wrap: wrap;
 }
 .lb-batch-scope strong {
   color: #e4e5e8;

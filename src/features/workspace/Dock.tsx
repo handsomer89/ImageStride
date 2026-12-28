@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useRef, type KeyboardEvent } from 'react'
 import {
   GripHorizontal,
@@ -37,10 +38,10 @@ export function Grip({
       type="button"
       className="ws-grip"
       data-part={part}
-      aria-label={'移动' + name}
+      aria-label={tr('移动{0}', tr(name))}
       aria-haspopup="dialog"
       aria-expanded={ws.menu?.part === part}
-      title={'拖动' + name + '，单击选择停靠位置' + (part === 'panel' && desktop ? '或独立窗' : '')}
+      title={tr('拖动{0}，单击选择停靠位置{1}', tr(name), (part === 'panel' && desktop ? tr('或独立窗') : ''))}
       onPointerDown={(e) => {
         moved.current = false
         ws.drag(e, part, () => {
@@ -56,7 +57,7 @@ export function Grip({
       }}
     >
       <Icon size={15} />
-      {label && <span>{label}</span>}
+      {label && <span>{tr(label)}</span>}
     </button>
   )
 }
@@ -76,7 +77,7 @@ export function PanelBar({ ws, active, shelf }: Props & { active: string; shelf?
         : collapsed
           ? PanelRightOpen
           : PanelRightClose
-  const title = (collapsed ? '展开' : '收起') + '参数面板'
+  const title = collapsed ? '展开参数面板' : '收起参数面板'
   return (
     <div className="ws-dock-bar">
       {shelf ? (
@@ -89,24 +90,24 @@ export function PanelBar({ ws, active, shelf }: Props & { active: string; shelf?
         <button
           type="button"
           className="ws-open-inspector"
-          aria-label="独立参数窗口"
-          title="在独立窗口打开，可拖到副屏"
+          aria-label={tr('独立参数窗口')}
+          title={tr('在独立窗口打开，可拖到副屏')}
           onClick={ws.detach}
         >
           <PanelsLeftBottom size={14} />
-          独立窗
+          {tr('独立窗')}
         </button>
       )}
       {panel === 'floating' && (
-        <button aria-label="停靠到右侧" title="停靠到右侧" onClick={() => ws.dock('panel', 'right')}>
+        <button aria-label={tr('停靠到右侧')} title={tr('停靠到右侧')} onClick={() => ws.dock('panel', 'right')}>
           <Pin size={13} />
         </button>
       )}
       <button
         type="button"
         className="ws-fold-panel"
-        title={title + ' · Ctrl + B'}
-        aria-label={title}
+        title={tr(title) + ' · Ctrl + B'}
+        aria-label={tr(title)}
         aria-expanded={!collapsed}
         aria-keyshortcuts="Control+B"
         onClick={ws.togglePanel}
@@ -131,23 +132,23 @@ export function DropPreview({ ws }: Props) {
   const drop = ws.drop
   if (!drop) return null
   const { part, position, box, at } = drop
-  const title = names[part] + (position ? ' · ' + labels[position] : ' · 松开取消')
+  const title = tr(names[part]) + (position ? ' · ' + tr(labels[position]) : tr(' · 松开取消'))
   return (
     <div className="ws-drop" aria-hidden="true" data-target={position ?? 'cancel'}>
       {box && <div className="ws-proposed" style={boxStyle(box)} />}
       <div className="ws-directions">
-        {part !== 'panel' && part !== 'presets' && <span data-at="top">顶部</span>}
-        <span data-at="left">左侧</span>
-        <span data-at="right">右侧</span>
-        {part === 'film' && <span data-at="bottom">底部</span>}
-        {part === 'panel' && <span data-at="floating">画布内浮动</span>}
+        {part !== 'panel' && part !== 'presets' && <span data-at="top">{tr('顶部')}</span>}
+        <span data-at="left">{tr('左侧')}</span>
+        <span data-at="right">{tr('右侧')}</span>
+        {part === 'film' && <span data-at="bottom">{tr('底部')}</span>}
+        {part === 'panel' && <span data-at="floating">{tr('画布内浮动')}</span>}
       </div>
       <span
         className="ws-target"
         style={{ left: clamp(at.x, 98, ws.room.width - 98), top: clamp(at.y + 30, 16, ws.room.height - 18) }}
       >
         <Move size={13} />
-        {title}
+        {tr(title)}
       </span>
     </div>
   )
@@ -172,7 +173,7 @@ function dimension(ws: Workspace, part: 'panel' | 'film' | 'presets', axis: Axis
       : part === 'presets'
         ? g.presetSide === 'right'
         : l.panel === 'right'
-  const shared = { axis, invert, title: '调整' + names[part] + (axis === 'width' ? '宽度' : '高度') }
+  const shared = { axis, invert, title: tr(axis === 'width' ? '调整{0}宽度' : '调整{0}高度', tr(names[part])) }
   if (part === 'film') {
     const field = isSide(l.film) ? 'filmWidth' : 'filmHeight'
     return {
@@ -255,9 +256,9 @@ export function Divider({
       aria-valuemin={d.min}
       aria-valuemax={d.max}
       aria-valuenow={d.value}
-      aria-label={d.title}
-      aria-valuetext={d.value + ' 像素'}
-      title={d.title + '，双击恢复自动尺寸'}
+      aria-label={tr(d.title)}
+      aria-valuetext={tr('{0} 像素', d.value)}
+      title={tr('{0}，双击恢复自动尺寸', tr(d.title))}
       onPointerDown={(e) => ws.resize(e, (dx, dy) => patch(vertical ? dx : dy))}
       onKeyDown={onKey}
       onDoubleClick={() => ws.set(d.reset())}

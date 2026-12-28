@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useId, useState } from 'react'
 import { Check, RotateCcw } from 'lucide-react'
 import { applyTheme, defaultTheme, readTheme, resolveTheme, saveTheme, themes, type Theme } from './theme.ts'
@@ -20,16 +21,16 @@ export default function AppearanceSettings() {
   return (
     <section className="appearance-settings">
       <div className="appearance-heading">
-        <strong id={group}>主题色</strong>
+        <strong id={group}>{tr('主题色')}</strong>
         <button
           type="button"
-          aria-label="恢复默认主题色"
-          title="恢复葱绿"
+          aria-label={tr('恢复默认主题色')}
+          title={tr('恢复葱绿')}
           disabled={selected === defaultTheme && !unsaved}
           onClick={() => choose(defaultTheme.id)}
         >
           <RotateCcw size={13} />
-          恢复默认
+          {tr('恢复默认')}
         </button>
       </div>
       <div role="radiogroup" aria-labelledby={group} className="appearance-swatches">
@@ -45,15 +46,15 @@ export default function AppearanceSettings() {
             <span style={{ backgroundColor: color }} aria-hidden="true">
               {selected.id === id && <Check size={14} />}
             </span>
-            {label}
+            {tr(label)}
           </label>
         ))}
       </div>
       <div className="appearance-note">
         <i aria-hidden="true" />
-        大型 AI 模型的启动按钮始终为红色。
+        {tr('大型 AI 模型的启动按钮始终为红色。')}
       </div>
-      {unsaved && <div role="status">本次主题已生效，未能保存到本机。</div>}
+      {unsaved && <div role="status">{tr('本次主题已生效，未能保存到本机。')}</div>}
     </section>
   )
 }

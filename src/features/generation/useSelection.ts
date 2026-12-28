@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import {
   useCallback,
   useEffect,
@@ -74,7 +75,7 @@ export function useSelection(
         pending: setPendingPoints,
         fail: (e) =>
           setProblem(
-            messageOf(e) + (w.mode === 'background' ? '。可用擦除保护前景。' : '。可继续涂抹或使用套索。'),
+            tr(messageOf(e)) + tr(w.mode === 'background' ? '。可用擦除保护前景。' : '。可继续涂抹或使用套索。'),
           ),
       }),
     [image, gpu, w.mode, w.region, revision, ready, commit],
@@ -146,7 +147,7 @@ export function useSelection(
       setProblem('')
       onEdit()
     } catch (e) {
-      if (id === ticket.current) setProblem(messageOf(e) + '。原选区已保留。')
+      if (id === ticket.current) setProblem(tr(messageOf(e)) + tr('。原选区已保留。'))
     } finally {
       if (id === ticket.current) pending(false)
     }

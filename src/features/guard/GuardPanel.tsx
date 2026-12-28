@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -126,28 +127,26 @@ export default function GuardPanel(props: Props) {
     failed: '人物分离失败 · 暂未保护',
     zero: '力度为 0 · 暂未保护',
     auto: idle ? '当前形变尚未保护' : '首次塑形或液化时自动保护',
-    ready: manualOff ? '未应用于手动液化' : '已保护 · 力度 ' + settings?.strength,
+    ready: manualOff ? '未应用于手动液化' : tr('已保护 · 力度 {0}', settings?.strength),
   }[state]
   const hint = settings
-    ? '人物蒙版 ' +
-      settings.matte.w +
-      ' × ' +
-      settings.matte.h +
-      ' · 保护力度 ' +
-      settings.strength +
-      ' · 修复范围 ' +
-      (settings.range ?? 0) +
-      (settings.manual ? ' · 包含手动液化' : ' · 仅人像塑形')
-    : (auto.error ?? '瘦脸、调整身形或手动液化时，尽量保持背景直线与纹理原位')
+    ? tr(
+        '人物蒙版 {0} × {1} · 保护力度 {2} · 修复范围 {3}',
+        settings.matte.w,
+        settings.matte.h,
+        settings.strength,
+        settings.range ?? 0,
+      ) + tr(settings.manual ? ' · 包含手动液化' : ' · 仅人像塑形')
+    : tr(auto.error ?? '瘦脸、调整身形或手动液化时，尽量保持背景直线与纹理原位')
   return (
-    <section ref={card} className="guard-panel" data-state={state} aria-label="液化背景修复">
+    <section ref={card} className="guard-panel" data-state={state} aria-label={tr('液化背景修复')}>
       {shortcut &&
         createPortal(
           <button
             type="button"
             className="guard-return"
-            aria-label="返回液化背景修复"
-            title={'液化背景修复 · ' + caption}
+            aria-label={tr('返回液化背景修复')}
+            title={tr('液化背景修复 · {0}', tr(caption))}
             data-state={state}
             onClick={() => {
               card.current?.scrollIntoView({ block: 'start' })
@@ -156,14 +155,14 @@ export default function GuardPanel(props: Props) {
           >
             {enabled ? <ShieldCheck size={13} /> : <ShieldOff size={13} />}
             {state === 'ready' && !manualOff
-              ? '背景已保护'
+              ? tr('背景已保护')
               : state === 'auto' && !idle
-                ? '自动保护'
+                ? tr('自动保护')
                 : state === 'paused'
-                  ? '保护已暂停'
+                  ? tr('保护已暂停')
                   : state === 'pending'
-                    ? '正在分离'
-                    : '背景未保护'}
+                    ? tr('正在分离')
+                    : tr('背景未保护')}
           </button>,
           shortcut,
         )}
@@ -187,13 +186,13 @@ export default function GuardPanel(props: Props) {
               <ShieldOff size={17} />
             )}
           </span>
-          液化背景修复
+          {tr('液化背景修复')}
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         </button>
-        <label className="guard-switch" title={enabled ? '暂停背景保护' : '启用背景保护'}>
+        <label className="guard-switch" title={enabled ? tr('暂停背景保护') : tr('启用背景保护')}>
           <input
             type="checkbox"
-            aria-label="启用背景保护"
+            aria-label={tr('启用背景保护')}
             aria-describedby={controls + '-state'}
             checked={enabled}
             onChange={(e) => {
@@ -206,24 +205,24 @@ export default function GuardPanel(props: Props) {
       </div>
       <div className="guard-summary">
         <span id={controls + '-state'} role="status" title={hint}>
-          {caption}
+          {tr(caption)}
         </span>
         {state === 'missing' ? (
-          <button onClick={regenerate}>安装模型</button>
+          <button onClick={regenerate}>{tr('安装模型')}</button>
         ) : state === 'failed' ? (
-          <button onClick={regenerate}>重试</button>
+          <button onClick={regenerate}>{tr('重试')}</button>
         ) : idle ? (
-          <button onClick={regenerate}>立即保护</button>
+          <button onClick={regenerate}>{tr('立即保护')}</button>
         ) : state === 'zero' ? (
           <button onClick={() => update({ strength: guardDefaults.strength }, '恢复保护力度')}>
-            恢复力度
+            {tr('恢复力度')}
           </button>
         ) : manualOff ? (
-          <button onClick={() => update({ manual: true }, '手动液化背景保护')}>应用</button>
+          <button onClick={() => update({ manual: true }, '手动液化背景保护')}>{tr('应用')}</button>
         ) : (
           state === 'ready' && (
             <button
-              aria-label="对比背景保护"
+              aria-label={tr('对比背景保护')}
               aria-pressed={compare}
               onClick={() => {
                 endBrush()
@@ -231,7 +230,7 @@ export default function GuardPanel(props: Props) {
               }}
             >
               <Columns2 size={13} />
-              {compare ? '退出对比' : '对比'}
+              {compare ? tr('退出对比') : tr('对比')}
             </button>
           )
         )}
@@ -249,19 +248,19 @@ export default function GuardPanel(props: Props) {
                     checked={settings.manual}
                     onChange={(e) => update({ manual: e.target.checked }, '手动液化背景保护')}
                   />
-                  应用于手动液化
+                  {tr('应用于手动液化')}
                 </label>
                 <div className="guard-label">
                   <i />
-                  人物选区
+                  {tr('人物选区')}
                 </div>
                 <MaskTools controls={props} layer="guard" />
                 <div className="guard-label freeze">
                   <i />
-                  冻结区域
+                  {tr('冻结区域')}
                   <button
-                    title="清除冻结区域"
-                    aria-label="清除冻结区域"
+                    title={tr('清除冻结区域')}
+                    aria-label={tr('清除冻结区域')}
                     disabled={!settings.freeze}
                     onClick={() => {
                       endBrush()
@@ -273,7 +272,7 @@ export default function GuardPanel(props: Props) {
                 </div>
                 <div className="mask-tools">
                   <button aria-pressed={shown} onClick={() => onOverlay(shown ? false : { layer: 'freeze' })}>
-                    {shown ? <EyeOff size={14} /> : <Eye size={14} />}显示冻结区
+                    {shown ? <EyeOff size={14} /> : <Eye size={14} />}{tr('显示冻结区')}
                   </button>
                   {(['add', 'remove'] as const).map((mode) => {
                     const selected = brush?.layer === 'freeze' && brush.mode === mode
@@ -287,20 +286,20 @@ export default function GuardPanel(props: Props) {
                         }}
                       >
                         {mode === 'add' ? <Brush size={14} /> : <Eraser size={14} />}
-                        {mode === 'add' ? '冻结' : '解冻'}
+                        {mode === 'add' ? tr('冻结') : tr('解冻')}
                       </button>
                     )
                   })}
                 </div>
                 <small className="mask-caption">
-                  蓝色人物跟随美型，红色冻结区固定不动。显示选区时暂时还原形变，隐藏后查看修复效果。
+                  {tr('蓝色人物跟随美型，红色冻结区固定不动。显示选区时暂时还原形变，隐藏后查看修复效果。')}
                 </small>
               </fieldset>
 
               <div className="guard-actions">
                 <button onClick={regenerate} disabled={auto.pending}>
                   <RotateCw size={13} />
-                  {auto.available ? '重新分离人物' : '安装分割模型'}
+                  {auto.available ? tr('重新分离人物') : tr('安装分割模型')}
                 </button>
                 <button
                   onClick={() => {
@@ -311,7 +310,7 @@ export default function GuardPanel(props: Props) {
                   }}
                 >
                   <Trash2 size={13} />
-                  移除背景保护
+                  {tr('移除背景保护')}
                 </button>
               </div>
             </>
@@ -319,13 +318,13 @@ export default function GuardPanel(props: Props) {
             <>
               <small className="mask-caption">
                 {state === 'failed'
-                  ? auto.error
-                  : '分离人物后，可调整保护力度、修正轮廓或冻结背景中的门框和直线。'}
+                  ? tr(auto.error)
+                  : tr('分离人物后，可调整保护力度、修正轮廓或冻结背景中的门框和直线。')}
               </small>
               {auto.available && !auto.pending && state !== 'failed' && !idle && (
                 <button className="guard-create" onClick={regenerate}>
                   <ShieldCheck size={14} />
-                  智能分离人物
+                  {tr('智能分离人物')}
                 </button>
               )}
             </>

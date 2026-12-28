@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index.ts'
 import { hubCode, parseHubCode } from '../../core/hub.ts'
 import { sameEdit } from '../../core/equality.ts'
 import { validPreview, type PresetPreview } from '../../core/presets/preview.ts'
@@ -86,7 +87,7 @@ export function readLibrary(data: string | null): SavedWorkflow[] {
 }
 
 export function writeLibrary(rows: SavedWorkflow[]) {
-  if (rows.length > workflowLimit) throw Error('本机最多保存 ' + workflowLimit + ' 个工作流，请先导出并整理。')
+  if (rows.length > workflowLimit) throw Error(tr('本机最多保存 {0} 个工作流，请先导出并整理。', workflowLimit))
   // This small, synchronous snapshot is authoritative, including deletions.
   // Artwork uses a separate cache so a quota failure cannot roll back a recipe.
   const items = rows.map((item) => {

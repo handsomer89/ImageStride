@@ -194,6 +194,9 @@
   padding: 8px 0;
   border-bottom: 1px solid #38393f;
 }
+.qgm-file:lang(en) {
+  grid-template-columns: minmax(0, 1fr) 74px 90px 102px;
+}
 .qgm-file summary,
 .qgm-license summary {
   cursor: pointer;

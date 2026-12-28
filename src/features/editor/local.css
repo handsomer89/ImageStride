@@ -19,6 +19,10 @@
   border: 1px solid #404146;
   border-radius: 5px;
 }
+.local-kinds:lang(en) button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .local-kinds button:hover {
   background: #35363a;
 }

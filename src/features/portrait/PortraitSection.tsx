@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 
@@ -22,7 +23,7 @@ export default function PortraitSection({ title, closed, filtered, adjusted, act
       <div className="fold-header">
         <button onClick={() => setExpanded({ ...expanded, [view]: !open })} aria-expanded={open}>
           {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-          {title}
+          {tr(title)}
           {adjusted && !filtered && <i className="pt-edited" aria-hidden="true" />}
         </button>
         {actions}

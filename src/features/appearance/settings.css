@@ -104,3 +104,109 @@
   padding: 4px 8px;
   background: #ffffff0e;
 }
+
+.is-settings,
+.is-preferences nav button {
+  position: relative;
+}
+.is-update-badge {
+  display: block;
+  position: absolute;
+  pointer-events: none;
+  right: 1px;
+  top: 1px;
+  width: 7px;
+  height: 7px;
+  background: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--bar);
+  border-radius: 50%;
+}
+.is-preferences nav .is-update-badge {
+  right: -6px;
+  top: 6px;
+}
+.is-language {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 15px;
+  margin-bottom: 14px;
+}
+.is-language label,
+.is-update-line,
+.is-update-actions,
+.is-update label,
+.is-download {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.is-language label,
+.is-update-line {
+  justify-content: space-between;
+  font-size: 13px;
+}
+.is-language select {
+  padding: 6px 10px;
+  color: inherit;
+  background: var(--bar);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  min-width: 150px;
+}
+.is-update {
+  font-size: 12px;
+}
+.is-update small,
+.is-language small {
+  display: block;
+  font-size: 12px;
+  color: var(--sub);
+  margin-top: 4px;
+}
+.is-update label {
+  margin-top: 16px;
+  cursor: pointer;
+}
+.is-update input,
+.is-update progress {
+  accent-color: var(--accent);
+}
+.is-update button {
+  padding: 7px 12px;
+  gap: 6px;
+  font-size: 12px;
+}
+.is-update button:not(.primary, .is-release-link) {
+  border: 1px solid var(--line);
+  background: var(--bar);
+}
+.is-update button:not(.primary):hover,
+.is-update button.is-release-link {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.is-update button.is-release-link {
+  padding: 3px 0;
+}
+.is-update p[role='alert'],
+.is-language small[role='alert'] {
+  color: #ffb497;
+}
+.is-release {
+  background: var(--bar);
+  padding: 13px;
+  border-radius: 7px;
+  margin-top: 13px;
+}
+.is-release-notes {
+  max-height: 135px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 7px 0 12px;
+  color: var(--sub);
+  line-height: 1.55;
+}
+.is-download progress {
+  flex: 1;
+  min-width: 0;
+}

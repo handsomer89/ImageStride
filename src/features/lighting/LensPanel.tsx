@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import {
   Aperture as ApertureIcon,
@@ -114,8 +115,8 @@ function FocusBand({
       <div
         className="lens-plot"
         role="group"
-        aria-label="景深分布"
-        title="拖动选框调整焦点，拖动两侧手柄改变范围。方向键微调。"
+        aria-label={tr('景深分布')}
+        title={tr('拖动选框调整焦点，拖动两侧手柄改变范围。方向键微调。')}
         onPointerDown={(e) => {
           if (e.button !== 0 || !e.isPrimary) return
           const x = at(e)
@@ -156,7 +157,7 @@ function FocusBand({
             key={key}
             role="slider"
             tabIndex={0}
-            aria-label={name}
+            aria-label={tr(name)}
             aria-valuemin={key === 'near' ? lo : 0}
             aria-valuemax={key === 'far' ? hi : 100}
             aria-valuenow={x}
@@ -167,11 +168,11 @@ function FocusBand({
         ))}
       </div>
       <div className="lens-distance">
-        <span>远</span>
+        <span>{tr('远')}</span>
         <output>
           {lo} — {hi}
         </output>
-        <span>近</span>
+        <span>{tr('近')}</span>
       </div>
     </div>
   )
@@ -225,7 +226,7 @@ export default function LensPanel({
       } catch (error) {
         if (error instanceof Error && error.message.includes('取消')) throw error
         report('未取得人物选区，改用画面中心')
-        say('未取得人物选区，已按画面中央的景深自动对焦。')
+        say(tr('未取得人物选区，已按画面中央的景深自动对焦。'))
         return start
       }
     })
@@ -289,7 +290,7 @@ export default function LensPanel({
   return (
     <section
       className="lens-panel"
-      aria-label="镜头虚化"
+      aria-label={tr('镜头虚化')}
       onKeyDown={(e) => {
         // Let keyboard users traverse the inspector without toggling the editor's
         // Tab / space shortcuts for hiding panels or showing the original photo.
@@ -297,17 +298,17 @@ export default function LensPanel({
       }}
     >
       <div className="panel-title">
-        <span>镜头虚化</span>
+        <span>{tr('镜头虚化')}</span>
         <div className="lens-actions">
-          <button aria-label="选择景深算法" title="对比并设置景深模型" onClick={() => open([], 'depth')}>
+          <button aria-label={tr('选择景深算法')} title={tr('对比并设置景深模型')} onClick={() => open([], 'depth')}>
             <SlidersHorizontal size={14} />
           </button>
           {lens && (
             <>
               <button
-                aria-label="启用镜头虚化"
+                aria-label={tr('启用镜头虚化')}
                 aria-pressed={lens.enabled}
-                title={lens.enabled ? '暂停虚化' : '启用虚化'}
+                title={lens.enabled ? tr('暂停虚化') : tr('启用虚化')}
                 onClick={() => {
                   stop()
                   update({ enabled: !lens.enabled }, lens.enabled ? '暂停镜头虚化' : '启用镜头虚化')
@@ -315,12 +316,12 @@ export default function LensPanel({
               >
                 {lens.enabled ? <Eye size={15} /> : <EyeOff size={15} />}
               </button>
-              <button aria-label="重算深度" title="按当前设置重新估计深度" onClick={() => create(true)}>
+              <button aria-label={tr('重算深度')} title={tr('按当前设置重新估计深度')} onClick={() => create(true)}>
                 <RefreshCcw size={14} />
               </button>
               <button
-                aria-label="重置镜头虚化"
-                title="移除虚化和本张修正笔刷"
+                aria-label={tr('重置镜头虚化')}
+                title={tr('移除虚化和本张修正笔刷')}
                 onClick={() => {
                   stop()
                   say('')
@@ -342,28 +343,28 @@ export default function LensPanel({
           </div>
           <button className="lens-generate" disabled={!loaded} onClick={() => create()}>
             <Sparkles size={14} />
-            {ready ? '生成镜头虚化' : '安装场景深度'}
+            {ready ? tr('生成镜头虚化') : tr('安装场景深度')}
           </button>
           <p>
             {ready
-              ? '在本机分析前后景。生成后可点选焦点，调整光斑形状并用笔刷修正。'
-              : '需要场景深度。请在模型中心选择并安装，已下载的模型可离线使用。'}
+              ? tr('在本机分析前后景。生成后可点选焦点，调整光斑形状并用笔刷修正。')
+              : tr('需要场景深度。请在模型中心选择并安装，已下载的模型可离线使用。')}
           </p>
         </div>
       ) : (
         <>
-          {!lens.enabled && <p className="lens-muted">已暂停虚化，点击上方眼睛重新启用。</p>}
+          {!lens.enabled && <p className="lens-muted">{tr('已暂停虚化，点击上方眼睛重新启用。')}</p>}
           <fieldset disabled={!lens.enabled} inert={!lens.enabled}>
             <div className="lens-group">
               {slider('strength', '虚化程度')}
               <h4>
                 <ApertureIcon size={14} />
-                光斑形状
+                {tr('光斑形状')}
               </h4>
               <div
                 className="lens-forms"
                 role="group"
-                aria-label="光斑形状"
+                aria-label={tr('光斑形状')}
                 onKeyDown={(e) => {
                   const delta = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
                   if (!delta) return
@@ -379,7 +380,7 @@ export default function LensPanel({
                 {apertures.map((kind) => (
                   <button key={kind} aria-pressed={lens.aperture === kind} onClick={() => shape(kind)}>
                     <Shape kind={kind} />
-                    <span>{lensShapes[kind]}</span>
+                    <span>{tr(lensShapes[kind])}</span>
                   </button>
                 ))}
               </div>
@@ -387,26 +388,26 @@ export default function LensPanel({
             </div>
             <div className="lens-group">
               <div className="lens-focus-heading">
-                <h4>焦点范围</h4>
+                <h4>{tr('焦点范围')}</h4>
                 <label>
                   <input type="checkbox" checked={lens.protect} onChange={(e) => protect(e.target.checked)} />
-                  保护人物
+                  {tr('保护人物')}
                 </label>
               </div>
               <div className="lens-modes">
                 <button aria-pressed={lens.auto && !picking} onClick={automatic}>
                   <ScanFace size={14} />
-                  自动对焦
+                  {tr('自动对焦')}
                 </button>
-                <button aria-pressed={picking} aria-label="点选对焦" onClick={choose}>
+                <button aria-pressed={picking} aria-label={tr('点选对焦')} onClick={choose}>
                   <Crosshair size={14} />
-                  {picking ? '结束对焦' : '点选对焦'}
+                  {picking ? tr('结束对焦') : tr('点选对焦')}
                 </button>
               </div>
               {picking ? (
-                <p>点击照片确定焦平面。点选会关闭人物保护，可再手动开启。</p>
+                <p>{tr('点击照片确定焦平面。点选会关闭人物保护，可再手动开启。')}</p>
               ) : notice ? (
-                <p>{notice}</p>
+                <p>{tr(notice)}</p>
               ) : null}
               <FocusBand lens={lens} set={focus} cancel={() => onChange(base, '取消调整')} />
               <Slider
@@ -421,31 +422,31 @@ export default function LensPanel({
               {slider('background', '背景虚化')}
               <div className="lens-display">
                 <button
-                  aria-label="显示深度图"
+                  aria-label={tr('显示深度图')}
                   aria-pressed={selected === 'depth'}
                   onClick={() => show('depth')}
                 >
                   <span className="lens-depth-key" />
-                  景深可视化
+                  {tr('景深可视化')}
                 </button>
                 <button
-                  aria-label="显示焦内"
+                  aria-label={tr('显示焦内')}
                   aria-pressed={selected === 'focus'}
                   onClick={() => show('focus')}
                 >
                   <span className="lens-focus-key" />
-                  显示焦内
+                  {tr('显示焦内')}
                 </button>
               </div>
-              {selected === 'depth' && <p>深紫为远景，浅黄为近景。亮带表示对焦范围。</p>}
-              {selected === 'focus' && <p>金色表示保留清晰的区域。关闭叠层可查看成片效果。</p>}
+              {selected === 'depth' && <p>{tr('深紫为远景，浅黄为近景。亮带表示对焦范围。')}</p>}
+              {selected === 'focus' && <p>{tr('金色表示保留清晰的区域。关闭叠层可查看成片效果。')}</p>}
             </div>
             <div className="lens-group">
               <div className="lens-focus-heading">
-                <h4>涂抹优化</h4>
+                <h4>{tr('涂抹优化')}</h4>
                 <button
-                  title="清除本张全部焦内和虚化笔刷"
-                  aria-label="清除笔刷"
+                  title={tr('清除本张全部焦内和虚化笔刷')}
+                  aria-label={tr('清除笔刷')}
                   disabled={!lens.paint}
                   onClick={() => {
                     stop()
@@ -453,31 +454,31 @@ export default function LensPanel({
                   }}
                 >
                   <Trash2 size={13} />
-                  清除笔刷
+                  {tr('清除笔刷')}
                 </button>
               </div>
               <div className="lens-modes">
                 <button
-                  aria-label="焦内笔刷"
+                  aria-label={tr('焦内笔刷')}
                   aria-pressed={painting && brush.mode === 'remove'}
                   onClick={() => paint('remove')}
                 >
                   <Focus size={14} />
-                  清晰
+                  {tr('清晰')}
                 </button>
                 <button
-                  aria-label="虚化笔刷"
+                  aria-label={tr('虚化笔刷')}
                   aria-pressed={painting && brush.mode === 'add'}
                   onClick={() => paint('add')}
                 >
                   <Brush size={14} />
-                  虚化
+                  {tr('虚化')}
                 </button>
               </div>
               <p>
                 {painting
-                  ? '在照片上涂抹。再次点击当前笔刷即可结束。'
-                  : '清晰笔刷保留原有细节，虚化笔刷可覆盖人物保护。'}
+                  ? tr('在照片上涂抹。再次点击当前笔刷即可结束。')
+                  : tr('清晰笔刷保留原有细节，虚化笔刷可覆盖人物保护。')}
               </p>
             </div>
           </fieldset>

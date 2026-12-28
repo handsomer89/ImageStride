@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import {
   useId,
   useLayoutEffect,
@@ -270,29 +271,29 @@ export default function WorkspaceView({
       onStroke({ points: d.points, mode: d.tool })
   }
   return (
-    <section className="gw-stage" aria-label="生成预览">
+    <section className="gw-stage" aria-label={tr('生成预览')}>
       <div className="gw-preview-tools">
         <button
-          aria-label="单图预览"
+          aria-label={tr('单图预览')}
           aria-pressed={!showSplit}
           disabled={!after || !before || !!brush}
           onClick={() => toggle(false)}
         >
           <ImageIcon size={14} />
-          单图
+          {tr('单图')}
         </button>
         <button
-          aria-label="分割对比"
+          aria-label={tr('分割对比')}
           aria-pressed={showSplit}
           disabled={!after || !before || !!brush}
-          title={ready ? '拖动分隔线对比前后效果' : '生成后可对比前后效果'}
+          title={ready ? tr('拖动分隔线对比前后效果') : tr('生成后可对比前后效果')}
           onClick={() => toggle(true)}
         >
           <Columns2 size={14} />
-          前后对比
+          {tr('前后对比')}
         </button>
         <button
-          aria-label={detailComparison ? '按住看原生成' : '按住看原片'}
+          aria-label={detailComparison ? tr('按住看原生成') : tr('按住看原片')}
           disabled={(!after && !overlay) || !before}
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId)
@@ -302,28 +303,28 @@ export default function WorkspaceView({
           onPointerUp={() => onPeek(false)}
         >
           <Eye size={14} />
-          {detailComparison ? '原生成' : '原图'}
+          {detailComparison ? tr('原生成') : tr('原图')}
         </button>
         <span />
         {detailComparison && (
-          <button aria-label="原像素查看" title="以超分结果的实际像素检查边缘" onClick={actual}>
-            实际像素
+          <button aria-label={tr('原像素查看')} title={tr('以超分结果的实际像素检查边缘')} onClick={actual}>
+            {tr('实际像素')}
           </button>
         )}
         {focusBox && (
-          <button title="放大并居中当前选区，点击缩放百分比恢复全图" onClick={() => focusOn(focusBox)}>
+          <button title={tr('放大并居中当前选区，点击缩放百分比恢复全图')} onClick={() => focusOn(focusBox)}>
             <Scan size={14} />
-            定位选区
+            {tr('定位选区')}
           </button>
         )}
-        <button aria-label="缩小预览" disabled={!base} onClick={() => scale(limit(zoom / 1.4, 1, maxZoom))}>
+        <button className="gw-zoom-step" aria-label={tr('缩小预览')} disabled={!base} onClick={() => scale(limit(zoom / 1.4, 1, maxZoom))}>
           <Minus size={14} />
         </button>
-        <button disabled={!base} onClick={fit} title="适应窗口">
+        <button disabled={!base} onClick={fit} title={tr('适应窗口')}>
           <SquareDashed size={13} />
-          {base ? Math.round(factor * 100 * (window.devicePixelRatio || 1)) + '%' : '适应'}
+          {base ? Math.round(factor * 100 * (window.devicePixelRatio || 1)) + '%' : tr('适应')}
         </button>
-        <button aria-label="放大预览" disabled={!base} onClick={() => scale(limit(zoom * 1.4, 1, maxZoom))}>
+        <button className="gw-zoom-step" aria-label={tr('放大预览')} disabled={!base} onClick={() => scale(limit(zoom * 1.4, 1, maxZoom))}>
           <Plus size={14} />
         </button>
       </div>
@@ -433,7 +434,7 @@ export default function WorkspaceView({
                 style={{ left: divider * 100 + '%' }}
                 tabIndex={0}
                 role="slider"
-                aria-label="原图和生成结果分隔线"
+                aria-label={tr('原图和生成结果分隔线')}
                 aria-valuenow={Math.round(divider * 100)}
                 aria-valuemin={1}
                 aria-valuemax={99}
@@ -500,38 +501,38 @@ export default function WorkspaceView({
         ) : (
           <div className="gw-empty-art">
             <ImageIcon size={54} strokeWidth={1.1} />
-            <b>{emptyPhoto ?? '文字生成图片'}</b>
-            {!emptyPhoto && <span>填写场景、光线和构图，选择画幅后开始生成</span>}
+            <b>{tr(emptyPhoto) ?? tr('文字生成图片')}</b>
+            {!emptyPhoto && <span>{tr('填写场景、光线和构图，选择画幅后开始生成')}</span>}
           </div>
         )}
         {base && (
           <div className="gw-tags">
-            <span>{showSplit || peek ? (detailComparison ? '原生成' : '原图') : title}</span>
-            {showSplit && <span>{detailComparison ? 'AI 超分' : '生成结果'}</span>}
+            <span>{showSplit || peek ? (detailComparison ? tr('原生成') : tr('原图')) : tr(title)}</span>
+            {showSplit && <span>{detailComparison ? tr('AI 超分') : tr('生成结果')}</span>}
           </div>
         )}
       </div>
       <div className="gw-view-help">
         <span>
           {detailComparison
-            ? '合成前取景 · 按住空格看原生成 · 拖动分隔线'
+            ? tr('合成前取景 · 按住空格看原生成 · 拖动分隔线')
             : pointing
-              ? '点击选物 · Alt+单击减选 · 拖动平移'
+              ? tr('点击选物 · Alt+单击减选 · 拖动平移')
               : erasing
-                ? '擦回原图 · Ctrl+Z 撤销 · 按住空格看原图'
+                ? tr('擦回原图 · Ctrl+Z 撤销 · 按住空格看原图')
                 : brush
                   ? brush === 'lasso'
-                    ? '圈选后松开 · E 擦除 · 右键平移'
-                    : 'B 涂抹 · E 擦除 · [ ] 笔径 · 右键平移'
+                    ? tr('圈选后松开 · E 擦除 · 右键平移')
+                    : tr('B 涂抹 · E 擦除 · [ ] 笔径 · 右键平移')
                   : placing
-                    ? '点击定位 · 拖角缩放 · 方向键微调 · 右键平移'
+                    ? tr('点击定位 · 拖角缩放 · 方向键微调 · 右键平移')
                     : after && before
                       ? showSplit
-                        ? '按住空格看原图 · 拖动分隔线对比'
-                        : '按住空格看原图 · 点击前后对比查看差异'
-                      : '滚轮缩放 · 放大后拖动平移'}
+                        ? tr('按住空格看原图 · 拖动分隔线对比')
+                        : tr('按住空格看原图 · 点击前后对比查看差异')
+                      : tr('滚轮缩放 · 放大后拖动平移')}
         </span>
-        <span>{base ? w + ' × ' + h + ' 预览' : ''}</span>
+        <span>{base ? tr('{0} × {1} 预览', w, h) : ''}</span>
       </div>
     </section>
   )
@@ -657,14 +658,13 @@ function PlacementLayer({
           ref={center}
           role="group"
           tabIndex={peek ? -1 : 0}
-          aria-label="物件位置"
+          aria-label={tr('物件位置')}
           aria-describedby={hint}
           aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown"
           onKeyDown={(e) => keys(e)}
         />
         <span className="gw-placement-hint" id={hint}>
-          横向 {(x * 100).toFixed(1)}%，纵向 {(y * 100).toFixed(1)}%。方向键移动一像素，按住 Shift
-          移动十像素。
+          {tr('横向')} {(x * 100).toFixed(1)}{tr('%，纵向')} {(y * 100).toFixed(1)}{tr('%。方向键移动一像素，按住 Shift 移动十像素。')}
         </span>
         {(Object.keys(corners) as Corner[]).map((corner) => (
           <div
@@ -677,11 +677,11 @@ function PlacementLayer({
             }}
             role="slider"
             tabIndex={peek ? -1 : 0}
-            aria-label={corners[corner] + '角缩放物件'}
+            aria-label={tr('{0}角缩放物件', tr(corners[corner]))}
             aria-valuemin={4}
             aria-valuemax={100}
             aria-valuenow={Math.round(size * 1000) / 10}
-            aria-valuetext={'物件宽度占底图的 ' + (size * 100).toFixed(1) + '%'}
+            aria-valuetext={tr('物件宽度占底图的 {0}%', (size * 100).toFixed(1))}
             onKeyDown={(e) => keys(e, true)}
           />
         ))}

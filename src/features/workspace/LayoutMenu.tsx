@@ -1,3 +1,4 @@
+import { locale, tr } from '../../i18n/index'
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Check, Eye, EyeOff, LayoutPanelLeft, Plus, RotateCcw, Trash2, X } from 'lucide-react'
 import { arrange } from './geometry'
@@ -21,10 +22,10 @@ export function LayoutButton({ ws }: { ws: Workspace }) {
       type="button"
       className="ws-layout-button"
       ref={ws.trigger}
-      aria-label="工作区布局"
+      aria-label={tr('工作区布局')}
       aria-haspopup="dialog"
       aria-expanded={ws.menu?.part === 'layout'}
-      title="工作区布局 · Ctrl + Shift + L"
+      title={tr('工作区布局 · Ctrl + Shift + L')}
       aria-keyshortcuts="Control+Shift+L"
       onClick={(e) => ws.show('layout', e.currentTarget)}
     >
@@ -84,39 +85,40 @@ function Placement({
           ? ws.looks
           : !ws.grid.panelCollapsed
   const optional = part === 'tools' || part === 'presets'
-  const action = (visible ? (optional ? '隐藏' : '收起') : optional ? '显示' : '展开') + names[part]
+  const verb = visible ? (optional ? '隐藏' : '收起') : optional ? '显示' : '展开'
+  const action = tr(verb) + (locale() === 'en-US' ? ' ' : '') + tr(names[part])
   const hotkey =
     part === 'panel' ? 'Ctrl + B' : part === 'film' ? 'Ctrl + J' : part === 'presets' ? 'Shift + S' : ''
   return (
     <div className="ws-row" data-for={part}>
-      <span>{names[part]}</span>
-      <div className="ws-options" role="group" aria-label={names[part] + '位置'}>
+      <span>{tr(names[part])}</span>
+      <div className="ws-options" role="group" aria-label={tr('{0}位置', tr(names[part]))}>
         {positions[part].map((id) => (
           <button
             key={id}
-            title={id === 'auto' ? '跟随参数面板，宽屏并排，窄屏共用参数区' : undefined}
+            title={id === 'auto' ? tr('跟随参数面板，宽屏并排，窄屏共用参数区') : undefined}
             aria-pressed={value[part] === id && !(part === 'panel' && desktop && value.external)}
             onClick={() => {
               ws.dock(part, id)
               if (quick || (part === 'panel' && ws.external)) ws.close()
             }}
           >
-            {labels[id]}
+            {tr(labels[id])}
           </button>
         ))}
         {part === 'panel' && desktop && (
           <button
             aria-pressed={value.external}
-            title="独立窗口，可拖到副屏"
+            title={tr('独立窗口，可拖到副屏')}
             onClick={ws.external ? ws.attach : ws.detach}
           >
-            独立窗
+            {tr('独立窗')}
           </button>
         )}
       </div>
       <button
         className="ws-icon"
-        aria-label={action}
+        aria-label={tr(action)}
         title={action + (hotkey ? ' · ' + hotkey : '')}
         onClick={() => {
           if (part === 'film') ws.toggleFilm()
@@ -147,7 +149,7 @@ function Personal({ ws }: { ws: Workspace }) {
   return (
     <div className="ws-personal">
       <div className="ws-subhead">
-        <strong>我的布局</strong>
+        <strong>{tr('我的布局')}</strong>
         {!naming && (
           <button
             onClick={() => {
@@ -156,7 +158,7 @@ function Personal({ ws }: { ws: Workspace }) {
             }}
           >
             <Plus size={14} />
-            保存当前布局
+            {tr('保存当前布局')}
           </button>
         )}
       </div>
@@ -178,16 +180,16 @@ function Personal({ ws }: { ws: Workspace }) {
         >
           <input
             autoFocus
-            aria-label="布局名称"
+            aria-label={tr('布局名称')}
             value={name}
             maxLength={32}
-            placeholder="输入布局名称"
+            placeholder={tr('输入布局名称')}
             onChange={(e) => type(e.currentTarget.value)}
           />
           <button type="submit" className="primary" disabled={!key}>
-            {exists ? '更新同名布局' : '保存'}
+            {exists ? tr('更新同名布局') : tr('保存')}
           </button>
-          <button type="button" className="ws-icon" onClick={cancel} aria-label="取消命名">
+          <button type="button" className="ws-icon" onClick={cancel} aria-label={tr('取消命名')}>
             <X size={15} />
           </button>
         </form>
@@ -199,7 +201,7 @@ function Personal({ ws }: { ws: Workspace }) {
             return (
               <div key={item.name} className="ws-saved">
                 <button
-                  title={'使用布局「' + item.name + '」'}
+                  title={tr('使用布局「{0}」', item.name)}
                   aria-pressed={selected}
                   onClick={() => {
                     ws.set(item.value)
@@ -218,19 +220,19 @@ function Personal({ ws }: { ws: Workspace }) {
                         ask(undefined)
                       }}
                     >
-                      确认删除
+                      {tr('确认删除')}
                     </button>
-                    <button onClick={() => ask(undefined)}>取消</button>
+                    <button onClick={() => ask(undefined)}>{tr('取消')}</button>
                   </>
                 ) : (
                   <button
                     className="ws-icon"
-                    title="删除布局"
+                    title={tr('删除布局')}
                     onClick={() => {
                       cancel()
                       ask(item.name)
                     }}
-                    aria-label={'删除布局「' + item.name + '」'}
+                    aria-label={tr('删除布局「{0}」', item.name)}
                   >
                     <Trash2 size={14} />
                   </button>
@@ -302,13 +304,13 @@ export function LayoutMenu({ ws, desktop }: { ws: Workspace; desktop: boolean })
       dialog.close()
     }
   }, [part, anchor])
-  const title = quick ? names[part] + '布局' : '工作区布局'
+  const title = quick ? tr('{0}布局', tr(names[part])) : '工作区布局'
   return (
     <dialog
       ref={ref}
       className="ws-menu"
       data-quick={quick}
-      aria-label={title}
+      aria-label={tr(title)}
       onKeyDown={(e) => {
         e.stopPropagation()
         if (e.ctrlKey && e.shiftKey && e.code === 'KeyL') {
@@ -323,9 +325,9 @@ export function LayoutMenu({ ws, desktop }: { ws: Workspace; desktop: boolean })
     >
       <section>
         <div className="ws-title">
-          <strong>{title}</strong>
-          {ws.external && <small>参数已独立</small>}
-          <button className="ws-icon" aria-label="关闭布局" onClick={ws.close}>
+          <strong>{tr(title)}</strong>
+          {ws.external && <small>{tr('参数已独立')}</small>}
+          <button className="ws-icon" aria-label={tr('关闭布局')} onClick={ws.close}>
             <X size={16} />
           </button>
         </div>
@@ -334,12 +336,12 @@ export function LayoutMenu({ ws, desktop }: { ws: Workspace; desktop: boolean })
             {starters.map(({ title, hint, value }) => (
               <button
                 key={title}
-                title={hint}
+                title={tr(hint)}
                 aria-pressed={sameLayout(ws.layout, value)}
                 onClick={() => ws.set(value)}
               >
                 <Mini value={value} />
-                {title}
+                {tr(title)}
               </button>
             ))}
           </div>
@@ -350,8 +352,8 @@ export function LayoutMenu({ ws, desktop }: { ws: Workspace; desktop: boolean })
           ))}
           {ws.external && (!quick || part === 'panel') && (
             <div className="ws-external-actions">
-              <button onClick={ws.moveWindow}>切换屏幕</button>
-              <button onClick={ws.attach}>收回主窗</button>
+              <button onClick={ws.moveWindow}>{tr('切换屏幕')}</button>
+              <button onClick={ws.attach}>{tr('收回主窗')}</button>
             </div>
           )}
           {(!quick || part === 'tools') && (
@@ -361,28 +363,28 @@ export function LayoutMenu({ ws, desktop }: { ws: Workspace; desktop: boolean })
                 checked={ws.layout.toolNames}
                 onChange={(e) => ws.set({ toolNames: e.target.checked, hideTools: false })}
               />
-              显示工具名称
+              {tr('显示工具名称')}
             </label>
           )}
           {quick && part === 'presets' && (
-            <p>预设默认在左侧。两侧空间不足时暂时收起参数面板，关闭预设后恢复。</p>
+            <p>{tr('预设默认在左侧。两侧空间不足时暂时收起参数面板，关闭预设后恢复。')}</p>
           )}
         </div>
         {!quick && <Personal ws={ws} />}
         <footer>
-          {!ws.local && <span role="status">本次更改仅在当前窗口生效</span>}
+          {!ws.local && <span role="status">{tr('本次更改仅在当前窗口生效')}</span>}
           {quick ? (
             <button
               onClick={() => {
                 if (ws.trigger.current) ws.show('layout', ws.trigger.current)
               }}
             >
-              全部布局
+              {tr('全部布局')}
             </button>
           ) : (
-            <button onClick={() => ws.set(standard)} title="恢复本页默认布局，保留已命名的布局">
+            <button onClick={() => ws.set(standard)} title={tr('恢复本页默认布局，保留已命名的布局')}>
               <RotateCcw size={13} />
-              恢复默认
+              {tr('恢复默认')}
             </button>
           )}
         </footer>

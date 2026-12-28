@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useLayoutEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { AppWindow, Monitor, PanelRightOpen } from 'lucide-react'
@@ -45,17 +46,17 @@ export default function InspectorWindow({ ws, popup, active, blocked, children }
       }}
     >
       <div className="work ws-grid" inert={locked}>
-        <aside aria-label="独立参数面板" className="ws-panel" data-edge="window" data-folded="false">
+        <aside aria-label={tr('独立参数面板')} className="ws-panel" data-edge="window" data-folded="false">
           <div className="ws-dock-bar">
             <Monitor size={14} />
-            <strong>{active}</strong>
+            <strong>{tr(active)}</strong>
             <div className="ws-guard-shortcut" />
-            <button type="button" aria-label="切换屏幕" title="移到下一块屏幕" onClick={ws.moveWindow}>
+            <button type="button" aria-label={tr('切换屏幕')} title={tr('移到下一块屏幕')} onClick={ws.moveWindow}>
               <AppWindow size={15} />
             </button>
-            <button type="button" title="将参数面板放回主窗口" onClick={ws.attach}>
+            <button type="button" title={tr('将参数面板放回主窗口')} onClick={ws.attach}>
               <PanelRightOpen size={14} />
-              收回主窗
+              {tr('收回主窗')}
             </button>
           </div>
           {children}
@@ -63,7 +64,7 @@ export default function InspectorWindow({ ws, popup, active, blocked, children }
       </div>
       {locked && (
         <button type="button" className="ws-native-blocker" onClick={() => window.focus()}>
-          返回主窗口继续操作
+          {tr('返回主窗口继续操作')}
         </button>
       )}
     </div>,

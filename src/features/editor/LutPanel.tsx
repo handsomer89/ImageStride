@@ -1,3 +1,5 @@
+import { usePendingEdit } from '../../app/pendingEdit'
+import { tr } from '../../i18n/index'
 import { useEffect, useRef, useState } from 'react'
 import { Eye, EyeOff, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { hasLut, readCube, validLut, type LutEdit } from '../../engine/lut'
@@ -37,11 +39,24 @@ async function filters<T>(
   }
 }
 
+// readCube also runs outside React. Localize its numbered diagnostics
+// only for display, keeping the original error available on a language change.
+function lutMessage(message: string) {
+  const invalid = /^第 (\d+) 行过长或包含非法字符$/.exec(message)
+  if (invalid) return tr('第 {0} 行过长或包含非法字符', invalid[1])
+  const line = /^第 (\d+) 行 · (.+)$/.exec(message)
+  if (line) return tr('第 {0} 行 · {1}', line[1], tr(line[2]))
+  const count = /^颜色数据不完整，应有 (\d+) 行，读到 (\d+) 行$/.exec(message)
+  if (count) return tr('颜色数据不完整，应有 {0} 行，读到 {1} 行', count[1], count[2])
+  return tr(message)
+}
+
 function MyFilters({ value, onChange }: Props) {
   const file = useRef<HTMLInputElement>(null)
   const [saved, setSaved] = useState<Saved[]>([])
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(true)
+  usePendingEdit(busy)
   const [deleting, setDeleting] = useState<string>()
   const session = useRef<AbortController | null>(null)
   const change = useRef(onChange)
@@ -141,7 +156,7 @@ function MyFilters({ value, onChange }: Props) {
         ref={file}
         type="file"
         accept=".cube"
-        aria-label="选择 Cube 文件"
+        aria-label={tr('选择 Cube 文件')}
         onChange={(e) => {
           const selectedFile = e.target.files?.[0]
           e.target.value = ''
@@ -149,16 +164,16 @@ function MyFilters({ value, onChange }: Props) {
         }}
       />
       <div className="lut-library">
-        <span>我的</span>
+        <span>{tr('我的')}</span>
         <select
-          aria-label="我的滤镜"
+          aria-label={tr('我的滤镜')}
           title={value?.name}
           disabled={!saved.length || busy}
           value={selected?.id ?? ''}
           onChange={(e) => void choose(e.target.value)}
         >
           <option value="" disabled>
-            {(!selected && value?.name) || (saved.length ? '选择滤镜' : '尚未导入')}
+            {(!selected && value?.name) || (saved.length ? tr('选择滤镜') : tr('尚未导入'))}
           </option>
           {saved.map(({ id, name }) => (
             <option key={id} value={id}>
@@ -168,8 +183,8 @@ function MyFilters({ value, onChange }: Props) {
         </select>
         {selected && (
           <button
-            title="从「我的」移除，保留照片上的效果"
-            aria-label="从我的滤镜移除"
+            title={tr('从「我的」移除，保留照片上的效果')}
+            aria-label={tr('从我的滤镜移除')}
             disabled={busy}
             onClick={() => setDeleting(selected.id)}
           >
@@ -178,17 +193,17 @@ function MyFilters({ value, onChange }: Props) {
         )}
         <button disabled={busy} className="lut-import" onClick={() => file.current?.click()}>
           <Plus size={14} />
-          导入 .cube
+          {tr('导入 .cube')}
         </button>
       </div>
       {selected && deleting === selected.id && (
         <div className="lut-delete">
-          <span>仅从滤镜库移除？</span>
+          <span>{tr('仅从滤镜库移除？')}</span>
           <button disabled={busy} onClick={() => setDeleting(undefined)}>
-            取消
+            {tr('取消')}
           </button>
           <button disabled={busy} onClick={() => void remove(selected.id)}>
-            移除
+            {tr('移除')}
           </button>
         </div>
       )}
@@ -203,15 +218,11 @@ function MyFilters({ value, onChange }: Props) {
           />
         </fieldset>
       )}
-      {(!valid || message) && <p role="alert">{!valid ? '当前滤镜数据无效，请清除或重新导入。' : message}</p>}
+      {(!valid || message) && <p role="alert">{!valid ? tr('当前滤镜数据无效，请清除或重新导入。') : lutMessage(message)}</p>}
       <p>
         {value && valid
-          ? (value.enabled ? '已应用' : '已关闭') +
-            ' · ' +
-            (value.sourceSize && value.sourceSize > value.size ? value.sourceSize + '³ → ' : '') +
-            value.size +
-            '³ 网格 · 三线性插值'
-          : '本地 3D Cube · 2–65 阶 · 最大 16 MiB'}
+          ? tr('{0} · {1}{2}³ 网格 · 三线性插值', (value.enabled ? tr('已应用') : tr('已关闭')), (value.sourceSize && value.sourceSize > value.size ? value.sourceSize + '³ → ' : ''), value.size)
+          : tr('本地 3D Cube · 2–65 阶 · 最大 16 MiB')}
       </p>
     </div>
   )
@@ -232,8 +243,8 @@ export default function LutPanel(props: Props & { reveal?: boolean; onReveal?: (
           <>
             <button
               className="reset lut-toggle"
-              aria-label="启用滤镜"
-              title={value.enabled ? '关闭滤镜' : '启用滤镜'}
+              aria-label={tr('启用滤镜')}
+              title={value.enabled ? tr('关闭滤镜') : tr('启用滤镜')}
               aria-pressed={value.enabled}
               onClick={() => onChange({ ...value, enabled: !value.enabled }, true)}
             >
@@ -241,8 +252,8 @@ export default function LutPanel(props: Props & { reveal?: boolean; onReveal?: (
             </button>
             <button
               className="reset"
-              title="清除滤镜"
-              aria-label="清除滤镜"
+              title={tr('清除滤镜')}
+              aria-label={tr('清除滤镜')}
               onClick={() => onChange(undefined, true)}
             >
               <RotateCcw size={13} />

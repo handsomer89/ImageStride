@@ -1,3 +1,6 @@
+import { presetTitle } from '../presets/display'
+import { recipeWarnings } from '../presets/feedback'
+import { tr } from '../../i18n/index'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronLeft, ChevronRight, Download, FolderOpen, TriangleAlert, X } from 'lucide-react'
@@ -211,7 +214,7 @@ export default function ExportDialog({
   const [quality, setQuality] = useState(95)
   const [limit, setLimit] = useState<LimitInput>(noLimit)
   const limited = format === 'image/jpeg' && limit.enabled
-  const trialName = limited ? '试算' : '预览'
+  const trialName = tr(limited ? '试算' : '预览')
   const jpegLimit = limited ? readLimit({ value: Number(limit.value), unit: limit.unit }) : undefined
   const validLimit = !limited || !!jpegLimit
   const [edge, setEdge] = useState('2048')
@@ -359,7 +362,7 @@ export default function ExportDialog({
   function closeOrCancel() {
     if (trial.current) {
       trial.current.abort()
-      setTrialStage('正在取消' + trialName + '…')
+      setTrialStage(tr('正在取消{0}…', trialName))
       return
     }
     if (!job.current) {
@@ -385,7 +388,7 @@ export default function ExportDialog({
         setError('')
       }
     } catch {
-      setError('无法读取文件夹，请重新选择')
+      setError(tr('无法读取文件夹，请重新选择'))
     } finally {
       setPicking(false)
     }
@@ -396,7 +399,7 @@ export default function ExportDialog({
       await desktop?.revealExport(folder)
       setError('')
     } catch {
-      setError('无法打开文件夹，请检查导出位置')
+      setError(tr('无法打开文件夹，请检查导出位置'))
     }
   }
 
@@ -410,10 +413,10 @@ export default function ExportDialog({
       const prepared = await recipe?.prepare(sample, controller.signal, () => {})
       controller.signal.throwIfAborted()
       const image = await previewSource(prepared?.photo ?? sample, prepared?.decoded)
-      if (prepared?.warnings?.length) setError('预设提示 · ' + prepared.warnings.join('、'))
+      if (prepared?.warnings?.length) setError(tr('预设提示 · {0}', recipeWarnings(prepared.warnings)))
       if (dialog.current?.open) setReview(image)
     } catch {
-      setError('读取预览失败，请检查原片和编辑设置')
+      setError(tr('读取预览失败，请检查原片和编辑设置'))
     } finally {
       reviewTask.current = null
       setPreparing(false)
@@ -442,7 +445,7 @@ export default function ExportDialog({
       if (!signal.aborted) setProof({ ...meta, file })
     } catch (err) {
       if (!signal.aborted)
-        setProof({ ...meta, error: err instanceof Error ? err.message : trialName + '失败' })
+        setProof({ ...meta, error: err instanceof Error ? err.message : tr('{0}失败', trialName) })
     } finally {
       if (trial.current === controller) {
         trial.current = null
@@ -533,14 +536,14 @@ export default function ExportDialog({
         try {
           const file = await encoder.prepare(request, render, signal, (stage, ratio) => {
             advance(ratio)
-            networkStage(stage + ' · ')
+            networkStage(tr(stage) + ' · ')
           })
           if (signal.aborted) break
           blob = file.blob
           if (desktop) {
             const bytes = new Uint8Array(await blob.arrayBuffer())
             if (signal.aborted) break
-            networkStage('正在写入 · ')
+            networkStage(tr('正在写入 · '))
             // A write already in flight must finish and count towards the saved photos.
             const actual = await desktop.writeExport(folder, name, bytes)
             if (file.warnings?.length) incomplete++
@@ -568,7 +571,7 @@ export default function ExportDialog({
       if (job.current !== controller) return
       refresh(true)
       if (signal.aborted && !desktop) {
-        setMessage('导出已取消')
+        setMessage(tr('导出已取消'))
         return
       }
       if (success.length) {
@@ -582,31 +585,28 @@ export default function ExportDialog({
         const remaining = batch.filter(({ photo }) => !saved.has(photo.id))
         setFailed(remaining.map(({ photo }) => photo.id))
         setPaused(true)
-        setMessage('已取消，已导出 ' + saved.size + ' 张，剩余 ' + remaining.length + ' 张')
+        setMessage(tr('已取消，已导出 {0} 张，剩余 {1} 张', saved.size, remaining.length))
         publish('paused')
         return
       }
       setFailed(skipped)
       if (skipped.length) {
         const summary = desktop
-          ? '已导出 ' + saved.size + ' 张，'
+          ? tr('已导出 {0} 张，', saved.size)
           : success.length
-            ? success.length + ' 张已发起下载，'
+            ? tr('{0} 张已发起下载，', success.length)
             : ''
         const first = batch.find(({ photo }) => photo.id === skipped[0])!
         setError(
-          summary +
-            skipped.length +
-            ' 张失败' +
-            (desktop ? '' : '。' + first.name + ' · ' + errors.get(skipped[0])),
+          tr('{0}{1} 张失败{2}', summary, skipped.length, desktop ? '' : tr('。{0} · {1}', first.name, tr(errors.get(skipped[0])))),
         )
         publish('failed')
       } else {
         setDone(true)
         const kept = updateLibrary({ ...library, last: settings })
-        const result = desktop ? '已导出 ' + saved.size + ' 张照片' : '已发起下载，请在浏览器下载列表中查看'
-        const note = incomplete ? ' · ' + incomplete + ' 张有预设提示' : ''
-        setMessage(result + note + (kept ? '' : ' · 本机未能记住此次参数'))
+        const result = desktop ? tr('已导出 {0} 张照片', saved.size) : tr('已发起下载，请在浏览器下载列表中查看')
+        const note = incomplete ? tr(' · {0} 张有预设提示', incomplete) : ''
+        setMessage(result + note + (kept ? '' : tr(' · 本机未能记住此次参数')))
         publish('done')
       }
     } catch (err) {
@@ -637,7 +637,7 @@ export default function ExportDialog({
     <dialog
       ref={dialog}
       className="ex-dialog"
-      aria-label="导出照片"
+      aria-label={tr('导出照片')}
       onKeyDown={(e) => e.stopPropagation()}
       onKeyUp={(e) => e.stopPropagation()}
       onCancel={(e) => {
@@ -647,10 +647,10 @@ export default function ExportDialog({
       }}
     >
       <header className="ex-header">
-        <strong>{tracking ? '导出列表' : '导出照片'}</strong>
-        <span className="ex-summary" title={source.projectName + (look ? ' · ' + look.preset.name : '')}>
-          {tracking ? source.projectName + ' · ' + count + ' 张' : '已选 ' + count + ' 张'}
-          {look && <span className="ex-look-name"> · {look.preset.name}</span>}
+        <strong>{tracking ? tr('导出列表') : tr('导出照片')}</strong>
+        <span className="ex-summary" title={source.projectName + (look ? ' · ' + presetTitle(look.preset) : '')}>
+          {tracking ? tr('{0} · {1} 张', source.projectName, count) : tr('已选 {0} 张', count)}
+          {look && <span className="ex-look-name"> · {presetTitle(look.preset)}</span>}
         </span>
         {tracking && !progress && !done && !trialStage && (
           <button
@@ -666,7 +666,7 @@ export default function ExportDialog({
               setAdjusting(!adjusting)
             }}
           >
-            {adjusting ? '返回列表' : '调整剩余项'}
+            {adjusting ? tr('返回列表') : tr('调整剩余项')}
           </button>
         )}
         <button
@@ -674,12 +674,12 @@ export default function ExportDialog({
           className="ex-close"
           aria-label={
             trialStage
-              ? '停止' + trialName
+              ? tr('停止{0}', trialName)
               : tracking && !done
-                ? '收起导出列表'
+                ? tr('收起导出列表')
                 : progress
-                  ? '取消导出'
-                  : '关闭'
+                  ? tr('取消导出')
+                  : tr('关闭')
           }
           onClick={dismiss}
         >
@@ -704,20 +704,20 @@ export default function ExportDialog({
       )}
       {desktop && (
         <div className="ex-destination">
-          <span>导出位置</span>
-          <div title={folder}>{folder || '请选择本地文件夹'}</div>
+          <span>{tr('导出位置')}</span>
+          <div title={folder}>{folder || tr('请选择本地文件夹')}</div>
           <button
             type="button"
             onClick={done ? showFolder : chooseFolder}
             disabled={picking || !!progress || preparing}
           >
             <FolderOpen size={15} />
-            {done ? '打开文件夹' : folder ? '更改文件夹' : '选择文件夹'}
+            {tr(done ? '打开文件夹' : folder ? '更改文件夹' : '选择文件夹')}
           </button>
         </div>
       )}
       <div className="ex-body">
-        <section className="ex-preview" aria-label="导出预览">
+        <section className="ex-preview" aria-label={tr('导出预览')}>
           <div
             className="ex-image"
             aria-label={photo.name}
@@ -736,18 +736,18 @@ export default function ExportDialog({
                   file={currentProof.file}
                   name={filename}
                   quality={quality}
-                  look={look?.preset.name}
+                  look={look && presetTitle(look.preset)}
                   disabled={preparing || !!progress || picking || done || !!receipt}
                 />
               </>
             ) : !listing && !receipt && !done ? (
-              <small className="ex-look-thumb">缩略图仅供构图与调色参考</small>
+              <small className="ex-look-thumb">{tr('缩略图仅供构图与调色参考')}</small>
             ) : null}
           </div>
           {!listing && count > 1 && (
             <div className="ex-step">
               <button
-                aria-label="上一张"
+                aria-label={tr('上一张')}
                 disabled={preparing || current === 0}
                 onClick={() => setIndex(current - 1)}
               >
@@ -755,7 +755,7 @@ export default function ExportDialog({
               </button>
               {current + 1} / {count}
               <button
-                aria-label="下一张"
+                aria-label={tr('下一张')}
                 disabled={preparing || current + 1 === count}
                 onClick={() => setIndex(current + 1)}
               >
@@ -771,7 +771,7 @@ export default function ExportDialog({
           </span>
           {!listing && !currentProof?.file && photo.cropNote && (
             <small role="status" className="ex-look-warning">
-              {photo.cropNote}
+              {tr(photo.cropNote)}
             </small>
           )}
           {!limited && !listing && !receipt && !done && !currentProof?.file && (
@@ -779,52 +779,52 @@ export default function ExportDialog({
               className={usesLargeModel(photo) ? 'ex-look-try is-intensive' : 'ex-look-try'}
               disabled={!valid || preparing || !!progress || picking}
               onClick={previewOutput}
-              title="按当前输出设置渲染本张，不写入文件"
+              title={tr('按当前输出设置渲染本张，不写入文件')}
             >
-              预览本张
+              {tr('预览本张')}
             </button>
           )}
           {fileBytes !== undefined && (
-            <small className="ex-proof" title={fileBytes + ' 字节'} aria-live="polite">
-              {receipt ? '已写入' : trialName} {fileSize(fileBytes)}
-              {fileQuality !== undefined && ' · 质量 ' + fileQuality + '%'}
+            <small className="ex-proof" title={tr('{0} 字节', fileBytes)} aria-live="polite">
+              {receipt ? tr('已写入') : trialName} {fileSize(fileBytes)}
+              {fileQuality !== undefined && tr(' · 质量 {0}%', fileQuality)}
             </small>
           )}
           {currentProof?.error && (
             <small role="alert" className="ex-proof">
-              {currentProof.error}
+              {tr(currentProof.error)}
             </small>
           )}
           {!!currentProof?.file?.warnings?.length && (
             <small role="status" className="ex-look-warning">
-              预设提示 · {currentProof.file.warnings.join('、')}
+              {tr('预设提示 ·')} {recipeWarnings(currentProof.file.warnings)}
             </small>
           )}
           {listing && (
-            <div className="ex-list ex-source" role="group" aria-label="批量命名预览">
+            <div className="ex-list ex-source" role="group" aria-label={tr('批量命名预览')}>
               <div>
-                <strong>原文件</strong>
-                {renamed > 0 && <small>{renamed} 张同名已编号</small>}
+                <strong>{tr('原文件')}</strong>
+                {renamed > 0 && <small>{tr('{0} 张同名已编号', renamed)}</small>}
               </div>
               <span title={photo.name}>{photo.name}</span>
             </div>
           )}
           {!listing && count > 1 && (
-            <div className="ex-list" role="group" aria-label="批量命名预览">
+            <div className="ex-list" role="group" aria-label={tr('批量命名预览')}>
               <div>
-                <strong>{done ? '已导出文件' : '命名预览'}</strong>
-                {renamed > 0 && <small>{renamed} 张同名已编号</small>}
+                <strong>{tr(done ? '已导出文件' : '命名预览')}</strong>
+                {renamed > 0 && <small>{tr('{0} 张同名已编号', renamed)}</small>}
                 {count > pageSize && (
                   <>
                     <button
-                      aria-label="上一组文件名"
+                      aria-label={tr('上一组文件名')}
                       disabled={preparing || !offset}
                       onClick={() => setIndex(offset - pageSize)}
                     >
                       <ChevronLeft size={15} />
                     </button>
                     <button
-                      aria-label="下一组文件名"
+                      aria-label={tr('下一组文件名')}
                       disabled={preparing || offset + pageSize >= count}
                       onClick={() => setIndex(offset + pageSize)}
                     >
@@ -848,7 +848,7 @@ export default function ExportDialog({
                   >
                     <span>{i + 1}</span>
                     <span>{actual}</span>
-                    {saved && <Check size={13} aria-label="已写入" />}
+                    {saved && <Check size={13} aria-label={tr('已写入')} />}
                   </button>
                 )
               })}
@@ -889,16 +889,16 @@ export default function ExportDialog({
             {transparent && (
               <small>
                 {count > 1
-                  ? '选中照片含透明区域，整批使用 PNG 保留透明度'
-                  : '透明背景将使用 PNG 格式保留透明度'}
+                  ? tr('选中照片含透明区域，整批使用 PNG 保留透明度')
+                  : tr('透明背景将使用 PNG 格式保留透明度')}
               </small>
             )}
             <div className="ex-field">
-              <span>图片格式</span>
+              <span>{tr('图片格式')}</span>
               <div className="ex-segment">
                 <button
                   disabled={transparent}
-                  title={transparent ? '包含透明背景，请使用 PNG' : undefined}
+                  title={transparent ? tr('包含透明背景，请使用 PNG') : undefined}
                   aria-pressed={format === 'image/jpeg'}
                   onClick={() => setFormat('image/jpeg')}
                 >
@@ -910,7 +910,7 @@ export default function ExportDialog({
               </div>
             </div>
             <div className="ex-field">
-              <span>{limited ? '质量上限' : '图片质量'}</span>
+              <span>{limited ? tr('质量上限') : tr('图片质量')}</span>
               {format === 'image/jpeg' ? (
                 <div className="ex-quality">
                   <input
@@ -918,13 +918,13 @@ export default function ExportDialog({
                     min="1"
                     max="100"
                     value={quality}
-                    aria-label={limited ? '质量上限' : '图片质量'}
+                    aria-label={limited ? tr('质量上限') : tr('图片质量')}
                     onChange={(e) => setQuality(Number(e.target.value))}
                   />
                   <output>{quality}%</output>
                 </div>
               ) : (
-                <small>无损压缩 · 不限制文件大小</small>
+                <small>{tr('无损压缩 · 不限制文件大小')}</small>
               )}
             </div>
             {format === 'image/jpeg' && (
@@ -940,37 +940,37 @@ export default function ExportDialog({
             )}
             <hr />
             <label className="ex-field">
-              <span>输出尺寸</span>
+              <span>{tr('输出尺寸')}</span>
               <select
-                aria-label="输出尺寸"
+                aria-label={tr('输出尺寸')}
                 value={enlarge ? 'double' : sizeMode}
                 onChange={(e) => changeSize(e.target.value as OutputSize | 'double')}
               >
                 {configured.length > 0 && (
                   <option value="saved" disabled={!usable}>
-                    按照片设置 · {configured.length} 张放大 2 倍
+                    {tr('按照片设置 · {0} 张放大 2 倍', configured.length)}
                   </option>
                 )}
-                <option value="full">原尺寸</option>
-                <option value="edge">限制长边</option>
+                <option value="full">{tr('原尺寸')}</option>
+                <option value="edge">{tr('限制长边')}</option>
                 {desktop && (
                   <option value="double" disabled={!capable}>
-                    放大 2 倍
+                    {tr('放大 2 倍')}
                   </option>
                 )}
               </select>
             </label>
             {enlarge && (
               <div className="ex-field">
-                <span>放大方式</span>
-                <div className="ex-segment" role="group" aria-label="放大方式">
+                <span>{tr('放大方式')}</span>
+                <div className="ex-segment" role="group" aria-label={tr('放大方式')}>
                   <button
                     type="button"
                     aria-pressed={!enhance}
                     onClick={() => changeSize('classic')}
-                    title="双三次插值"
+                    title={tr('双三次插值')}
                   >
-                    经典放大
+                    {tr('经典放大')}
                   </button>
                   <button
                     type="button"
@@ -982,45 +982,40 @@ export default function ExportDialog({
                         : onModels?.(preferred('upscale').selected.id === 'quick' ? 'quick' : 'detail')
                     }
                   >
-                    {ready ? 'AI 超清' : '安装 AI 超清'}
+                    {ready ? tr('AI 超清') : tr('安装 AI 超清')}
                   </button>
                 </div>
               </div>
             )}
             {enhance && ready && (
               <div className="ex-field">
-                <span>增强方式</span>
+                <span>{tr('增强方式')}</span>
                 <div className="ex-segment">
                   <button type="button" aria-pressed={!zoned} onClick={() => setZoned(false)}>
-                    全图增强
+                    {tr('全图增强')}
                   </button>
                   <button
                     type="button"
                     aria-pressed={zoned}
                     onClick={() => (zoneReady ? setZoned(true) : onModels?.('segment'))}
-                    title={zoneReady ? '分别调整面部、身体和背景' : '打开模型中心安装智能选区'}
+                    title={zoneReady ? tr('分别调整面部、身体和背景') : tr('打开模型中心安装智能选区')}
                   >
-                    {zoneReady ? '分区增强' : '安装智能选区'}
+                    {zoneReady ? tr('分区增强') : tr('安装智能选区')}
                   </button>
                 </div>
               </div>
             )}
             {savedSize ? (
               <div className="ex-field">
-                <span>当前照片</span>
+                <span>{tr('当前照片')}</span>
                 <small>
                   {!setting
-                    ? '保留原尺寸'
+                    ? tr('保留原尺寸')
                     : setting.model === 'bicubic'
-                      ? '经典放大 · 2 倍'
+                      ? tr('经典放大 · 2 倍')
                       : setting.regions
-                        ? '人脸 ' +
-                          setting.regions.face +
-                          ' · 身体 ' +
-                          setting.regions.body +
-                          ' · 背景 ' +
-                          setting.regions.background
-                        : '全图增强 ' + setting.strength + '%'}
+                        ? tr('人脸 {0} · 身体 {1} · 背景 {2}', setting.regions.face, setting.regions.body, setting.regions.background)
+                        : tr('全图增强 {0}%', setting.strength)}
                 </small>
               </div>
             ) : enhance && ready && zoned ? (
@@ -1033,10 +1028,10 @@ export default function ExportDialog({
                   ] as const
                 ).map(([key, label]) => (
                   <label key={key} className="ex-field">
-                    <span>{label}</span>
+                    <span>{tr(label)}</span>
                     <div className="ex-quality">
                       <input
-                        aria-label={label + '超清强度'}
+                        aria-label={tr('{0}超清强度', tr(label))}
                         type="range"
                         min={0}
                         max={100}
@@ -1050,11 +1045,11 @@ export default function ExportDialog({
               </div>
             ) : (enhance && ready) || resize ? (
               <div className="ex-field">
-                <span>{enhance ? '超清强度' : '长边'}</span>
+                <span>{enhance ? tr('超清强度') : tr('长边')}</span>
                 {enhance ? (
                   <div className="ex-quality">
                     <input
-                      aria-label="超清强度"
+                      aria-label={tr('超清强度')}
                       type="range"
                       min={0}
                       max={100}
@@ -1066,7 +1061,7 @@ export default function ExportDialog({
                 ) : (
                   <div className="ex-edge">
                     <input
-                      aria-label="长边像素"
+                      aria-label={tr('长边像素')}
                       type="number"
                       min="1"
                       max="65535"
@@ -1074,13 +1069,13 @@ export default function ExportDialog({
                       aria-invalid={!validEdge}
                       onChange={(e) => setEdge(e.target.value)}
                     />
-                    <small>px · 不放大</small>
+                    <small>{tr('px · 不放大')}</small>
                   </div>
                 )}
               </div>
             ) : null}
             {desktop && !capable && (
-              <small>统一放大要求每张照片裁剪后不超过 838 万像素，长边不超过 5120 像素。</small>
+              <small>{tr('统一放大要求每张照片裁剪后不超过 838 万像素，长边不超过 5120 像素。')}</small>
             )}
             {desktop && noiseMissing.length > 0 && onModels && (
               <button
@@ -1088,61 +1083,61 @@ export default function ExportDialog({
                 className="ex-models"
                 onClick={() => onModels(noiseMissing[0].edit.develop?.model ?? 'denoise')}
               >
-                {noiseMissing.length} 张照片缺少原降噪模型，点击补装
+                {tr('{0} 张照片缺少原降噪模型，点击补装', noiseMissing.length)}
               </button>
             )}
             {configured.length > 0 && !usable && !enlarge && (
               <small className="ex-warning">
-                有照片的超清设置暂不可用，请检查模型与裁剪尺寸。可选择原尺寸导出。
+                {tr('有照片的超清设置暂不可用，请检查模型与裁剪尺寸。可选择原尺寸导出。')}
               </small>
             )}
             {setting && setting.model !== 'bicubic' && validSize && previewSource && !receipt && (
               <button
                 className="ex-review is-intensive"
                 onClick={openReview}
-                title="调用 AI 超清模型预览局部"
+                title={tr('调用 AI 超清模型预览局部')}
               >
-                {preparing ? '正在读取原图…' : '预览细节'}
+                {preparing ? tr('正在读取原图…') : tr('预览细节')}
               </button>
             )}
             <hr />
             <label className="ex-field">
-              <span>文件命名</span>
+              <span>{tr('文件命名')}</span>
               <select
                 value={custom ? 'base' : 'suffix'}
                 onChange={(e) => setCustom(e.target.value === 'base')}
               >
-                <option value="suffix">原文件名 + 后缀</option>
-                <option value="base">{count > 1 ? '自定义名称 + 序号' : '自定义名称'}</option>
+                <option value="suffix">{tr('原文件名 + 后缀')}</option>
+                <option value="base">{count > 1 ? tr('自定义名称 + 序号') : tr('自定义名称')}</option>
               </select>
             </label>
             <label className="ex-field">
-              <span>{custom ? '名称' : '后缀'}</span>
+              <span>{custom ? tr('名称') : tr('后缀')}</span>
               <input
                 type="text"
                 maxLength={48}
                 value={custom ? base : suffix}
-                placeholder={custom ? 'ImageStride' : '可留空'}
+                placeholder={custom ? 'ImageStride' : tr('可留空')}
                 onChange={(e) => (custom ? setBase(e.target.value) : setSuffix(e.target.value))}
               />
             </label>
             {custom && count > 1 && (
               <div className="ex-field">
-                <span>起始序号</span>
+                <span>{tr('起始序号')}</span>
                 <div className="ex-sequence">
                   <input
                     type="number"
                     min="1"
                     max="999999"
                     value={first}
-                    aria-label="起始序号"
+                    aria-label={tr('起始序号')}
                     aria-invalid={!validSequence}
                     onChange={(e) => setFirst(e.target.value)}
                   />
-                  <select aria-label="序号位数" value={digits} onChange={(e) => setDigits(+e.target.value)}>
+                  <select aria-label={tr('序号位数')} value={digits} onChange={(e) => setDigits(+e.target.value)}>
                     {[1, 2, 3, 4, 5, 6].map((n) => (
                       <option key={n} value={n}>
-                        {n === 1 ? '不补零' : n + ' 位数'}
+                        {n === 1 ? tr('不补零') : tr('{0} 位数', n)}
                       </option>
                     ))}
                   </select>
@@ -1155,19 +1150,13 @@ export default function ExportDialog({
       <footer className="ex-footer">
         <div className="ex-status" role="status">
           {trialStage ? (
-            <span>{trialStage}</span>
+            <span>{tr(trialStage)}</span>
           ) : progress ? (
             <div className="ex-progress">
               <div>
                 {stopping
-                  ? '正在取消…'
-                  : progress.done +
-                    1 +
-                    ' / ' +
-                    progress.total +
-                    '　' +
-                    (networkProgress || (progress.detail ? '超清 ' + Math.round(ratio * 100) + '% · ' : '')) +
-                    progress.name}
+                  ? tr('正在取消…')
+                  : progress.done + 1 + ' / ' + progress.total + '　' + (networkProgress || (progress.detail ? tr('超清 {0}%', Math.round(ratio * 100)) + ' · ' : '')) + progress.name}
               </div>
               <progress value={progress.done + ratio} max={progress.total} />
             </div>
@@ -1175,63 +1164,63 @@ export default function ExportDialog({
             <span className="ex-warning">
               <TriangleAlert size={15} />
               {!validLimit
-                ? '请填写有效的文件大小，至少为 1 字节'
+                ? tr('请填写有效的文件大小，至少为 1 字节')
                 : !validEdge
-                  ? '长边须为 1 至 65535 的整数'
+                  ? tr('长边须为 1 至 65535 的整数')
                   : !validSequence
-                    ? '起始序号须为 1 至 999999 的整数'
+                    ? tr('起始序号须为 1 至 999999 的整数')
                     : !validSize
                       ? capable
-                        ? '超清模型不可用，请检查模型或选择经典放大'
-                        : '当前裁剪不支持放大，请更换输出尺寸'
-                      : error}
+                        ? tr('超清模型不可用，请检查模型或选择经典放大')
+                        : tr('当前裁剪不支持放大，请更换输出尺寸')
+                      : tr(error)}
             </span>
           ) : (
             <span>
               {done ? <Check size={15} /> : <Download size={15} />}
-              {message ||
+              {tr(message) ||
                 (desktop
-                  ? '同名文件自动编号，保留已有文件'
+                  ? tr('同名文件自动编号，保留已有文件')
                   : count > 1
-                    ? '打包为 ZIP，下载到本机'
-                    : '通过浏览器下载到本机')}
+                    ? tr('打包为 ZIP，下载到本机')
+                    : tr('通过浏览器下载到本机'))}
             </span>
           )}
         </div>
         {!done && (
           <button className="ex-secondary" disabled={stopping} onClick={closeOrCancel}>
-            {trialStage ? '取消' + trialName : progress ? '取消导出' : tracking ? '结束任务' : '取消'}
+            {trialStage ? tr('取消{0}', trialName) : progress ? tr('取消导出') : tracking ? tr('结束任务') : tr('取消')}
           </button>
         )}
         {desktop && !tracking && (
           <button
             className={intensive ? 'ex-secondary is-intensive' : 'ex-secondary'}
-            title={intensiveHint}
+            title={tr(intensiveHint)}
             disabled={blocked}
             onClick={() => start(true)}
           >
-            后台导出
+            {tr('后台导出')}
           </button>
         )}
         {tracking && !done && !trialStage && (
           <button className={progress ? 'ex-primary' : 'ex-secondary'} onClick={onMinimize}>
-            继续编辑
+            {tr('继续编辑')}
           </button>
         )}
         {!progress && (
           <button
             className={intensive ? 'ex-primary is-intensive' : 'ex-primary'}
-            title={intensiveHint}
+            title={tr(intensiveHint)}
             disabled={!done && blocked}
             onClick={done ? closeOrCancel : () => start()}
           >
             {done
-              ? '完成'
+              ? tr('完成')
               : paused
-                ? '继续导出 ' + failed.length + ' 张'
+                ? tr('继续导出 {0} 张', failed.length)
                 : failed.length
-                  ? '重试失败项'
-                  : '导出 ' + count + ' 张'}
+                  ? tr('重试失败项')
+                  : tr('导出 {0} 张', count)}
           </button>
         )}
       </footer>

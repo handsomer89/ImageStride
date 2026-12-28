@@ -98,6 +98,9 @@
   gap: 12px;
   align-items: center;
 }
+.mc-main:lang(en) {
+  grid-template-columns: minmax(0, 1fr) 82px 86px 148px;
+}
 .mc-main label {
   gap: 11px;
   cursor: pointer;

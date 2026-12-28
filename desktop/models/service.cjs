@@ -1,3 +1,4 @@
+const { tr } = require('../locale.cjs')
 const path = require('node:path')
 const fs = require('node:fs')
 const { createInference } = require('../ai/client.cjs')
@@ -44,12 +45,12 @@ function createModelService({ app, dialog, utilityProcess, win, compact }) {
       const target = definition(id)
       const result = await dialog.showMessageBox(win, {
         type: 'question',
-        title: '移除本地模型',
-        message: '移除「' + target.name + '」？',
+        title: tr('移除本地模型'),
+        message: tr('移除「{0}」？', tr(target.name)),
         detail: ['drunet', 'denoise', 'detail', 'quick'].includes(id)
-          ? '使用此模型的照片将保留参数。再次查看完整效果或导出成片前，需要重新下载或导入对应模型。'
-          : '已保存的人像定位、修补和蒙版仍可使用。重新计算和处理新照片时需要重新下载或导入该模型。',
-        buttons: ['取消', '移除'],
+          ? tr('使用此模型的照片将保留参数。再次查看完整效果或导出成片前，需要重新下载或导入对应模型。')
+          : tr('已保存的人像定位、修补和蒙版仍可使用。重新计算和处理新照片时需要重新下载或导入该模型。'),
+        buttons: [tr('取消'), tr('移除')],
         cancelId: 0,
         defaultId: 0,
       })
@@ -60,16 +61,16 @@ function createModelService({ app, dialog, utilityProcess, win, compact }) {
     modelImport: async (id) => {
       const model = definition(id)
       const result = await dialog.showOpenDialog(win, {
-        title: '导入模型 · ' + model.file,
+        title: tr('导入模型 ·') + ' ' + model.file,
         properties: ['openFile'],
-        filters: [{ name: model.name, extensions: [path.extname(model.file).slice(1)] }],
+        filters: [{ name: tr(model.name), extensions: [path.extname(model.file).slice(1)] }],
       })
       if (!result.canceled && result.filePaths[0]) return store.importFile(id, result.filePaths[0])
     },
     modelImportFolder: async () => {
       const result = await dialog.showOpenDialog(win, {
-        title: '导入文件夹内的已知模型',
-        buttonLabel: '校验并导入',
+        title: tr('导入文件夹内的已知模型'),
+        buttonLabel: tr('校验并导入'),
         properties: ['openDirectory'],
       })
       const root = result.filePaths[0]

@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type PointerEvent, type Ref } from 'react'
 import { Hand, Maximize, Minus, Plus } from 'lucide-react'
 import {
@@ -265,7 +266,7 @@ export default function HealingSurface({
         ref={stage}
         tabIndex={0}
         role="group"
-        aria-label="修复画布"
+        aria-label={tr('修复画布')}
         style={{
           cursor: hand
             ? drag.current
@@ -294,7 +295,7 @@ export default function HealingSurface({
         <canvas
           className="hs-image"
           ref={photo}
-          aria-label="修复预览"
+          aria-label={tr('修复预览')}
           width={raw.width}
           height={raw.height}
           style={{
@@ -312,28 +313,28 @@ export default function HealingSurface({
           width={Math.ceil(box.width * box.dpr)}
           height={Math.ceil(box.height * box.dpr)}
         />
-        {held && <span className="hs-before">修复前</span>}
+        {held && <span className="hs-before">{tr('修复前')}</span>}
       </div>
       <div className="hs-zoom">
         <span>
-          预览 {raw.width} × {raw.height}
+          {tr('预览')} {raw.width} × {raw.height}
         </span>
-        <button aria-pressed={hand} title="拖动画面（H）" onClick={onHand}>
+        <button aria-pressed={hand} title={tr('拖动画面（H）')} onClick={onHand}>
           <Hand size={15} />
-          抓手
+          {tr('抓手')}
         </button>
         <i />
-        <button aria-label="缩小" onClick={() => zoom('out')}>
+        <button aria-label={tr('缩小')} onClick={() => zoom('out')}>
           <Minus size={15} />
         </button>
         <output>{Math.round(frame.scale * box.dpr * 100)}%</output>
-        <button aria-label="放大" onClick={() => zoom('in')}>
+        <button aria-label={tr('放大')} onClick={() => zoom('in')}>
           <Plus size={15} />
         </button>
         <i />
         <button aria-pressed={!view.zoom} onClick={() => zoom(0)}>
           <Maximize size={14} />
-          适应
+          {tr('适应')}
         </button>
         <button aria-pressed={view.zoom === 1} onClick={() => zoom(1)}>
           100%

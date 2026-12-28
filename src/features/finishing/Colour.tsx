@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useState } from 'react'
 import {
   defaultFinish,
@@ -45,13 +46,13 @@ export function Selective({ value, onChange }: Block<FinishSettings['selective']
   const [range, choose] = useState<Range>('red')
   return (
     <>
-      <div className="fin-ranges" role="group" aria-label="可选颜色范围">
+      <div className="fin-ranges" role="group" aria-label={tr('可选颜色范围')}>
         {ranges.map((k) => (
           <button
             type="button"
             key={k}
-            aria-label={'选择' + names[k] + '范围'}
-            title={names[k]}
+            aria-label={tr('选择{0}范围', tr(names[k]))}
+            title={tr(names[k])}
             aria-pressed={range === k}
             onClick={() => choose(k)}
           >
@@ -61,22 +62,22 @@ export function Selective({ value, onChange }: Block<FinishSettings['selective']
         ))}
       </div>
       <div className="fin-row">
-        <span className="fin-current-name">{names[range]}</span>
-        <div className="fin-segment" role="group" aria-label="可选颜色调整方式">
+        <span className="fin-current-name">{tr(names[range])}</span>
+        <div className="fin-segment" role="group" aria-label={tr('可选颜色调整方式')}>
           {[true, false].map((relative) => (
             <button
               key={String(relative)}
               type="button"
               aria-pressed={relative === value.relative}
-              title={relative ? '按通道剩余空间调整，过渡更柔和' : '按选区权重直接增减颜色值'}
+              title={relative ? tr('按通道剩余空间调整，过渡更柔和') : tr('按选区权重直接增减颜色值')}
               onClick={() => onChange({ ...value, relative }, relative ? '相对可选颜色' : '绝对可选颜色')}
             >
-              {relative ? '相对' : '绝对'}
+              {relative ? tr('相对') : tr('绝对')}
             </button>
           ))}
         </div>
         <Reset
-          title={names[range] + '范围'}
+          title={tr('{0}范围', tr(names[range]))}
           active={hasInk(value[range])}
           onClick={() =>
             onChange({ ...value, [range]: defaults.selective[range] }, '重置' + names[range] + '范围')
@@ -90,6 +91,7 @@ export function Selective({ value, onChange }: Block<FinishSettings['selective']
             key={k}
             name={name}
             full={'可选颜色 ' + names[range] + ' ' + name}
+            accessibleName={tr('可选颜色 {0} {1}', tr(names[range]), tr(name))}
             value={value[range][k]}
             bg={gradient(a, b)}
             update={(n, title) => onChange({ ...value, [range]: { ...value[range], [k]: n } }, title)}
@@ -119,7 +121,7 @@ export function Calibration({ value, onChange }: Block<FinishSettings['calibrati
             <div className="fin-row">
               <span className="fin-primary">
                 <i style={{ background: swatch[k] }} />
-                {name}
+                {tr(name)}
               </span>
               <Reset
                 title={name}
@@ -130,6 +132,7 @@ export function Calibration({ value, onChange }: Block<FinishSettings['calibrati
             <Control
               name="色相"
               full={name + '色相'}
+              accessibleName={tr('{0}色相', tr(name))}
               value={primary.hue}
               bg={gradient(hues[k][0], hues[k][1])}
               update={(n, title) => onChange({ ...value, [k]: { ...primary, hue: n } }, title)}
@@ -137,6 +140,7 @@ export function Calibration({ value, onChange }: Block<FinishSettings['calibrati
             <Control
               name="饱和度"
               full={name + '饱和度'}
+              accessibleName={tr('{0}饱和度', tr(name))}
               value={primary.saturation}
               bg={gradient('#777', swatch[k])}
               update={(n, title) => onChange({ ...value, [k]: { ...primary, saturation: n } }, title)}

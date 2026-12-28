@@ -1,3 +1,5 @@
+import { labelList, presetTitle } from './display'
+import { tr } from '../../i18n/index'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronsLeftRight } from 'lucide-react'
@@ -16,12 +18,12 @@ export function PreviewPair({ preview, label, interactive = true }: Props) {
   const valid = useMemo(() => validPreview(preview), [preview])
   useLayoutEffect(() => slide(50), [label])
   if (!valid || !preview || broken === preview)
-    return <div className="lb-preview-pair is-empty">无预览图</div>
+    return <div className="lb-preview-pair is-empty">{tr('无预览图')}</div>
   return (
     <div
       className="lb-preview-pair"
       role={interactive ? 'group' : 'img'}
-      aria-label={label ? label + ' · 处理前后对比' : '处理前后对比'}
+      aria-label={label ? tr('{0} · 处理前后对比', label) : tr('处理前后对比')}
     >
       <div className="lb-preview-split">
         <img alt="" draggable={false} src={preview.after} onError={() => reject(preview)} />
@@ -39,15 +41,15 @@ export function PreviewPair({ preview, label, interactive = true }: Props) {
             min={0}
             max={100}
             value={position}
-            aria-label="前后对比"
-            aria-valuetext={'处理前 ' + position + '%，处理后 ' + (100 - position) + '%'}
+            aria-label={tr('前后对比')}
+            aria-valuetext={tr('处理前 {0}%，处理后 {1}%', position, (100 - position))}
             onChange={(e) => slide(Number(e.target.value))}
             onDoubleClick={() => slide(50)}
           />
         )}
       </div>
-      <span hidden={position < 20}>处理前</span>
-      <span hidden={position > 80}>处理后</span>
+      <span hidden={position < 20}>{tr('处理前')}</span>
+      <span hidden={position > 80}>{tr('处理后')}</span>
     </div>
   )
 }
@@ -73,12 +75,12 @@ export function PreviewHint({ anchor, item, action }: { anchor: HTMLElement; ite
   return createPortal(
     <div ref={panel} role="tooltip" className="lb-preview-hint">
       <div>
-        <strong>{preset.name}</strong>
-        <span>{kindLabels[kind]}</span>
+        <strong>{presetTitle(preset)}</strong>
+        <span>{tr(kindLabels[kind])}</span>
       </div>
-      <PreviewPair preview={preset.preview} label={preset.name} interactive={false} />
-      <p>{presetIncludes(preset).join('、')}</p>
-      <small>{action} · 右键管理</small>
+      <PreviewPair preview={preset.preview} label={presetTitle(preset)} interactive={false} />
+      <p>{labelList(presetIncludes(preset))}</p>
+      <small>{tr(action)} {tr('· 右键管理')}</small>
     </div>,
     anchor.ownerDocument.body,
   )

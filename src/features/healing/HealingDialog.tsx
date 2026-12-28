@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Brush, Eye, Redo2, RotateCcw, Undo2, X } from 'lucide-react'
@@ -160,7 +161,7 @@ export default function HealingDialog({ image, strokes, mode: initial, onApply, 
     <dialog
       className="healing-dialog"
       ref={dialog}
-      aria-label="手动精修"
+      aria-label={tr('手动精修')}
       onCancel={(e) => {
         e.preventDefault()
         close()
@@ -174,33 +175,33 @@ export default function HealingDialog({ image, strokes, mode: initial, onApply, 
     >
       <header className="hs-header">
         <Brush size={18} />
-        <strong>手动精修</strong>
-        <span>{tools[mode].name}</span>
+        <strong>{tr('手动精修')}</strong>
+        <span>{tr(tools[mode].name)}</span>
         <div className="hs-tools">
           <button
-            aria-label="撤销"
-            title="撤销 (Ctrl+Z)"
+            aria-label={tr('撤销')}
+            title={tr('撤销 (Ctrl+Z)')}
             disabled={!session.undo}
             onClick={() => session.jump(-1)}
           >
             <Undo2 size={17} />
           </button>
           <button
-            aria-label="重做"
-            title="重做 (Ctrl+Y)"
+            aria-label={tr('重做')}
+            title={tr('重做 (Ctrl+Y)')}
             disabled={!session.redo}
             onClick={() => session.jump(1)}
           >
             <Redo2 size={17} />
           </button>
           <i />
-          <button aria-label="清空笔画" disabled={!session.strokes.length} onClick={session.clear}>
+          <button aria-label={tr('清空笔画')} disabled={!session.strokes.length} onClick={session.clear}>
             <RotateCcw size={15} />
-            清空
+            {tr('清空')}
           </button>
           <button
             aria-pressed={held}
-            title="按住空格查看修复前的照片"
+            title={tr('按住空格查看修复前的照片')}
             onPointerDown={(e) => {
               if (e.button === 0) {
                 e.preventDefault()
@@ -220,10 +221,10 @@ export default function HealingDialog({ image, strokes, mode: initial, onApply, 
             onBlur={() => hold(false)}
           >
             <Eye size={16} />
-            按住原图
+            {tr('按住原图')}
           </button>
         </div>
-        <button aria-label="关闭手动精修" onClick={onClose}>
+        <button aria-label={tr('关闭手动精修')} onClick={onClose}>
           <X size={18} />
         </button>
       </header>
@@ -255,12 +256,12 @@ export default function HealingDialog({ image, strokes, mode: initial, onApply, 
         />
       </div>
       <footer className="hs-footer">
-        <span>{session.strokes.length} 笔</span>
-        <div role="status">{tip}</div>
-        <small>滚轮缩放　中键平移　{lasso ? 'L 切画笔' : '[ ] 大小'}　空格原图</small>
-        <button onClick={onClose}>取消</button>
+        <span>{tr('{0} 笔', session.strokes.length)}</span>
+        <div role="status">{tr(tip)}</div>
+        <small>{tr('滚轮缩放　中键平移')}　{lasso ? tr('L 切画笔') : tr('[ ] 大小')}　{tr('空格原图')}</small>
+        <button onClick={onClose}>{tr('取消')}</button>
         <button className="primary" disabled={!session.changed} onClick={() => onApply(session.strokes)}>
-          应用
+          {tr('应用')}
         </button>
       </footer>
     </dialog>,

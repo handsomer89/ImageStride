@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import {
   Check,
   Image,
@@ -73,22 +74,22 @@ export function JobStatus({
     <div className="gw-job" role="status" aria-live="polite">
       <div>
         <LoaderCircle className="mc-spin" size={14} />
-        {cancelled ? '正在停止' : progressText[event.stage]}
+        {cancelled ? tr('正在停止') : tr(progressText[event.stage])}
         {event.stage === 'sampling' ? ' · ' + step + ' / ' + event.steps : ''}
-        <small>{seconds} 秒</small>
+        <small>{seconds} {tr('秒')}</small>
       </div>
       <div className="gw-track">
         <i style={{ width: percent + '%' }} />
       </div>
       <small>
-        {event.device || '本机计算'} ·{' '}
+        {tr(event.device) || tr('本机计算')} ·{' '}
         {event.stage === 'detail'
-          ? '只处理生成内容，可随时取消'
+          ? tr('只处理生成内容，可随时取消')
           : event.stage === 'source'
-            ? '原片保持只读'
+            ? tr('原片保持只读')
             : active < 6
-              ? '首次加载或分段编码可能较慢'
-              : '可在设置中管理模型缓存'}
+              ? tr('首次加载或分段编码可能较慢')
+              : tr('可在设置中管理模型缓存')}
       </small>
     </div>
   )
@@ -131,14 +132,14 @@ export default function WorkflowPath({
       value.mode === 'fill'
         ? regionActions[regionTaskOf(value)]
         : value.mode === 'extend'
-          ? '外沿 ' + value.extend + '%'
+          ? tr('外沿 {0}%', value.extend)
           : value.mode === 'insert'
             ? '物件位置'
             : regions[value.region],
     prompt: value.prompt.trim() ? '中文 / English' : '待填写',
     model:
       value.variant === 'standard'
-        ? 'INT8 · ' + value.steps + ' 步'
+        ? tr('INT8 · {0} 步', value.steps)
         : value.variant === 'turbo4'
           ? 'INT4 · 8 步'
           : 'INT8 · 8 步',
@@ -151,15 +152,15 @@ export default function WorkflowPath({
           : '保留原片',
   }
   return (
-    <nav aria-label="工作流节点" className="gw-path">
+    <nav aria-label={tr('工作流节点')} className="gw-path">
       {flow.map((node, i) => {
         const [title, Icon] = stages[node]
         return (
           <div key={node}>
             {i > 0 && <ArrowRight size={14} />}
             <button
-              title={title}
-              aria-label={'节点 · ' + title}
+              title={tr(title)}
+              aria-label={tr('节点 · {0}', tr(title))}
               aria-current={active === node ? 'step' : undefined}
               disabled={!!event}
               data-running={status === node}
@@ -173,8 +174,8 @@ export default function WorkflowPath({
                 <Icon size={16} />
               )}
               <span>
-                <strong>{title}</strong>
-                <small>{detail[node]}</small>
+                <strong>{tr(title)}</strong>
+                <small>{tr(detail[node])}</small>
               </span>
             </button>
           </div>

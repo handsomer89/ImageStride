@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type Ref } from 'react'
 import { ChevronRight } from 'lucide-react'
 import type { HubEntry } from '../../core/hub'
@@ -82,7 +83,7 @@ export function HubList({ ref, rows, entry, pages, stats, order, disabled, choos
         className="hub-list"
         ref={pane}
         role="group"
-        aria-label="共享资源"
+        aria-label={tr('共享资源')}
         tabIndex={active >= first && active < end ? -1 : 0}
         onKeyDown={move}
         onScroll={(e) => {
@@ -130,14 +131,14 @@ export function HubList({ ref, rows, entry, pages, stats, order, disabled, choos
       </div>
       {pages.pagePending && (
         <small role="status" className="hub-page-note">
-          正在读取下一页…
+          {tr('正在读取下一页…')}
         </small>
       )}
       {pages.pageError && (
         <div className="hub-page-note" role="alert">
-          <span title={pages.pageError}>{pages.pageError}</span>
+          <span title={tr(pages.pageError)}>{tr(pages.pageError)}</span>
           <button disabled={disabled} onClick={pages.next}>
-            重试下一页
+            {tr('重试下一页')}
           </button>
         </div>
       )}

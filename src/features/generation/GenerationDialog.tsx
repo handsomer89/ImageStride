@@ -1,3 +1,4 @@
+import { tr, locale } from '../../i18n/index'
 import { useState, useReducer, useMemo, useLayoutEffect, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -141,7 +142,7 @@ function ModelsPopup({
   return (
     <dialog
       className="model-center gw-model-pop"
-      aria-label="管理生成模型"
+      aria-label={tr('管理生成模型')}
       ref={node}
       onCancel={(e) => {
         e.preventDefault()
@@ -152,9 +153,9 @@ function ModelsPopup({
     >
       <header>
         <Box size={16} />
-        <strong>生成模型</strong>
-        <small>模型与算法</small>
-        <button aria-label="关闭生成设置" onClick={close}>
+        <strong>{tr('生成模型')}</strong>
+        <small>{tr('模型与算法')}</small>
+        <button aria-label={tr('关闭生成设置')} onClick={close}>
           <X size={18} />
         </button>
       </header>
@@ -400,7 +401,7 @@ export default function GenerationDialog({
   const previousResult = changes ? '将使用上次的候选结果。点「再生成」可更新画面。' : undefined
   const previousBadge = changes && (
     <small className="gw-prior" aria-hidden="true">
-      旧结果
+      {tr('旧结果')}
     </small>
   )
   const choices = s ? requiredFiles(s, w.variant) : []
@@ -422,7 +423,7 @@ export default function GenerationDialog({
             ? '已校验 · 可离线运行'
             : '文件就绪 · 运行前校验'
           : '需要准备模型'
-  const modelInfo = stateInfo + ' · ' + size
+  const modelInfo = tr(stateInfo) + ' · ' + tr(size)
   const needsMask = hasMask(w)
   useLayoutEffect(() => {
     const el = node.current!
@@ -540,7 +541,7 @@ export default function GenerationDialog({
     }
     if (selection.empty) {
       to('region')
-      warn(w.mode === 'fill' ? '请先选中需要生成的区域' : '请先涂抹需要生成的区域')
+      warn(w.mode === 'fill' ? tr('请先选中需要生成的区域') : tr('请先涂抹需要生成的区域'))
       return
     }
     tool(null)
@@ -590,7 +591,7 @@ export default function GenerationDialog({
       return
     }
     if (saving) return
-    if (history.length && !window.confirm('未加入项目的生成结果会丢失，确定关闭？')) return
+    if (history.length && !window.confirm(tr('未加入项目的生成结果会丢失，确定关闭？'))) return
     onClose()
   }
   async function adopt() {
@@ -603,7 +604,7 @@ export default function GenerationDialog({
       (inspection ? layerTooLarge : limited && !acceptPreview)
     )
       return
-    if (lightWarning && !window.confirm(lightWarning + '\n\n确认将这张生成画面加入项目吗？')) return
+    if (lightWarning && !window.confirm(tr('{0}\n\n确认将这张生成画面加入项目吗？', tr(lightWarning)))) return
     write(true)
     warn('')
     try {
@@ -674,8 +675,8 @@ export default function GenerationDialog({
       />
       {w.mode === 'fill' && refImage && (
         <p>
-          {compact ? '参考图缩至 384 档。' : '参考图缩至 512 档。'}
-          多图编码会增加内存和显存开销，小显存可先移除参考图。
+          {compact ? tr('参考图缩至 384 档。') : tr('参考图缩至 512 档。')}
+          {tr('多图编码会增加内存和显存开销，小显存可先移除参考图。')}
         </p>
       )}
     </>
@@ -683,7 +684,7 @@ export default function GenerationDialog({
   return createPortal(
     <dialog
       className={'gw-dialog' + (showPath ? ' gw-expanded' : '')}
-      aria-label="生成工作流"
+      aria-label={tr('生成工作流')}
       ref={node}
       onCancel={(e) => {
         e.preventDefault()
@@ -733,7 +734,7 @@ export default function GenerationDialog({
     >
       <div className="gw-title">
         <WandSparkles size={18} />
-        <strong>AI 生成</strong>
+        <strong>{tr('AI 生成')}</strong>
         <fieldset disabled={locked}>
           <WorkflowShelf
             value={w}
@@ -743,21 +744,21 @@ export default function GenerationDialog({
             warn={warn}
           />
         </fieldset>
-        <span>本机处理</span>
+        <span>{tr('本机处理')}</span>
         <button
           className="gw-path-switch"
           aria-expanded={showPath}
-          aria-label={showPath ? '收起工作流' : '查看工作流'}
+          aria-label={showPath ? tr('收起工作流') : tr('查看工作流')}
           onClick={() => showWorkflow(!showPath)}
-          title="查看工作流，点击节点可跳到对应设置"
+          title={tr('查看工作流，点击节点可跳到对应设置')}
         >
           <FlowIcon size={14} />
-          <span>{showPath ? '收起工作流' : '查看工作流'}</span>
+          <span>{showPath ? tr('收起工作流') : tr('查看工作流')}</span>
         </button>
         <button
           className="gw-close"
-          aria-label="关闭工作流"
-          title={job.progress ? '停止当前生成' : '关闭 AI 生成'}
+          aria-label={tr('关闭工作流')}
+          title={job.progress ? tr('停止当前生成') : tr('关闭 AI 生成')}
           disabled={saving}
           onClick={close}
         >
@@ -766,7 +767,7 @@ export default function GenerationDialog({
       </div>
       <div className="gw-grid">
         <main className="gw-left">
-          <nav className="gw-modes" aria-label="生成方式">
+          <nav className="gw-modes" aria-label={tr('生成方式')}>
             {modeKeys.map((id) => {
               const Icon = modeIcons[id]
               return (
@@ -779,7 +780,7 @@ export default function GenerationDialog({
                   }}
                 >
                   <Icon size={15} />
-                  {modes[id]}
+                  {tr(modes[id])}
                 </button>
               )
             })}
@@ -859,7 +860,7 @@ export default function GenerationDialog({
                     {history.map((item, i) => (
                       <button
                         key={i}
-                        aria-label={'结果 ' + (i + 1)}
+                        aria-label={tr('结果 {0}', (i + 1))}
                         title={candidateTitle(item)}
                         aria-pressed={item === current}
                         onClick={() => choose(item)}
@@ -871,19 +872,16 @@ export default function GenerationDialog({
                   {current ? (
                     <>
                       <p title={current.device}>
-                        本次推理 {current.seconds} 秒　·　显存分配峰值 {(current.peakMiB / 1024).toFixed(2)}{' '}
+                        {tr('本次推理')} {current.seconds} {tr('秒　·　显存分配峰值')} {(current.peakMiB / 1024).toFixed(2)}{' '}
                         GiB
                       </p>
                       {current.reused?.process && (
                         <p className="gw-reuse">
-                          已复用
-                          {[
-                            current.reused.encoder && '指令编码器',
-                            current.reused.diffusion && '扩散模型',
-                            current.reused.vae && '图像编解码器',
-                          ]
-                            .filter(Boolean)
-                            .join('、') || '本机推理进程'}
+                          {tr('已复用{0}', [
+                            current.reused.encoder && tr('指令编码器'),
+                            current.reused.diffusion && tr('扩散模型'),
+                            current.reused.vae && tr('图像编解码器'),
+                          ].filter(Boolean).join(locale() === 'zh-CN' ? '、' : ', ') || tr('本机推理进程'))}
                         </p>
                       )}
                       {current.lighting && (
@@ -896,13 +894,13 @@ export default function GenerationDialog({
                               setLightOnly(e.target.checked)
                             }}
                           />
-                          只应用光色<span>保留原片纹理与五官</span>
+                          {tr('只应用光色')}<span>{tr('保留原片纹理与五官')}</span>
                         </label>
                       )}
                       {lightWarning && (
                         <div className="gw-light-fallback" role="alert">
-                          <strong>「只应用光色」不可用</strong>
-                          {lightWarning}
+                          <strong>{tr('「只应用光色」不可用')}</strong>
+                          {tr(lightWarning)}
                         </div>
                       )}
                       <DetailControls
@@ -937,7 +935,7 @@ export default function GenerationDialog({
                               }}
                             >
                               <Layers size={14} />
-                              {inspection ? '看合成' : '看透明层'}
+                              {inspection ? tr('看合成') : tr('看透明层')}
                             </button>
                             <button
                               disabled={
@@ -949,13 +947,13 @@ export default function GenerationDialog({
                               }
                               onClick={addAsLayer}
                               title={
-                                previousResult ??
+                                tr(previousResult) ??
                                 (w.mode === 'insert'
-                                  ? '保留透明通道，在图层面板继续移动和缩放'
-                                  : '透明图层随本张照片裁剪、旋转和翻转')
+                                  ? tr('保留透明通道，在图层面板继续移动和缩放')
+                                  : tr('透明图层随本张照片裁剪、旋转和翻转'))
                               }
                             >
-                              添加为图层{previousBadge}
+                              {tr('添加为图层')}{previousBadge}
                             </button>
                           </div>
                           {current.layer === 'patch' ? (
@@ -964,41 +962,41 @@ export default function GenerationDialog({
                                 aria-keyshortcuts="E"
                                 aria-pressed={brush === 'remove'}
                                 disabled={selection.loading || selection.empty}
-                                title="直接在生成结果上擦回原片，可撤销 · E"
+                                title={tr('直接在生成结果上擦回原片，可撤销 · E')}
                                 onClick={() => {
                                   to('region')
                                   changeTool('remove')
                                 }}
                               >
                                 <Eraser size={14} />
-                                擦除多余内容
+                                {tr('擦除多余内容')}
                               </button>
                               <span>
-                                {patchSelection?.state === 'trimmed' ? '已按新选区合成' : '局部补片'}
+                                {patchSelection?.state === 'trimmed' ? tr('已按新选区合成') : tr('局部补片')}
                               </span>
                             </div>
                           ) : (
                             <p className="gw-matte">
                               {current.layer === 'backdrop'
                                 ? missingBackdropMask
-                                  ? '请先选中要更换的背景'
-                                  : '完整背景 · 修改选区可直接重新合成'
+                                  ? tr('请先选中要更换的背景')
+                                  : tr('完整背景 · 修改选区可直接重新合成')
                                 : current.layer === 'selection'
-                                  ? '模型未输出有效透明底，已按原选区合成。'
+                                  ? tr('模型未输出有效透明底，已按原选区合成。')
                                   : current.layer === 'bounded'
-                                    ? '模型返回的图层超出原选区，已限制范围。'
+                                    ? tr('模型返回的图层超出原选区，已限制范围。')
                                     : w.mode === 'insert'
-                                      ? '原生透明物件 · 可在画面中拖动和缩放'
-                                      : '原生透明图层 · 已保护原选区外的像素'}
+                                      ? tr('原生透明物件 · 可在画面中拖动和缩放')
+                                      : tr('原生透明图层 · 已保护原选区外的像素')}
                             </p>
                           )}
                           {layerTooLarge ? (
-                            <p className="gw-hint">图层超过 6400 万像素或长边 16384，请先裁剪或缩小选区。</p>
+                            <p className="gw-hint">{tr('图层超过 6400 万像素或长边 16384，请先裁剪或缩小选区。')}</p>
                           ) : (
                             layerSize && (
                               <p className="gw-layer-size">
-                                图层 {sizeText(layerSize)}
-                                {needsMaster(layerSize) ? ' · 导出使用高清原层' : ''}
+                                {tr('图层')} {sizeText(layerSize)}
+                                {needsMaster(layerSize) ? tr(' · 导出使用高清原层') : ''}
                               </p>
                             )
                           )}
@@ -1006,10 +1004,10 @@ export default function GenerationDialog({
                       )}
                       <button
                         className="gw-seed"
-                        title="使用这次的种子复算"
+                        title={tr('使用这次的种子复算')}
                         onClick={() => change({ seed: current.workflow.seed, random: false })}
                       >
-                        {w.random ? '复用种子' : '固定种子'}　{current.workflow.seed}
+                        {w.random ? tr('复用种子') : tr('固定种子')}　{current.workflow.seed}
                       </button>
                       {w.mode !== 'draw' && w.mode !== 'extend' && (
                         <Bar
@@ -1028,12 +1026,12 @@ export default function GenerationDialog({
                         />
                       )}
                       {inspection ? (
-                        <p>透明 PNG · {sizeText(layerSize ?? inspection)}　不含原片</p>
+                        <p>{tr('透明 PNG ·')} {sizeText(layerSize ?? inspection)}　{tr('不含原片')}</p>
                       ) : limited && after && output ? (
                         <>
                           <p className="gw-hint">
-                            原尺寸 {output.width} × {output.height} 超过合成上限（6400 万像素，长边 16384）。
-                            {w.mode === 'extend' ? '可减小延伸比例后重新生成。' : '可先裁剪原片。'}
+                            {tr('原尺寸')} {output.width} × {output.height} {tr('超过合成上限（6400 万像素，长边 16384）。')}
+                            {w.mode === 'extend' ? tr('可减小延伸比例后重新生成。') : tr('可先裁剪原片。')}
                           </p>
                           <label className="gw-check">
                             <input
@@ -1041,7 +1039,7 @@ export default function GenerationDialog({
                               checked={acceptPreview}
                               onChange={(e) => allowPreview(e.target.checked)}
                             />
-                            使用预览尺寸保存{' '}
+                            {tr('使用预览尺寸保存')}{' '}
                             <span>
                               {after.width} × {after.height}
                             </span>
@@ -1053,18 +1051,18 @@ export default function GenerationDialog({
                         (output.width !== after.width || output.height !== after.height) && (
                           <label className="gw-check">
                             <input type="checkbox" checked={keep} onChange={(e) => full(e.target.checked)} />
-                            按原片尺寸合成
+                            {tr('按原片尺寸合成')}
                           </label>
                         )
                       )}
                       {!inspection && !patchBlocked && savingSize && (!limited || acceptPreview) && (
                         <p>
-                          另存 PNG · {savingSize.width} × {savingSize.height}　保留原片
+                          {tr('另存 PNG ·')} {savingSize.width} × {savingSize.height}　{tr('保留原片')}
                         </p>
                       )}
                     </>
                   ) : (
-                    <p>点击缩略图可恢复最近 4 次生成的参数、参考图和选区。</p>
+                    <p>{tr('点击缩略图可恢复最近 4 次生成的参数、参考图和选区。')}</p>
                   )}
                 </Section>
               )}
@@ -1077,7 +1075,7 @@ export default function GenerationDialog({
                   <div className="gw-photo">
                     <FileImage size={15} />
                     <span>{photo?.name}</span>
-                    <small>{input.registered ? '含 ' + input.registered + ' 个贴合图层' : '当前效果'}</small>
+                    <small>{input.registered ? tr('含 {0} 个贴合图层', input.registered) : tr('当前效果')}</small>
                   </div>
                   {referenceField}
                 </Section>
@@ -1145,26 +1143,26 @@ export default function GenerationDialog({
                   />
                   {selection.garment && (
                     <div className="gw-inline gw-clothing-mask">
-                      <span role="status">{selection.garment.hint}</span>
+                      <span role="status">{tr(selection.garment.hint)}</span>
                       <button
                         disabled={selection.loading || !selection.garment.canSwitch}
                         title={
                           selection.garment.redetected
-                            ? '恢复这张照片上已有的衣物选区，保留当前工作流内的手绘修正。'
+                            ? tr('恢复这张照片上已有的衣物选区，保留当前工作流内的手绘修正。')
                             : selection.garment.canSwitch
-                              ? '重新识别会忽略原衣物保护范围，仅影响本次工作流。'
-                              : '重新识别需在模型中心安装智能选区。当前选区和手绘不需要模型。'
+                              ? tr('重新识别会忽略原衣物保护范围，仅影响本次工作流。')
+                              : tr('重新识别需在模型中心安装智能选区。当前选区和手绘不需要模型。')
                         }
                         onClick={() => {
                           focus('region')
                           void selection.garment?.toggle()
                         }}
                       >
-                        {selection.garment.redetected ? '沿用衣物选区' : '重新识别'}
+                        {selection.garment.redetected ? tr('沿用衣物选区') : tr('重新识别')}
                       </button>
                     </div>
                   )}
-                  {selection.problem && <p className="gw-hint">{selection.problem}</p>}
+                  {selection.problem && <p className="gw-hint">{tr(selection.problem)}</p>}
                 </Section>
               )}
               <Section
@@ -1209,34 +1207,34 @@ export default function GenerationDialog({
                 </InferenceControls>
                 {inference && (
                   <p className="gw-sample-info">
-                    {current ? '下次生成' : '千问原生'} <b>{size}</b>
+                    {current ? tr('下次生成') : tr('千问原生')} <b>{tr(size)}</b>
                     {requestRegion && output
-                      ? ' · 原片取景 ' + sizeText(generatedTarget(output, requestRegion.box)!)
+                      ? tr(' · 原片取景 {0}', sizeText(generatedTarget(output, requestRegion.box)!))
                       : ''}
-                    {requestRegion?.sampled.constrained ? '。当前内存档采用编辑预览取景。' : ''}
+                    {requestRegion?.sampled.constrained ? tr('。当前内存档采用编辑预览取景。') : ''}
                   </p>
                 )}
                 {w.resolution === 1536 && (
                   <p className="gw-hint">
-                    试验档 · 多图输入占用更高。如显存不足，请改用 1280 或开启节省显存。
+                    {tr('试验档 · 多图输入占用更高。如显存不足，请改用 1280 或开启节省显存。')}
                   </p>
                 )}
                 {w.resolution > recommended && !adaptive && w.resolution !== 1536 && (
-                  <p>当前高于自动建议的 {recommended} 档，请留意显存。</p>
+                  <p>{tr('当前高于自动建议的')} {recommended} {tr('档，请留意显存。')}</p>
                 )}
                 {limited && !current && (
                   <p className="gw-hint">
-                    当前画幅超出原尺寸合成上限。
+                    {tr('当前画幅超出原尺寸合成上限。')}
                     {w.mode === 'extend'
-                      ? '请减小延伸比例，或生成后选择预览尺寸保存。'
-                      : '请先裁剪，或选择预览尺寸保存。'}
+                      ? tr('请减小延伸比例，或生成后选择预览尺寸保存。')
+                      : tr('请先裁剪，或选择预览尺寸保存。')}
                   </p>
                 )}
               </Section>
               {showPath && !history.length && (
                 <Section title="输出" active={step === 'mix'} id="mix">
                   <p>
-                    生成尺寸 {size}。另存新图时保留原片，包含可见的贴合图层，忽略水印、独立素材和导出超清。
+                    {tr('生成尺寸')} {tr(size)}{tr('。另存新图时保留原片，包含可见的贴合图层，忽略水印、独立素材和导出超清。')}
                   </p>
                 </Section>
               )}
@@ -1249,23 +1247,25 @@ export default function GenerationDialog({
               <>
                 {(error || loadError) && (
                   <div className="gw-error" role="alert">
-                    {error || loadError}
+                    {tr(error) || tr(loadError)}
                   </div>
                 )}
                 <div className="gw-license">
                   <CircleAlert size={14} />
-                  {licenseWarning}
+                  {tr(licenseWarning)}
                 </div>
                 {patchNotice ? (
                   <div role="status" className="gw-candidate-note gw-patch-note">
-                    {patchNotice}
+                    {tr(patchNotice)}
                   </div>
                 ) : (
                   changes && (
                     <div role="status" className="gw-candidate-note">
                       <span>
-                        <strong>{changes}已修改</strong>，仍显示上次结果。
-                        {!w.prompt.trim() ? '填写指令后' : !usable ? '准备模型后' : ''}点「再生成」更新。
+                        <strong>{tr('{0}已修改', changes)}</strong>{tr('，仍显示上次结果。')}
+                        {!w.prompt.trim() ? tr('填写指令后点「再生成」更新。') : !usable
+                          ? tr('准备模型后点「再生成」更新。')
+                          : tr('点「再生成」更新。')}
                       </span>
                     </div>
                   )
@@ -1276,12 +1276,12 @@ export default function GenerationDialog({
               {job.progress ? (
                 <button disabled={job.cancelled} onClick={job.cancel}>
                   <Square size={14} />
-                  {job.progress.stage === 'detail' ? '取消超分' : '取消生成'}
+                  {job.progress.stage === 'detail' ? tr('取消超分') : tr('取消生成')}
                 </button>
               ) : (
                 <button
                   className={usable ? 'primary is-intensive' : 'primary'}
-                  title={unavailable ? reason : undefined}
+                  title={unavailable ? tr(reason) : undefined}
                   disabled={
                     unavailable ||
                     locked ||
@@ -1296,7 +1296,7 @@ export default function GenerationDialog({
                   onClick={generate}
                 >
                   {usable ? <Play size={14} /> : <Box size={14} />}
-                  {unavailable ? '此设备不支持当前模型' : usable ? (after || patchSelection ? '再生成' : '开始生成') : '准备生成模型'}
+                  {unavailable ? tr('此设备不支持当前模型') : usable ? (after || patchSelection ? tr('再生成') : tr('开始生成')) : tr('准备生成模型')}
                   {!usable && !unavailable && <ChevronRight size={14} />}
                 </button>
               )}
@@ -1304,7 +1304,7 @@ export default function GenerationDialog({
                 <button
                   className="primary"
                   onClick={adopt}
-                  title={previousResult ?? lightWarning}
+                  title={tr(previousResult) ?? tr(lightWarning)}
                   disabled={
                     locked ||
                     !!brush ||
@@ -1317,7 +1317,7 @@ export default function GenerationDialog({
                   }
                 >
                   {saving ? <LoaderCircle size={15} className="mc-spin" /> : <Check size={16} />}
-                  {saving ? '保存中…' : inspection ? '保存透明层' : '加入项目'}
+                  {saving ? tr('保存中…') : inspection ? tr('保存透明层') : tr('加入项目')}
                   {!saving && previousBadge}
                 </button>
               )}

@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ScanFace } from 'lucide-react'
 import type { Crop, Edit } from '../../core/model'
@@ -74,8 +75,8 @@ export function FaceBoxToggle({
       type="button"
       ref={button}
       className="pt-frame-toggle"
-      title="显示人脸框，点框单独调整。F6 聚焦人脸框，方向键切换，回车选择"
-      aria-label="人脸框"
+      title={tr('显示人脸框，点框单独调整。F6 聚焦人脸框，方向键切换，回车选择')}
+      aria-label={tr('人脸框')}
       aria-keyshortcuts="F6"
       disabled={!active}
       aria-pressed={shown}
@@ -90,7 +91,7 @@ export function FaceBoxToggle({
       }}
     >
       <ScanFace size={14} />
-      人脸框
+      {tr('人脸框')}
     </button>
   )
 }
@@ -116,7 +117,7 @@ export default function FaceBoxes({
     <div
       className="pt-face-boxes"
       role="group"
-      aria-label="画布选人"
+      aria-label={tr('画布选人')}
       onDoubleClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
         if (e.ctrlKey || e.metaKey || e.altKey) return
@@ -144,9 +145,9 @@ export default function FaceBoxes({
           type="button"
           key={index}
           className="pt-face-box"
-          aria-label={'选中人物 ' + (index + 1)}
+          aria-label={tr('选中人物 {0}', (index + 1))}
           aria-pressed={layer.selected === index}
-          title={'单独调整人物 ' + (index + 1)}
+          title={tr('单独调整人物 {0}', (index + 1))}
           style={{ left: x, top: y, width: w, height: h }}
           onPointerDown={(e) => {
             start.current = { x: e.clientX, y: e.clientY }

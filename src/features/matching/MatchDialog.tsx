@@ -1,3 +1,5 @@
+import { tr } from '../../i18n/index'
+import { toolList } from '../editor/toolLabels'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowRight,
@@ -301,7 +303,7 @@ export default function MatchDialog({
               id: photo.id,
               name: photo.name,
               partial: !!result.edit,
-              reason: [...result.issues].join('、') || '参数相同',
+              reason: toolList([...result.issues]) || '参数相同',
             })
         } catch (error) {
           signal.throwIfAborted()
@@ -313,11 +315,9 @@ export default function MatchDialog({
       signal.throwIfAborted()
       const skipped = targets.length - edits.size
       const message =
-        '同人同步 ' +
-        edits.size +
-        ' 张' +
-        (skipped ? ' · 跳过 ' + skipped + ' 张' : '') +
-        (partial ? ' · 部分生效 ' + partial + ' 张' : '')
+        tr('同人同步 {0} 张', edits.size) +
+        (skipped ? tr(' · 跳过 {0} 张', skipped) : '') +
+        (partial ? tr(' · 部分生效 {0} 张', partial) : '')
       if (edits.size) onApply(edits, message)
       if (details.length) setReport({ applied: edits.size, details })
       else onClose()
@@ -334,14 +334,14 @@ export default function MatchDialog({
       (confirm
         ? '每张照片只处理指定的人物。请确认头像和参数，整批可撤销。'
         : rows.size
-          ? (pending ? '还有 ' + pending + ' 张未扫描。' : '') +
-            (hand ? '点击头像指定每张照片中的人物。' : '分数为余弦相似度，可能认错人。点头像可改选。')
+          ? (pending ? tr('还有 {0} 张未扫描。', pending) : '') +
+            (hand ? tr('点击头像指定每张照片中的人物。') : tr('分数为余弦相似度，可能认错人。点头像可改选。'))
           : '仅在本机计算。本次匹配不保存人脸特征，也不会上传照片。')
   return (
     <dialog
       className="mt-dialog"
       ref={dialog}
-      aria-label="跨照片人物匹配"
+      aria-label={tr('跨照片人物匹配')}
       onKeyDown={(e) => e.stopPropagation()}
       onKeyUp={(e) => e.stopPropagation()}
       onCancel={(e) => {
@@ -351,41 +351,41 @@ export default function MatchDialog({
     >
       <header>
         <ContactRound size={19} />
-        <strong>跨照片人物匹配</strong>
+        <strong>{tr('跨照片人物匹配')}</strong>
         <span>
           <ShieldCheck size={14} />
-          本机处理 · 不保存人脸特征
+          {tr('本机处理 · 不保存人脸特征')}
         </span>
-        <button type="button" aria-label="关闭人物匹配" onClick={cancel}>
+        <button type="button" aria-label={tr('关闭人物匹配')} onClick={cancel}>
           <X size={18} />
         </button>
       </header>
       <div className="mt-work">
         <div className="mt-side">
           <fieldset disabled={locked}>
-            <h3>样片人物</h3>
+            <h3>{tr('样片人物')}</h3>
             <div className="mt-source">
-              {from ? <img alt="当前样片人物" src={from.avatar} /> : <ScanFace size={34} />}
+              {from ? <img alt={tr('当前样片人物')} src={from.avatar} /> : <ScanFace size={34} />}
               <div>
                 <strong title={current.name}>{current.name}</strong>
                 {from ? (
                   <span>
-                    人物 {from.index + 1}
-                    {from.warning ? ' · ' + from.warning : ''}
+                    {tr('人物')} {from.index + 1}
+                    {from.warning ? ' · ' + tr(from.warning) : ''}
                   </span>
                 ) : (
                   <span>
                     {!available
-                      ? '需要面部精修模型'
+                      ? tr('需要面部精修模型')
                       : loadError
-                        ? '读取或定位失败'
+                        ? tr('读取或定位失败')
                         : source
-                          ? '未检出人脸'
-                          : '正在定位…'}
+                          ? tr('未检出人脸')
+                          : tr('正在定位…')}
                   </span>
                 )}
-                {loadError && <button onClick={() => setRetry((v) => v + 1)}>重试</button>}
-                {!available && <button onClick={() => openModels(['face', 'sface'])}>安装人像模型</button>}
+                {loadError && <button onClick={() => setRetry((v) => v + 1)}>{tr('重试')}</button>}
+                {!available && <button onClick={() => openModels(['face', 'sface'])}>{tr('安装人像模型')}</button>}
               </div>
             </div>
             {source && source.candidates.length > 1 && (
@@ -394,7 +394,7 @@ export default function MatchDialog({
                   <button
                     key={c.index}
                     type="button"
-                    aria-label={'样片人物 ' + (c.index + 1)}
+                    aria-label={tr('样片人物 {0}', (c.index + 1))}
                     aria-pressed={c.index === index}
                     onClick={() => {
                       if (index !== c.index) changeSource(c.index)
@@ -408,7 +408,7 @@ export default function MatchDialog({
             )}
             <div className="mt-rule" />
             <h3>
-              同步参数 <small>{fields.size} 项</small>
+              {tr('同步参数')} <small>{tr('{0} 项', fields.size)}</small>
             </h3>
             <label className="mt-tick">
               <input
@@ -420,7 +420,7 @@ export default function MatchDialog({
                   say('')
                 }}
               />
-              包含「所有人」调整
+              {tr('包含「所有人」调整')}
             </label>
             {style && (
               <Fields
@@ -435,7 +435,7 @@ export default function MatchDialog({
           </fieldset>
           <label
             className="mt-tick mt-protect"
-            title="保护已有的单人设置（包括此前同人同步的结果）和手调的全局参数。取消勾选可覆盖所选项目。"
+            title={tr('保护已有的单人设置（包括此前同人同步的结果）和手调的全局参数。取消勾选可覆盖所选项目。')}
           >
             <input
               type="checkbox"
@@ -446,7 +446,7 @@ export default function MatchDialog({
                 say('')
               }}
             />
-            保留目标照片手动调整
+            {tr('保留目标照片手动调整')}
           </label>
         </div>
         <div className="mt-main">
@@ -454,7 +454,7 @@ export default function MatchDialog({
             <div className="mt-tabs">
               <button
                 type="button"
-                aria-label="选中照片"
+                aria-label={tr('选中照片')}
                 disabled={locked || !chosen.length}
                 aria-pressed={!project}
                 onClick={() => {
@@ -464,11 +464,11 @@ export default function MatchDialog({
                   }
                 }}
               >
-                选中照片 <small>{chosen.length}</small>
+                {tr('选中照片')} <small>{chosen.length}</small>
               </button>
               <button
                 type="button"
-                aria-label="整个项目"
+                aria-label={tr('整个项目')}
                 disabled={locked}
                 aria-pressed={project}
                 onClick={() => {
@@ -478,7 +478,7 @@ export default function MatchDialog({
                   }
                 }}
               >
-                整个项目 <small>{all.length}</small>
+                {tr('整个项目')} <small>{all.length}</small>
               </button>
             </div>
             {matcherReady ? (
@@ -492,17 +492,17 @@ export default function MatchDialog({
                     reset()
                   }}
                 />
-                只手选
+                {tr('只手选')}
               </label>
             ) : (
               <button className="mt-link" disabled={locked} onClick={() => openModels(['face', 'sface'])}>
-                安装人物匹配
+                {tr('安装人物匹配')}
               </button>
             )}
             {working === 'scan' ? (
               <button type="button" className="mt-start" disabled={stopping} onClick={stop}>
                 <Pause size={14} />
-                {stopping ? '暂停中…' : '暂停'}
+                {stopping ? tr('暂停中…') : tr('暂停')}
               </button>
             ) : (
               <button
@@ -512,7 +512,7 @@ export default function MatchDialog({
                 onClick={run}
               >
                 <ScanFace size={15} />
-                {rows.size ? (pending ? '继续匹配' : '重新匹配') : hand ? '载入头像' : '开始匹配'}
+                {rows.size ? (pending ? tr('继续匹配') : tr('重新匹配')) : hand ? tr('载入头像') : tr('开始匹配')}
               </button>
             )}
           </div>
@@ -529,16 +529,16 @@ export default function MatchDialog({
                     setFilter(f)
                   }}
                 >
-                  {f}
+                  {tr(f)}
                   <small>{groupsByFilter[f].length}</small>
                 </button>
               ))}
               <input
                 type="search"
-                aria-label="搜索目标文件名"
+                aria-label={tr('搜索目标文件名')}
                 value={query}
                 disabled={confirm}
-                placeholder="搜索文件名"
+                placeholder={tr('搜索文件名')}
                 onChange={(e) => {
                   setPage(0)
                   setQuery(e.target.value)
@@ -548,8 +548,8 @@ export default function MatchDialog({
           ) : (
             <div className="mt-info">
               {matcherReady && !hand
-                ? '仅预选相似度达到 0.640 且明显领先的人脸。多人相似或定位不稳时，请手动核对。'
-                : '手选模式只定位人脸，不计算相似度。逐张点击头像指定目标人物。'}
+                ? tr('仅预选相似度达到 0.640 且明显领先的人脸。多人相似或定位不稳时，请手动核对。')
+                : tr('手选模式只定位人脸，不计算相似度。逐张点击头像指定目标人物。')}
             </div>
           )}
           <div className="mt-list" ref={list}>
@@ -562,19 +562,19 @@ export default function MatchDialog({
                 </div>
                 <strong>
                   {!scope.length
-                    ? '请先添加其他照片'
+                    ? tr('请先添加其他照片')
                     : busy
-                      ? '正在本机处理…'
+                      ? tr('正在本机处理…')
                       : !ready
-                        ? '请先选择含清晰人脸的样片'
+                        ? tr('请先选择含清晰人脸的样片')
                         : hand
-                          ? '载入照片后逐张指定人物'
-                          : '查找其他照片中的同一人'}
+                          ? tr('载入照片后逐张指定人物')
+                          : tr('查找其他照片中的同一人')}
                 </strong>
-                <p>{scope.length ? '范围内共 ' + scope.length + ' 张，当前样片不会被修改。' : ''}</p>
+                <p>{scope.length ? tr('范围内共 {0} 张，当前样片不会被修改。', scope.length) : ''}</p>
               </div>
             ) : !visible.length ? (
-              <div className="mt-empty">没有符合条件的照片</div>
+              <div className="mt-empty">{tr('没有符合条件的照片')}</div>
             ) : (
               <fieldset disabled={locked}>
                 {displayed.map((item) => (
@@ -590,13 +590,13 @@ export default function MatchDialog({
           </div>
           <div className="mt-controls">
             <span>
-              已选 <b>{targets.length}</b> / {scope.length} 张
+              {tr('已选')} <b>{targets.length}</b> / {tr('{0} 张', scope.length)}
             </span>
             {pages > 1 && (
               <div className="mt-pages">
                 <button
                   type="button"
-                  aria-label="上一页"
+                  aria-label={tr('上一页')}
                   disabled={!activePage}
                   onClick={() => setPage(activePage - 1)}
                 >
@@ -607,7 +607,7 @@ export default function MatchDialog({
                 </small>
                 <button
                   type="button"
-                  aria-label="下一页"
+                  aria-label={tr('下一页')}
                   disabled={activePage + 1 >= pages}
                   onClick={() => setPage(activePage + 1)}
                 >
@@ -621,7 +621,7 @@ export default function MatchDialog({
                 disabled={locked || !groupsByFilter['推荐'].length}
                 onClick={selectRecommended}
               >
-                勾选推荐
+                {tr('勾选推荐')}
               </button>
             )}
             <button
@@ -632,19 +632,19 @@ export default function MatchDialog({
                 say('')
               }}
             >
-              清空
+              {tr('清空')}
             </button>
             {onSelect && (
               <button
                 type="button"
                 disabled={locked || !targets.length}
-                title="保留样片，选中已勾选的目标照片，不改参数"
+                title={tr('保留样片，选中已勾选的目标照片，不改参数')}
                 onClick={() => {
                   onSelect(targets.map((t) => t.photo.id))
                   onClose()
                 }}
               >
-                在胶片条选中
+                {tr('在胶片条选中')}
                 <ArrowRight size={13} />
               </button>
             )}
@@ -654,20 +654,20 @@ export default function MatchDialog({
       <footer>
         <div role="status">
           {busy && <LoaderCircle size={15} />}
-          <span>{status}</span>
+          <span>{tr(status)}</span>
         </div>
         {working === 'apply' ? (
           <button className="primary" disabled={stopping} onClick={stop}>
-            {stopping ? '正在取消…' : '取消同步'}
+            {stopping ? tr('正在取消…') : tr('取消同步')}
           </button>
         ) : (
           <>
             <button disabled={busy} className="mt-close" onClick={cancel}>
-              {confirm ? '返回核对' : '取消'}
+              {confirm ? tr('返回核对') : tr('取消')}
             </button>
             {confirm ? (
               <button type="button" className="primary" onClick={apply}>
-                确认同步
+                {tr('确认同步')}
               </button>
             ) : (
               <button
@@ -682,7 +682,7 @@ export default function MatchDialog({
                   setConfirm(true)
                 }}
               >
-                同步至 {targets.length} 张
+                {tr('同步至 {0} 张', targets.length)}
               </button>
             )}
           </>

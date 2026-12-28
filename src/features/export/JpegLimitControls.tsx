@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useEffect, useRef, useState } from 'react'
 import type { EncodedPhoto } from './encodeOutput'
 import type { JpegLimit } from './jpegLimit'
@@ -30,16 +31,16 @@ export default function JpegLimitControls({
           checked={input.enabled}
           onChange={(e) => change({ ...input, enabled: e.target.checked })}
         />
-        限制文件大小
+        {tr('限制文件大小')}
       </label>
       {input.enabled && (
         <>
           <div className="ex-field">
-            <span>每张上限</span>
+            <span>{tr('每张上限')}</span>
             <div className="ex-target">
               <input
                 type="number"
-                aria-label="每张文件上限"
+                aria-label={tr('每张文件上限')}
                 aria-invalid={invalid}
                 min={0}
                 step="any"
@@ -47,7 +48,7 @@ export default function JpegLimitControls({
                 onChange={(e) => change({ ...input, value: e.target.value })}
               />
               <select
-                aria-label="文件大小单位"
+                aria-label={tr('文件大小单位')}
                 value={input.unit}
                 onChange={(e) => change({ ...input, unit: e.target.value as JpegLimit['unit'] })}
               >
@@ -60,11 +61,11 @@ export default function JpegLimitControls({
                 onClick={preview}
                 disabled={disabled || tested}
               >
-                {tested ? '已试算' : '试算本张'}
+                {tested ? tr('已试算') : tr('试算本张')}
               </button>
             </div>
           </div>
-          <small>按所选尺寸尽量保留画质，超限时跳过并提示。</small>
+          <small>{tr('按所选尺寸尽量保留画质，超限时跳过并提示。')}</small>
         </>
       )}
     </div>
@@ -110,11 +111,11 @@ export function EncodedThumbnail({ file }: { file: EncodedPhoto }) {
         className={png ? 'ex-png-thumbnail' : 'ex-jpeg-thumbnail'}
         width={width}
         height={height}
-        aria-label={png ? 'PNG 成片预览' : file.quality ? 'JPEG 试算预览' : 'JPEG 成片预览'}
+        aria-label={png ? tr('PNG 成片预览') : file.quality ? 'JPEG 试算预览' : 'JPEG 成片预览'}
       />
       {failed && (
         <small role="alert" className="ex-look-thumb">
-          预览读取失败，当前为缩略图
+          {tr('预览读取失败，当前为缩略图')}
         </small>
       )}
     </>

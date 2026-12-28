@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { Eye, EyeOff } from 'lucide-react'
 import {
@@ -78,8 +79,8 @@ export function useGroupPreview(value: FinishSettings, preview?: Preview) {
         type="button"
         className="fin-compare"
         disabled={disabled}
-        title={'按住查看「' + label + '」调整前，松开恢复。也可聚焦后按住空格或回车。'}
-        aria-label={'按住查看' + label + '调整前'}
+        title={tr('按住查看「{0}」调整前，松开恢复。也可聚焦后按住空格或回车。', tr(label))}
+        aria-label={tr('按住查看{0}调整前', tr(label))}
         aria-pressed={active}
         onPointerDown={(e) => {
           if (disabled || e.button !== 0 || !e.isPrimary || inFlight.current) return
@@ -106,7 +107,7 @@ export function useGroupPreview(value: FinishSettings, preview?: Preview) {
         }}
       >
         {active ? <EyeOff size={13} /> : <Eye size={13} />}
-        {active ? '松开恢复' : '调整前'}
+        {active ? tr('松开恢复') : tr('调整前')}
       </button>
     )
   }

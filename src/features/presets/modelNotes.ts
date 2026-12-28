@@ -1,3 +1,4 @@
+import { locale, tr } from '../../i18n/index.ts'
 import type { Preset } from '../../core/model'
 import type { ModelId } from '../../platform/modelTypes'
 import { hasGarment } from '../../engine/garment/settings.ts'
@@ -35,5 +36,8 @@ export function missingModelNotes(preset: Preset, missing: readonly ModelId[]) {
   ) {
     details.push('无法计算的步骤会跳过。')
   }
-  return { short: compact.join(' · ') || '仅应用可用效果', details: details.join('') }
+  return {
+    short: compact.map((label) => tr(label)).join(' · ') || tr('仅应用可用效果'),
+    details: details.map((label) => tr(label)).join(locale() === 'zh-CN' ? '' : ' '),
+  }
 }

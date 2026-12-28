@@ -1,3 +1,4 @@
+import { locale, tr } from '../i18n/index'
 import { createRoot } from 'react-dom/client'
 import { LoaderCircle } from 'lucide-react'
 import { Studio } from './Studio'
@@ -8,6 +9,7 @@ import type { Library } from '../core/model'
 import { initializePresets, readShelf, shelfKey } from '../core/presets/library'
 
 async function main() {
+  document.documentElement.lang = locale()
   const root = createRoot(document.getElementById('root')!)
   root.render(
     <div className="loading">
@@ -46,5 +48,5 @@ async function main() {
   root.render(<Studio initial={initial} persistent={persistent} />)
 }
 main().catch((e) => {
-  document.getElementById('root')!.textContent = '无法加载本地工作区。' + e.message
+  document.getElementById('root')!.textContent = tr('无法加载本地工作区。') + tr(e.message)
 })

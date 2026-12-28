@@ -1,3 +1,4 @@
+import { tr } from '../../i18n/index'
 import {
   Fragment,
   useEffect,
@@ -95,7 +96,7 @@ function ToolHint({ side, hint }: { side: ToolEdge; hint: Hint }) {
   }, [side, hint])
   return createPortal(
     <div ref={box} role="tooltip" className="tb-hint">
-      <strong>{hint.name}</strong>
+      <strong>{tr(hint.name)}</strong>
       {hint.shortcut && (
         <kbd>{hint.shortcut.replace('Control', 'Ctrl').replace('Tab F', 'Tab / F').replace('+', ' + ')}</kbd>
       )}
@@ -129,7 +130,7 @@ function useHints() {
     }
     return {
       'aria-keyshortcuts': shortcut,
-      'aria-description': description,
+      'aria-description': tr(description),
       onPointerEnter: (e: PointerEvent<HTMLButtonElement>) => {
         if (e.pointerType === 'mouse' && !e.buttons) show(e.currentTarget, 360)
       },
@@ -184,15 +185,15 @@ export default function Toolbox({
           'tb-key' + (active ? ' active' : '') + (action === 'fill' ? ' is-gen-tool is-intensive' : '')
         }
         data-action={action}
-        data-short={short ?? name}
-        aria-label={name}
+        data-short={tr(short) ?? tr(name)}
+        aria-label={tr(name)}
         aria-pressed={pressed[action]}
         aria-expanded={action === 'presets' ? quickLooks : undefined}
         {...describe(name, help, shortcut)}
         onClick={() => onAction(action)}
       >
         <Icon aria-hidden="true" />
-        {name}
+        {tr(name)}
       </button>
     )
   }
@@ -202,13 +203,13 @@ export default function Toolbox({
       data-side={side}
       data-labels={labels}
       role="group"
-      aria-label="画布工具"
+      aria-label={tr('画布工具')}
     >
       <div className="tb-handle">{grip}</div>
       <button
         type="button"
         className="tb-toggle"
-        aria-label={toggleLabel}
+        aria-label={tr(toggleLabel)}
         aria-expanded={labels}
         {...describe(toggleLabel, labels ? '只显示工具图标，给画布留出空间' : '在图标旁显示工具名称')}
         onClick={() => onLabels(!labels)}

@@ -1,3 +1,5 @@
+import { tr } from '../../i18n/index'
+import { toolLabel, toolList } from './toolLabels'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, X } from 'lucide-react'
 import { groups, keys, labels, isManual, sizeOf, type Key, type Photo, type Preset } from '../../core/model'
@@ -300,7 +302,7 @@ export default function SyncDialog({
     <dialog
       className="sy-dialog"
       ref={dialog}
-      aria-label={title}
+      aria-label={tr(title)}
       onKeyDown={(e) => e.stopPropagation()}
       onKeyUp={(e) => e.stopPropagation()}
       onCancel={(e) => {
@@ -309,8 +311,8 @@ export default function SyncDialog({
       }}
     >
       <header className="sy-header">
-        <strong>{title}</strong>
-        <button aria-label="关闭" onClick={onClose}>
+        <strong>{tr(title)}</strong>
+        <button aria-label={tr('关闭')} onClick={onClose}>
           <X size={17} />
         </button>
       </header>
@@ -318,16 +320,16 @@ export default function SyncDialog({
         {save ? (
           <>
             <label className="sy-name">
-              预设名称
+              {tr('预设名称')}
               <input
                 type="text"
                 ref={input}
-                aria-label="预设名称"
+                aria-label={tr('预设名称')}
                 aria-describedby={nameInfo.error || nameInfo.notice ? 'sy-preset-note' : undefined}
                 aria-invalid={!!nameInfo.error}
                 value={name}
                 maxLength={20}
-                placeholder="输入预设名称"
+                placeholder={tr('输入预设名称')}
                 onChange={(e) => setName(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.nativeEvent.isComposing) submit()
@@ -336,23 +338,23 @@ export default function SyncDialog({
             </label>
             {(nameInfo.error || nameInfo.notice) && (
               <p className="lb-save-note" id="sy-preset-note" role={nameInfo.error ? 'alert' : 'status'}>
-                {nameInfo.error ?? nameInfo.notice}
+                {tr(nameInfo.error) ?? tr(nameInfo.notice)}
               </p>
             )}
             <SubjectPicker choices={sources} index={source} select={selectSource} image={original} />
             <div className="sy-summary" role="status">
-              <strong>{summary.length ? '已包含 ' + summary.length + ' 组效果' : '尚未选择效果'}</strong>
-              <span>{summary.length ? summary.join('、') : '可先修图，或手动勾选需要保存的参数。'}</span>
+              <strong>{summary.length ? tr('已包含 {0} 组效果', summary.length) : tr('尚未选择效果')}</strong>
+              <span>{summary.length ? toolList(summary) : tr('可先修图，或手动勾选需要保存的参数。')}</span>
             </div>
           </>
         ) : (
-          <section aria-label="选择目标照片">
+          <section aria-label={tr('选择目标照片')}>
             <div className="sy-row">
               <span className="sy-source" title={current.name}>
-                {paste ? '已复制' : '样片'}　{current.name}
+                {paste ? tr('已复制') : tr('样片')}　{current.name}
               </span>
               <span className="sy-count">
-                目标 {chosen.length} / {candidates.length} 张
+                {tr('目标 {0} / {1} 张', chosen.length, candidates.length)}
               </span>
               <button
                 disabled={!candidates.length}
@@ -362,7 +364,7 @@ export default function SyncDialog({
                   )
                 }
               >
-                {candidates.length && chosen.length === candidates.length ? '取消全选' : '全选照片'}
+                {candidates.length && chosen.length === candidates.length ? tr('取消全选') : tr('全选照片')}
               </button>
             </div>
             <div
@@ -373,7 +375,7 @@ export default function SyncDialog({
                 }
               }}
             >
-              {!candidates.length && <small>请先向项目添加其他照片</small>}
+              {!candidates.length && <small>{tr('请先向项目添加其他照片')}</small>}
               {candidates.map((photo) => (
                 <button
                   key={photo.id}
@@ -391,7 +393,7 @@ export default function SyncDialog({
         )}
         <div className="sy-row">
           <span>
-            {save ? '预设参数' : paste ? '粘贴参数' : '同步参数'} <small>已选 {count} 项</small>
+            {save ? tr('预设参数') : paste ? tr('粘贴参数') : tr('同步参数')} <small>{tr('已选 {0} 项', count)}</small>
           </span>
           {save && (
             <label className="sy-filter">
@@ -400,17 +402,17 @@ export default function SyncDialog({
                 checked={onlyAdjusted}
                 onChange={(e) => showAdjusted(e.target.checked)}
               />
-              仅看已调
+              {tr('仅看已调')}
             </label>
           )}
-          <button onClick={() => chooseEffects('all')}>全选</button>
+          <button onClick={() => chooseEffects('all')}>{tr('全选')}</button>
           <button
-            title={save ? '恢复全部已调的可复用效果' : '选择已调整的项目'}
+            title={save ? tr('恢复全部已调的可复用效果') : tr('选择已调整的项目')}
             onClick={() => chooseEffects('adjusted')}
           >
-            {save ? '整套已调' : '已调整'}
+            {save ? tr('整套已调') : tr('已调整')}
           </button>
-          <button onClick={() => chooseEffects('none')}>清空</button>
+          <button onClick={() => chooseEffects('none')}>{tr('清空')}</button>
         </div>
         <div className="sy-table">
           {groups.map((group) => {
@@ -430,7 +432,7 @@ export default function SyncDialog({
                     }}
                     onChange={(e) => toggleFields(visible, e.target.checked)}
                   />
-                  {group.title}
+                  {tr(group.title)}
                 </label>
                 <div className="sy-options">
                   {visible.map((key) => (
@@ -439,18 +441,18 @@ export default function SyncDialog({
                       title={
                         key === 'exposure'
                           ? current.edit.softExposure
-                            ? '同时使用柔和曝光'
-                            : '同时使用线性曝光'
+                            ? tr('同时使用柔和曝光')
+                            : tr('同时使用线性曝光')
                           : undefined
                       }
                     >
                       <input
                         type="checkbox"
-                        aria-label={labels[key]}
+                        aria-label={tr(labels[key])}
                         checked={fields.includes(key)}
                         onChange={(e) => toggleFields([key], e.target.checked)}
                       />
-                      {labels[key]}
+                      {tr(labels[key])}
                       <small>
                         {values[key] > 0 ? '+' : ''}
                         {values[key]}
@@ -471,7 +473,7 @@ export default function SyncDialog({
                 title={group.title}
                 checked={checked.length}
                 total={visible.length}
-                summary={checked.map((k) => keyNames[k] + (pairs[k] ? ' · 左' : '')).join('、') || '未选择'}
+                summary={toolList(checked.map((k) => keyNames[k] + (pairs[k] ? ' · 左' : ''))) || tr('未选择')}
                 toggle={(on) =>
                   setBeauty(available.filter((k) => (visible.includes(k) ? on : beauty.includes(k))))
                 }
@@ -481,14 +483,14 @@ export default function SyncDialog({
                     <label key={k}>
                       <input
                         type="checkbox"
-                        aria-label={keyNames[k]}
+                        aria-label={toolLabel(keyNames[k])}
                         checked={beauty.includes(k)}
                         onChange={(e) =>
                           setBeauty(e.target.checked ? [...beauty, k] : beauty.filter((v) => v !== k))
                         }
                       />
-                      {keyNames[k]}
-                      {pairs[k] ? ' · 左' : ''}
+                      {toolLabel(keyNames[k])}
+                      {pairs[k] ? tr(' · 左') : ''}
                       <small>{faceValues[k] ?? 0}</small>
                     </label>
                   ))}
@@ -508,19 +510,19 @@ export default function SyncDialog({
                       setIncluded(e.target.checked ? [...included, key] : included.filter((k) => k !== key))
                     }
                   />
-                  {label}
+                  {tr(label)}
                 </label>
-                <div className="sy-desc">{hint}</div>
+                <div className="sy-desc">{tr(hint)}</div>
               </div>
             ))}
           {toneAvailable && complexion && (
             <div className="sy-group">
               <label className="sy-title">
                 <input type="checkbox" checked={withTone} onChange={(e) => setTone(e.target.checked)} />
-                AI 匀肤
+                {tr('AI 匀肤')}
               </label>
               <div className="sy-desc">
-                匀肤强度 {complexion.strength} · 肌理保留 {complexion.texture}
+                {tr('匀肤强度')} {complexion.strength} {tr('· 肌理保留')} {complexion.texture}
               </div>
             </div>
           )}
@@ -528,7 +530,7 @@ export default function SyncDialog({
             <div className="sy-group">
               <label className="sy-title">
                 <input type="checkbox" checked={withLut} onChange={(e) => setLut(e.target.checked)} />
-                滤镜
+                {tr('滤镜')}
               </label>
               <div className="sy-desc">
                 {effectSource.lut.name} · {effectSource.lut.strength}%
@@ -541,10 +543,11 @@ export default function SyncDialog({
               checked={selectedRegions.length}
               total={regions.length}
               summary={
-                regions
-                  .filter(({ index }) => selectedRegions.includes(index))
-                  .map(({ index, target }) => index + 1 + ' ' + target)
-                  .join('、') || '未选择'
+                toolList(
+                  regions
+                    .filter(({ index }) => selectedRegions.includes(index))
+                    .map(({ index, target }) => index + 1 + ' ' + toolLabel(target)),
+                ) || tr('未选择')
               }
               toggle={(on) => setRegions(on ? allRegions : [])}
               regions
@@ -552,15 +555,15 @@ export default function SyncDialog({
               <RegionChecks choices={regions} selected={selectedRegions} change={setRegions} />
               {!save && (
                 <div className="sy-desc">
-                  目标照片的已有选区
+                  {tr('目标照片的已有选区')}
                   <select
-                    aria-label="智能选区合并方式"
+                    aria-label={tr('智能选区合并方式')}
                     disabled={!withRegions}
                     value={append ? 'add' : 'replace'}
                     onChange={(e) => setAppend(e.target.value === 'add')}
                   >
-                    <option value="replace">替换</option>
-                    <option value="add">叠加</option>
+                    <option value="replace">{tr('替换')}</option>
+                    <option value="add">{tr('叠加')}</option>
                   </select>
                 </div>
               )}
@@ -570,11 +573,14 @@ export default function SyncDialog({
             <div className="sy-group">
               <label className="sy-title">
                 <input type="checkbox" checked={withCrop} onChange={(e) => setCrop(e.target.checked)} />
-                裁剪比例
+                {tr('裁剪比例')}
               </label>
               <div className="sy-desc">
-                {ratioLabel(cropRatio)} · {current.edit.crop ? '当前裁剪' : '原图比例'}
-                。按目标照片取景，不复制裁剪位置。
+                {tr(
+                  '{0} · {1}。按目标照片取景，不复制裁剪位置。',
+                  toolLabel(ratioLabel(cropRatio)),
+                  current.edit.crop ? tr('当前裁剪') : tr('原图比例'),
+                )}
               </div>
             </div>
           )}
@@ -582,15 +588,15 @@ export default function SyncDialog({
             <div className="sy-group">
               <label className="sy-title">
                 <input type="checkbox" checked={withDetail} onChange={(e) => setDetail(e.target.checked)} />
-                {current.edit.detail.model === 'bicubic' ? '经典放大' : 'AI 超清'}
+                {current.edit.detail.model === 'bicubic' ? tr('经典放大') : tr('AI 超清')}
               </label>
               <div className="sy-desc">
-                导出 2 倍 ·{' '}
+                {tr('导出 2 倍 ·')}{' '}
                 {current.edit.detail.model === 'bicubic'
-                  ? '经典插值'
+                  ? tr('经典插值')
                   : current.edit.detail.regions
-                    ? '分区增强'
-                    : '全图 ' + current.edit.detail.strength + '%'}
+                    ? tr('分区增强')
+                    : tr('全图 {0}%', current.edit.detail.strength)}
               </div>
             </div>
           )}
@@ -603,14 +609,14 @@ export default function SyncDialog({
                   checked={withBackground}
                   onChange={(e) => setBackground(e.target.checked)}
                 />
-                背景
+                {tr('背景')}
               </label>
               <div className="sy-desc">
                 {customBackground
                   ? save
-                    ? '自定义图片仅留在项目中，无法存入预设。'
-                    : '勾选后同时复制自定义背景图片，人物边缘单独计算。'
-                  : '使用目标照片的人物边缘和当前换底设置'}
+                    ? tr('自定义图片仅留在项目中，无法存入预设。')
+                    : tr('勾选后同时复制自定义背景图片，人物边缘单独计算。')
+                  : tr('使用目标照片的人物边缘和当前换底设置')}
               </div>
             </div>
           )}
@@ -618,9 +624,9 @@ export default function SyncDialog({
             <div className="sy-group">
               <label className="sy-title">
                 <input type="checkbox" checked={withLocal} onChange={(e) => setLocal(e.target.checked)} />
-                局部
+                {tr('局部')}
               </label>
-              <div>同步蒙版及其调整，保留画面相对位置</div>
+              <div>{tr('同步蒙版及其调整，保留画面相对位置')}</div>
             </div>
           )}
           {!save && !!current.edit.layers?.length && (
@@ -632,12 +638,12 @@ export default function SyncDialog({
                   disabled={!hasArtwork}
                   onChange={(e) => setLayers(e.target.checked)}
                 />
-                图层
+                {tr('图层')}
               </label>
               <div>
                 {hasArtwork
-                  ? '同步文字、水印和独立物件。取消保护只替换这些图层，各张照片的贴合图层保留。'
-                  : '贴合图层只用于当前照片，无法跨照片同步。'}
+                  ? tr('同步文字、水印和独立物件。取消保护只替换这些图层，各张照片的贴合图层保留。')
+                  : tr('贴合图层只用于当前照片，无法跨照片同步。')}
               </div>
             </div>
           )}
@@ -645,9 +651,9 @@ export default function SyncDialog({
             <div className="sy-group">
               <label className="sy-title">
                 <input type="checkbox" checked={withCurves} onChange={(e) => setCurves(e.target.checked)} />
-                曲线
+                {tr('曲线')}
               </label>
-              <div>RGB 及各通道控制点</div>
+              <div>{tr('RGB 及各通道控制点')}</div>
             </div>
           )}
           {effectSource.mixer && (
@@ -656,24 +662,24 @@ export default function SyncDialog({
                 <input type="checkbox" checked={withMixer} onChange={(e) => setMixer(e.target.checked)} />
                 HSL
               </label>
-              <div className="sy-options">全部色相、饱和度和明度调整</div>
+              <div className="sy-options">{tr('全部色相、饱和度和明度调整')}</div>
             </div>
           )}
         </div>
         {save && !!capture?.omissions.length && (
           <p className="sy-omissions">
-            <strong>只留在本张</strong>
-            {capture.omissions.join('、')}
+            <strong>{tr('只留在本张')}</strong>
+            {toolList(capture.omissions)}
           </p>
         )}
         <small className="sy-hint">
           {!count
-            ? '请勾选至少一项参数。'
+            ? tr('请勾选至少一项参数。')
             : fields.some((k) => values[k] === 0) || beauty.some((k) => !faceValues[k])
-              ? '勾选值为 0 的参数会将该项设为 0。'
+              ? tr('勾选值为 0 的参数会将该项设为 0。')
               : save
-                ? '一款预设可同时保存以上效果。人物定位与智能选区会在新照片上重新计算。'
-                : '同步所有人参数和所选祛瑕方式。单人调整、笔刷、裁剪位置、手动液化和点修留在本张。'}
+                ? tr('一款预设可同时保存以上效果。人物定位与智能选区会在新照片上重新计算。')
+                : tr('同步所有人参数和所选祛瑕方式。单人调整、笔刷、裁剪位置、手动液化和点修留在本张。')}
         </small>
       </div>
       <footer className="sy-footer">
@@ -681,20 +687,20 @@ export default function SyncDialog({
           <div>
             <label>
               <input type="checkbox" checked={protect} onChange={(e) => setProtect(e.target.checked)} />
-              保留单张手动调整
+              {tr('保留单张手动调整')}
             </label>
             {conflicts.length > 0 && (
               <small className={protect ? '' : 'sy-warning'}>
-                {protect ? '将跳过' : '将覆盖'} {conflicts.length} 张照片中手动改过的参数
+                {tr('{0} {1} 张照片中手动改过的参数', protect ? tr('将跳过') : tr('将覆盖'), conflicts.length)}
               </small>
             )}
           </div>
         )}
         <button className="sy-cancel" onClick={onClose}>
-          取消
+          {tr('取消')}
         </button>
         <button className="sy-confirm" disabled={!valid} onClick={submit}>
-          {save ? '保存' : (paste ? '粘贴至 ' : '同步至 ') + chosen.length + ' 张'}
+          {save ? tr('保存') : tr('{0}{1} 张', (paste ? tr('粘贴至 ') : tr('同步至 ')), chosen.length)}
         </button>
       </footer>
     </dialog>
