@@ -73,6 +73,15 @@ export function rememberSourceNoise(
   }
 }
 
+// A high-depth worker measures the actual decoder output before making
+// proxies. Keep only two scalars and the decode variant on the canvas.
+const precise = new WeakSet<HTMLCanvasElement>()
+export function rememberLinearNoise(target: HTMLCanvasElement, noise: NoiseMeasurement, fbdd: number) {
+  precise.add(target)
+  sources.set(target, { fbdd, noise })
+}
+export const hasLinearNoise = (target: HTMLCanvasElement) => precise.has(target)
+
 export function matchesDecode(source: HTMLCanvasElement, fbdd: number) {
   const level = sources.get(source)?.fbdd
   return level === undefined || level === fbdd

@@ -2,21 +2,25 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Edit, Photo } from '../core/model'
 import { decodeVariant } from '../engine/develop/settings'
 import { sourceKey } from '../engine/precision/input'
-import { observePrecision, precisionEnabled, precisionFallbackReason, precisionRoute } from '../engine/precision/policy'
+import { usesByteAssets, observePrecision, precisionEnabled, precisionFallbackReason, precisionRoute } from '../engine/precision/policy'
 import { PrecisionWorkspace, type Preview } from '../engine/precision/workspace'
 import { tr } from '../i18n/index'
 
 export function usePrecisionPhoto(
   current: Photo | undefined, edit: Edit, draft: boolean, hardware: boolean,
-  reload: number, visible: boolean, comparison: boolean,
+  reload: number, visible: boolean, comparison: boolean, missingModel: boolean,
 ) {
   useSyncExternalStore(observePrecision, precisionEnabled)
   const photo = current && { ...current, edit }
   const route = photo && precisionRoute(photo)
   const key = visible && photo && route === 'auto' ? sourceKey(photo) + ':' + reload : ''
   const [failed, setFailed] = useState<{ key: string; reason: string }>()
+  // Removing a failed neural pass must let classic processing recover.
+  // Source and memory failures still require a new source or explicit reload.
+  const failure = failed?.key === key && (failed.reason !== 'AI 降噪失败' || edit.develop?.neural)
+    ? failed.reason : undefined
   const blocked = photo && key && (precisionFallbackReason(photo) ||
-    (comparison ? '蒙版显示或效果对比' : failed?.key === key && failed.reason))
+    (missingModel ? 'AI 降噪不可用，请安装模型' : comparison ? '蒙版显示或效果对比' : failure))
   const active = !!key && !blocked
   const session = useRef<PrecisionWorkspace | null>(null)
   const [result, setResult] = useState<{ key: string; frame: Preview }>()
@@ -54,8 +58,9 @@ export function usePrecisionPhoto(
   }, [original, orientation])
   const backend = frame?.backend.kind === 'webgpu' ? 'WebGPU' : 'CPU'
   const status = route === 'off' ? tr('普通处理 · 已关闭自动精度')
-    : blocked ? tr('普通处理 · {0}', tr(blocked))
-    : frame ? tr('高精度 · {0}', backend) : undefined
+    : blocked ? tr('普通处理 · {0}', tr(blocked) + (blocked === 'AI 降噪不可用，请安装模型'
+      ? ' · ' + (edit.develop?.model === 'drunet' ? 'DRUNet' : 'NAFNet') : ''))
+    : frame ? tr('高精度 · {0}', backend) + (usesByteAssets(edit) ? ' · ' + tr('含 8 位局部素材或修饰图') : '') : undefined
   return {
     active, status, frame,
     warning: !!blocked,
@@ -63,6 +68,6 @@ export function usePrecisionPhoto(
     before: neutral.current?.id === orientation ? neutral.current.canvas : undefined,
     // A failed precision source must not trigger an automatic inspection
     // retry every time the viewport changes.
-    failed: !!key && failed?.key === key,
+    failed: !!key && (missingModel || !!failure),
   }
 }

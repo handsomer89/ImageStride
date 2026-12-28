@@ -1,5 +1,5 @@
 const { join } = require('node:path')
-const { denoisePlan, validRect, validSize } = require('./denoise/grid.mjs')
+const { denoisePlan, validRect, validSize, validRgb16Window } = require('./denoise/grid.mjs')
 const { validObjectRequest } = require('./sam/request.cjs')
 const { createSelector } = require('./selection.cjs')
 const ids = new Map([
@@ -43,13 +43,14 @@ function validMap(map) {
   )
 }
 function validDenoise(input, compact) {
-  const { task, rgba, width, height, rect, variant, strength, denoiseWindow } = input
+  const { task, width, height, rect, variant, strength, denoiseWindow } = input
+  const pixels = input.rgb16 ?? input.rgba
   if (task !== 'denoise') return rect === undefined && denoiseWindow === undefined
   if (!validSize(width, height) || !Number.isInteger(strength) || strength < 0 || strength > 100) return false
   if (denoiseWindow === undefined) return rect === undefined || validRect(width, height, rect)
   // The backing buffer of a subarray could contain the whole photograph.
   // Check the minimal reflected tile extent against the host memory profile.
-  if (!(rgba.buffer instanceof ArrayBuffer) || rgba.byteOffset || rgba.buffer.byteLength !== rgba.byteLength)
+  if (!(pixels.buffer instanceof ArrayBuffer) || pixels.byteOffset || pixels.buffer.byteLength !== pixels.byteLength)
     return false
   try {
     denoisePlan({ width, height, rect, model: variant ?? 'denoise', compact, denoiseWindow })
@@ -66,6 +67,12 @@ function validRequest(input, compact = false) {
     (typeof input.requestId !== 'string' || !/^[0-9a-f-]{36}$/i.test(input.requestId))
   )
     return false
+  const { rgb16, transfer } = input
+  if (rgb16 !== undefined) {
+    // RGB16 is restricted to the existing verified denoise window geometry.
+    // Refuse whole-frame messages, ambiguous encodings and hidden bytes.
+    if (task !== 'denoise' || !validRgb16Window(input)) return false
+  } else if (transfer !== undefined) return false
   if (task === 'object') return validObjectRequest(input)
   const biref = task === 'matte' && (variant === 'biref' || variant === 'biref-lite')
   const limit = task === 'denoise' ? 12000 : task === 'detail' ? 5120 : biref ? 2048 : task === 'faces' ? 1600 : 1280
@@ -75,8 +82,8 @@ function validRequest(input, compact = false) {
     (variant === undefined || variant === ids.get(task) || !!alternatives.get(task)?.includes(variant)) &&
     typeof gpu === 'boolean' &&
     [width, height].every((n) => Number.isInteger(n) && n > 0 && n <= limit) &&
-    (rgba instanceof Uint8ClampedArray || rgba instanceof Uint8Array) &&
-    rgba.byteLength === width * height * 4 &&
+    (rgb16 !== undefined || ((rgba instanceof Uint8ClampedArray || rgba instanceof Uint8Array) &&
+      rgba.byteLength === width * height * 4)) &&
     (strengthMap === undefined || (task === 'detail' && validMap(strengthMap))) &&
     (task !== 'detail' ||
       (width * height <= 8388608 && Number.isInteger(strength) && strength >= 0 && strength <= 100)) &&
@@ -110,7 +117,8 @@ function payload(input, id, location, compact, encoderLocation) {
     data: map.data,
     area: area && { x: area.x, y: area.y, w: area.w, h: area.h },
   }
-  return { task, width, height, rgba, gpu, strength, strengthMap, rect, denoiseWindow, location, id, compact }
+  const pixels = input.rgb16 ? { rgb16: input.rgb16, transfer: input.transfer } : { rgba }
+  return { task, width, height, ...pixels, gpu, strength, strengthMap, rect, denoiseWindow, location, id, compact }
 }
 
 function createInference({ utilityProcess, store, compact, progress, devices, adapters, profile, version }) {

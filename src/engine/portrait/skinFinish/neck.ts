@@ -1,3 +1,4 @@
+import { copyPortrait, type PortraitImage } from '../pixels.ts'
 import type { Point, Skin } from '../types.ts'
 import { brightness, clamp, fade, luma, SKIN, type Area } from './area.ts'
 import { blur } from './grid.ts'
@@ -20,7 +21,7 @@ function plausible(y: number, u: number, v: number) {
   )
 }
 
-function reference(image: ImageData, area: Area) {
+function reference(image: PortraitImage, area: Area) {
   const { width, data } = image
   const stride = Math.max(1, Math.round(area.size / 80))
   const light: number[] = [],
@@ -62,7 +63,7 @@ type Tone = NonNullable<ReturnType<typeof reference>>
 
 // Unroll a small strip following the measured jaw arc. A long break in
 // plausible skin ends that column, preventing a jump across a scarf or hair.
-function strip(input: ImageData, frame: JawFrame, tone: Tone) {
+function strip(input: PortraitImage, frame: JawFrame, tone: Tone) {
   const { width, height, data } = input
   const scale = Math.min(480, Math.round(frame.size))
   const half = Math.floor(frame.half * scale),
@@ -256,8 +257,8 @@ function folds(band: Strip, tone: Tone, jaw: number, lines: number) {
 }
 
 export function retouchNeck(
-  input: ImageData,
-  output: ImageData,
+  input: PortraitImage,
+  output: PortraitImage,
   area: Area,
   face: { points: Point[]; params: Partial<Skin> },
   faces: { points: Point[] }[],
@@ -323,8 +324,7 @@ export function retouchNeck(
       const gain = Math.min(safe, (255 - r) / dr, (255 - g) / dg, (255 - blue) / db)
       if (gain * Math.max(dr, dg, db) < 0.5) continue
       if (output === input) {
-        output = new ImageData(width, input.height)
-        output.data.set(data)
+        output = copyPortrait(input)
       }
       output.data[i] += gain * dr
       output.data[i + 1] += gain * dg

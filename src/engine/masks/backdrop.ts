@@ -1,3 +1,5 @@
+import type { Rgb16 } from '../precision/surface.ts'
+import type { SceneTransfer } from '../precision/scene.ts'
 import { sampleMap, unpack, type Raster } from './raster.ts'
 import { imageReader, type ImagePlacement } from './backgroundImage.ts'
 import type { BackgroundImage } from './backgroundMaster.ts'
@@ -113,7 +115,7 @@ function contour(raw: Uint8Array, w: number, h: number, edge: number, softness: 
 
 // Resample all three colour planes and their validity weights together.
 // An uncovered grid point contributes no colour, rather than a black border.
-function colourReader(field: Uint8Array, w: number, h: number, width: number, height: number) {
+function colourReader(field: Uint8Array | Float32Array, w: number, h: number, width: number, height: number) {
   const plane = w * h
   const col = new Uint16Array(width)
   const right = new Uint16Array(width)
@@ -161,7 +163,14 @@ const srgb = Uint8ClampedArray.from({ length: 4097 }, (_, k) => {
 // Estimate the original background with normalized convolution. Convert to
 // linear light before filtering. The fourth plane is the support, so foreground
 // colours and hidden pixels cannot leak through a strongly blurred backdrop.
-function backgroundField(input: ImageData, alpha: ReturnType<typeof sampleMap>, blur: number) {
+function backgroundField(
+  input: ImageData | Rgb16,
+  alpha: ReturnType<typeof sampleMap>,
+  blur: number,
+  transfer?: SceneTransfer,
+) {
+  const channels = transfer ? 3 : 4
+  const inverse = transfer?.inverse ?? linear
   const { width, height, data } = input
   // At strong blur the reduced grid still resolves the kernel by 6–13
   // samples per radius. Even a 24 MP image uses at most 896²×20 bytes here.
@@ -179,14 +188,14 @@ function backgroundField(input: ImageData, alpha: ReturnType<typeof sampleMap>, 
         const v = Math.floor(((y + (sy + 0.5) / ny) * height) / h)
         for (let sx = 0; sx < nx; sx++) {
           const u = Math.floor(((x + (sx + 0.5) / nx) * width) / w)
-          const i = (v * width + u) * 4
-          if (!data[i + 3]) continue
+          const i = (v * width + u) * channels
+          if (!transfer && !data[i + 3]) continue
           const a = alpha(u, v)
           if (a >= 32) continue
-          const weight = ((1 - a / 32) ** 2 * data[i + 3]) / 255
-          sums[j] += weight * linear[data[i]]
-          sums[j + n] += weight * linear[data[i + 1]]
-          sums[j + 2 * n] += weight * linear[data[i + 2]]
+          const weight = ((1 - a / 32) ** 2 * (transfer ? 255 : data[i + 3])) / 255
+          sums[j] += weight * inverse[data[i]]
+          sums[j + n] += weight * inverse[data[i + 1]]
+          sums[j + 2 * n] += weight * inverse[data[i + 2]]
           sums[j + 3 * n] += weight
         }
       }
@@ -194,11 +203,18 @@ function backgroundField(input: ImageData, alpha: ReturnType<typeof sampleMap>, 
   }
   const size = Math.max(w, h)
   smooth(sums, w, h, Math.max(1.6, 0.04 * size) * blur)
-  const field = new Uint8Array(n * 4)
+  // Reuse the linear grid for fractional display values in the RGB16 path.
+  const field = transfer ? sums : new Uint8Array(n * 4)
   for (let j = 0; j < n; j++) {
     const support = sums[j + 3 * n]
-    if (support < 0.0001) continue
-    for (let i = j; i < j + 3 * n; i += n) field[i] = srgb[Math.round(unit(sums[i] / support) * 4096)]
+    if (support < 0.0001) {
+      if (transfer) field[j] = field[j + n] = field[j + 2 * n] = field[j + 3 * n] = 0
+      continue
+    }
+    for (let i = j; i < j + 3 * n; i += n) {
+      const value = unit(sums[i] / support)
+      field[i] = transfer ? transfer.display(value) : srgb[Math.round(value * 4096)]
+    }
     field[j + 3 * n] = 255
   }
   return colourReader(field, w, h, width, height)
@@ -206,19 +222,22 @@ function backgroundField(input: ImageData, alpha: ReturnType<typeof sampleMap>, 
 
 // Search toward confident background samples near a wispy or translucent
 // edge. A spatial penalty discourages crossing an unrelated colour boundary.
-function fringeField(input: ImageData, mask: Uint8Array, w: number, h: number) {
+function fringeField(input: ImageData | Rgb16, mask: Uint8Array, w: number, h: number) {
   const { width, height, data } = input
   const n = w * h
-  const field = new Uint8Array(n * 4)
+  const packed = data instanceof Uint16Array
+  const channels = packed ? 3 : 4
+  const scale = packed ? 257 : 1
+  const field = packed ? new Float32Array(n * 4) : new Uint8Array(n * 4)
   const limit = Math.max(2, Math.max(w, h) / 9)
   const xx = new Uint32Array(w),
     yy = new Uint32Array(h)
-  for (let x = 0; x < w; x++) xx[x] = Math.floor(((x + 0.5) * width) / w) * 4
-  for (let y = 0; y < h; y++) yy[y] = Math.floor(((y + 0.5) * height) / h) * width * 4
+  for (let x = 0; x < w; x++) xx[x] = Math.floor(((x + 0.5) * width) / w) * channels
+  for (let y = 0; y < h; y++) yy[y] = Math.floor(((y + 0.5) * height) / h) * width * channels
   for (let y = 0, j = 0; y < h; y++) {
     for (let x = 0; x < w; x++, j++) {
       const i = xx[x] + yy[y]
-      if (mask[j] === 255 || !data[i + 3]) continue
+      if (mask[j] === 255 || (!packed && !data[i + 3])) continue
       let nearest = mask[j] < 6 ? i : -1
       if (nearest < 0) {
         let best = Infinity
@@ -231,11 +250,11 @@ function fringeField(input: ImageData, mask: Uint8Array, w: number, h: number) {
               if (u < 0 || u >= w || (u === x && v === y)) continue
               if (mask[v * w + u] > 24) continue
               const p = xx[u] + yy[v]
-              if (!data[p + 3]) continue
+              if (!packed && !data[p + 3]) continue
               const dr = data[i] - data[p]
               const dg = data[i + 1] - data[p + 1]
               const db = data[i + 2] - data[p + 2]
-              const cost = dr * dr + dg * dg + db * db + penalty
+              const cost = (dr * dr + dg * dg + db * db) / (scale * scale) + penalty
               if (cost < best) {
                 nearest = p
                 best = cost
@@ -245,9 +264,9 @@ function fringeField(input: ImageData, mask: Uint8Array, w: number, h: number) {
         }
       }
       if (nearest < 0) continue
-      field[j] = data[nearest]
-      field[j + n] = data[nearest + 1]
-      field[j + 2 * n] = data[nearest + 2]
+      field[j] = data[nearest] / scale
+      field[j + n] = data[nearest + 1] / scale
+      field[j + 2 * n] = data[nearest + 2] / scale
       field[j + 3 * n] = 255
     }
   }
@@ -255,13 +274,22 @@ function fringeField(input: ImageData, mask: Uint8Array, w: number, h: number) {
 }
 
 export function applyBackdrop(input: ImageData, bg: BackgroundEdit, overlay = false): ImageData {
+  return composite(input, bg, overlay) ?? input
+}
+
+export function applyBackdrop16(input: Rgb16, bg: BackgroundEdit, transfer: SceneTransfer) {
+  if (bg.mode === 'transparent') throw Error('RGB16 does not carry alpha')
+  composite(input, bg, false, transfer)
+}
+
+function composite(input: ImageData | Rgb16, bg: BackgroundEdit, overlay: boolean, transfer?: SceneTransfer) {
   const blur = bg.mode === 'blur' ? unit(bg.blur / 100) : 0
-  if (!overlay && bg.mode === 'blur' && !blur) return input
+  if (!overlay && bg.mode === 'blur' && !blur) return
   const { width, height, data } = input
   const { w, h } = bg.matte
   if (bg.matte.planes !== 1) throw Error('人像抠图需要单通道蒙版')
   const raw = unpack(bg.matte)
-  if (!overlay && raw.every((a) => a === 255)) return input
+  if (!overlay && raw.every((a) => a === 255)) return
   const mask = contour(raw, w, h, bg.edge, bg.softness)
   const alpha = sampleMap(mask, w, h, width, height)
   const original = mask === raw ? alpha : sampleMap(raw, w, h, width, height)
@@ -269,13 +297,16 @@ export function applyBackdrop(input: ImageData, bg: BackgroundEdit, overlay = fa
   const field = overlay
     ? null
     : blur
-      ? backgroundField(input, original, blur)
+      ? backgroundField(input, original, blur, transfer)
       : clean
         ? fringeField(input, raw, w, h)
         : null
-  const result = new ImageData(width, height)
-  const out = result.data
-  out.set(data)
+  const result = transfer ? undefined : new ImageData(width, height)
+  result?.data.set(data)
+  const out = result?.data ?? data
+  const channels = transfer ? 3 : 4
+  const scale = transfer ? 257 : 1
+  const encode = (v: number) => transfer ? Math.round(257 * byte(v)) : v
   const local = new Float64Array(3)
   const first = rgb(bg.color)
   const second = rgb(bg.second)
@@ -290,8 +321,8 @@ export function applyBackdrop(input: ImageData, bg: BackgroundEdit, overlay = fa
 
   for (let y = 0, i = 0; y < height; y++) {
     const row = (y - (height - 1) / 2) * dy
-    for (let x = 0; x < width; x++, i += 4) {
-      if (!data[i + 3]) continue
+    for (let x = 0; x < width; x++, i += channels) {
+      if (!transfer && !data[i + 3]) continue
       const a = alpha(x, y) / 255
       if (overlay) {
         const opacity = 0.52 * a
@@ -309,9 +340,8 @@ export function applyBackdrop(input: ImageData, bg: BackgroundEdit, overlay = fa
       const t = bg.mode === 'gradient' ? unit(0.5 + (row + (x - (width - 1) / 2) * dx) / length) : 0
       if (photo) photo(x, y, background)
       if (!blur && !a) {
-        out[i] = photo ? background[0] : first[0] + (second[0] - first[0]) * t
-        out[i + 1] = photo ? background[1] : first[1] + (second[1] - first[1]) * t
-        out[i + 2] = photo ? background[2] : first[2] + (second[2] - first[2]) * t
+        for (let k = 0; k < 3; k++)
+          out[i + k] = encode(photo ? background[k] : first[k] + (second[k] - first[k]) * t)
         continue
       }
       const support = field && field(x, y, local)
@@ -319,7 +349,7 @@ export function applyBackdrop(input: ImageData, bg: BackgroundEdit, overlay = fa
       // Undo the original backdrop contribution only at uncertain edges.
       // Use the pre-feather matte to avoid amplifying colours in the new halo.
       const prior = support && clean && a ? (mask === raw ? a : original(x, y) / 255) : 0
-      const correction = prior && data[i + 3] === 255 ? clean * Math.min(4, (1 - prior) / prior) : 0
+      const correction = prior && (transfer || data[i + 3] === 255) ? clean * Math.min(4, (1 - prior) / prior) : 0
 
       let opacity = a
       if (support) {
@@ -328,9 +358,9 @@ export function applyBackdrop(input: ImageData, bg: BackgroundEdit, overlay = fa
         // low-contrast edges. Preserve high-contrast strands and neutral edges.
         if (!blur && correction && prior < 0.95) {
           const distance = Math.max(
-            Math.abs(local[0] - data[i]),
-            Math.abs(local[1] - data[i + 1]),
-            Math.abs(local[2] - data[i + 2]),
+            Math.abs(local[0] - data[i] / scale),
+            Math.abs(local[1] - data[i + 1] / scale),
+            Math.abs(local[2] - data[i + 2] / scale),
           )
           const chroma = Math.max(local[0], local[1], local[2]) - Math.min(local[0], local[1], local[2])
           const similar = unit((58 - distance) / 49)
@@ -345,14 +375,16 @@ export function applyBackdrop(input: ImageData, bg: BackgroundEdit, overlay = fa
         }
       }
       for (let k = 0; k < 3; k++) {
-        const source = data[i + k]
+        const source = data[i + k] / scale
         const sample = support ? local[k] : source
         const front = byte(source + (source - sample) * correction)
         if (bg.mode === 'transparent') out[i + k] = front
-        else if (blur) out[i + k] = source + Math.min(1, blur * 20) * (a * front + (1 - a) * sample - source)
+        else if (blur)
+          out[i + k] = encode(source + Math.min(1, blur * 20) * (a * front + (1 - a) * sample - source))
         else
-          out[i + k] =
-            front * opacity + (1 - opacity) * (photo ? background[k] : first[k] + (second[k] - first[k]) * t)
+          out[i + k] = encode(
+            front * opacity + (1 - opacity) * (photo ? background[k] : first[k] + (second[k] - first[k]) * t),
+          )
       }
     }
   }

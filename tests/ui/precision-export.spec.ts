@@ -164,31 +164,41 @@ test('8-bit originals are never promoted and the English dialog explains standar
   await expect(dialog.locator('.ex-proof-open')).toBeVisible()
 })
 
-test('文字图层会停止高精度导出，普通 PNG 保留图层', async ({ page }) => {
-  const dialog = await open(page, source, async () => {
+test('文字图层只影响覆盖区域，未覆盖的 PNG16 渐变逐码保留', async ({ page }) => {
+  // Center a solid glyph over the 1024px overlay boundary. Its coverage
+  // must not acquire a stripe, even though the shadow spans both tiles.
+  const width = 2048, height = 241
+  const data = Uint16Array.from({ length: width * height * 3 }, (_, i) => (i * 19) & 32767)
+  const dialog = await open(page, encodeRgb16({ width, height, data }, 'png'), async () => {
     await page.locator('.panel-rail').getByRole('button', { name: '图层', exact: true }).click()
     const panel = page.locator('.cr-layers')
     await panel.getByRole('button', { name: '添加文字', exact: true }).click()
     const field = panel.getByLabel('图层文字')
-    await field.fill('Layer')
+    await field.fill('█')
     await field.press('Control+Enter')
   })
-  await dialog.getByRole('button', { name: 'TIFF', exact: true }).click()
+  await dialog.getByRole('button', { name: 'PNG', exact: true }).click()
   await dialog.getByRole('button', { name: '预览本张', exact: true }).click()
-  await expect(dialog.getByRole('alert')).toContainText('「图层」需要普通导出')
-  await expect(dialog.locator('.ex-proof-open')).toHaveCount(0)
-  await dialog.getByRole('checkbox', { name: '高精度处理' }).uncheck()
-  await expect(dialog.getByRole('button', { name: 'PNG', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  await dialog.getByRole('button', { name: '预览本张', exact: true }).click()
-  await expect(dialog.locator('.ex-fallback')).toContainText('已切换为普通导出 · 8 位 · 图层')
+  await expect(dialog.locator('.ex-precision-status')).toContainText('16 位')
+  await expect(dialog.locator('.ex-precision-status')).toContainText('含 8 位局部素材或修饰图')
+  await expect(dialog.locator('.ex-fallback')).toHaveCount(0)
   const download = page.waitForEvent('download')
   await dialog.getByRole('button', { name: '导出 1 张', exact: true }).click()
-  const output = PNG.sync.read(await readFile(await (await download).path()))
-  expect(output.depth).toBe(8)
-  await expect(dialog.locator('.ex-fallback')).toContainText('图层')
-  await expect(dialog.locator('.ex-status')).toContainText('1 张已切换为普通导出')
-  expect(output.data.some((v: number, i: number) =>
-    i % 4 !== 3 && Math.abs(v - data[i - Math.floor(i / 4)] / 257) > 10)).toBe(true)
+  const output = PNG.sync.read(await readFile(await (await download).path()), { skipRescale: true })
+  expect(output.depth).toBe(16)
+  let changed = 0, outside = 0
+  for (let i = 0, j = 0; i < output.data.length; i++) {
+    if (i % 4 === 3) continue
+    const x = (i >> 2) % width
+    if (output.data[i] !== data[j++]) {
+      changed++
+      if (x < width * .2 || x > width * .8) outside++
+    }
+  }
+  expect(changed).toBeGreaterThan(100)
+  expect(outside).toBe(0)
+  const seam = (Math.floor(height / 2) * width + 1024) * 4
+  expect([...output.data.slice(seam - 16, seam + 16)]).toEqual(new Array(32).fill(65535))
 })
 
 test('transparent selection rejects a saved high-depth plan without silently downgrading it', async ({ page }) => {
@@ -239,6 +249,7 @@ test('offline help search and outline link to the actual precision entry and lim
   for (const phrase of [
     '高精度处理 · 不允许回退', '精度回退', '线性 RAW 不自动提亮', 'CPU FP32',
     '后调色可由 CPU 处理', '羽化为 0 时转 CPU', '蒙版笔刷', '手动液化', '不透明原背景可保留液化保护和冻结区域',
+    '含 8 位局部素材或修饰图', 'AI 降噪限长边 12000 像素', '经典亮度和颜色降噪',
     'RGB16 原图缓冲上限为 576 MiB', '输出、解码和暂存另占内存',
   ]) await expect(article).toContainText(phrase)
   await article.locator('a[href="#precision-preview"]').click()
@@ -257,7 +268,7 @@ test('offline help search and outline link to the actual precision entry and lim
   const english = article.locator('[lang=en]')
   for (const phrase of [
     'Settings → Advanced settings → Advanced · Image precision', 'Hover over the photo dimensions',
-    'Inspect Original', 'Advanced output → High-precision processing · No fallback',
+    'Detail · Denoise', '100% view', '8-bit assets', 'Inspect Original', 'Advanced output → High-precision processing · No fallback',
     '16-bit PNG or 8-bit JPEG', 'Precision fallback', '576 MiB RGB16',
   ]) await expect(english).toContainText(phrase)
   await find('原片检查 512 640', 'tools')

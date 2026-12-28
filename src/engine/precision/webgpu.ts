@@ -5,6 +5,9 @@ import { hasFinish } from '../finishing/settings.ts'
 import { defaults, tonalDelta } from '../imaging.ts'
 import type { LocalAdjust } from '../localAdjust.ts'
 import { preparedLutTable } from '../lut.ts'
+import { hasMicro, hasNoise } from '../develop/settings.ts'
+import { needsSkin, needsFabric } from './retouch.ts'
+import { hasScene } from './scene.ts'
 import { unsupportedEdit } from './cpu.ts'
 import { colorParameters } from './color.ts'
 import { outputGeometry } from './geometry.ts'
@@ -28,7 +31,10 @@ function supported(edit: Edit) {
   // ULP. The UI's smallest nonzero feather is 1%. Use CPU below that.
   if (local && (!Object.hasOwn(maskKind, local.kind) || !(local.feather >= 1))) return false
   return !(
-    unsupportedEdit(edit) || hasFinish(edit.finish) || edit.develop?.profile?.amount || edit.warps.length ||
+    unsupportedEdit(edit, false) || needsSkin(edit) || needsFabric(edit) || hasScene(edit) ||
+    edit.spots.length || edit.healing?.length ||
+    (edit.develop && (hasMicro(edit.develop) || hasNoise(edit.develop) || edit.develop.blotches)) ||
+    hasFinish(edit.finish) || edit.develop?.profile?.amount || edit.warps.length ||
     edit.portrait || edit.mixer || edit.semantic || edit.values.grain || edit.values.sharpness
   )
 }

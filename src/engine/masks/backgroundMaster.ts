@@ -141,7 +141,7 @@ export async function withBackgroundMaster<T>(
   })
   active.set(image, original)
   try {
-    return render()
+    return await render()
   } finally {
     active.delete(image)
   }

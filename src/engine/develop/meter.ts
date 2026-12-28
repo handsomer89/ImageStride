@@ -1,10 +1,11 @@
+import type { DevelopPixels } from './chroma.ts'
 import { type DevelopSettings } from './settings.ts'
 
 export type NoiseMeasurement = { y: number; color: number }
 
 // Robust estimate from the diagonal wavelet of flat 2×2 areas. Estimate the
 // noise before lifting shadows. Chroma and luminance have separate scales.
-export function estimateNoise({ width, height, data }: ImageData): NoiseMeasurement {
+export function estimateNoise({ width, height, data }: DevelopPixels): NoiseMeasurement {
   if (width < 2 || height < 2) return { y: 0, color: 0 }
   const step = Math.max(2, Math.round(Math.sqrt((width * height) / 18000)))
   const capacity = Math.ceil((width - 1) / step) * Math.ceil((height - 1) / step)

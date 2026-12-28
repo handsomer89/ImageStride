@@ -259,16 +259,20 @@ export function hitLayer(
   }
 }
 
+type LayerWindow = { x: number; y: number; width: number; height: number; shadow: 'combined' | 'only' | 'none' }
+export function renderLayers(canvas: HTMLCanvasElement, layers?: Layer[], crop?: Crop | null, master?: ImageBitmap): HTMLCanvasElement
+export function renderLayers(canvas: HTMLCanvasElement, layers: Layer[], crop: Crop | null, master: ImageBitmap | undefined, tile: LayerWindow): HTMLCanvasElement | undefined
 /** Composites back to front onto an owned, cropped canvas. */
 export function renderLayers(
   canvas: HTMLCanvasElement,
   layers: Layer[] = [],
   crop: Crop | null = null,
   master?: ImageBitmap,
+  tile?: LayerWindow,
 ) {
   if (!layers.length) return canvas
   const ctx = canvas.getContext('2d')!
-  const { width, height } = canvas
+  const { width, height } = tile ?? canvas
   for (const layer of layers) {
     if (!layer.visible || !layer.opacity) continue
     ctx.save()
@@ -277,14 +281,24 @@ export function renderLayers(
         master && layer.kind === 'image'
           ? { ...imageGeometry(layer, width, height, master.width / master.height, crop), img: master }
           : layerBox(ctx, layer, width, height, crop)
-      if (!box) continue
+      if (!box) {
+        if (tile) throw Error('图层读取失败')
+        continue
+      }
+      // Conservative bounds include rotated glyph overhang and blur.
+      const pad = tile ? Math.hypot(box.w, box.h) / 2 + width * .025 + 3 +
+        (layer.kind === 'text' ? width * layer.size : 0) : 0
+      if (tile && (box.x + pad < tile.x || box.x - pad > tile.x + canvas.width ||
+        box.y + pad < tile.y || box.y - pad > tile.y + canvas.height)) return
+      const shift = tile?.shadow === 'only' ? canvas.width + Math.abs(box.x - tile.x) + pad + 1 : 0
       ctx.resetTransform()
-      ctx.translate(box.x, box.y)
+      ctx.translate(box.x - (tile?.x ?? 0) - shift, box.y - (tile?.y ?? 0))
       ctx.rotate((box.angle * Math.PI) / 180)
       if (box.mirrored) ctx.scale(-1, 1)
       ctx.globalAlpha = layer.opacity
-      ctx.globalCompositeOperation = layer.blend
-      if (layer.shadow) {
+      ctx.globalCompositeOperation = tile ? 'source-over' : layer.blend
+      if (layer.shadow && tile?.shadow !== 'none') {
+        if (shift) ctx.shadowOffsetX = shift
         ctx.shadowColor = 'rgba(0,0,0,.6)'
         ctx.shadowOffsetY = width * 0.0016
         ctx.shadowBlur = width * 0.004

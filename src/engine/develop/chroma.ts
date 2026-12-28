@@ -1,3 +1,9 @@
+export type DevelopPixels = {
+  data: Uint8ClampedArray | Float32Array
+  width: number
+  height: number
+}
+
 /** Exact source margin for one pass, in input pixels. */
 export const blotchRadius = 12
 
@@ -5,13 +11,14 @@ export const blotchRadius = 12
 // second moments. Integer sums are exactly representable, even after many
 // additions/removals. Cropping away a full margin is therefore bit-stable.
 function row(
-  data: Uint8ClampedArray,
+  data: DevelopPixels['data'],
   sums: Float64Array,
   width: number,
   y: number,
   sign: number,
   broad: boolean,
 ) {
+  const floating = data instanceof Float32Array
   const stride = broad ? 8 : 4
   for (let j = 0, p = y * width * 4; j < sums.length; j += stride, p += 4) {
     const a = data[p + 3] * sign
@@ -19,7 +26,9 @@ function row(
     const r = data[p],
       g = data[p + 1],
       b = data[p + 2]
-    const l = ((299 * r + 587 * g + 114 * b + 500) / 1000) | 0
+    const l = floating
+      ? Math.fround(0.299 * r + 0.587 * g + 0.114 * b)
+      : ((299 * r + 587 * g + 114 * b + 500) / 1000) | 0
     const u = r - g,
       v = b - g
     sums[j] += a
@@ -39,7 +48,7 @@ function fade(x: number) {
   return x <= 0 ? 1 : x >= 1 ? 0 : 1 - x * x * (3 - 2 * x)
 }
 
-function separation(d: Uint8ClampedArray, a: number, b: number) {
+function separation(d: DevelopPixels['data'], a: number, b: number) {
   const g = d[a + 1] - d[b + 1]
   const u = d[a] - d[b] - g
   const v = d[a + 2] - d[b + 2] - g
@@ -49,7 +58,7 @@ function separation(d: Uint8ClampedArray, a: number, b: number) {
 // Coherent sharp colour steps can bias the large window even when they are
 // twelve pixels from its centre. Count steep 2x2 crossings, giving more
 // weight to agreement across both diagonals than to isolated speckles.
-function edgeRow(d: Uint8ClampedArray, w: number, y: number, columns: Int32Array, ring: Uint8Array) {
+function edgeRow(d: DevelopPixels['data'], w: number, y: number, columns: Int32Array, ring: Uint8Array) {
   const stride = w * 4
   const start = y * stride
   const slot = (y % (2 * blotchRadius)) * w
@@ -75,7 +84,7 @@ function edgeRow(d: Uint8ClampedArray, w: number, y: number, columns: Int32Array
 
 // Project a chroma displacement onto the constant-Y plane. Shorten the
 // vector at gamut limits instead of clipping channels independently.
-function shift(dst: Uint8ClampedArray, p: number, u: number, v: number) {
+function shift(dst: DevelopPixels['data'], p: number, u: number, v: number) {
   const r = dst[p],
     g = dst[p + 1],
     b = dst[p + 2]
@@ -89,6 +98,14 @@ function shift(dst: Uint8ClampedArray, p: number, u: number, v: number) {
   if (green > 255 - g) scale = Math.min(scale, (255 - g) / green)
   if (blue < -b) scale = Math.min(scale, -b / blue)
   if (blue > 255 - b) scale = Math.min(scale, (255 - b) / blue)
+  // The integer branch compensates for rounding to RGBA8. With a
+  // floating target project directly onto the constant-luminance plane.
+  if (dst instanceof Float32Array) {
+    dst[p] += red * scale
+    dst[p + 1] += green * scale
+    dst[p + 2] += blue * scale
+    return
+  }
   let dr = Math.round(red * scale),
     db = Math.round(blue * scale)
   if (!dr && !db) return
@@ -112,11 +129,16 @@ function shift(dst: Uint8ClampedArray, p: number, u: number, v: number) {
 /** Remove broad chroma mottling while leaving pixel-level grain to reduceNoise. */
 export function reduceBlotches(input: ImageData, strength: number): ImageData {
   if (!Number.isFinite(strength) || strength <= 0) return input
+  const output = new ImageData(input.width, input.height)
+  blotchesInto(input, output, strength)
+  return output
+}
+
+export function blotchesInto(input: DevelopPixels, output: DevelopPixels, strength: number) {
   const { width: w, height: h, data: d } = input
   const radius = blotchRadius
   const amount = Math.min(100, strength) / 100
   const gain = amount * (1.6 - 0.72 * amount)
-  const output = new ImageData(w, h)
   const dst = output.data
   dst.set(d)
   const broad = new Float64Array(w * 8)
@@ -234,5 +256,4 @@ export function reduceBlotches(input: ImageData, strength: number): ImageData {
       if (mix > 0) shift(dst, p, du * mix, dv * mix)
     }
   }
-  return output
 }

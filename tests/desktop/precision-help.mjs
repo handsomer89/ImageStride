@@ -18,7 +18,8 @@ await session(ctx, async ({ app }) => {
   await expect(page.locator('#quickstart')).toBeVisible()
   const search = page.locator('[role=combobox]').first()
   const result = []
-  for (const [keyword,id] of [['自动选择精度 TIFF','precision-export'],['原片检查 512 640','precision-preview'],['Automatic precision WebGPU','precision-english']]) {
+  for (const [keyword,id] of [['自动选择精度 TIFF','precision-export'],['原片检查 512 640','precision-preview'],['Automatic precision WebGPU','precision-english'],
+    ['8 位局部素材 景深','precision-limits'], ['DRUNet Denoise overlays','precision-english']]) {
     await search.fill(keyword)
     await search.press('Enter')
     await page.locator('#outline a[href="#'+id+'"]').click()

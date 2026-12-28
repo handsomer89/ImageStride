@@ -39,7 +39,6 @@ export function usePhoto(
   const [cache] = useState(
     () => new PhotoSources<HTMLCanvasElement>(desktop ? (compact ? 48 : 112) * 1024 * 1024 : 0, compact ? 3 : 4),
   )
-  const linear = usePrecisionPhoto(current, edit, draft, hardware, reload, visible, !!overlay || !!compare)
   const variant = current?.raw ? decodeVariant(edit.develop) : 0
   const prefix = previewPrefix(current, reload, compact)
   const key = prefix + variant
@@ -49,6 +48,8 @@ export function usePhoto(
   const neural = edit.develop?.neural ?? 0
   const algorithm = edit.develop?.model ?? 'denoise'
   const prepared = models.state[algorithm]?.state === 'ready'
+  const linear = usePrecisionPhoto(current, edit, draft, hardware, reload, visible, !!overlay || !!compare,
+    !!neural && !prepared)
   const [network, setNetwork] = useState<{
     pixels: ImageData
     strength: number
@@ -464,7 +465,7 @@ export function usePhoto(
       previewSource: (target: Edit) => frame && target.rotation === edit.rotation &&
         target.mirror === edit.mirror && decodeVariant(target.develop) === variant
         ? Promise.resolve(frame.original) : previewSource(target),
-      // Healing belongs to the standard pipeline and precedes finishing.
+      // Brush hit testing uses an 8-bit proxy. Final healing is replayed on RGB16.
       healingInput: () => frame
         ? pixelsCanvas(renderPixels(read(frame.original), { ...edit, healing: undefined, finish: undefined }))
         : null,

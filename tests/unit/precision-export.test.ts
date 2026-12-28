@@ -193,6 +193,7 @@ test('new RAW and RGB16 PNG use precision automatically, old photos and disabled
 test('incompatible export look keeps its analysis, every edit and warnings on standard fallback', async () => {
   const image = structuredClone(automatic.photo)
   image.edit.values.exposure = 0.4
+  image.width = 12001
   image.edit.develop = { ...developDefaults, neural: 67, model: 'denoise' }
   const decoded = { width: 2, height: 5 } as HTMLCanvasElement
   let analyses = 0, renders = 0, precise = 0

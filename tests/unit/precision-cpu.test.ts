@@ -184,8 +184,6 @@ test('unsupported effects fail before rendering instead of disappearing from hig
     ['adjustments', { values: { ...blank().values, futureValue: 20 } as Edit['values'] }],
     ['adjustments', { values: { ...blank().values, exposure: NaN } }],
     ['neural', { develop: { ...developDefaults, neural: 20 } }],
-    ['develop', { develop: { ...developDefaults, amount: 2 } }],
-    ['skin', { values: { ...blank().values, smooth: 1 } }],
     ['portrait', {
       portrait: { values: { faceWidth: 8 }, people: {}, bodies: {}, manual: [], landmarks: { faces: [], bodies: [] } },
     }],
@@ -193,21 +191,20 @@ test('unsupported effects fail before rendering instead of disappearing from hig
     ['lighting', { lighting: { enabled: true, strength: 25, lights: [{ enabled: true, intensity: 1 }] } as Edit['lighting'] }],
     ['repair', { repair: {} as Edit['repair'] }],
     ['complexion', { complexion: {} as Edit['complexion'] }],
-    ['healing', { spots: [{ x: 0, y: 0, r: 1 }] }],
+    ['healing', { spots: [{ x: 0, y: 0, r: NaN }] }],
     ['healing', { healing: [{}] as Edit['healing'] }],
     ['layers', { layers: [{}] as Edit['layers'] }],
     ['background', { background: {} as Edit['background'] }],
     ['detail', { detail: { strength: 2 } }],
     ['finish', { finish }],
     ['finish', { finish: Object.assign(defaultFinish(), { futureEffect: true }) }],
-    ['retouch', { semantic: { map: graded().semantic!.map, layers: [{ ...defaultRegion, hairGloss: 15 }] } }],
     ['lens', { lens: { enabled: true, strength: 1 } as Edit['lens'] }],
     ['guard', { guard: { enabled: true, strength: 20 } as Edit['guard'], warps: [{}] as Edit['warps'] }],
     ['lut', { lut: { ...swap, data: 'invalid' } }],
   ]
   for (const [key, patch] of cases) {
     const edit = { ...blank(), ...patch }
-    assert.equal(unsupportedEdit(edit), key)
+    assert.equal(unsupportedEdit(edit, false), key)
     assert.throws(() => renderCpu(gray([1]), edit, 0), new RegExp(key))
   }
   assert.throws(() => renderCpu(gray([1]), blank(), 0, 0))

@@ -5,6 +5,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { blank, type Photo } from '../../src/core/model.ts'
+import { developDefaults } from '../../src/engine/develop/settings.ts'
 import { maxLinearBytes } from '../../desktop/raw/linear-limit.mjs'
 import { checkDimensions } from '../../src/engine/precision/surface.ts'
 import { precisionBudget, precisionFallbackReason, precisionRoute } from '../../src/engine/precision/policy.ts'
@@ -25,6 +26,11 @@ test('RGB16 byte limit includes sensor shift optical margins and remains indepen
   assert.throws(() => checkDimensions(12289, 8192))
   assert.throws(() => checkDimensions(65536, 2))
   assert.equal(precisionFallbackReason(raw), undefined)
+  const neural = { ...raw, edit: { ...raw.edit, develop: { ...developDefaults, neural: 50 } } }
+  const reason = precisionFallbackReason(neural)!
+  assert.match(reason, /12000.*6400/)
+  assert.match(translate('en-US', reason), /64 MP/)
+  assert.equal(precisionFallbackReason({ ...neural, width: 8000, height: 6000 }, Error('AI 降噪失败')), 'AI 降噪失败')
   assert.match(precisionFallbackReason({ ...raw, width: 13000 })!, /576 MiB/)
   for (const pixels of [6008 * 4008, 48_000_000, 96_000_000, 12008 * 8008]) {
     const memory = { availableGiB: 10, ramGiB: 16 }

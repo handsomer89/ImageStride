@@ -1,3 +1,5 @@
+import type { Rgb16 } from '../precision/surface.ts'
+import { code, delayedRows, level } from '../precision/retouchSurface.ts'
 import type { Landmarks } from '../portrait/types.ts'
 import { defaultDyeHue, hasGarment, wrinkleAmount, type GarmentEdit } from './settings.ts'
 import { fade, garmentSelection } from './selection.ts'
@@ -34,7 +36,9 @@ function confidence(variance: number, support: number, shift?: number) {
   return edge * fade(support, 0.12, 0.68) * (1 - fade(variance, 22 ** 2, 44 ** 2))
 }
 
-export function applyGarment(input: ImageData, edit: GarmentEdit, show = false, landmarks?: Landmarks) {
+export function applyGarment(input: ImageData, edit: GarmentEdit, show?: boolean, landmarks?: Landmarks): ImageData
+export function applyGarment(input: Rgb16, edit: GarmentEdit, show: false, landmarks?: Landmarks): Rgb16
+export function applyGarment(input: ImageData | Rgb16, edit: GarmentEdit, show = false, landmarks?: Landmarks) {
   if (!show && !hasGarment(edit)) return input
   const { width, height, data: src } = input
   const selection = garmentSelection(edit, width, height, landmarks)
@@ -73,18 +77,24 @@ export function applyGarment(input: ImageData, edit: GarmentEdit, show = false, 
   const field = createField(input, selection.weight, edit.range, margin, !!sweat)
   let result: ImageData | undefined
   const { left, right, top, bottom } = selection
+  // Keep one row of tiles and a halo of still-needed source rows. Adjacent
+  // tiles must never read an already smoothed fold, recoloured hem or dust fix.
+  const packed = src instanceof Uint16Array
+  const step = packed ? 3 : 4
+  const ring = packed ? delayedRows({ width, height, data: src }, top, bottom, tileSize, margin) : undefined
   for (let row = top; row < bottom; row += tileSize) {
     const endY = Math.min(bottom, row + tileSize)
+    ring?.start(row, endY)
     for (let col = left; col < right; col += tileSize) {
       const endX = Math.min(right, col + tileSize)
       if (!selection.intersects(col, row, endX, endY) || !field.fill(col, row, endX, endY)) continue
-      if (!result) {
+      if (!result && !packed) {
         result = new ImageData(width, height)
         result.data.set(src)
       }
-      const dst = result.data
+      const dst = result?.data ?? src
       for (let y = row; y < endY; y++)
-        for (let x = col, p = (y * width + col) * 4; x < endX; x++, p += 4) {
+        for (let x = col, p = (y * width + col) * step; x < endX; x++, p += step) {
           const weight = field.weight(x, y)
           if (!weight) continue
           const part = split || show ? separate.upper(x, y) : 0
@@ -97,9 +107,10 @@ export function applyGarment(input: ImageData, edit: GarmentEdit, show = false, 
             dst[p + 2] += (255 - 185 * part - src[p + 2]) * amount
             continue
           }
-          let r = src[p],
-            g = src[p + 1],
-            b = src[p + 2]
+          const red = packed ? level(src[p]) : src[p]
+          const green = packed ? level(src[p + 1]) : src[p + 1]
+          const blue = packed ? level(src[p + 2]) : src[p + 2]
+          let r = red, g = green, b = blue
           let light = (77 * r + 150 * g + 29 * b) / 256
           let delta = 0
           if (margin) {
@@ -199,11 +210,22 @@ export function applyGarment(input: ImageData, edit: GarmentEdit, show = false, 
             lowest = light - Math.min(r, g, b)
           if (highest * gain > 255 - tone) gain = (255 - tone) / highest
           if (lowest * gain > tone) gain = tone / lowest
-          dst[p] += weight * (tone + gain * (r - light) - src[p])
-          dst[p + 1] += weight * (tone + gain * (g - light) - src[p + 1])
-          dst[p + 2] += weight * (tone + gain * (b - light) - src[p + 2])
+          const dr = weight * (tone + gain * (r - light) - red)
+          const dg = weight * (tone + gain * (g - light) - green)
+          const db = weight * (tone + gain * (b - light) - blue)
+          if (ring) {
+            const index = ring.offset(y) + x * 3
+            ring.output[index] = code(red + dr)
+            ring.output[index + 1] = code(green + dg)
+            ring.output[index + 2] = code(blue + db)
+          } else {
+            dst[p] += dr
+            dst[p + 1] += dg
+            dst[p + 2] += db
+          }
         }
     }
+    ring?.commit(endY)
   }
   return result ?? input
 }

@@ -1,3 +1,8 @@
+import { paintLayers } from './overlay'
+import type { LayerPatch } from './composite'
+import { loadBackgroundMaster } from '../masks/backgroundMaster'
+import { desktop } from '../../platform/desktop'
+import { checkNoiseModel, connectNoise } from './noiseBridge'
 import PrecisionWorker from './worker?worker&inline'
 import type { Job, Compression } from './worker'
 import type { Photo } from '../../core/model'
@@ -8,7 +13,7 @@ import { fullSize } from '../fullSize'
 import { hardwareEnabled } from '../pipeline'
 import { tr } from '../../i18n/index'
 import { budgetFor, openInput } from './input'
-import { effectLabels } from './policy'
+import { effectLabels, usesByteAssets } from './policy'
 
 export type PrecisionFrame = {
   width: number
@@ -26,6 +31,7 @@ export function preparePrecision(photo: Photo, maxEdge: number, signal: AbortSig
     // rejected in the output encoder before this point.
     const edit = photo.edit.detail ? { ...photo.edit, detail: undefined } : photo.edit
     checkDimensions(width, height)
+    checkNoiseModel(edit, width, height)
     if (photo.sample !== undefined || photo.transparent)
       throw Error('需要无透明通道、非交错的 16 位 sRGB PNG 或相机 RAW')
     const blocked = unsupportedEdit(edit)
@@ -36,17 +42,24 @@ export function preparePrecision(photo: Photo, maxEdge: number, signal: AbortSig
         : tr('部分效果需要普通导出，请关闭高精度处理以保留全部效果'))
     }
     if (!(await budgetFor(photo)).allowed) throw Error('可用内存不足')
+    const background = await loadBackgroundMaster(edit.background, desktop?.loadLayerMaster)
     const { source, restore } = await openInput(photo, signal)
     signal.throwIfAborted()
     const worker = new PrecisionWorker()
     const release = () => worker.terminate()
-    function send<T>(data: Job | Compression | { display: true }, signal: AbortSignal): Promise<T> {
+    function send<T>(data: Job | LayerPatch | Compression | { display: true }, signal: AbortSignal): Promise<T> {
       let teardown: () => void = () => {}
       return new Promise<T>((resolve, reject) => {
         signal.throwIfAborted()
         const abort = () => reject(signal.reason)
         const fail = () => reject(Error('高精度处理失败，请检查原片或使用普通导出'))
-        const timeout = window.setTimeout(fail, 300_000)
+        let timeout = 0
+        const touch = () => {
+          window.clearTimeout(timeout)
+          timeout = window.setTimeout(fail, 300_000)
+        }
+        const noise = 'source' in data && connectNoise(data.edit, data.hardware, signal, touch)
+        touch()
         signal.addEventListener('abort', abort, { once: true })
         worker.onerror = fail
         worker.onmessageerror = fail
@@ -56,12 +69,16 @@ export function preparePrecision(photo: Photo, maxEdge: number, signal: AbortSig
           else resolve(data.result)
         }
         teardown = () => {
+          if (noise) noise.close()
           signal.removeEventListener('abort', abort)
           window.clearTimeout(timeout)
           worker.onmessage = worker.onerror = worker.onmessageerror = null
         }
         try {
-          worker.postMessage(data, 'source' in data && !(data.source instanceof Blob) ? [data.source.data] : [])
+          const transfer: Transferable[] = 'source' in data && !(data.source instanceof Blob) ? [data.source.data] : []
+          if ('patch' in data) transfer.push(data.patch.data.buffer)
+          if (noise) transfer.push(noise.link.port)
+          worker.postMessage(noise ? { ...data, noise: noise.link } : data, transfer)
         } catch {
           fail()
         }
@@ -69,8 +86,10 @@ export function preparePrecision(photo: Photo, maxEdge: number, signal: AbortSig
     }
     try {
       const info = await send<Pick<PrecisionFrame, 'width' | 'height' | 'backend'>>(
-        { source, edit, width, height, maxEdge, returnInput: !!restore, hardware: hardwareEnabled() }, signal,
+        { source, edit: { ...edit, layers: undefined }, background, width, height, maxEdge, returnInput: !!restore, hardware: hardwareEnabled() }, signal,
       )
+      if (usesByteAssets(edit)) info.backend.byteAssets = true
+      await paintLayers(edit, info.width, info.height, signal, patch => send<void>(patch, signal))
       return {
         ...info, release,
         display: (nextSignal) => send<ImageBitmap>({ display: true }, nextSignal),

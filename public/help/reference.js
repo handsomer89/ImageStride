@@ -206,24 +206,28 @@ window.ImageStrideHelp.push(
         <li><strong>必须高精度时。</strong> 展开「高级输出」，勾选「高精度处理 · 不允许回退」。此时还可选 16 位无压缩 TIFF。遇到不兼容的照片、效果或资源限制时，该张会报错并停止。要保留效果继续导出，可取消勾选。导出方案会记住这项要求。</li>
         <li><strong>核对结果。</strong> 点「预览本张」或「试算本张」，再点「放大检查」。左侧显示实际处理方式和文件位深。自动切到普通导出时会说明原因，成片为 8 位。完成后选中清单里的文件复查，桌面端可点「精度回退」筛选。</li>
       </ol>
-      <p>三种高精度输出都嵌入 sRGB ICC。自动回退的 JPEG 也嵌入该配置文件，文件大小限制包含这些字节。TIFF 仅供输出。工作区显示和切换方法见<a href="#precision-preview">画布精度</a>及<a href="#precision-settings">性能设置</a>。</p>
+      <p>三种高精度输出都嵌入 sRGB ICC。自动回退的 JPEG 也嵌入该配置文件，文件大小限制包含这些字节。TIFF 仅供输出。工作区显示和切换方法见<a href="#precision-preview">画布精度</a>及<a href="#precision-settings">高级设置</a>。</p>
       <h3 id="precision-limits">WebGPU、CPU 和普通处理分别适合哪些照片</h3>
       <p>原片可用三通道相机 RAW，或静态、非交错、无透明通道和 EXIF 的 16 位 RGB PNG。PNG 无标记时按 sRGB 处理，支持标准 sRGB 标记和本软件写出的 ICC。其他 ICC、广色域、HDR 标记、8 位照片和示例图请用普通处理。</p>
       <p>线性 RAW 不自动提亮。需要保留白纱或花瓣层次时，先试<a href="#raw">高光保护</a>，再调整曝光。普通处理与高精度处理的亮度可能不同，切换后请重新预览。</p>
       <ul>
         <li><strong>WebGPU。</strong> 显卡、资源和所有编辑均适用时，使用 16F 纹理加精度补偿。支持旋转、翻转、裁剪、缩小、曝光、白平衡、曲线、Cube 滤镜及径向、线性和亮度范围局部调色。羽化为 0 时转 CPU。</li>
         <li><strong>CPU FP32。</strong> WebGPU 不可用或中断时仍可高精度计算。RAW 影调、基础锐化与颗粒、混色、蒙版笔刷、智能选区调色、五官和脸型调整、身体塑形、手动液化与后调色可由 CPU 处理。人像形变沿用已定位的关键点。不透明原背景可保留液化保护和冻结区域。</li>
-        <li><strong>普通处理。</strong> 美肤、修复、衣物精修、AI 降噪、解码后的细节降噪与锐化、换背景、补光、景深、图层和放大等需要普通处理。自动模式会保留这些效果，透明照片使用普通 PNG。</li>
+        <li><strong>降噪、修饰和景深。</strong> 在「调色 → 细节 · 降噪」选择经典、AI 或混合。经典亮度和颜色降噪、锐化、美肤、肤色、衣物、发丝、补光、景深、背景模糊、污点修复和仿制都能保留底图精度。点「100% 对比」检查细纹，或点「原片检查」核对调整后的原尺寸画面。</li>
+        <li><strong>局部素材。</strong> 图层、换入的背景照片和保存的模型修饰图仍用 8 位素材。即使输出 16 位，也无法增加这些素材自身的色阶。它们与高精度底图混合，未覆盖处保留底图精度。悬停照片尺寸或看导出预览中的「含 8 位局部素材或修饰图」。</li>
+        <li><strong>普通处理。</strong> 透明输出、放大或资源不够时自动保留效果并提示。透明照片使用普通 PNG。AI 降噪限长边 12000 像素且不超过 6400 万像素，更大的 RAW 可选经典降噪。缺少模型时按原入口提示确认下载，或在「设置 → 高级设置 → 模型与算法」中查看。</li>
       </ul>
       <p>每张原文件最多 512 MiB，单边最多 65535 像素。RGB16 原图缓冲上限为 576 MiB，按宽 × 高 × 6 字节计算。输出、解码和暂存另占内存。裁剪或缩小仍需读取完整原片，实际可用尺寸还取决于解码器和剩余内存。内存紧张时先关闭占用较大的程序。</p>
       <div lang="en">
         <h3 id="precision-english">Automatic precision · RAW, 16-bit PNG, TIFF and WebGPU</h3>
         <ol>
           <li><strong>Start with a new import.</strong> Compatible RAW and 16-bit RGB PNG files use high precision automatically. Existing photos keep their previous processing. To switch it off, open Settings → Advanced settings → Advanced · Image precision and clear Automatic precision. In a browser, skip Advanced settings.</li>
-          <li><strong>Check the canvas.</strong> Hover over the photo dimensions to see High precision · CPU or WebGPU. The status area explains a switch to standard processing. Sliders use a smaller preview. Inspect Original renders at full size when resources allow. The canvas and AI inputs are 8-bit. Linear RAW skips automatic brightening. Try Develop → RAW tone → Protect highlights before adjusting exposure.</li>
+          <li><strong>Check the canvas.</strong> Hover over the photo dimensions to see High precision · CPU or WebGPU. The status area explains a switch to standard processing. Sliders use a smaller preview. Inspect Original renders at full size when resources allow. The canvas and landmark previews use 8-bit images. Linear RAW skips automatic brightening. Try Develop → RAW tone → Protect highlights before adjusting exposure.</li>
           <li><strong>Export.</strong> Press <kbd>Ctrl+E</kbd> and choose Original size or Limit long edge. High precision produces 16-bit PNG or 8-bit JPEG with an sRGB ICC profile. For uncompressed 16-bit TIFF or a strict requirement, select Advanced output → High-precision processing · No fallback. Incompatible photos stop with an error.</li>
-          <li><strong>Verify.</strong> Select Preview photo or Estimate photo, then Zoom in. Check the backend and bit depth. Automatic mode keeps edits such as skin smoothing, AI denoise and layers by switching to standard 8-bit export. Check Precision fallback in the desktop export list.</li>
+          <li><strong>Verify.</strong> Select Preview photo or Estimate photo, then Zoom in. Check the backend and bit depth. Automatic mode uses standard 8-bit export for transparency, upscaling or insufficient resources. Check Precision fallback in the desktop export list.</li>
         </ol>
+        <p><strong>Noise reduction.</strong> In Develop, open Detail · Denoise. Classic luminance and color filters work on floating-point samples. NAFNet and DRUNet receive normalized floating-point RGB from the high-depth source. Use 100% view to check fine textures. AI denoise supports up to 64 million pixels and 12,000 pixels per side. For larger files choose Classic. Open Settings → Advanced settings → Models &amp; Algorithms to manage downloads.</p>
+        <p>Skin retouching, clothing, healing, lighting, depth blur and non-transparent backgrounds can keep the base photograph at high precision. Text, generated layers, replacement photos and saved retouch maps use 8-bit assets. The export preview identifies these overlays. A 16-bit file cannot add detail to them.</p>
         <p>CPU FP32 can retain high precision when WebGPU is unavailable. Face and body reshaping, manual liquify, background protection and freezing work on opaque originals. PNG input must be a static, non-interlaced sRGB image without alpha or EXIF. Untagged PNGs are treated as sRGB. The precision reader accepts ImageStride’s own ICC profile. The source limit is 512 MiB and 65,535 pixels per side. The 576 MiB RGB16 buffer limit excludes output and temporary storage. Available memory can reduce these limits.</p>
       </div>`,
   },

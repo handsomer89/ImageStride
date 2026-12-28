@@ -1,9 +1,10 @@
 import type { Edit } from '../../core/model.ts'
 import { guardPasses, type GuardEdit } from '../guard/index.ts'
+import { hasLighting } from '../lighting/settings.ts'
 import { warpField } from '../liquify.ts'
 import { hasPortrait, valuesFor } from '../portrait/settings.ts'
 import { sculptField } from '../portrait/shape.ts'
-import { bodyKeys, portraitDefaults, shapeKeys, type PortraitEdit, type PortraitPatch } from '../portrait/types.ts'
+import { bodyKeys, portraitDefaults, skinKeys, shapeKeys, type PortraitEdit, type PortraitPatch } from '../portrait/types.ts'
 import type { Raster } from '../masks/raster.ts'
 import type { Rgb16 } from './surface.ts'
 
@@ -21,7 +22,7 @@ export function supportsGuard(guard: GuardEdit) {
     (guard.freeze === undefined || singleChannel(guard.freeze))
 }
 
-const faceControls = new Set<string>(shapeKeys)
+const faceControls = new Set<string>([...shapeKeys, ...skinKeys])
 const bodyControls = new Set<string>(bodyKeys)
 const fields = new Set(['landmarks', 'values', 'people', 'bodies', 'manual'])
 
@@ -40,6 +41,8 @@ export function supportsPortrait(p: PortraitEdit) {
     Object.keys(p).some(key => !fields.has(key)) ||
     !faces.every(row => Array.isArray(row) && row.length > 454) ||
     !bodies.every(row => Array.isArray(row) && row.length > 12)) return false
+  if (faces.some((row, face) => row.length < 468 && skinKeys.some(k =>
+    k !== 'textureKeep' && (p.people[face]?.[k] ?? p.values[k])))) return false
   return geometric(p.values, !!faces.length, !!bodies.length) &&
     Object.entries(p.people).every(([id, patch]) => Object.hasOwn(faces, id) && !!faces[Number(id)] && geometric(patch, true, false)) &&
     Object.entries(p.bodies).every(([id, patch]) => Object.hasOwn(bodies, id) && !!bodies[Number(id)] && geometric(patch, false, true))
@@ -77,7 +80,7 @@ type WarpedSample = (pixel: number, sx: number, sy: number, dst: Buffer, i: numb
 const blockSize = 256
 const blockOffset = (pixel: number) => 3 * (pixel - pixel % blockSize)
 
-function guardSamples(source: Rgb16, guard: GuardEdit, combined: boolean) {
+function guardSamples(source: Rgb16, guard: GuardEdit, combined: boolean, edit: Edit) {
   // Adapt virtual RGBA offsets to opaque RGB16. For the second pass keep
   // original samples only for blocks touched by the first displacement.
   let original: Map<number, Uint16Array> | undefined
@@ -95,7 +98,7 @@ function guardSamples(source: Rgb16, guard: GuardEdit, combined: boolean) {
   const passes = guardPasses(plate, guard, combined, channel, (src, dst, i, x, y) => {
     sample(src, x, y, dst, i, false)
     dst[i + 3] = 255
-  }, new Float64Array(4))
+  }, new Float64Array(4), (hasLighting(edit.lighting) || edit.lens?.enabled) ? undefined : edit.background)
   const pixel = new Float64Array(4)
   function wrap(pass: typeof passes.portrait): WarpedSample {
     return (p, x, y, dst, i) => {
@@ -158,7 +161,7 @@ export function prepareWarp(width: number, height: number, edit: Edit) {
     const landmarks = edit.portrait?.landmarks
     const subjects = !!(landmarks?.faces.length || landmarks?.bodies.length)
     const guard = edit.guard?.enabled && edit.guard.strength > 0 && (portrait || edit.guard.manual)
-      ? guardSamples(source, edit.guard, subjects && !!manual) : undefined
+      ? guardSamples(source, edit.guard, subjects && !!manual, edit) : undefined
     if (portrait && manual) applyPortrait(source, portrait, guard)
     const guarded = manual ? guard?.manual : guard?.portrait
     return (start: number, end: number) => {

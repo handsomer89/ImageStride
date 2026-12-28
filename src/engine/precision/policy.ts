@@ -1,5 +1,5 @@
 import { maxLinearBytes } from '../../../desktop/raw/linear-limit.mjs'
-import type { Photo } from '../../core/model.ts'
+import type { Edit, Photo } from '../../core/model.ts'
 import type { Memory } from '../analysisSize.ts'
 import { unsupportedEdit } from './cpu.ts'
 
@@ -36,6 +36,13 @@ export function observePrecision(notify: () => void) {
   return () => { listeners.delete(notify) }
 }
 
+// Precision describes the photograph. Imported assets and saved model
+// corrections retain their own range even inside a 16-bit output file.
+export function usesByteAssets(edit: Edit) {
+  return !!(edit.layers?.some(layer => layer.visible && layer.opacity) ||
+    edit.background?.mode === 'image' || edit.repair?.patches.length || edit.complexion?.patches.length)
+}
+
 export function precisionRoute(photo: Photo): 'auto' | 'legacy' | 'off' {
   if (photo.precisionSource !== (photo.raw ? 'raw' : 'png16') ||
     photo.sample !== undefined || photo.transparent) return 'legacy'
@@ -43,11 +50,14 @@ export function precisionRoute(photo: Photo): 'auto' | 'legacy' | 'off' {
 }
 
 export function precisionFallbackReason(photo: Photo, error?: unknown): string | undefined {
+  if (photo.edit.develop?.neural && (Math.max(photo.width, photo.height) > 12000 ||
+    photo.width * photo.height > 64_000_000)) return 'AI 降噪支持长边不超过 12000 像素且不超过 6400 万像素的照片'
   const blocked = unsupportedEdit(photo.edit)
   if (blocked) return effectLabels[blocked] ?? '部分效果需要普通处理'
   if (photo.width * photo.height * 6 > maxLinearBytes || Math.max(photo.width, photo.height) > 65535)
     return '超出 RGB16 576 MiB 或单边 65535 像素'
   if (error instanceof Error && error.message === '不支持此 PNG 的色彩信息，请使用普通导出') return 'PNG 色彩信息不兼容'
+  if (error instanceof Error && error.message === 'AI 降噪失败') return error.message
   if (error !== undefined) return error instanceof Error && error.message === '可用内存不足'
     ? error.message : '无法读取或处理高精度原片'
 }

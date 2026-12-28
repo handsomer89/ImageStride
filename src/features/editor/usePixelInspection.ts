@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { Crop, Photo } from '../../core/model'
+import { blank, type Crop, type Photo } from '../../core/model'
 import { fullSize } from '../../engine/fullSize'
 import { preparePrecision } from '../../engine/precision/client'
 import { hasResident } from '../../engine/precision/input'
@@ -121,7 +121,8 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
     const timer = window.setTimeout(() => {
       if (!document.hidden && !document.querySelector('dialog[open]')) {
         // PNG has no resident decoded raster. Never reinflate a whole file per pan.
-        const region = !photo.raw && precisionInspection(photo) ? undefined : usefulRegion(photo, tile)
+        const linear = precisionInspection(photo)
+        const region = !photo.raw && linear ? undefined : usefulRegion(photo, tile, linear)
         setRequest({ photo, automatic: true, view, region })
       }
     }, 320)
@@ -232,7 +233,7 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
   useEffect(() => {
     if (!wanted || !result?.redraw || hit || moving) return
     const timer = window.setTimeout(() => {
-      const next = usefulRegion(result.request.photo, tile)
+      const next = usefulRegion(result.request.photo, tile, precisionInspection(result.request.photo))
       if (next) result.redraw!(next)
       else setRequest(undefined) // Wider than the patch budget. Re-evaluate a full frame.
     }, 160)
@@ -306,6 +307,22 @@ export function useOriginalPatch(photo?: Photo, target?: OriginalWindow) {
     const { signal } = controller
     const { region, sample, resizeWidth, resizeHeight } = patchFor(target, photo.width, photo.height)
     const read = async () => {
+      // A manual inspection has finished rendering and returned the sensor
+      // frame. Borrow it only if it is the unmodified decode. The paired
+      // rotation and mirror are applied by originalWindow when drawing.
+      const original = { ...photo, edit: blank() }
+      if (precisionInspection(photo) && hasResident(original)) {
+        original.edit.crop = {
+          x: region.x / photo.width, y: region.y / photo.height,
+          w: region.w / photo.width, h: region.h / photo.height,
+        }
+        const frame = await preparePrecision(original, Math.max(resizeWidth, resizeHeight), signal)
+        try {
+          return { bitmap: await frame.display(signal), region, sample }
+        } finally {
+          frame.release()
+        }
+      }
       if (!blob.current) {
         const controller = new AbortController()
         blob.current = { controller, file: loadFile(photo.id, 0, false, controller.signal) }

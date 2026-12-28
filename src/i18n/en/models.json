@@ -662,7 +662,7 @@
   "连续精修": "Continuous",
   "RAW 启动缓存": "RAW startup cache",
   "最多 1 张 ·": "Up to 1 photo ·",
-  "默认关闭。启用后正常退出时，在本机保留当前 RAW 的全尺寸解码图，未加密。重开时需有原片。取消勾选会清除缓存。": "Off by default. When enabled, a normal exit saves one full-size decoded RAW locally without encryption. Reopening requires the original. Turn off to clear the cache.",
+  "默认关闭。启用后正常退出时，可在本机保留一张普通处理的全尺寸 8 位 RAW 解码图，未加密。高精度原片不写入此缓存。重开时需有原片，取消勾选会清除缓存。": "Off by default. On normal exit, standard processing can save one full-size 8-bit RAW preview locally without encryption. High-precision originals stay out of this cache. Reopening requires the original. Turn off to clear the cache.",
   "清除本机保留的旧 RAW 缓存": "Clear the previous local RAW cache",
   "无法读取或更新 RAW 缓存，请检查本机目录权限。": "Cannot read or update the RAW cache. Check local folder permissions.",
   "正在读取本机硬件…": "Checking hardware…",

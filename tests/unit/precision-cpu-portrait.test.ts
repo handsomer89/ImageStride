@@ -133,13 +133,13 @@ test('mesh alignment is independent of stripe height on rotated, mirrored and cr
   assert.notDeepEqual(renderCpu(frame, { ...edit, portrait: undefined }, 141), full)
 })
 
-test('skin, unknown controls, missing subjects and guard cannot be lost in a shape-only replay', () => {
+test('skin can accompany shape while unknown controls, missing subjects and invalid guard still fail', () => {
   const edit: Edit = { ...blank(), portrait: portrait({ slimFace: 30 }) }
   assert.equal(unsupportedEdit(edit), undefined)
   for (const key of skinKeys) {
     const p = portrait({ slimFace: 30 })
     p.people[0] = { [key]: 20 }
-    assert.equal(unsupportedEdit({ ...edit, portrait: p }), key === 'textureKeep' ? undefined : 'portrait', key)
+    assert.equal(unsupportedEdit({ ...edit, portrait: p }), undefined, key)
   }
   const bad = portrait({ slimFace: 30 })
   bad.people[0] = { futureShape: 15 } as PortraitPatch

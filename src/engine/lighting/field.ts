@@ -1,3 +1,4 @@
+import type { Rgb16 } from '../precision/surface.ts'
 import { sampleMap } from '../masks/raster.ts'
 import type { Landmarks } from '../portrait/types.ts'
 import { type Light, type LightTarget, type LightingEdit } from './settings.ts'
@@ -180,7 +181,12 @@ function normalize(read: Reader): Reader {
   return (x, y) => read(x, y) / 255
 }
 
-export function lightingFields(input: ImageData, settings: LightingEdit, landmarks?: Landmarks) {
+export function lightingFields(
+  input: ImageData | Rgb16,
+  settings: LightingEdit,
+  landmarks?: Landmarks,
+  inverse?: Float32Array,
+) {
   const proxy = grid(input.width, input.height)
   const { width: w, height: h } = proxy
   const layers = new Map<LightTarget, Layer>()
@@ -217,7 +223,7 @@ export function lightingFields(input: ImageData, settings: LightingEdit, landmar
       light.kind === 'soften' ||
       (light.kind === 'rim' && (!shape || scale === 0) && !read)
     )
-      frame ??= scene(input, proxy)
+      frame ??= scene(input, proxy, inverse)
     draw(
       layer,
       light,

@@ -1,3 +1,6 @@
+import type { Rgb16 } from './precision/surface.ts'
+import { code, delayedRows, level } from './precision/retouchSurface.ts'
+
 /** Canvas 的 8 位 sRGB 像素。曝光以 EV 计，其余参数以百分比计。 */
 export const defaults = {
   exposure: 0,
@@ -119,30 +122,39 @@ function skinWeight(y: number, r: number, b: number) {
  * 不需要为原尺寸照片保留多张浮点模糊图。透明邻居不参与均值计算。
  */
 type Region = { x: number; y: number; size: number; smooth: number; even: number; brighten: number }
-function portrait(source: ImageData, out: Uint8ClampedArray, a: Adjustments, people: Region[]) {
+export function portrait(source: ImageData | Rgb16, out: Uint8ClampedArray | Uint16Array, a: Adjustments, people: Region[]) {
   const { data, width, height } = source
+  const packed = data instanceof Uint16Array
+  const stride = packed ? 3 : 4
+  const channel = packed ? (i: number) => level(data[i]) : (i: number) => data[i]
   if (!a.smooth && !a.even && !people.length) {
-    for (let i = 0; i < data.length; i += 4) {
-      if (!data[i + 3]) continue
-      const y = luma(data[i], data[i + 1], data[i + 2])
-      const mask = skinWeight(y, data[i], data[i + 2])
+    for (let i = 0; i < data.length; i += stride) {
+      if (!packed && !data[i + 3]) continue
+      const y = luma(channel(i), channel(i + 1), channel(i + 2))
+      const mask = skinWeight(y, channel(i), channel(i + 2))
       const lift = mask * a.brighten * 0.36 * (1 - (y / 127.5 - 1) ** 2)
-      out[i] += lift
-      out[i + 1] += lift
-      out[i + 2] += lift
+      if (packed) {
+        if (lift) for (let c = i; c < i + 3; c++) out[c] = code(channel(c) + lift)
+      } else {
+        out[i] += lift
+        out[i + 1] += lift
+        out[i + 2] += lift
+      }
     }
     return
   }
   const radius = Math.max(2, Math.round(Math.max(width, height) / 300))
+  // A row leaves the running sum one iteration after its final use.
+  const ring = packed ? delayedRows({ width, height, data }, 0, height, 1, radius + 1) : undefined
   const columns = new Float64Array(width * 5)
   function addRow(row: number, sign: number) {
     if (row < 0 || row >= height) return
-    let i = row * width * 4
-    for (let j = 0; j < columns.length; j += 5, i += 4) {
-      const r = data[i],
-        g = data[i + 1],
-        b = data[i + 2]
-      const weight = data[i + 3] * sign
+    let i = row * width * stride
+    for (let j = 0; j < columns.length; j += 5, i += stride) {
+      const r = channel(i),
+        g = channel(i + 1),
+        b = channel(i + 2)
+      const weight = packed ? sign : data[i + 3] * sign
       const y = luma(r, g, b)
       columns[j] += r * weight
       columns[j + 1] += g * weight
@@ -155,6 +167,7 @@ function portrait(source: ImageData, out: Uint8ClampedArray, a: Adjustments, peo
   for (let row = 0; row < height; row++) {
     addRow(row + radius, 1)
     addRow(row - radius - 1, -1)
+    ring?.start(row, row + 1)
     let sr = 0,
       sg = 0,
       sb = 0,
@@ -178,11 +191,11 @@ function portrait(source: ImageData, out: Uint8ClampedArray, a: Adjustments, peo
         sw -= columns[left + 4]
       }
       if (x < 0) continue
-      const i = (row * width + x) * 4
-      if (!data[i + 3]) continue
-      const r = data[i],
-        g = data[i + 1],
-        b = data[i + 2]
+      const i = (row * width + x) * stride
+      if (!packed && !data[i + 3]) continue
+      const r = channel(i),
+        g = channel(i + 1),
+        b = channel(i + 2)
       const y = luma(r, g, b)
       const mask = skinWeight(y, r, b)
       if (!mask) continue
@@ -210,10 +223,21 @@ function portrait(source: ImageData, out: Uint8ClampedArray, a: Adjustments, peo
       const even = weight * balance * 0.009
       const lift = mask * light * 0.36 * (1 - (y / 127.5 - 1) ** 2)
       const offset = lift + delta * (smooth - even)
-      out[i] = r + offset + even * (sr / sw - r)
-      out[i + 1] = g + offset + even * (sg / sw - g)
-      out[i + 2] = b + offset + even * (sb / sw - b)
+      const red = r + offset + even * (sr / sw - r)
+      const green = g + offset + even * (sg / sw - g)
+      const blue = b + offset + even * (sb / sw - b)
+      if (ring) {
+        const p = ring.offset(row) + 3 * x
+        ring.output[p] = code(red)
+        ring.output[p + 1] = code(green)
+        ring.output[p + 2] = code(blue)
+      } else {
+        out[i] = red
+        out[i + 1] = green
+        out[i + 2] = blue
+      }
     }
+    ring?.commit(row + 1)
   }
 }
 

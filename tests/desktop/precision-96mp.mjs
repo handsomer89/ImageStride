@@ -23,7 +23,7 @@ if (!raw) await writeFile(source, makeDng(1, width, height))
 const original = await stat(source)
 
 try {
-  await session(ctx, async ({ page, app, btn, choose }) => {
+  await session(ctx, async ({ page, app, btn, choose, numeric }) => {
     const dialog = page.getByRole('dialog', { name: '导出照片' })
     const click = (name) => btn(name, dialog).click()
     page.on('crash', () => {
@@ -74,6 +74,19 @@ try {
         await expect(page.locator('dialog.blocker:visible, .stage-progress:visible')).toHaveCount(0, wait)
         await expect(page.locator('.export-action')).toBeEnabled(wait)
       })
+      if (process.env.IMAGESTRIDE_TEST_CLASSIC === '1') {
+        await measure('classic', async () => {
+          await numeric('亮度降噪', 60)
+          await numeric('颜色降噪', 70)
+          await numeric('减少彩斑', 50)
+          await numeric('锐化数量', 25)
+          await numeric('锐化蒙版', 45)
+          const status = page.locator('.isv-precision')
+          await expect(status).toHaveAttribute('aria-busy', 'false', wait)
+          await expect(status).toHaveAttribute('title', /高精度/, wait)
+          report.cores = await page.evaluate(() => navigator.hardwareConcurrency)
+        })
+      }
       await choose([folder])
       await measure('settings', async () => {
         await page.locator('.export-action').click()

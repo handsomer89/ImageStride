@@ -84,7 +84,7 @@ function RawCacheSetting() {
         )}
       </div>
       <p>
-        {tr('默认关闭。启用后正常退出时，在本机保留当前 RAW 的全尺寸解码图，未加密。重开时需有原片。取消勾选会清除缓存。')}
+        {tr('默认关闭。启用后正常退出时，可在本机保留一张普通处理的全尺寸 8 位 RAW 解码图，未加密。高精度原片不写入此缓存。重开时需有原片，取消勾选会清除缓存。')}
       </p>
       {cache?.retained && (
         <button disabled={busy} onClick={() => void change(false)}>

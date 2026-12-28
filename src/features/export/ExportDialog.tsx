@@ -831,6 +831,7 @@ export default function ExportDialog({
           {outcome?.backend && (
             <small role="status" className="ex-precision-status">
               {backendLabel(outcome.backend)} · {tr((receipt?.format ?? format) === 'image/jpeg' ? '8 位 sRGB' : '16 位 sRGB')}
+              {outcome.backend.byteAssets && ' · ' + tr('含 8 位局部素材或修饰图')}
             </small>
           )}
           {outcome?.fallback && (

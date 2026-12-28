@@ -46,9 +46,9 @@ export function detailRegion(view: PixelWindow, { width, height }: Size, pad = 3
   return { x, y, w, h }
 }
 
-export function usefulRegion(photo: Photo, view: PixelWindow) {
+export function usefulRegion(photo: Photo, view: PixelWindow, linear = false) {
   const pixels = photo.width * photo.height
-  if (pixels < 6_000_000 || directPreview(photo) || !pointwise(photo)) return
+  if (pixels < 6_000_000 || (!linear && directPreview(photo)) || !pointwise(photo)) return
   const area = detailRegion(view, photo)
   // Match the export GPU threshold, even for a narrow window. A large
   // viewport is cheaper to serve from a single complete edited frame.

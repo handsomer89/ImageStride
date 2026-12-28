@@ -1,3 +1,5 @@
+import type { Rgb16 } from '../precision/surface.ts'
+import type { SceneTransfer } from '../precision/scene.ts'
 import type { Landmarks } from '../portrait/types.ts'
 import { lightingFields } from './field.ts'
 import { toLinear } from './illumination.ts'
@@ -15,11 +17,32 @@ const toSrgb = Uint8ClampedArray.from({ length: 65536 }, (_, i) => {
 const encode = (v: number) => (v >= 1 ? 255 : v <= 0 ? 0 : toSrgb[(v * 65535 + 0.5) | 0])
 const gain = (ev: number) => response[Math.max(0, Math.min(8192, (ev * 1024 + 4096.5) | 0))]
 
+// The legacy renderer rounds each gain to the nearest 1/1024 stop. Use
+// continuous interpolation in the high-precision path to avoid banding.
+function smoothGain(ev: number) {
+  const x = Math.max(0, Math.min(8192, ev * 1024 + 4096))
+  const left = Math.min(8191, Math.floor(x))
+  return Math.fround(response[left] + (response[left + 1] - response[left]) * (x - left))
+}
+
 export function applyLighting(input: ImageData, edit: LightingEdit, landmarks?: Landmarks): ImageData {
-  if (!hasLighting(edit)) return input
+  return illuminate(input, edit, landmarks) ?? input
+}
+
+export function applyLighting16(input: Rgb16, edit: LightingEdit, transfer: SceneTransfer, landmarks?: Landmarks) {
+  illuminate(input, edit, landmarks, transfer)
+}
+
+function illuminate(
+  input: ImageData | Rgb16,
+  edit: LightingEdit,
+  landmarks?: Landmarks,
+  transfer?: SceneTransfer,
+) {
+  if (!hasLighting(edit)) return
   const { width, height, data } = input
-  const { width: w, height: h, layers } = lightingFields(input, edit, landmarks)
-  if (!layers.length) return input
+  const { width: w, height: h, layers } = lightingFields(input, edit, landmarks, transfer?.inverse)
+  if (!layers.length) return
   const protect = edit.highlights / 100
   const left = new Uint16Array(width),
     right = new Uint16Array(width),
@@ -31,10 +54,14 @@ export function applyLighting(input: ImageData, edit: LightingEdit, landmarks?: 
     right[x] = Math.min(w - 1, left[x] + 1)
     mix[x] = u - left[x]
   }
-  // The only full-frame allocation is the returned RGBA image. Light fields
-  // are small, with separately resampled masks and one reusable scanline.
-  const out = new ImageData(width, height)
-  const result = out.data
+  // Full-resolution RGB16 is private to this pipeline. Apply each completed
+  // light field in place, after all metering and shadow analysis are done.
+  const out = transfer ? undefined : new ImageData(width, height)
+  const result = out?.data ?? data
+  const channels = transfer ? 3 : 4
+  const linear = transfer?.inverse ?? toLinear
+  const write = transfer ? (v: number) => Math.round(257 * transfer.display(Math.max(0, v))) : encode
+  const exposure = transfer ? smoothGain : gain
   for (let y = 0, index = 0; y < height; y++) {
     const v = Math.max(0, Math.min(h - 1, ((y + 0.5) * h) / height - 0.5))
     const y0 = v | 0,
@@ -66,29 +93,30 @@ export function applyLighting(input: ImageData, edit: LightingEdit, landmarks?: 
           light[p + plane] * a + light[q + plane] * b + light[s + plane] * c + light[r + plane] * d
       }
     }
-    for (let j = 0; j < width * 3; j += 3, index += 4) {
-      result[index + 3] = data[index + 3]
-      if (!data[index + 3] || (!row[j] && !row[j + 1] && !row[j + 2])) {
+    for (let j = 0; j < width * 3; j += 3, index += channels) {
+      if (!transfer) result[index + 3] = data[index + 3]
+      if ((!transfer && !data[index + 3]) || (!row[j] && !row[j + 1] && !row[j + 2])) {
+        if (transfer) continue
         result[index] = data[index]
         result[index + 1] = data[index + 1]
         result[index + 2] = data[index + 2]
         continue
       }
-      const r = toLinear[data[index]],
-        g = toLinear[data[index + 1]],
-        b = toLinear[data[index + 2]]
-      const rg = gain(row[j]),
-        gg = gain(row[j + 1]),
-        bg = gain(row[j + 2])
+      const r = linear[data[index]],
+        g = linear[data[index + 1]],
+        b = linear[data[index + 2]]
+      const rg = exposure(row[j]),
+        gg = exposure(row[j + 1]),
+        bg = exposure(row[j + 2])
       const increase = Math.max(0, r * (rg - 1), g * (gg - 1), b * (bg - 1))
       const shoulder = 1 / (1 + increase * protect)
       const peak = Math.max(r, g, b)
       // An already clipped white area has no reliable chroma.
       const retain = increase > 0 && peak > 0.78 ? protect * smooth((peak - 0.78) / 0.22) : 0
       const neutral = retain ? retain * (1 + increase / peak) : 0
-      result[index] = encode(r * (rg * (1 - retain) + neutral) * shoulder)
-      result[index + 1] = encode(g * (gg * (1 - retain) + neutral) * shoulder)
-      result[index + 2] = encode(b * (bg * (1 - retain) + neutral) * shoulder)
+      result[index] = write(r * (rg * (1 - retain) + neutral) * shoulder)
+      result[index + 1] = write(g * (gg * (1 - retain) + neutral) * shoulder)
+      result[index + 2] = write(b * (bg * (1 - retain) + neutral) * shoulder)
     }
   }
   return out

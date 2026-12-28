@@ -1,3 +1,4 @@
+import type { Rgb16 } from '../precision/surface.ts'
 import type { Grid, Reader } from './surface.ts'
 
 // Colour conversion is shared by the low-resolution illumination estimate
@@ -11,7 +12,9 @@ export type Exposure = Grid & { luma: Float32Array; alpha: Float32Array }
 
 // Integrate over actual source pixel footprints. In particular a saturated
 // hidden RGB value underneath a fully transparent cutout cannot cast a shadow.
-export function scene(input: ImageData, { width: w, height: h }: Grid): Exposure {
+export function scene(input: ImageData | Rgb16, { width: w, height: h }: Grid, inverse?: Float32Array): Exposure {
+  const linear = inverse ?? toLinear
+  const channels = inverse ? 3 : 4
   const { width, height, data } = input
   const luma = new Float32Array(w * h),
     alpha = new Float32Array(w * h)
@@ -26,11 +29,11 @@ export function scene(input: ImageData, { width: w, height: h }: Grid): Exposure
       for (let sy = Math.floor(y0 / h); sy * h < y1; sy++) {
         const fy = Math.min(y1, (sy + 1) * h) - Math.max(y0, sy * h)
         for (let sx = Math.floor(x0 / w); sx * w < x1; sx++) {
-          const k = (sy * width + sx) * 4
-          const coverage = data[k + 3] * fy * (Math.min(x1, (sx + 1) * w) - Math.max(x0, sx * w))
+          const k = (sy * width + sx) * channels
+          const coverage = (inverse ? 255 : data[k + 3]) * fy * (Math.min(x1, (sx + 1) * w) - Math.max(x0, sx * w))
           sum +=
             coverage *
-            (0.2126 * toLinear[data[k]] + 0.7152 * toLinear[data[k + 1]] + 0.0722 * toLinear[data[k + 2]])
+            (0.2126 * linear[data[k]] + 0.7152 * linear[data[k + 1]] + 0.0722 * linear[data[k + 2]])
           weight += coverage
         }
       }

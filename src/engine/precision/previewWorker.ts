@@ -1,3 +1,6 @@
+import { measureLinearNoise } from './noise.ts'
+import { previewNoise } from './noisePreview.ts'
+import type { NoiseLink } from './noiseNetwork.ts'
 import { blank, type Edit } from '../../core/model.ts'
 import { fromRawFrame, type LinearSurface, type RawLinearFrame } from './surface.ts'
 import { readPng16 } from './png.ts'
@@ -14,8 +17,9 @@ type Init = {
   draft: number
   retain: boolean
 }
-export type PreviewJob = Init | { edit: Edit; draft: boolean; hardware: boolean; base: boolean }
+export type PreviewJob = Init | { edit: Edit; draft: boolean; hardware: boolean; base: boolean; noise?: NoiseLink }
 
+const prepareNoise = previewNoise()
 let session: GpuSession | undefined
 let stable: HalfProxy
 let fast: LinearSurface
@@ -26,14 +30,14 @@ async function load({ source, width, height, edge, draft, retain }: Init) {
   // Reuse a small RGB16 view throughout a drag. Never rescan the full
   // sensor for interactive updates, or use a display bitmap as input.
   fast = readProxy(makeProxy(readProxy(stable), draft))
-  return retain && !(source instanceof Blob) ? source : undefined
+  return { original: retain && !(source instanceof Blob) ? source : undefined, noise: measureLinearNoise(input) }
 }
 
 self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
   try {
     if ('source' in data) {
-      const original = await load(data)
-      self.postMessage({ original }, { transfer: original ? [original.data] : [] })
+      const { original, noise } = await load(data)
+      self.postMessage({ original, noise }, { transfer: original ? [original.data] : [] })
       return
     }
     const { edit, draft, base, hardware } = data
@@ -49,13 +53,15 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     const original = base ? displayCanvas((await renderPrecision(
       input, { ...blank(), rotation, mirror }, 0, false,
     )).image).transferToImageBitmap() : undefined
+    const ready = await prepareNoise(draft ? fast : input, edit, hardware, draft, data.noise)
     const { image, backend } = await renderPrecision(
-      draft ? fast : input, { ...edit, crop: null }, 0, !draft && hardware, session,
+      ready.input, { ...ready.edit, crop: null, layers: undefined }, 0, !draft && hardware, session,
     )
     const edited = displayCanvas(image).transferToImageBitmap()
     self.postMessage({ original, edited, backend }, { transfer: original ? [original, edited] : [edited] })
   } catch (error) {
-    self.postMessage({ error: error instanceof Error && error.message === '不支持此 PNG 的色彩信息，请使用普通导出'
-      ? error.message : '无法读取或处理高精度原片' })
+    const message = error instanceof Error ? error.message : ''
+    const safe = ['不支持此 PNG 的色彩信息，请使用普通导出', '可用内存不足', 'AI 降噪失败']
+    self.postMessage({ error: safe.includes(message) ? message : '无法读取或处理高精度原片' })
   }
 }

@@ -1,3 +1,4 @@
+import { precisionAmount, type PortraitData, type PortraitImage } from '../pixels.ts'
 import type { Skin, SkinColourKey } from '../types.ts'
 import { SKIN, clamp, dodge, edgeWeight, fade, luma, type Area } from './area.ts'
 import { blur, expandRow } from './grid.ts'
@@ -26,7 +27,7 @@ function quantile(bins: Uint32Array, rank: number) {
 // One set of robust references per face. Give each sample one vote,
 // independent of resolution. Hair, lips and isolated hot/cold pixels
 // should not be the reference for an entire face.
-function guideFor(input: ImageData, area: Area) {
+function guideFor(input: PortraitImage, area: Area) {
   const { data: src, width } = input
   const step = Math.ceil(Math.max(area.w, area.h) / 384)
   const w = Math.ceil(area.w / step),
@@ -95,7 +96,7 @@ function guideFor(input: ImageData, area: Area) {
 
 // Scale the whole chroma displacement if a component would clip. Round
 // green last, using the actual red/blue changes, to keep |delta Y| < 0.3.
-function tint(out: Uint8ClampedArray, i: number, a: number, b: number) {
+function tint(out: PortraitData, i: number, a: number, b: number) {
   const dg = -0.299 * a + 0.114 * b
   const dr = dg + a,
     db = dg - b
@@ -106,14 +107,14 @@ function tint(out: Uint8ClampedArray, i: number, a: number, b: number) {
   else if (dg < -out[i + 1]) scale = Math.min(scale, -out[i + 1] / dg)
   if (db > 255 - out[i + 2]) scale = Math.min(scale, (255 - out[i + 2]) / db)
   else if (db < -out[i + 2]) scale = Math.min(scale, -out[i + 2] / db)
-  const red = Math.round(dr * scale),
-    blue = Math.round(db * scale)
+  const red = precisionAmount(out, dr * scale),
+    blue = precisionAmount(out, db * scale)
   out[i] += red
-  out[i + 1] -= Math.round((red * 0.299 + blue * 0.114) / 0.587)
+  out[i + 1] -= precisionAmount(out, (red * 0.299 + blue * 0.114) / 0.587)
   out[i + 2] += blue
 }
 
-export function correctColour(input: ImageData, area: Area, params: Partial<Skin>) {
+export function correctColour(input: PortraitImage, area: Area, params: Partial<Skin>) {
   const even = clamp((params.skinBalance || 0) / 100)
   const red = clamp((params.skinRedness || 0) / 100)
   const yellow = clamp((params.skinYellow || 0) / 100)

@@ -102,6 +102,8 @@ function createRuntime() {
       case 'denoise':
         return require('./denoise/index.cjs').denoise({
           rgba,
+          rgb16: input.rgb16,
+          transfer: input.transfer,
           width,
           height,
           model: id,

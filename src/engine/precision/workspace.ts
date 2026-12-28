@@ -1,3 +1,8 @@
+import { sameEdit } from '../../core/equality'
+import { rememberLinearNoise } from '../develop/reference'
+import type { NoiseMeasurement } from '../develop/meter'
+import { decodeVariant } from '../develop/settings'
+import { connectNoise } from './noiseBridge'
 import PreviewWorker from './previewWorker?worker&inline'
 import type { PreviewJob } from './previewWorker'
 import type { Edit, Photo } from '../../core/model'
@@ -35,6 +40,7 @@ export class PrecisionWorkspace {
   private worker = new PreviewWorker()
   private active = false
   private ready = false
+  private measurement?: NoiseMeasurement
   private next?: Pick<Preview, 'edit' | 'draft' | 'hardware'>
   private last?: Preview
   private controller = new AbortController()
@@ -54,7 +60,7 @@ export class PrecisionWorkspace {
       if (!allowed) throw Error('可用内存不足')
       const { source, revision } = await openInput(photo, signal, false)
       signal.throwIfAborted()
-      const { original } = await this.request<{ original?: RawLinearFrame }>({
+      const { original, noise } = await this.request<{ original?: RawLinearFrame; noise: NoiseMeasurement }>({
         source, width, height, edge, draft, retain: cache && !!revision,
       })
       signal.throwIfAborted()
@@ -66,6 +72,7 @@ export class PrecisionWorkspace {
           })
         }, 10_000)
       }
+      this.measurement = noise
       this.ready = true
       this.flush()
     }).catch((error) => this.failed(error))
@@ -74,14 +81,23 @@ export class PrecisionWorkspace {
   private request<T>(data: PreviewJob) {
     const worker = this.worker
     let timer = 0
+    let noise: ReturnType<typeof connectNoise>
     return new Promise<T>((resolve, reject) => {
       this.fail = reject
       const failed = () => reject(Error('无法读取或处理高精度原片'))
       worker.onerror = worker.onmessageerror = failed
       worker.onmessage = ({ data }) => data.error ? reject(Error(data.error)) : resolve(data)
-      timer = window.setTimeout(failed, 300_000)
-      worker.postMessage(data, 'source' in data && !(data.source instanceof Blob) ? [data.source.data] : [])
+      const touch = () => {
+        window.clearTimeout(timer)
+        timer = window.setTimeout(failed, 300_000)
+      }
+      if ('edit' in data) noise = connectNoise(data.edit, data.hardware, this.controller.signal, touch)
+      touch()
+      const transfer: Transferable[] = 'source' in data && !(data.source instanceof Blob) ? [data.source.data] : []
+      if (noise) transfer.push(noise.link.port)
+      worker.postMessage(noise ? { ...data, noise: noise.link } : data, transfer)
     }).finally(() => {
+      noise?.close()
       this.fail = undefined
       window.clearTimeout(timer)
       worker.onmessage = worker.onmessageerror = worker.onerror = null
@@ -99,12 +115,18 @@ export class PrecisionWorkspace {
     this.next = undefined
     const last = this.last
     const base = !last || last.edit.rotation !== job.edit.rotation || last.edit.mirror !== job.edit.mirror
-    if (last?.edit === job.edit && last.draft === job.draft && last.hardware === job.hardware) {
-      this.onFrame(last)
+    // Layers and crop are composited by Viewer. Moving a watermark must
+    // neither clone its bitmap into the worker nor reprocess the photograph.
+    const previewEdit = (edit: Edit) => ({ ...edit, layers: undefined, crop: null })
+    const edit = previewEdit(job.edit)
+    if (last && last.draft === job.draft && last.hardware === job.hardware &&
+      (last.edit === job.edit || sameEdit(previewEdit(last.edit), edit))) {
+      this.last = { ...last, ...job }
+      this.onFrame(this.last)
       return
     }
     this.active = true
-    void this.request<Bitmaps>({ ...job, base }).then(({ original, edited, backend }) => {
+    void this.request<Bitmaps>({ ...job, edit, base }).then(({ original, edited, backend }) => {
       if (this.controller.signal.aborted) {
         original?.close()
         edited.close()
@@ -115,6 +137,7 @@ export class PrecisionWorkspace {
         original: original ? canvasFor(original) : last!.original,
         processed: canvasFor(edited),
       }
+      if (original && this.measurement) rememberLinearNoise(frame.original, this.measurement, decodeVariant(job.edit.develop))
       this.last = frame
       this.onFrame(frame)
       this.active = false

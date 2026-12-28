@@ -1,4 +1,5 @@
 {
+  "含 8 位局部素材或修饰图": "Includes 8-bit overlays or retouch maps",
   "自动选择精度": "Automatic precision",
   "不允许回退": "No fallback",
   "本张优先使用高精度。遇到不兼容的效果时，自动切换为普通导出以保留效果。": "This photo uses high precision when possible. Standard export keeps edits that need it.",
@@ -250,6 +251,9 @@
   "正在解码 RAW · 当前显示原片缩略图": "Decoding RAW · Showing original thumbnail",
   "无法读取降噪前的 RAW，请关闭对比后重试": "Cannot read the RAW before denoising. Close comparison and retry.",
   "正在读取降噪前的 RAW…": "Reading RAW before denoising…",
+  "图层读取失败": "Couldn’t read the layer",
+  "图层混合模式不支持": "Unsupported layer blend mode",
+  "图层尺寸无效": "Invalid layer dimensions",
   "AI 降噪不可用，请安装模型": "AI denoise unavailable. Install the model first.",
   "正在本机降噪…": "Denoising locally…",
   "AI 降噪 ·": "AI denoise ·",

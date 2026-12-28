@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import { makeDng } from '../fixtures/dng.mjs'
 import { importLooks, rawLook } from '../fixtures/portrait-look.mjs'
 import { hoverUnchanged } from './preset-steps.mjs'
-import { expect, offlineHub, workspace, session } from './session.mjs'
+import { expect, offlineHub, workspace, session, useOrdinaryRaw } from './session.mjs'
+const precise = process.env.IMAGESTRIDE_TEST_LINEAR === '1'
 const ctx = await workspace('raw-profiles')
 const source = join(ctx.work, 'portrait.dng')
 const bytes = makeDng(6)
@@ -17,6 +18,7 @@ await session(
   ctx,
   async ({ app, page, choose, canvas, btn, panel, openDevelop, numeric, digest, savePng, screenshot, work }) => {
     await offlineHub(app)
+    if (!precise) await useOrdinaryRaw(page)
     const raw = page.locator('.ac-profile')
     await expect(raw).toHaveCount(0)
     await choose([source])
@@ -26,6 +28,10 @@ await session(
     await expect(raw).toBeVisible()
     const ready = async () => {
       await expect(page.locator('.stage-progress')).toBeHidden()
+      if (precise) {
+        await expect(page.locator('.isv-precision')).toHaveAttribute('title', /高精度/)
+        await expect(page.locator('.isv-precision')).toHaveAttribute('aria-busy', 'false')
+      }
       await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible()
       await expect.poll(() => canvas.evaluate((c) => [c.width, c.height])).toEqual([80, 120])
     }
@@ -40,7 +46,7 @@ await session(
     const recovered = []
     page.on('request', (r) => {
       const url = new URL(r.url())
-      if (url.pathname.startsWith('/photo/') && url.searchParams.get('recover') === '1')
+      if (url.pathname.startsWith(precise ? '/linear/' : '/photo/') && url.searchParams.get('recover') === '1')
         recovered.push(url.searchParams.get('fbdd'))
     })
     await panel('预设')
@@ -63,11 +69,14 @@ await session(
     await ready()
     await expect.poll(digest).not.toEqual(original)
     const lit = await digest()
-    assert.deepEqual(recovered, ['0'])
+    // The new workspace retains one sensor variant. Restoring normal
+    // development by undo releases the previous protected frame.
+    assert.deepEqual(recovered, precise ? ['0', '0'] : ['0'])
     await profile.selectOption('portrait')
     await expect.poll(digest).not.toEqual(lit)
     await numeric('影调强度', 67)
     await expect(raw.getByLabel('影调强度数值')).toHaveValue('67')
+    await ready()
     await screenshot('profiles')
     const defined = await digest()
     await page.keyboard.press('Control+z')

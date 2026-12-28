@@ -17,8 +17,9 @@ const cost = (row, free) => {
   return time * (1 + Math.min(0.5, Math.max(0, row.memoryMiB / Math.max(1, free) - 0.1)))
 }
 
-function workload({ id, width, height, rect, denoiseWindow, strengthMap }) {
+function workload({ id, width, height, rect, denoiseWindow, strengthMap, transfer }) {
   const shape = id === 'yunet' ? [640, 640] : [bin(width), bin(height)]
+  if (transfer) shape.push('rgb16', transfer)
   if (rect) shape.push(bin(rect.w), bin(rect.h))
   if (denoiseWindow) shape.push(bin(denoiseWindow.fullWidth), bin(denoiseWindow.fullHeight))
   return [id, definition(id).sha256, id === 'sam-decoder' && definition('sam-encoder').sha256, shape, !!strengthMap]

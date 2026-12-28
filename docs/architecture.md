@@ -121,6 +121,8 @@ ImageStride 1.0.0 由 Electron 管理本机文件、窗口和计算进程，Reac
 
 [独立 Worker](../src/engine/precision/worker.ts) 接收线性 RAW 帧或原始 PNG Blob，不读取画布作为高位深输入。[后端选择](../src/engine/precision/pipeline.ts) 先检查完整编辑栈，优先 WebGPU，不可用时按同样的尺寸和编辑转入 CPU。有后调色时在手动液化之后、裁剪缩小之前按浮点行处理，复用普通路径的颜色分区、校准和总强度混合。普通导出仍保留原 WebGL 2 和 CPU 语义。详细步骤见[渲染说明](rendering.md#高精度输出)。
 
+解码后先按需运行[神经网络分窗](../src/engine/precision/noiseNetwork.ts)及[经典细节](../src/engine/precision/noise.ts)。主线程只代转分窗和进度，工作线程没有通用桌面 API。原[模型选择与散列校验](neural-denoise.md)沿用现有设备策略。人像、衣物、光影、景深、形变和修复按普通流程的顺序作用于高精度图。导出时使用原尺寸背景与图层母版，缺失母版会提示。图层在原尺寸裁剪和缩小之后，按系统字体或图片的透明度逐块混入成片。
+
 [输出缓存](../src/features/export/encodeOutput.ts)以照片快照、尺寸、临时预设和高精度选项区分结果。显式预览持有一张 RGB16，JPEG 试算按需复用 8 位画布。格式、质量或限额变化只重新编码。正式交付可直接取已核对的 Blob。取消、失败和清除时终止 Worker，项目、预设和 RAW 启动缓存不写入像素。导出方案仅增加可选的 `precision: true` 和 TIFF 格式。
 
 ## 后台导出
