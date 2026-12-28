@@ -80,7 +80,8 @@ for (const profile of ['auto', 'standard']) {
       assert.ok(proxy <= (compact ? 2048 : 3072))
       if (w * h > (compact ? 25e6 : 48e6)) {
         await actual.click()
-        await expect(viewer.locator('.isv-quality')).toHaveText('代理预览 · 高清受限')
+        await expect(viewer).toHaveAttribute('data-preview', 'proxy')
+        await expect(viewer).toHaveAttribute('data-limited', 'true')
         await expect(tile).toHaveCount(0)
         console.log({ profile, w, proxy, limited: true })
         if (profile === 'standard') {

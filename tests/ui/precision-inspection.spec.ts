@@ -51,7 +51,8 @@ async function open(page: Page, mode: Parameters<Window['inspectTest']['mount']>
     window.returnedFrames = []
     Object.assign(window, { imageStride: { compact: false, async previewMemory() {
       window.memoryReads++
-      return { ramGiB: 32, availableGiB: 15 }
+      // Test the bounded region cache independently of the idle full frame.
+      return { ramGiB: 16, availableGiB: 6 }
     } } })
     const send = Worker.prototype.postMessage
     Worker.prototype.postMessage = function (message, ...args) {
@@ -70,8 +71,7 @@ async function open(page: Page, mode: Parameters<Window['inspectTest']['mount']>
 
 const tile = '.isv-pixel-tile[data-side=edited]'
 async function manual(page: Page) {
-  const menu = page.locator('details.isv-check summary')
-  if (await menu.count()) await menu.click()
+  await expect(page.locator('button.isv-check')).toBeVisible()
   await page.getByRole('button', { name: '原片检查', exact: true }).click()
 }
 

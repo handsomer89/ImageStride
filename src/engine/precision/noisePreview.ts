@@ -16,6 +16,12 @@ export function previewNoise() {
   return async (input: LinearSurface, edit: Edit, hardware: boolean, draft: boolean, link?: NoiseLink) => {
     const d = edit.develop
     const index = draft ? 1 : 0
+    // Drop both temporary stages even if the committed model is unchanged.
+    // Keep the stable result so finishing a colour drag needs no inference.
+    if (!draft) {
+      network[1] = undefined
+      classic[1] = undefined
+    }
     const key = d?.neural ? JSON.stringify([d.model ?? 'denoise', d.neural, hardware]) : ''
     if (key) {
       if (network[index]?.key !== key) {
@@ -26,10 +32,6 @@ export function previewNoise() {
           input = (await networkInput(input, edit, link)).input
         }
         network[index] = { key, input }
-        if (!draft) {
-          network[1] = undefined
-          classic[1] = undefined
-        }
       } else input = network[index].input
     } else network.length = 0
 

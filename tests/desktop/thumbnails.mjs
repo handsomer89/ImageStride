@@ -36,27 +36,41 @@ await session(ctx, async ({ page, btn, choose }) => {
 await rename(files[1], join(ctx.work, 'moved.jpg'))
 let token
 await session(ctx, async ({ page, btn, numeric, savePng }) => {
-  // Hold only the first full-resolution request so the RAW placeholder can
-  // be inspected deterministically even on a warm, fast machine.
-  await page.addInitScript(() => {
+  // Hold the selected original while the catalogue thumbnail remains live.
+  const holdRead = () => {
     const request = window.fetch.bind(window)
     window.fetch = (url, options) => {
-      if (typeof url !== 'string' || !url.startsWith('/photo/')) return request(url, options)
+      if (typeof url !== 'string' || !/^\/(photo|linear)\//.test(url)) return request(url, options)
       window.fetch = request
       return new Promise((resolve) => {
-        window.resumeRaw = () => resolve(request(url, options))
+        window.resumeRead = () => {
+          delete window.resumeRead
+          resolve(request(url, options))
+        }
       })
     }
-  })
+  }
+  const resume = async () => {
+    await page.waitForFunction(() => typeof window.resumeRead === 'function')
+    await page.evaluate(() => window.resumeRead())
+  }
+  await page.addInitScript(holdRead)
   await page.reload()
   const placeholder = page.getByAltText('原片缩略图')
   await loaded(placeholder)
-  await page.waitForFunction(() => typeof window.resumeRaw === 'function')
-  await page.evaluate(() => window.resumeRaw())
+  const first = await placeholder.getAttribute('src')
+  await resume()
   await expect(page.locator('.isv-meta')).toContainText('camera.DNG')
   const film = page.locator('.fs-root')
   const select = (name) => btn(name, film)
+  await page.evaluate(holdRead)
   await select('offline.jpg').click()
+  await loaded(placeholder)
+  const jpeg = await placeholder.getAttribute('src')
+  assert.notEqual(jpeg, first)
+  await expect(select('offline.jpg').locator('img')).toHaveAttribute('src', jpeg)
+  await expect(page.locator('.stage-progress')).toHaveText('正在读取照片…')
+  await resume()
   await loaded(page.getByAltText('图库缩略图'))
   await select('glass.png').click()
   await expect(page.locator('.isv-meta')).toContainText('glass.png')
@@ -108,4 +122,4 @@ await session(ctx, async ({ page, btn }) => {
   assert.match(thumbnail, /^data:image\/png;base64,/)
 })
 assert.deepEqual(await readFile(files[0]), original)
-console.log('RAW 占位、离线原片、同源缩略图、透明副本、撤销重做、移出与重启导出通过')
+console.log('RAW 与 JPEG 占位、离线原片、同源缩略图、透明副本、撤销重做、移出与重启导出通过')

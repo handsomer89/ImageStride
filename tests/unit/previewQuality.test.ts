@@ -3,7 +3,7 @@ import test from 'node:test'
 import { blank, type Photo } from '../../src/core/model.ts'
 import { FullSizeJobs, directPreview } from '../../src/engine/fullSize.ts'
 import { developDefaults } from '../../src/engine/develop/settings.ts'
-import { fitsPreview, needsDetail, usefulRegion, pointwise } from '../../src/features/editor/previewQuality.ts'
+import { fitsPreview, needsDetail, usefulRegion, pointwise, previewPlan } from '../../src/features/editor/previewQuality.ts'
 import { visiblePixels } from '../../src/features/editor/pixelWindow.ts'
 
 test('按裁切后物理像素判断是否放大了代理，临界缩放不反复切换', () => {
@@ -34,10 +34,10 @@ test('高清预算按完整底片和可见母版检查，节省模式和 9600 �
   assert.equal(await fitsPreview({ width: 18000, height: 400 }, device(32)), false)
   assert.equal(checks, 0)
   assert.equal(await fitsPreview(standard, device(7)), true)
-  assert.equal(await fitsPreview(standard, device(6.9)), false)
+  assert.equal(await fitsPreview(standard, device(6.5)), false)
   assert.equal(await fitsPreview(standard, device(12, 20)), false)
-  assert.equal(await fitsPreview(high, device(10.9)), false)
-  assert.equal(await fitsPreview(high, device(11)), true)
+  assert.equal(await fitsPreview(high, device(9)), false)
+  assert.equal(await fitsPreview(high, device(10)), true)
   assert.equal(await fitsPreview({ width: 3200, height: 2400 }, device(3.9)), false)
   assert.equal(await fitsPreview(standard, undefined, 8), true)
   assert.equal(await fitsPreview(standard, undefined, 4), false)
@@ -49,6 +49,47 @@ test('高清预算按完整底片和可见母版检查，节省模式和 9600 �
   assert.equal(await fitsPreview({ ...standard, edit }, device(8)), false)
   edit.layers![0].visible = false
   assert.equal(await fitsPreview({ ...standard, edit }, device(8)), true)
+})
+
+test('有余量时允许局部高清就绪后补整帧，空间较少时只做局部且仍尊重上限', async () => {
+  const plan = (availableGiB: number, ramGiB = 32, width = 6000, height = 4000) => previewPlan(
+    { width, height, edit: blank() },
+    { compact: ramGiB < 20, memoryProfile: 'auto', previewMemory: async () => ({ ramGiB, availableGiB }) },
+    undefined, 1_500_000,
+  )
+  assert.equal(await plan(9), 'full')
+  assert.equal(await plan(7), 'region')
+  assert.equal(await plan(9, 16), 'region')
+  assert.equal(await plan(10, 32, 8000, 6000), 'region')
+  assert.equal(await plan(11, 32, 8000, 6000), 'full')
+  assert.equal(await plan(16, 32, 12000, 8000), false)
+  assert.equal(await plan(3), false)
+})
+
+test('自适应预算同时计算原片、屏幕区域和系统余量，压力过高或样本无效时不加载', async () => {
+  const edit = blank()
+  edit.values.exposure = 0.4
+  const plan = (availableGiB: number, ramGiB: number, width = 6000, region = 1_500_000) => previewPlan(
+    { width, height: 4000, edit },
+    { compact: ramGiB < 20, memoryProfile: 'auto', previewMemory: async () => ({ ramGiB, availableGiB }) },
+    undefined, region,
+  )
+  assert.equal(await plan(4, 16, 3000), 'region')
+  assert.equal(await plan(4, 16), 'region')
+  assert.equal(await plan(3.2, 16), 'region')
+  assert.equal(await plan(3.2, 16, 6000, 8_000_000), false)
+  assert.equal(await plan(3.2, 16, 3000, 5_000_000), 'region')
+  assert.equal(await plan(4, 12, 3000), 'region')
+  assert.equal(await plan(3, 32), false)
+  assert.equal(await plan(9, 32), 'full')
+  assert.equal(await plan(9, 32, 6000, -1), false)
+  assert.equal(await plan(9, 32, 6000, 8_000_001), false)
+  assert.equal(await plan(NaN, 16), false)
+  assert.equal(await plan(9, Infinity), false)
+  assert.equal(await plan(8, 6), false)
+  edit.develop = { ...developDefaults, neural: 0.3 }
+  assert.equal(await plan(7, 32), false)
+  assert.equal(await plan(9, 32), 'full')
 })
 
 test('只有空白编辑可跳过整图处理，RAW 变体、图层与新增字段均保守合成', () => {
@@ -97,7 +138,8 @@ test('16 GiB 自动档保留小代理，按编辑成本、当前余量和显式�
     previewMemory: async () => ({ ramGiB, availableGiB }),
   })
   assert.equal(await fitsPreview(photo, device(5)), true)
-  assert.equal(await fitsPreview(photo, device(3.99)), false)
+  assert.equal(await fitsPreview(photo, device(3.8)), true)
+  assert.equal(await fitsPreview(photo, device(3)), false)
   assert.equal(await fitsPreview(photo, device(6, 12)), false)
   assert.equal(await fitsPreview(photo, { ...device(10), memoryProfile: 'compact' }), false)
   assert.equal(await fitsPreview(photo, { ...device(10), limitDetail: true }), false)

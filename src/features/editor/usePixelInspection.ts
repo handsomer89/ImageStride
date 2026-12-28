@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { blank, type Crop, type Photo } from '../../core/model'
 import { fullSize } from '../../engine/fullSize'
 import { preparePrecision } from '../../engine/precision/client'
-import { hasResident, originalLoan, residentRevision } from '../../engine/precision/input'
+import { canReadDetail, hasResident, originalLoan, residentRevision } from '../../engine/precision/input'
 import { precisionFallbackReason, precisionRoute } from '../../engine/precision/policy'
 import { windowRenderer } from '../../engine/workerClient'
 import { originalFile, outputFor, sourceFor } from '../../engine/render'
@@ -10,19 +10,21 @@ import { desktop } from '../../platform/desktop'
 import { loadFile } from '../../platform/storage'
 import { clearFrame, InspectionQueue, RecentRegions } from './inspectionQueue'
 import { covers, patchFor, type OriginalWindow, type PixelWindow } from './pixelWindow'
-import { detailRegion, fitsPreview, limitsDetail, needsDetail, usefulRegion } from './previewQuality'
+import { detailRegion, limitsDetail, needsDetail, previewPlan, usefulRegion } from './previewQuality'
 
 const jobs = new InspectionQueue()
-type Request = { photo: Photo; automatic: boolean; view?: object; region?: Crop }
+type Request = { photo: Photo; automatic: boolean; view?: object; region?: Crop; retried?: boolean }
 type Frame = HTMLCanvasElement | ImageBitmap
 type Check = {
   request: Request
   message: string
   frame?: Frame
   region?: Crop
-  redraw?: (next: Crop) => void
+  redraw?: (next?: Crop, idleView?: object) => void
+  upgrade?: boolean
   claim?: () => void
   failed?: boolean
+  retryable?: boolean
 }
 function release(frame: Frame) {
   if ('close' in frame) frame.close()
@@ -33,27 +35,17 @@ function precisionInspection(photo: Photo) {
   return precisionRoute(photo) === 'auto' && !precisionFallbackReason(photo)
 }
 
-async function inspectPrecision(photo: Photo, automatic: boolean, signal: AbortSignal) {
-  // Gestures must not start a fresh RAW decode. Bound speculative PNG
-  // inflation to the same 25 MP limit used for browser previews.
-  if (automatic && (photo.raw ? !hasResident(photo) : photo.width * photo.height > 25_000_000))
+async function inspectPrecision(photo: Photo, automatic: boolean, signal: AbortSignal, area?: Crop, idle = false) {
+  // The selected RAW workspace controls whether a parked proxy can refill
+  // its source. Bound speculative PNG inflation to 25 MP.
+  if (automatic && (photo.raw ? !canReadDetail(photo) : photo.width * photo.height > 25_000_000))
     throw Error('当前资源不足')
-  const frame = await preparePrecision(photo, 0, signal)
+  const frame = await preparePrecision(photo, 0, signal, { area, idle })
   try {
     signal.throwIfAborted()
     return await frame.display(signal)
   } finally {
     frame.release()
-  }
-}
-
-// usefulRegion admits only pointwise, unrotated, uncropped edits. The
-// precision backends develop exactly this native rectangle while retaining
-// the whole image coordinate system for the sample locations.
-function precisionWindow(photo: Photo, signal: AbortSignal) {
-  return ({ x, y, w, h }: Crop) => {
-    const crop = { x: x / photo.width, y: y / photo.height, w: w / photo.width, h: h / photo.height }
-    return inspectPrecision({ ...photo, edit: { ...photo.edit, crop } }, true, signal)
   }
 }
 
@@ -85,12 +77,14 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
   const busy = useSyncExternalStore(fullSize.subscribe, fullSize.busy)
   const manual = !!request && (!request.automatic || pinned)
   const valid = request && request.photo === photo
-  const wanted = visible && !busy && !limitsDetail(desktop) && needsDetail(ratio, !!valid)
-  const ready = check?.request === request && check?.frame
-  const held = visible && !busy && ratio > 0 && ready
-  // Keep one settled frame briefly through a zoom-out, but immediately yield
-  // to a photo/edit switch, another tool, export or an explicit request.
-  const active = valid && (manual || held || (wanted && !moving && request.view === view))
+  const eligible = visible && !busy && !limitsDetail(desktop) && ratio > 0
+  const wanted = eligible && needsDetail(ratio, !!valid)
+  const failed = check?.request === request && check?.failed
+  // Once admitted, a render belongs to the photo and edit, not the gesture.
+  // Reuse the same job even through a brief zoom-out. The
+  // coverage test below decides whether to show its result or ask for a new
+  // window. A failed attempt only applies to the view that requested it.
+  const active = valid && (manual || (eligible && (!failed || (wanted && !moving && request.view === view))))
     ? request
     : undefined
   const result = active && check?.request === active ? check : undefined
@@ -98,6 +92,13 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
     { region: result.region, sample: 1 },
     { region: detailRegion(tile, result.request.photo, 2), sample: 1 },
   )
+  const latest = useRef<{ idle?: object; covered?: Frame }>({})
+  useLayoutEffect(() => {
+    latest.current = {
+      idle: wanted && hit && !moving ? view : undefined,
+      covered: hit ? result?.frame : undefined,
+    }
+  }, [wanted, hit, moving, view, result?.frame])
   const start = () => {
     if (!photo) return
     if (result?.frame && !result.region) {
@@ -137,13 +138,35 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
       return
     }
     const { photo, automatic, region } = active
+    const linear = precisionInspection(photo)
+    const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
     const controller = new AbortController()
     const { signal } = controller
     const recent = new RecentRegions<Frame>((desktop?.compact === false ? 32 : 16) * 1024 ** 2, release)
     let lastArea: Crop | undefined
-    const rawRevision = photo.raw && precisionInspection(photo) ? residentRevision(photo) : undefined
+    const rawRevision = photo.raw && linear ? residentRevision(photo) : undefined
     let owned: Frame | undefined
-    let render: ReturnType<typeof windowRenderer> | undefined
+    let upgrade = false
+    let file: Blob | undefined
+    let reader: ReturnType<typeof windowRenderer> | undefined
+    let readerController: AbortController | undefined
+    const closeReader = () => {
+      readerController?.abort()
+      readerController = reader = undefined
+    }
+    // A whole rectangle through the same worker reuses its decoded bitmap.
+    // The worker can be retired as soon as the full result is available.
+    const render = (area?: Crop, idle = false) => {
+      signal.throwIfAborted()
+      if (linear) return inspectPrecision(photo, true, signal, area, idle)
+      if (!reader) {
+        readerController = new AbortController()
+        reader = windowRenderer(photo, file!, readerController.signal)
+        if (!upgrade) file = undefined
+      }
+      return reader(area ?? { x: 0, y: 0, w: photo.width, h: photo.height })
+    }
+    signal.addEventListener('abort', closeReader, { once: true })
     const report = (message: string) => {
       if (!signal.aborted) setCheck({ request: active, message })
     }
@@ -159,19 +182,18 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
       if (automatic) {
         // This check is inside the serial queue. No file, canvas or AI job
         // has been allocated yet, even if a prior inspection finished late.
-        const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
-        if (!fullSize.reserve(controller) || !(await fitsPreview(photo, desktop, memory, region && region.w * region.h)))
-          throw Error('当前资源不足')
+        if (!fullSize.reserve(controller)) throw Error('当前资源不足')
+        const plan = await previewPlan(photo, desktop, memory, region && region.w * region.h)
+        if (!plan) throw Error('当前资源不足')
         signal.throwIfAborted()
         report('加载高清…')
         if (region) {
-          render = precisionInspection(photo)
-            ? precisionWindow(photo, signal)
-            : windowRenderer(photo, await originalFile(photo, signal), signal)
+          upgrade = plan === 'full'
+          if (!linear) file = await originalFile(photo, signal)
           return render(region)
         }
       }
-      if (precisionInspection(photo)) return inspectPrecision(photo, automatic, signal)
+      if (linear) return inspectPrecision(photo, automatic, signal)
       if (automatic) return outputFor(photo, 0, false, undefined, { signal })
       const source = await sourceFor(photo, 0, signal)
       report(photo.edit.develop?.neural ? '正在原尺寸降噪' : '正在合成原尺寸画面')
@@ -196,7 +218,7 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
     }
     const fail = (error: unknown) => {
       if (signal.aborted) return
-      const limited = error instanceof Error && error.message === '当前资源不足'
+      const limited = error instanceof Error && (error.message === '当前资源不足' || error.message === '可用内存不足')
       desktop?.diagnosticEvent?.(limited ? 'preview.limited' : 'preview.failed', {
         megapixels: photo.width * photo.height / 1e6,
       })
@@ -205,27 +227,44 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
       recent.clear()
       if (owned) release(owned)
       owned = undefined
-      setCheck({ request: active, message: '原片检查失败 · ' + failure(error), failed: true })
+      setCheck({ request: active, message: '原片检查失败 · ' + failure(error), failed: true, retryable: limited })
     }
     const accept = (frame: Frame, region?: Crop) => {
       if (signal.aborted) return release(frame)
-      if (owned && lastArea) recent.store(lastArea, owned)
+      // Panning back to the displayed tile while a different tile renders
+      // should never replace a usable frame with an off-screen rectangle.
+      if (region && owned && latest.current.covered === owned) {
+        recent.store(region, frame)
+        setCheck(old => old && { ...old, redraw })
+        return
+      }
+      if (!region) {
+        recent.clear()
+        closeReader()
+        file = undefined
+      }
+      if (owned && lastArea && region) recent.store(lastArea, owned)
       else if (owned) release(owned)
       lastArea = region
       owned = frame
-      setCheck({ request: active, frame, region, redraw, claim: () => fullSize.claim(controller), message: '原片检查' })
+      setCheck({ request: active, frame, region, redraw: region && redraw, upgrade,
+        claim: () => fullSize.claim(controller), message: '原片检查' })
     }
-    const redraw = (next: Crop) => {
-      if (!render || signal.aborted) return
+    const redraw = (next?: Crop, idleView?: object) => {
+      if (!lastArea || signal.aborted) return
+      const area = idleView ? lastArea : next
       // Only one request in flight. A late tile must still cover the latest
       // view before it can be displayed. Otherwise request just the last view.
       setCheck((old) => old && { ...old, redraw: undefined })
       jobs.run(signal, async () => {
-        if (desktop && !(await fitsPreview(photo, desktop, undefined, next.w * next.h)))
-          throw Error('当前资源不足')
+        const plan = await previewPlan(photo, desktop, memory, area && area.w * area.h)
         signal.throwIfAborted()
+        if (idleView && (latest.current.idle !== idleView || plan !== 'full' || document.hidden ||
+          document.querySelector('dialog[open]') || (linear && !hasResident(photo)))) return
+        if (!plan) throw Error('当前资源不足')
+        if (!next) return render(undefined, !!idleView)
         const cached = recent.take(next)
-        if (!cached) return render!(next)
+        if (!cached) return render(next)
         try {
           if (rawRevision && !await rawRevision(signal)) throw Error('当前资源不足')
           return cached
@@ -233,7 +272,22 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
           release(cached)
           throw error
         }
-      }, release).then((frame) => accept(frame, next), fail)
+      }, frame => { if (frame) release(frame) }).then(
+        frame => {
+          if (frame) return accept(frame, next)
+          // View changed during the memory check, or the budget shrank.
+          if (!signal.aborted) setCheck(old => old && { ...old, redraw, upgrade: false })
+        },
+        error => {
+          if (!idleView) return fail(error)
+          if (signal.aborted) return
+          // A failed optional pass must leave the current tile usable.
+          // Reopen a failed bitmap reader from the same Blob on the next pan.
+          closeReader()
+          upgrade = false
+          setCheck(old => old && { ...old, redraw, upgrade: false })
+        },
+      )
     }
     if (automatic) signal.addEventListener('abort', preempt)
     jobs.run(signal, prepare, release).then((frame) => accept(frame, region), fail)
@@ -246,17 +300,26 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
   }, [active, request])
 
   useEffect(() => {
-    if (!held || manual || wanted) return
+    if (!active || manual || wanted) return
     const timer = window.setTimeout(() => setRequest(undefined), 8000)
     return () => window.clearTimeout(timer)
-  }, [held, manual, wanted])
+  }, [active, manual, wanted])
   useEffect(() => {
-    if (!wanted || !result?.redraw || hit || moving) return
+    // A foreground operation may still be returning its buffers. Recheck
+    // the budget once, never poll or retry an offline master on a timer.
+    if (!active || manual || active.retried || !result?.retryable || moving || !wanted) return
     const timer = window.setTimeout(() => {
-      const next = usefulRegion(result.request.photo, tile, precisionInspection(result.request.photo))
-      if (next) result.redraw!(next)
-      else setRequest(undefined) // Wider than the patch budget. Re-evaluate a full frame.
-    }, 160)
+      if (!document.hidden && !document.querySelector('dialog[open]') && !fullSize.busy())
+        setRequest({ ...active, retried: true })
+    }, 1500)
+    return () => window.clearTimeout(timer)
+  }, [active, manual, result, moving, wanted])
+  useEffect(() => {
+    if (!wanted || !result?.redraw || moving || (hit && !result.upgrade)) return
+    const timer = window.setTimeout(() => {
+      if (hit) result.redraw!(undefined, view)
+      else result.redraw!(usefulRegion(result.request.photo, tile, precisionInspection(result.request.photo)))
+    }, hit ? 650 : 160)
     return () => window.clearTimeout(timer)
   }, [wanted, result, hit, moving, view])
 
@@ -283,7 +346,7 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
     start,
     close,
     active: !!active && manual,
-    loading: !!result && !result.failed && (!result.frame || (!hit && !result.redraw)),
+    loading: (manual || wanted) && !!result && !result.failed && (!result.frame || (!hit && !result.redraw)),
     frame: (manual || wanted) && hit ? result?.frame : undefined,
     region: result?.region,
     limited: needsDetail(ratio, false) && (!!result?.failed || !!limitsDetail(desktop)),
@@ -339,7 +402,7 @@ export function useOriginalPatch(photo?: Photo, target?: OriginalWindow) {
           x: region.x / photo.width, y: region.y / photo.height,
           w: region.w / photo.width, h: region.h / photo.height,
         }
-        const frame = await preparePrecision(original, Math.max(resizeWidth, resizeHeight), signal, loan)
+        const frame = await preparePrecision(original, Math.max(resizeWidth, resizeHeight), signal, { original: loan })
         try {
           return { bitmap: await frame.display(signal), region, sample }
         } finally {

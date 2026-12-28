@@ -177,6 +177,7 @@ test('离线检索识别紧凑单位、校验值和设置路径，旧入口不�
   expect(text).toContain('按 Tab 聚焦，可查看缺少的模型')
   expect(text).toContain('「算法·模型选择」直接打开同一设置页')
   expect(text).not.toContain('100% 旁的箭头')
+  expect(text).not.toMatch(/画质提示|代理预览|高清受限|加载高清…|等到「原尺寸」/)
   expect(text).not.toMatch(/下载推荐模型|按本机内存预选|推荐 · (轻量|标准)/)
   expect(text).toContain('常规 AI 没有随包提供 CUDA')
   expect(text).toContain('检测到软件渲染')
@@ -259,8 +260,10 @@ test('离线搜索可找到自动高清限制、原片检查、图库缓存与�
   await page.goto(manual)
   const search = page.getByRole('combobox', { name: '搜索帮助文档' })
   for (const [term, id, content] of [
-    ['高清受限', 'tools', '100% 旁的「原片检查」'],
+    ['自动高清与手动原片检查', 'tools', '100% 旁的「原片检查」'],
+    ['局部细节就绪', 'tools', '650 毫秒'],
     ['大图库与预览缓存', 'library', '340 像素'],
+    ['工作图还在且匹配', 'library', '先释放底片'],
     ['清除本机保留的旧 RAW 缓存', 'raw', '默认关闭'],
   ]) {
     await search.fill(term)

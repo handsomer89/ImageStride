@@ -108,7 +108,8 @@ export function reviewSession(photo: Photo) {
     }
     const next = fullSize.run(controller.signal, () =>
       withPrecisionBudget(photo, controller.signal, () =>
-        openFrame({ ...photo, edit: { ...photo.edit, develop: v } }, controller.signal), true))
+        openFrame({ ...photo, edit: { ...photo.edit, develop: v } }, controller.signal), true),
+      photo.width * photo.height * 48)
     frames.set(level, next)
     try {
       return await next

@@ -7,7 +7,8 @@ import { desktop } from '../../platform/desktop'
 import { checkNoiseModel, connectNoise } from './noiseBridge'
 import PrecisionWorker from './worker?worker&inline'
 import type { Job, Compression } from './worker'
-import type { Photo } from '../../core/model'
+import type { Crop, Photo } from '../../core/model'
+import { pointwise } from '../pointwise'
 import type { PrecisionBackend } from './pipeline'
 import { checkDimensions } from './surface'
 import { unsupportedEdit } from './cpu'
@@ -27,10 +28,12 @@ export type PrecisionFrame = {
 }
 
 export function preparePrecision(
-  photo: Photo, maxEdge: number, signal: AbortSignal, original?: ReturnType<typeof originalLoan>,
+  photo: Photo, maxEdge: number, signal: AbortSignal,
+  { original, area, idle }: { original?: ReturnType<typeof originalLoan>; area?: Crop; idle?: boolean } = {},
 ): Promise<PrecisionFrame> {
   return fullSize.run(signal, async () => {
     const { width, height } = photo
+    if (area && (!fullSize.automatic(signal) || !photo.raw || !pointwise(photo))) throw Error('当前资源不足')
     // Output size overrides per-photo enlargement. Active enlargement is
     // rejected in the output encoder before this point.
     const edit = photo.edit.detail ? { ...photo.edit, detail: undefined } : photo.edit
@@ -47,7 +50,8 @@ export function preparePrecision(
     }
     return withPrecisionBudget(photo, signal, async ({ cache }) => {
       const background = await loadBackgroundMaster(edit.background, desktop?.loadLayerMaster)
-      const { source, restore } = await (original ? original.read(photo, signal, cache) : openInput(photo, signal))
+      const { source, restore } = await (original ? original.read(photo, signal, cache) :
+        openInput(photo, signal, { area, refill: fullSize.automatic(signal) && cache && !idle }))
       signal.throwIfAborted()
       const worker = new PrecisionWorker()
       const release = () => worker.terminate()
@@ -90,7 +94,8 @@ export function preparePrecision(
       }
       try {
         const info = await send<Pick<PrecisionFrame, 'width' | 'height' | 'backend'>>(
-          { source, edit: { ...edit, layers: undefined }, background, width, height, maxEdge, returnInput: !!restore, hardware: hardwareEnabled() }, signal,
+          { source, edit: { ...edit, layers: undefined }, background, width: area?.w ?? width,
+            height: area?.h ?? height, maxEdge, returnInput: !!restore, hardware: hardwareEnabled() }, signal,
         )
         if (usesByteAssets(edit)) info.backend.byteAssets = true
         await paintLayers(edit, info.width, info.height, signal, patch => send<void>(patch, signal))
@@ -105,7 +110,7 @@ export function preparePrecision(
         throw error
       }
     })
-  })
+  }, photo.width * photo.height * 48)
 }
 
 // Only the output encoder takes this path. The same underlying renderer is

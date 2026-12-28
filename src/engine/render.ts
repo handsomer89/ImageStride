@@ -70,15 +70,15 @@ async function sample(n: number) {
 }
 
 function originalJob<T>(photo: Photo, signal: AbortSignal | undefined, task: () => Promise<T>) {
+  const bytes = photo.width * photo.height * 32
   return fullSize.run(signal, async () => {
-    const bytes = photo.width * photo.height * 32
     if (bytes <= 32 * 1024 ** 2) return task()
     // Automatic inspection just sampled memory in fitsPreview. Do not
     // cross IPC twice on the same gesture or queue behind foreground work.
     const automatic = fullSize.automatic(signal)
     const memory = automatic ? undefined : await desktop?.previewMemory?.().catch(() => undefined)
     return rasters.run(bytes, memory, signal, task, false, automatic)
-  })
+  }, bytes)
 }
 
 export function sourceFor(photo: Photo, edge = 0, signal?: AbortSignal) {

@@ -32,13 +32,14 @@ export function sourceBytes(frame: Surface) {
 // Keep only immutable, unedited previews. The viewer, comparisons and
 // analysis may still be using a canvas after it leaves this cache.
 export class PhotoSources<T extends Surface> {
-  private ready = new Map<string, { frame: T; size: number }>()
+  private ready = new Map<string, { frame: T; size: number; speculative: boolean }>()
   private pending = new Map<string, Promise<T>>()
   private background?: { key: string; controller: AbortController; result: Promise<T | undefined> }
   private exclusive?: { key: string; controller: AbortController }
   private running = false
   private queued?: { run: () => void; skip: () => void }
   private selected?: string
+  private previous?: string
   private used = 0
   private budget: number
   private limit: number
@@ -52,8 +53,24 @@ export class PhotoSources<T extends Surface> {
     return this.used
   }
 
+  resize(budget: number, limit: number) {
+    this.budget = budget
+    this.limit = limit
+    if (limit === 1) this.trim()
+    this.makeRoom()
+  }
+
+  // Rendering may be interrupted. Only select/get, after commit, change LRU.
+  peek(key: string) {
+    return this.ready.get(key)?.frame
+  }
+
   select(key: string) {
+    if (key !== this.selected && this.selected && this.ready.has(this.selected))
+      this.previous = this.selected
+    if (key === this.previous) this.previous = undefined
     this.selected = key
+    this.touch(key)
     if (this.exclusive && this.exclusive.key !== key) this.cancelFocus()
     this.cancelPreload()
   }
@@ -69,6 +86,13 @@ export class PhotoSources<T extends Surface> {
   cancelPreload() {
     // If the user just opened this neighbour, let the foreground join it.
     if (this.background?.key !== this.selected) this.background?.controller.abort()
+  }
+
+  // Extra capacity is for photos the user actually opened. Never accumulate
+  // an unbounded trail of speculative reads when skipping along the strip.
+  retainNeighbors(keys: string[]) {
+    for (const [key, entry] of this.ready)
+      if (entry.speculative && !keys.includes(key)) this.drop(key)
   }
 
   trim() {
@@ -90,21 +114,50 @@ export class PhotoSources<T extends Surface> {
   private drop(key: string) {
     this.used -= this.ready.get(key)!.size
     this.ready.delete(key)
+    if (key === this.previous) this.previous = undefined
   }
 
-  private fits(key: string, size: number) {
-    const pinned = this.selected !== undefined && key !== this.selected && this.ready.get(this.selected)
-    return this.limit > (pinned ? 1 : 0) && size + (pinned ? pinned.size : 0) <= this.budget
-  }
-
-  private keep(key: string, frame: T) {
-    const size = sourceBytes(frame)
-    if (this.ready.has(key) || !this.fits(key, size)) return
-    for (const id of this.ready.keys()) {
-      if (this.used + size <= this.budget && this.ready.size < this.limit) break
-      if (id !== this.selected) this.drop(id)
+  private touch(key: string) {
+    const hit = this.ready.get(key)
+    if (hit) {
+      hit.speculative = false
+      this.ready.delete(key)
+      this.ready.set(key, hit)
     }
-    this.ready.set(key, { frame, size })
+    return hit?.frame
+  }
+
+  private fits(key: string, size: number, speculative: boolean) {
+    if (this.limit === 1 && this.selected && key !== this.selected) return false
+    let count = 1
+    for (const id of [this.selected, speculative && this.previous]) {
+      const entry = id && id !== key && this.ready.get(id)
+      if (entry) {
+        size += entry.size
+        count++
+      }
+    }
+    return count <= this.limit && size <= this.budget
+  }
+
+  private makeRoom(size = 0, count = 0) {
+    const fits = () => this.used + size <= this.budget && this.ready.size + count <= this.limit
+    if (fits()) return
+    // Evict unused preloads first, then in LRU order. Under pressure keep
+    // the last viewed image and the active image as long as each fits.
+    const rank = (id: string) => id === this.selected ? 3 : id === this.previous ? 2 :
+      this.ready.get(id)!.speculative ? 0 : 1
+    for (const id of [...this.ready.keys()].sort((a, b) => rank(a) - rank(b))) {
+      this.drop(id)
+      if (fits()) break
+    }
+  }
+
+  private keep(key: string, frame: T, speculative = false) {
+    const size = sourceBytes(frame)
+    if (this.ready.has(key) || !this.fits(key, size, speculative)) return
+    this.makeRoom(size, 1)
+    this.ready.set(key, { frame, size, speculative })
     this.used += size
   }
 
@@ -112,13 +165,13 @@ export class PhotoSources<T extends Surface> {
   // never use a failed cache-only RAW probe as a foreground decode failure.
   async preload(key: string, estimate: number, load: (controller: AbortController) => Promise<T | undefined>) {
     if (this.background || this.pending.size || this.running) return false
-    if (this.ready.has(key) || !this.fits(key, estimate)) return true
+    if (this.ready.has(key) || !this.fits(key, estimate, true)) return true
     const controller = new AbortController()
     const result = Promise.resolve()
       .then(() => controller.signal.aborted ? undefined : load(controller))
       .then((value) => {
         if (!value || controller.signal.aborted) return
-        this.keep(key, value)
+        this.keep(key, value, this.selected !== key)
         return value
       })
       .catch(() => undefined)
@@ -178,12 +231,8 @@ export class PhotoSources<T extends Surface> {
 
   get(key: string, load: () => Promise<T>, navigation = false): Promise<T> {
     if (!navigation && this.exclusive?.key === key) this.exclusive = undefined
-    const hit = this.ready.get(key)
-    if (hit) {
-      this.ready.delete(key)
-      this.ready.set(key, hit)
-      return Promise.resolve(hit.frame)
-    }
+    const hit = this.touch(key)
+    if (hit) return Promise.resolve(hit)
     const active = this.pending.get(key)
     if (active) return active
     const warm = this.background?.key === key && !this.background.controller.signal.aborted

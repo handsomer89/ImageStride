@@ -1,5 +1,5 @@
 import { rasters } from '../rasterBudget'
-import type { Photo } from '../../core/model.ts'
+import type { Crop, Photo } from '../../core/model.ts'
 import { fromRawFrame, type RawLinearFrame } from './surface.ts'
 import { blank } from '../../core/model'
 import { maxLinearBytes } from '../../../desktop/raw/linear-limit.mjs'
@@ -9,6 +9,7 @@ import { loadFile } from '../../platform/storage'
 import { decodeVariant } from '../develop/settings'
 import { fullSize } from '../fullSize'
 import { precisionBudget, precisionEnabled } from './policy'
+import { previewInput } from './previewInput'
 
 async function rawSource(photo: Photo, signal: AbortSignal, index = false) {
   const { fbdd = 0, recover = false } = photo.edit.develop ?? {}
@@ -46,24 +47,37 @@ export function sourceKey(photo: Photo) {
 
 type Source = Blob | RawLinearFrame
 type Resident = { key: string; revision: string; source?: RawLinearFrame }
-let current: Resident | undefined
+let current: (Resident & { unpin?: () => void }) | undefined
 
-async function revisionOf(photo: Photo, signal: AbortSignal) {
+export async function revisionOf(photo: Photo, signal: AbortSignal) {
   const response = await fetch('/linear-revision/' + encodeURIComponent(photo.id), { signal, cache: 'no-store' })
   if (!response.ok) throw Error('无法读取或处理高精度原片')
   return response.text()
 }
 
-// The workspace owns at most one packed sensor image. Transfer (never clone)
-// it to an inspection/export worker and return it when rendering completes.
-// Cancellation may drop a loan. The proxy survives and a later job can reload.
-export function rememberRaw(photo: Photo, source: RawLinearFrame, revision: string) {
-  const entry: Resident = { key: sourceKey(photo), source, revision }
+// Only the selected workspace may lend its sensor to a full-size job.
+// A parked workspace can reclaim only a complete, returned buffer.
+export function rememberRaw(photo: Photo, source: RawLinearFrame | undefined, revision: string) {
+  const entry = { key: sourceKey(photo), source, revision,
+    unpin: source && rasters.retain(source.data.byteLength) }
   current = entry
-  return () => { if (current === entry) current = undefined }
+  function trim() {
+    entry.unpin?.()
+    entry.unpin = undefined
+    entry.source = undefined
+  }
+  function release() {
+    const saved = current === entry ? entry.source : undefined
+    if (current === entry) current = undefined
+    trim()
+    return saved
+  }
+  return { trim, release }
 }
 
-export async function openInput(photo: Photo, signal: AbortSignal, reuse = true): Promise<{
+type ReadOptions = { reuse?: boolean; area?: Crop; refill?: boolean }
+export async function openInput(photo: Photo, signal: AbortSignal,
+  { reuse = true, area, refill }: ReadOptions = {}): Promise<{
   source: Source
   revision?: string
   restore?: (source: RawLinearFrame) => void
@@ -71,21 +85,46 @@ export async function openInput(photo: Photo, signal: AbortSignal, reuse = true)
   signal.throwIfAborted()
   if (!photo.raw) return { source: await loadFile(photo.id, 0, false, signal) }
   const key = sourceKey(photo)
-  if (incoming?.key === key && incoming.source) {
+  if (!fullSize.automatic(signal) && incoming?.key === key && incoming.source) {
     const { source, revision } = incoming
     incoming = undefined
     if (revision === await revisionOf(photo, signal)) return { source, revision }
   }
   const entry = reuse ? current : undefined
-  if (entry && entry.source && key === entry.key) {
+  if (entry && key === entry.key) {
     const revision = await revisionOf(photo, signal)
     signal.throwIfAborted()
-    if (entry === current && entry.source && revision === entry.revision) {
+    if (entry === current && revision === entry.revision) {
+      // A warm display can outlive the sensor. Refill only for an admitted
+      // detail job, never on a cache hit at fit size or a speculative read.
+      if (!entry.source && refill) {
+        const loaded = await rawSource(photo, signal)
+        signal.throwIfAborted()
+        if (current !== entry || loaded.revision !== revision) throw Error('原片已变化')
+        entry.unpin?.()
+        entry.source = loaded.source
+        entry.unpin = rasters.retain(loaded.source.data.byteLength)
+      }
       const source = entry.source
+      if (!source) {
+        if (fullSize.automatic(signal)) throw Error('当前资源不足')
+        return rawSource(photo, signal)
+      }
+      if (fullSize.automatic(signal)) {
+        const copy = await previewInput(source, signal, area)
+        if (entry !== current || entry.source !== source) throw Error('当前资源不足')
+        return { source: copy }
+      }
       entry.source = undefined
-      return { source, restore: (frame) => { if (entry === current) entry.source = frame } }
+      return { source, restore: (frame) => {
+        if (entry === current && entry.unpin && !entry.source) entry.source = frame
+      } }
     }
-    if (entry === current && revision !== entry.revision) current = undefined
+    if (entry === current && revision !== entry.revision) {
+      entry.unpin?.()
+      entry.source = undefined
+      current = undefined
+    }
   }
   if (fullSize.automatic(signal)) throw Error('当前资源不足')
   return rawSource(photo, signal)
@@ -132,7 +171,12 @@ export function residentRevision(photo: Photo) {
     current?.revision === revision && hasResident(photo)
 }
 
-// Advisory only. openInput still checks the revision before lending a buffer.
+// A returned display with the right key can request its original on demand.
+// openInput must still validate the revision and the live memory budget.
+export function canReadDetail(photo: Photo) {
+  return !!photo.raw && current?.key === sourceKey(photo)
+}
+
 export function hasResident(photo: Photo) {
   return !!photo.raw && !!current?.source && current.key === sourceKey(photo) &&
     current.source.data.byteLength === photo.width * photo.height * 6

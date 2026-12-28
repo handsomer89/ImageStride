@@ -1,9 +1,12 @@
 import { tr } from '../i18n/index.ts'
 import { useEffect, useLayoutEffect, useState, useMemo, useRef, useCallback } from 'react'
 import { PhotoSources, sourceBytes } from './photoSources'
-import { canPreload, preloadNeighbors, previewNeighbors, previewPrefix } from './previewNeighbors'
+import { preloadNeighbors, previewCacheBudget, previewNeighbors, previewPrefix } from './previewNeighbors'
 import { fullSize } from '../engine/fullSize'
 import { previewEdge } from '../engine/analysisSize'
+import { observePreviewPressure } from '../engine/previewMemory'
+import { gpuInfo } from '../engine/gpu'
+import { pointwise } from '../engine/pointwise'
 import { applyNetwork } from '../engine/develop/neural'
 import { useModels } from '../features/models/ModelCenter'
 import { desktop } from '../platform/desktop'
@@ -32,15 +35,17 @@ export function usePhoto(
 ) {
   const id = current?.id
   const compact = desktop?.compact ?? true
-  const [source, setSource] = useState<{ key: string; c: HTMLCanvasElement; pixels?: ImageData } | null>(null)
-  const [error, setError] = useState(false)
+  const economy = !!desktop?.limitDetail || (compact && desktop?.memoryProfile !== 'auto')
+  const [loaded, setSource] = useState<{ key: string; c: HTMLCanvasElement; pixels?: ImageData } | null>(null)
+  const [failedKey, setFailedKey] = useState<string>()
   // Retain unedited previews only. Re-apply parameters on every switch, so
   // undo, batch sync and derived copies never reuse a stale processed frame.
-  const [cache] = useState(
-    () => new PhotoSources<HTMLCanvasElement>(desktop ? (compact ? 48 : 112) * 1024 * 1024 : 0, compact ? 3 : 4),
-  )
+  const [cache] = useState(() => {
+    const { bytes, limit } = previewCacheBudget(undefined, compact, economy)
+    return new PhotoSources<HTMLCanvasElement>(desktop ? bytes : 0, limit)
+  })
   const variant = current?.raw ? decodeVariant(edit.develop) : 0
-  const prefix = previewPrefix(current, reload, compact)
+  const prefix = previewPrefix(current, reload, compact, undefined, strip?.project)
   const key = prefix + variant
   const [base, setBase] = useState<{ prefix: string; c?: HTMLCanvasElement }>()
   const [recovered, setRecovered] = useState<{ prefix: string; c?: HTMLCanvasElement }>()
@@ -49,7 +54,12 @@ export function usePhoto(
   const algorithm = edit.develop?.model ?? 'denoise'
   const prepared = models.state[algorithm]?.state === 'ready'
   const linear = usePrecisionPhoto(current, edit, draft, hardware, reload, visible, !!overlay || !!compare,
-    !!neural && !prepared)
+    !!neural && !prepared, strip?.project)
+  // On a hit the first paint already has the correct unedited source.
+  // The normal focus effect still adopts it and pins it for this selection.
+  const hit = visible && !linear.active && loaded?.key !== key ? cache.peek(key) : undefined
+  const source = hit ? { key, c: hit, pixels: undefined } : loaded
+  const error = failedKey === key && !hit
   const [network, setNetwork] = useState<{
     pixels: ImageData
     strength: number
@@ -74,21 +84,22 @@ export function usePhoto(
   useLayoutEffect(() => () => cache.clear(), [cache, strip?.project, reload])
   useLayoutEffect(() => cache.select(key), [key, cache])
   useEffect(() => {
-    setError(false)
+    setFailedKey(undefined)
     if (!current || !visible || linear.active) {
       cache.cancelFocus()
-      if (source?.key !== key) setSource(null)
-      cache.trim()
+      if (loaded?.key !== key) setSource(null)
+      // Choosing a precision RAW should not evict recent JPEGs.
+      if (!current || !visible) cache.trim()
       return
     }
-    if (source?.key === key) return
+    if (loaded?.key === key) return
     let live = true
     cache.focus(key, signal => loadPreview(current, edit, signal), () => live, !!current.raw).then(
       (c) => {
         if (live && c) setSource({ c, key })
       },
       () => {
-        if (live) setError(true)
+        if (live) setFailedKey(key)
       },
     )
     return () => {
@@ -228,35 +239,49 @@ export function usePhoto(
       ? original || !current.thumb
         ? '正在重新解码 RAW…'
         : '正在解码 RAW · 当前显示原片缩略图'
-      : referenceNeeded && !noiseBase
-        ? reference
-          ? '无法读取降噪前的 RAW，请关闭对比后重试'
-          : '正在读取降噪前的 RAW…'
-        : !neural
-          ? ''
-          : !prepared
-            ? 'AI 降噪不可用，请安装模型'
-            : !inSync
-              ? '正在本机降噪…'
-              : (network.error ?? '')
-  // Pressure can arrive long after an idle batch, even while another app
-  // has focus. No IPC when only the selected preview is resident.
+      : waiting && visible && current?.thumb && !error
+        ? '正在读取照片…'
+        : referenceNeeded && !noiseBase
+          ? reference
+            ? '无法读取降噪前的 RAW，请关闭对比后重试'
+            : '正在读取降噪前的 RAW…'
+          : !neural
+            ? ''
+            : !prepared
+              ? 'AI 降噪不可用，请安装模型'
+              : !inSync
+                ? '正在本机降噪…'
+                : (network.error ?? '')
+  const pressure = useRef({ workingBytes: 0, background: false })
+  const sampleMemory = useCallback(async () => {
+    const state = pressure.current
+    const memory = await desktop?.previewMemory?.().catch(() => undefined)
+    // An older idle sample must not undo a foreground reservation.
+    if (pressure.current !== state) return
+    const { bytes, limit } = previewCacheBudget(memory, compact, economy, state.workingBytes, state.background)
+    cache.resize(bytes, limit)
+    return memory
+  }, [cache, compact, economy])
+  // The observer also supplies the initial state. A recovery only adjusts
+  // the ceiling. Wait for a fresh user action before resuming idle reads.
   useEffect(() => {
-    const device = desktop
-    if (!device?.previewMemory) return
-    const selectedBytes = original ? sourceBytes(original) : 0
-    let live = true
+    if (!desktop?.previewMemory) return
+    const stop = observePreviewPressure((workingBytes, background) => {
+      pressure.current = { workingBytes, background }
+      if (background || workingBytes) {
+        cache.cancelPreload()
+        cache.retainNeighbors([])
+      }
+      void sampleMemory()
+    })
     const timer = window.setInterval(() => {
-      if (cache.bytes <= selectedBytes) return
-      void device.previewMemory().then((memory) => {
-        if (live && !canPreload(memory)) cache.trim()
-      }).catch(() => {})
-    }, 10_000)
+      if (cache.bytes) void sampleMemory()
+    }, 2000)
     return () => {
-      live = false
+      stop()
       clearInterval(timer)
     }
-  }, [cache, original])
+  }, [cache, sampleMemory])
   const idle = strip?.idle && visible && !draft && !overlay && !compare && !notice && !!original && !waiting
   useEffect(() => {
     const device = desktop
@@ -264,14 +289,17 @@ export function usePhoto(
     if (strip.photos.length < 2) return cache.trim()
     let generation = 0, timer = 0, idleRequest = 0, held = false
     const tried = new Set<string>()
-    const start = async (token: number) => {
+    const start = async (token: number, snapshot: typeof pressure.current) => {
       const active = () => token === generation && !document.hidden && document.hasFocus() &&
+        pressure.current === snapshot && !snapshot.background && !snapshot.workingBytes &&
         !fullSize.busy() && !document.querySelector('dialog[open]')
-      const neighbors = previewNeighbors(strip.photos, strip.visibleIds.current, id, reload, compact)
-        .filter((entry) => !tried.has(entry.key))
-      if (!neighbors.length && cache.bytes <= sourceBytes(original)) return
+      if (!active()) return
+      const neighbors = previewNeighbors(strip.photos, strip.visibleIds.current, id, reload, compact, strip.project)
+      cache.retainNeighbors(neighbors.map(entry => entry.key))
+      const pending = neighbors.filter((entry) => !tried.has(entry.key))
+      if (!pending.length && cache.bytes <= sourceBytes(original)) return
       await preloadNeighbors(
-        neighbors,
+        pending,
         active,
         async () => {
           // Yield before each memory check, then sample immediately before
@@ -279,7 +307,7 @@ export function usePhoto(
           await new Promise<void>((resolve) => {
             idleRequest = window.requestIdleCallback(() => resolve())
           })
-          return active() ? device.previewMemory() : undefined
+          return active() ? sampleMemory() : undefined
         },
         async (entry) => {
           const proceed = await cache.preload(entry.key, entry.bytes, async (controller) => {
@@ -314,36 +342,37 @@ export function usePhoto(
         if (!held) return
         held = false
       }
-      if (event?.type === 'focus' || document.hidden) held = false
       stop()
+      if (event?.type === 'blur' || event?.type === 'visibilitychange') {
+        held = false
+        return
+      }
       if (held || document.hidden || !document.hasFocus()) return
       const token = generation
-      timer = window.setTimeout(() => void start(token).catch(() => {}), 850)
+      const snapshot = pressure.current
+      timer = window.setTimeout(() => void start(token, snapshot).catch(() => {}), 850)
     }
     const events = ['pointerdown', 'pointerup', 'pointercancel', 'wheel', 'keydown', 'visibilitychange']
     for (const event of events) document.addEventListener(event, schedule, { capture: true, passive: true })
-    window.addEventListener('focus', schedule)
-    window.addEventListener('blur', stop)
+    window.addEventListener('blur', schedule)
     schedule()
     return () => {
       stop()
       for (const event of events) document.removeEventListener(event, schedule, true)
-      window.removeEventListener('focus', schedule)
-      window.removeEventListener('blur', stop)
+      window.removeEventListener('blur', schedule)
     }
-  }, [cache, idle, id, strip?.photos, strip?.visibleIds, reload, compact, key, original])
-  const fast = useMemo(
-    () =>
-      original && clean
-        ? read(
-            resize(
-              clean === pixels ? original : pixelsCanvas(clean),
-              hardware ? (desktop?.compact ? 1024 : 1536) : 860,
-            ),
-          )
-        : null,
-    [original, hardware, clean, pixels],
-  )
+  }, [cache, idle, id, strip?.photos, strip?.visibleIds, reload, compact, key, original, sampleMemory])
+  // A simple adjustment fits one 2048 px WebGL tile. Desktop hardware
+  // preferences alone don't guarantee an accelerated rendering context.
+  const clearDraft = draft && clean && hardware && !economy && !overlay && !compare &&
+    pointwise({ edit }) && gpuInfo().available
+  const draftEdge = clearDraft ? 2048 : hardware ? (desktop?.compact ? 1024 : 1536) : 860
+  // Allocate a reduced input only while dragging and only if it saves
+  // pixels. Reuse it across events and release it when the edit settles.
+  const working = useMemo(() => {
+    if (!draft || !original || !clean || Math.max(clean.width, clean.height) <= draftEdge) return clean
+    return read(resize(clean === pixels ? original : pixelsCanvas(clean), draftEdge))
+  }, [draft, draftEdge, original, clean, pixels])
   // A preset prepares the complete display frame before committing the recipe.
   // Keep just this one frame, and share the same input and network result with
   // the normal editor so the first render doesn't enqueue another AI pass.
@@ -406,31 +435,28 @@ export function usePhoto(
   }
   const processed = useMemo(() => {
     if (!draft && !overlay && frame?.edit === edit && frame.clean === clean) return frame.rendered
-    const src = draft ? fast : clean
-    if (!src || !original) return null
-    const data = renderPixels(src, edit, overlay)
+    if (!working || !original) return null
+    const data = renderPixels(working, edit, overlay)
     return data === pixels ? original : pixelsCanvas(data)
-  }, [edit, clean, pixels, fast, draft, original, hardware, overlay, frame])
+  }, [edit, clean, pixels, working, draft, original, hardware, overlay, frame])
+  const comparisonSource = compare === 'baseline' ? noiseBase : compare === 'noise' ? original : null
+  const comparisonInput = useMemo(() => {
+    if (!comparisonSource) return working
+    if (comparisonSource === original && clean === pixels) return working
+    if (draft && Math.max(comparisonSource.width, comparisonSource.height) > draftEdge)
+      return read(resize(comparisonSource, draftEdge))
+    return comparisonSource === original ? pixels : read(comparisonSource)
+  }, [comparisonSource, working, original, clean, pixels, draft, draftEdge])
   const alternative = useMemo(() => {
+    if (!compare || !original || !comparisonInput) return
     if (compare === 'baseline') {
       if (!noiseBase || !pixels || waiting) return
       const d = edit.develop
       const beforeNoise = d && { ...d, luminance: 0, colorNoise: 0, neural: 0, fbdd: 0, blotches: 0 }
-      const size = hardware ? (desktop?.compact ? 1024 : 1536) : 860
-      const raw = draft ? read(resize(noiseBase, size)) : original === noiseBase ? pixels : read(noiseBase)
-      const data = renderPixels(raw, { ...edit, develop: beforeNoise })
+      const data = renderPixels(comparisonInput, { ...edit, develop: beforeNoise })
       return data === pixels ? noiseBase : pixelsCanvas(data)
     }
-    if (!compare || !original || !pixels) return
-    const src =
-      compare === 'noise'
-        ? draft
-          ? read(resize(original, hardware ? (desktop?.compact ? 1024 : 1536) : 860))
-          : pixels
-        : draft
-          ? fast
-          : clean
-    if (!src) return
+    const src = comparisonInput
     const alternate = { ...edit }
     if (compare === 'repair') alternate.repair = undefined
     if (compare === 'tone') Object.assign(alternate, classicToneEdit(edit, src.width / src.height))
@@ -442,10 +468,8 @@ export function usePhoto(
     return data === pixels ? original : pixelsCanvas(data)
   }, [
     edit,
-    clean,
     pixels,
-    fast,
-    draft,
+    comparisonInput,
     original,
     noiseBase,
     waiting,

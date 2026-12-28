@@ -1,20 +1,24 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Edit, Photo } from '../core/model'
 import { decodeVariant } from '../engine/develop/settings'
 import { noiseMode, reportBlocked, reportPrecision } from '../engine/precision/diagnostics'
 import { sourceKey } from '../engine/precision/input'
 import { usesByteAssets, observePrecision, precisionEnabled, precisionFallbackReason, precisionRoute } from '../engine/precision/policy'
-import { PrecisionWorkspace, type Preview } from '../engine/precision/workspace'
+import { PrecisionWorkspace, WorkspaceHistory, type Preview } from '../engine/precision/workspace'
+import { observePreviewPressure } from '../engine/previewMemory'
+import { desktop } from '../platform/desktop'
 import { tr } from '../i18n/index'
 
 export function usePrecisionPhoto(
   current: Photo | undefined, edit: Edit, draft: boolean, hardware: boolean,
-  reload: number, visible: boolean, comparison: boolean, missingModel: boolean,
+  reload: number, visible: boolean, comparison: boolean, missingModel: boolean, project?: string,
 ) {
-  useSyncExternalStore(observePrecision, precisionEnabled)
+  const enabled = useSyncExternalStore(observePrecision, precisionEnabled)
+  const [recent] = useState(() => new WorkspaceHistory())
   const photo = current && { ...current, edit }
   const route = photo && precisionRoute(photo)
-  const key = visible && photo && route === 'auto' ? sourceKey(photo) + ':' + reload : ''
+  const source = visible && photo && route === 'auto' ? sourceKey(photo) : ''
+  const key = source && JSON.stringify([source, reload, project])
   const [failed, setFailed] = useState<{ key: string; reason: string }>()
   // Removing a failed neural pass must let classic processing recover.
   // Source and memory failures still require a new source or explicit reload.
@@ -29,14 +33,38 @@ export function usePrecisionPhoto(
   // highlight/FBDD switch. A different photo or orientation cannot use it.
   const neutral = useRef<{ id: string; canvas: HTMLCanvasElement } | undefined>(undefined)
   const orientation = JSON.stringify([photo?.id, edit.rotation, edit.mirror, reload])
+  useLayoutEffect(() => recent.select(active ? source : undefined), [recent, source, active])
   useEffect(() => {
     setFailed(undefined)
     setResult(undefined)
     return () => {
-      session.current?.dispose()
+      session.current?.dispose(recent)
       session.current = null
     }
-  }, [key])
+  }, [key, recent])
+  useEffect(() => () => recent.clear(), [recent, project, reload, enabled])
+  useEffect(() => {
+    const device = desktop
+    if (!device?.previewMemory) return
+    let generation = 0
+    const sample = () => {
+      const token = ++generation
+      if (!recent.bytes) return
+      void device.previewMemory().then(memory => {
+        if (generation === token) recent.sample(memory)
+      }).catch(() => { if (generation === token) recent.clear() })
+    }
+    const stop = observePreviewPressure((working, background) => {
+      recent.pressure(working, background)
+      sample()
+    })
+    const timer = window.setInterval(sample, 2000)
+    return () => {
+      generation++
+      stop()
+      window.clearInterval(timer)
+    }
+  }, [recent])
   // Keep short mask/compare gestures warm. A prolonged fallback should
   // not pin the alternate sensor and both proxy workers indefinitely.
   useEffect(() => {
@@ -57,7 +85,7 @@ export function usePrecisionPhoto(
       session.current = null
     }
     try {
-      session.current ??= new PrecisionWorkspace(photo, (frame) => setResult({ key, frame }), fail)
+      session.current ??= new PrecisionWorkspace(photo, recent, (frame) => setResult({ key, frame }), fail)
       session.current.render(edit, draft, hardware)
     } catch (error) {
       fail(error)

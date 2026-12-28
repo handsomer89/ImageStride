@@ -257,8 +257,8 @@ test('offline help search and outline link to the actual precision entry and lim
   await expect(tools).toBeVisible()
   await expect(page.locator('#precision-preview')).toBeInViewport()
   await expect(tools).toContainText('悬停在状态区的照片尺寸')
-  await expect(tools).toContainText('原片数据仍驻留内存')
-  await expect(tools).toContainText('512 或 640')
+  await expect(tools).toContainText('放大停稳后可能需要重新解码')
+  await expect(tools).toContainText('临时小图')
   await expect(tools).toContainText('2048 或 3072')
   await tools.locator('a[href="#precision-settings"]').click()
   await expect(page.locator('#precision-settings')).toBeInViewport()
@@ -271,7 +271,7 @@ test('offline help search and outline link to the actual precision entry and lim
     'Detail · Denoise', '100% view', '8-bit assets', 'Inspect Original', 'Advanced output → High-precision processing · No fallback',
     '16-bit PNG or 8-bit JPEG', 'Precision fallback', '576 MiB RGB16',
   ]) await expect(english).toContainText(phrase)
-  await find('原片检查 512 640', 'tools')
+  await find('原片检查 2048 3072', 'tools')
   await jump('precision-preview')
   await find('RW2 12008', 'raw')
   await expect(page.locator('#raw')).toContainText('16 GiB 内存的 Linux 云端环境')

@@ -1,5 +1,6 @@
 import { blank, type Photo } from '../core/model.ts'
 import { sameEdit } from '../core/equality.ts'
+import { reservePreviewMemory } from './previewMemory.ts'
 
 // Automatic detail is disposable. Reserve before reading a file, not just
 // before sending pixels to the worker. A foreground read can also originate
@@ -48,9 +49,10 @@ export class FullSizeJobs {
     return !!signal && signal === this.preview?.signal
   }
 
-  async run<T>(signal: AbortSignal | undefined, task: () => Promise<T>) {
+  async run<T>(signal: AbortSignal | undefined, task: () => Promise<T>, bytes = 512 * 1024 ** 2) {
     signal?.throwIfAborted()
     if (this.automatic(signal)) return task()
+    const release = reservePreviewMemory(bytes)
     this.foreground++
     try {
       this.neighbor?.abort()
@@ -58,6 +60,7 @@ export class FullSizeJobs {
       if (this.foreground === 1) this.listeners.forEach((fn) => fn())
       return await task()
     } finally {
+      release()
       if (--this.foreground === 0) this.listeners.forEach((fn) => fn())
     }
   }

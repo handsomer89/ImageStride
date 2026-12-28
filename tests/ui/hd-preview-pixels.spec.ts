@@ -11,9 +11,11 @@ declare global {
     missingPatch?: boolean
     failedLoads: number
     memoryChecks: number
+    availableGiB?: number
     waitForMemory?: Promise<void>
     regions: number[]
     unblock: () => void
+    releaseFull: () => void
   }
 }
 
@@ -57,7 +59,7 @@ test.beforeEach(async ({ page }) => {
         async previewMemory() {
           window.memoryChecks++
           await window.waitForMemory
-          return { ramGiB: 32, availableGiB: 15 }
+          return { ramGiB: 32, availableGiB: window.availableGiB ?? 15 }
         },
         async loadLayerMaster(id: string) {
           if (id === 'patch' && window.missingPatch) {
@@ -157,7 +159,8 @@ test('高清图层母版离线时保留代理，恢复后仍可手动检查完�
   await expect(viewer.locator('.isv-photo canvas')).toBeVisible()
 
   await page.evaluate(() => (window.missingPatch = false))
-  await expect(viewer.locator('.isv-quality')).toHaveText('代理预览 · 高清受限')
+  await expect(viewer).toHaveAttribute('data-limited', 'true')
+  await expect(viewer.locator('.isv-quality')).toHaveCount(0)
   await viewer.getByRole('button', { name: '原片检查', exact: true }).click()
   await expect(viewer).toHaveAttribute('data-inspection', 'ready')
   const restored = await tile.evaluate((node: HTMLCanvasElement) => window.hdFixture.compare(node))
@@ -203,30 +206,46 @@ test('同一张照片切换硬件或重读时丢弃旧帧，草稿取消尚未�
   expect(reads).toBe(5)
 })
 
-test('继续缩放会中断尚未完成的高清任务，手动检查可以复用就绪帧', async ({ page }) => {
-  await page.clock.install()
-  await page.evaluate(async ([w, h]) => {
-    await window.hdFixture.mountLifecycle(w, h)
-    // Stall only the first automatic render, leaving the next worker intact.
-    const send = Worker.prototype.postMessage
-    Worker.prototype.postMessage = function (message, ...args) {
-      if (!message.automatic) return Reflect.apply(send, this, [message, ...args])
-      Worker.prototype.postMessage = send
-      document.body.dataset.stalled = 'true'
-      const stop = this.terminate.bind(this)
-      this.terminate = () => {
-        document.body.dataset.stalled = 'false'
-        stop()
-      }
+function holdFirstRender() {
+  const send = Worker.prototype.postMessage
+  Worker.prototype.postMessage = function (message, ...args) {
+    if (!message.automatic) return Reflect.apply(send, this, [message, ...args])
+    Worker.prototype.postMessage = send
+    document.body.dataset.stalled = 'true'
+    window.unblock = () => Reflect.apply(send, this, [message, ...args])
+    const stop = this.terminate.bind(this)
+    this.terminate = () => {
+      document.body.dataset.stalled = 'false'
+      stop()
     }
-  }, [width, height])
+  }
+}
+
+test('高清加载时反复缩放、平移和短暂适应仍完成原请求，手动检查复用就绪帧', async ({ page }) => {
+  await page.clock.install()
+  await page.evaluate(([w, h]) => window.hdFixture.mountLifecycle(w, h), [width, height])
+  await page.evaluate(holdFirstRender)
   const viewer = page.locator('.isv-viewer')
-  await page.getByRole('button', { name: '100%', exact: true }).click()
+  const actual = page.getByRole('button', { name: '100%', exact: true })
+  await actual.click()
   await expect(page.locator('body')).toHaveAttribute('data-stalled', 'true')
   await expect(viewer).toHaveAttribute('data-preview', 'loading')
+  await page.mouse.move(380, 210)
+  await page.mouse.wheel(0, -180)
+  await page.mouse.wheel(0, 135)
+  await page.mouse.down()
+  await page.mouse.move(310, 319, { steps: 5 })
+  await page.mouse.up()
+  await viewer.getByRole('button', { name: '适应', exact: true }).click()
+  await expect(viewer).toHaveAttribute('data-preview', 'proxy')
+  await actual.click()
   await viewer.getByTitle('缩小', { exact: true }).click()
-  await expect(page.locator('body')).toHaveAttribute('data-stalled', 'false')
+  await page.clock.fastForward(500)
+  await expect(page.locator('body')).toHaveAttribute('data-stalled', 'true')
+  await expect(viewer).toHaveAttribute('data-preview', 'loading')
+  await page.evaluate(() => window.unblock())
   await expect(viewer).toHaveAttribute('data-preview', 'ready')
+  expect(await page.evaluate(() => window.memoryChecks)).toBe(1)
   await expect(viewer.locator('output')).toHaveText('80%')
   await viewer.getByRole('button', { name: '原片检查', exact: true }).click()
   await expect(viewer).toHaveAttribute('data-inspection', 'ready')
@@ -239,6 +258,37 @@ test('继续缩放会中断尚未完成的高清任务，手动检查可以复�
   await expect(viewer).toHaveAttribute('data-preview', 'proxy')
   await expect(viewer.locator('.isv-pixel-tile')).toHaveCount(0)
   expect(await page.evaluate(() => window.renders)).toHaveLength(1)
+})
+
+test('自动高清遇到临时内存不足会复查一次，持续不足时停住，下一次缩放可恢复', async ({ page }) => {
+  await page.clock.install()
+  await page.evaluate(([w, h]) => {
+    window.availableGiB = 3
+    return window.hdFixture.mountLifecycle(w, h)
+  }, [width, height])
+  const viewer = page.locator('.isv-viewer')
+  await viewer.getByRole('button', { name: '100%', exact: true }).click()
+  await expect(viewer).toHaveAttribute('data-limited', 'true')
+  await expect(viewer).toHaveAttribute('data-preview', 'proxy')
+  await expect(viewer.locator('.isv-quality')).toHaveCount(0)
+  await page.evaluate(() => window.availableGiB = 8)
+  await page.clock.fastForward(2000)
+  await expect(viewer).toHaveAttribute('data-preview', 'ready')
+  expect(await page.evaluate(() => window.memoryChecks)).toBe(2)
+  await page.evaluate(() => {
+    window.availableGiB = 3
+    window.hdFixture.update('reload')
+  })
+  await expect(viewer).toHaveAttribute('data-limited', 'true')
+  await expect.poll(() => page.evaluate(() => window.memoryChecks)).toBe(4)
+  await page.clock.fastForward(10000)
+  await expect(viewer).toHaveAttribute('data-limited', 'true')
+  expect(await page.evaluate(() => window.memoryChecks)).toBe(4)
+  expect(await page.evaluate(() => window.renders)).toHaveLength(1)
+  await page.evaluate(() => window.availableGiB = 8)
+  await viewer.getByTitle('缩小', { exact: true }).click()
+  await expect(viewer).toHaveAttribute('data-preview', 'ready')
+  expect(await page.evaluate(() => window.memoryChecks)).toBe(5)
 })
 
 for (const hardware of [false, true]) {
@@ -268,7 +318,7 @@ for (const hardware of [false, true]) {
     })
     await page.evaluate(([w, h, hardware]) => {
       Object.assign((window as any).imageStride, {
-        compact: true, memoryProfile: 'auto', previewMemory: async () => ({ ramGiB: 16, availableGiB: 5 }),
+        compact: true, memoryProfile: 'auto', previewMemory: async () => ({ ramGiB: 16, availableGiB: 3.5 }),
       })
       return window.hdFixture.mountRegion(w, h, hardware)
     }, [width, height, hardware] as const)
@@ -281,7 +331,19 @@ for (const hardware of [false, true]) {
       expect(result.changed).toBe(0)
       return result.x
     }
+    if (!hardware) await page.evaluate(holdFirstRender)
     await actual.click()
+    if (!hardware) {
+      // Pan beyond overscan while the very first region is in flight.
+      // Only one follow-up draw should be needed for the final viewport.
+      await expect(page.locator('body')).toHaveAttribute('data-stalled', 'true')
+      await page.mouse.move(110, 252)
+      await page.mouse.down()
+      await page.mouse.move(555, 252, { steps: 8 })
+      await page.mouse.up()
+      await expect(page.locator('body')).toHaveAttribute('data-stalled', 'true')
+      await page.evaluate(() => window.unblock())
+    }
     const x = await sample()
     await page.mouse.move(640, 252)
     await page.mouse.down()
@@ -295,10 +357,10 @@ for (const hardware of [false, true]) {
     expect(await sample()).toBeGreaterThan(x + 320)
     expect(reads).toBe(3) // Reference, proxy, one original in the retained worker.
     const { regions, renders } = await page.evaluate(() => ({ regions: window.regions, renders: window.renders }))
-    expect(regions).toHaveLength(2)
+    expect(regions).toHaveLength(hardware ? 2 : 3)
     for (const pixels of regions) expect(pixels).toBeLessThan(width * height / 2)
-    expect(renders.map((r) => r.encoded)).toEqual([false, true, false])
-    expect(renders.map((r) => r.accelerated)).toEqual(Array(3).fill(renders[0].accelerated))
+    expect(renders.map((r) => r.encoded)).toEqual([false, true, ...Array(regions.length - 1).fill(false)])
+    expect(renders.map((r) => r.accelerated)).toEqual(Array(1 + regions.length).fill(renders[0].accelerated))
     if (hardware && process.env.IMAGESTRIDE_REQUIRE_GPU) expect(renders[0].accelerated).toBe(true)
     await viewer.getByRole('button', { name: '适应', exact: true }).click()
     await expect(viewer).toHaveAttribute('data-preview', 'proxy')
@@ -312,8 +374,62 @@ for (const hardware of [false, true]) {
     await expect(tile).toHaveCount(0)
     await page.waitForTimeout(400)
     expect(reads).toBe(3)
-    await page.evaluate(() => window.unblock())
-    await sample()
+    // Re-use the same image with enough headroom for an idle full frame.
+    // Stall that pass and verify the viewport is already correct. Exercise
+    // both successful promotion and a worker failure with a usable tile.
+    await page.evaluate(([w, h, hardware]) => {
+      window.renders = []
+      window.regions = []
+      window.memoryChecks = 0
+      Object.assign((window as any).imageStride, {
+        compact: false,
+        previewMemory: async () => {
+          window.memoryChecks++
+          return { ramGiB: 32, availableGiB: 9 }
+        },
+      })
+      const send = Worker.prototype.postMessage
+      Worker.prototype.postMessage = function (message, ...args) {
+        const area = message.input?.region
+        if (area?.w !== w || area.h !== h) return Reflect.apply(send, this, [message, ...args])
+        document.body.dataset.full = 'pending'
+        const stop = this.terminate.bind(this)
+        this.terminate = () => {
+          document.body.dataset.full = 'retired'
+          stop()
+        }
+        window.releaseFull = () => {
+          if (hardware) Reflect.apply(send, this, [message, ...args])
+          else this.dispatchEvent(new MessageEvent('message', { data: { error: '测试整图失败' } }))
+        }
+      }
+      window.unblock()
+    }, [width, height, hardware] as const)
+    const offset = await sample()
+    const body = page.locator('body')
+    await expect(body).toHaveAttribute('data-full', 'pending')
+    expect(await sample()).toBe(offset)
+    expect(await page.evaluate(() => window.memoryChecks)).toBe(2)
+    const firstArea = await page.evaluate(() => window.regions[0])
+    expect(firstArea).toBeLessThan(width * height / 2)
+    await page.evaluate(() => window.releaseFull())
+    await expect(body).toHaveAttribute('data-full', 'retired')
+    expect(await sample()).toBe(offset)
+    if (hardware) {
+      expect(await page.evaluate(() => window.regions)).toEqual([firstArea, width * height])
+      expect(await page.evaluate(() => window.renders.map(r => r.encoded))).toEqual([true, false])
+    }
+    await page.mouse.move(110, 252)
+    await page.mouse.down()
+    await page.mouse.move(630, 252, { steps: 7 })
+    if (hardware) await expect(viewer).toHaveAttribute('data-preview', 'ready')
+    await page.mouse.up()
+    expect(await sample()).toBeLessThan(offset - 320)
+    if (!hardware) {
+      await page.waitForTimeout(850)
+      await expect(body).toHaveAttribute('data-full', 'retired')
+    }
+    expect(await page.evaluate(() => window.regions)).toHaveLength(2)
     expect(reads).toBe(4)
   })
 }

@@ -2,9 +2,10 @@ import { measureLinearNoise } from './noise.ts'
 import { previewNoise } from './noisePreview.ts'
 import type { NoiseLink } from './noiseNetwork.ts'
 import { blank, type Edit } from '../../core/model.ts'
-import { fromRawFrame, type LinearSurface, type RawLinearFrame } from './surface.ts'
+import { checkSurface, fromRawFrame, type LinearSurface, type RawLinearFrame } from './surface.ts'
 import { readPng16 } from './png.ts'
 import { makeProxy } from './proxy.ts'
+import { interactivePreview } from './interactive.ts'
 import { renderPrecision } from './pipeline.ts'
 import { displayCanvas } from './display.ts'
 import { createGpuSession, type GpuSession } from './webgpu.ts'
@@ -17,48 +18,72 @@ type Init = {
   draft: number
   retain: boolean
 }
-export type PreviewJob = Init | { edit: Edit; draft: boolean; hardware: boolean; base: boolean; noise?: NoiseLink }
+export type PreviewJob = Init | { park: true } | { resume: LinearSurface; draft: number; edge: number } |
+  { edit: Edit; draft: boolean; hardware: boolean; base: boolean; noise?: NoiseLink }
 
-const prepareNoise = previewNoise()
-const skin = [{}, {}]
+let prepareNoise = previewNoise()
+let skin = [{}, {}]
 let session: GpuSession | undefined
 let stable: LinearSurface
-let fast: LinearSurface
+let interactive: ReturnType<typeof interactivePreview>
 async function load({ source, width, height, edge, draft, retain }: Init) {
   const input = source instanceof Blob ? await readPng16(source, width, height) : fromRawFrame(source)
   if (input.width !== width || input.height !== height) throw Error('原片尺寸已变化')
   stable = makeProxy(input, edge)
-  // Reuse a small RGB16 view throughout a drag. Never rescan the full
-  // sensor for interactive updates, or use a display bitmap as input.
-  fast = Math.max(stable.width, stable.height) <= draft ? stable : makeProxy(stable, draft)
+  interactive = interactivePreview(stable, draft, edge)
   return { original: retain && !(source instanceof Blob) ? source : undefined, noise: measureLinearNoise(input) }
 }
 
 self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
   try {
+    // Return ownership of the stable RGB16 source before the workspace
+    // terminates this worker. No device or temporary pass survives parking.
+    if ('park' in data) {
+      session?.dispose()
+      session = undefined
+      interactive.reset()
+      prepareNoise = previewNoise()
+      skin = [{}, {}]
+      self.postMessage({ stable }, { transfer: [stable.data.buffer] })
+      return
+    }
+    // The next edit follows on this same message queue and owns the reply.
+    if ('resume' in data) {
+      checkSurface(data.resume)
+      stable = data.resume
+      interactive = interactivePreview(stable, data.draft, data.edge)
+      return
+    }
     if ('source' in data) {
       const { original, noise } = await load(data)
       self.postMessage({ original, noise }, { transfer: original ? [original.data] : [] })
       return
     }
     const { edit, draft, base, hardware } = data
+    if (!draft) {
+      interactive.finish()
+      skin[1] = {}
+    }
     if (hardware) session ??= createGpuSession()
     else if (session) {
       session.dispose()
       session = undefined
     }
-    const input = !draft || base ? stable : fast
     // Viewer applies the crop in display coordinates. The actual output
     // renderer crops once, after all edits in the full oriented domain.
     const { rotation, mirror } = edit
     const original = base ? displayCanvas((await renderPrecision(
-      input, { ...blank(), rotation, mirror }, 0, false,
+      stable, { ...blank(), rotation, mirror }, 0, false,
     )).image).transferToImageBitmap() : undefined
-    const ready = await prepareNoise(draft ? fast : input, edit, hardware, draft, data.noise)
+    const input = draft ? interactive.select(edit, hardware) : stable
+    const start = performance.now()
+    const ready = await prepareNoise(input, edit, hardware, draft, data.noise)
     const { image, backend } = await renderPrecision(
-      ready.input, { ...ready.edit, crop: null, layers: undefined }, 0, !draft && hardware, session, skin[Number(draft)],
+      ready.input, { ...ready.edit, crop: null, layers: undefined }, 0, hardware && input === stable,
+      session, skin[Number(draft)],
     )
     const edited = displayCanvas(image).transferToImageBitmap()
+    interactive.record(draft, input, backend.kind === 'webgpu', performance.now() - start)
     self.postMessage({ original, edited, backend }, { transfer: original ? [original, edited] : [edited] })
   } catch (error) {
     const message = error instanceof Error ? error.message : ''

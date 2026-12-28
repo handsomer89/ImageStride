@@ -572,6 +572,7 @@ function Workspace(props: ViewerProps) {
       className="isv-viewer"
       data-cropping={cropping}
       data-preview={inspection.active ? undefined : proxy ? quality : 'native'}
+      data-limited={!inspection.active && !cropping && inspection.limited ? 'true' : undefined}
       data-inspection={
         inspection.active ? (inspection.failed ? 'error' : inspection.frame ? 'ready' : 'loading') : undefined
       }
@@ -581,27 +582,6 @@ function Workspace(props: ViewerProps) {
         {mode !== 'single' && renderPane('left')}
         {renderPane('right')}
       </div>
-      {!inspection.active && !cropping && mode === 'single' && proxy && (
-        <span
-          role="status"
-          className="isv-quality"
-          title={
-            inspection.limited
-              ? tr('内存模式、可用资源或原片读取限制了自动高清。可点「原片检查」主动读取完整画面')
-              : quality === 'ready'
-                ? tr('当前编辑已按原片尺寸渲染，不含导出放大和压缩')
-                : tr('缩放时先显示缩小的预览，需要核对细节可点「原片检查」')
-          }
-        >
-          {quality === 'ready'
-            ? tr('原尺寸')
-            : quality === 'loading'
-              ? tr('加载高清…')
-              : inspection.limited
-                ? tr('代理预览 · 高清受限')
-                : tr('代理预览')}
-        </span>
-      )}
       {inspection.active && (
         <div className="isv-options isv-inspection" role="status">
           <span>

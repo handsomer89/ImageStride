@@ -1,6 +1,7 @@
 import { maxLinearBytes } from '../../../desktop/raw/linear-limit.mjs'
 import type { Edit, Photo } from '../../core/model.ts'
 import type { Memory } from '../analysisSize.ts'
+import { previewHeadroom } from '../previewMemory.ts'
 import { unsupportedEdit } from './cpu.ts'
 
 export const effectLabels: Record<string, string> = {
@@ -71,6 +72,7 @@ export function precisionBudget(pixels: number, memory: Memory | undefined, comp
   const allowed = pixels > 0 && pixels * 6 <= maxLinearBytes && ram >= 6 && free >= minimum &&
     (pixels <= 25_000_000 || (!!memory && ram >= 14))
   const capacity = compact && !(automatic && ram >= 14 && free >= 9) ? 160 * 1024 * 1024 : maxLinearBytes
-  const cache = allowed && free >= Math.max(4, minimum + 0.75) && pixels * 6 <= capacity
+  const cache = allowed && free >= minimum + 0.5 && pixels * 6 <= capacity &&
+    (!memory || previewHeadroom(memory) >= pixels * 6)
   return { allowed, cache, edge: compact || free < 7 ? 2048 : 3072, draft: compact ? 512 : 640 }
 }

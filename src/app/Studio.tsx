@@ -1596,10 +1596,10 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     }
                     onPickReference={() => show('reference')}
                   />
-                ) : current.raw && !error && current.thumb ? (
-                  <div className="raw-placeholder">
+                ) : !error && current.thumb ? (
+                  <div className="raw-placeholder" aria-busy="true">
                     <img
-                      key={current.id}
+                      key={JSON.stringify([project.id, current.id, reload])}
                       src={current.thumb}
                       alt={tr('原片缩略图')}
                       data-turned={!!(current.edit.rotation % 2)}
@@ -2103,11 +2103,11 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               {tr('当前使用')}
               {desktop?.compact
                 ? desktop.memoryProfile === 'auto' && !desktop.limitDetail
-                  ? tr('自动模式 · 2048 像素预览 · 48 MiB 预览缓存')
+                  ? tr('自动模式 · 2048 像素预览 · 按可用内存调整缓存')
                   : tr('节省内存 · 2048 像素预览 · 48 MiB 预览缓存')
                 : desktop?.memoryProfile === 'auto'
-                  ? tr('自动模式 · 3072 像素预览 · 112 MiB 预览缓存')
-                  : tr('标准模式 · 3072 像素预览 · 112 MiB 预览缓存')}
+                  ? tr('自动模式 · 3072 像素预览 · 按可用内存调整缓存')
+                  : tr('标准模式 · 3072 像素预览 · 按可用内存调整缓存')}
               {tr('。识别按需启动，导出逐张处理。')}
             </p>
             {desktop && (

@@ -1,9 +1,12 @@
-import { blank, type Photo } from '../../core/model.ts'
-import { sameEdit } from '../../core/equality.ts'
-import { originalPixelBudget, type Memory } from '../../engine/analysisSize.ts'
+import type { Photo } from '../../core/model.ts'
+import type { Memory } from '../../engine/analysisSize.ts'
+import { previewHeadroom } from '../../engine/previewMemory.ts'
 import { directPreview } from '../../engine/fullSize.ts'
 import { canComposite } from '../../engine/generation/geometry.ts'
+import { pointwise } from '../../engine/pointwise.ts'
 import type { PixelWindow } from './pixelWindow.ts'
+
+export { pointwise }
 
 type Size = { width: number; height: number }
 type Device = {
@@ -17,22 +20,6 @@ type Device = {
 // Require a little extra detail to enter, and keep a warm frame near 1:1.
 export function needsDetail(ratio: number, active: boolean) {
   return ratio > (active ? 0.95 : 1.06)
-}
-
-const empty = blank()
-const channels = new Set([
-  'exposure', 'temp', 'tint', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'vibrance', 'saturation',
-])
-
-// Only independent per-pixel operations can change the working dimensions.
-// Explicitly reject any new effect, geometry, RAW development or spatial pass.
-export function pointwise(photo: Pick<Photo, 'edit' | 'sample'>) {
-  const { values, ...rest } = photo.edit
-  return photo.sample === undefined &&
-    Object.entries(values).every(([key, v]) =>
-      Object.hasOwn(empty.values, key) && (v === 0 || (channels.has(key) && Number.isFinite(v))),
-    ) &&
-    sameEdit({ ...rest, values: empty.values, manual: [], softExposure: true }, empty)
 }
 
 // The entire display is sampled from one native-pixel rectangle. Overscan
@@ -60,12 +47,12 @@ export function limitsDetail(device?: Device) {
   return device?.limitDetail || (device?.compact && device.memoryProfile !== 'auto')
 }
 
-export async function fitsPreview(
+export async function previewPlan(
   photo: Size & Partial<Pick<Photo, 'edit' | 'sample'>>,
   device: Device | undefined,
   browserGiB?: number,
   regionPixels?: number,
-) {
+): Promise<'full' | 'region' | false> {
   const bg = photo.edit?.background
   const master = bg?.mode === 'image' ? bg.image?.master : undefined
   let pixels = Math.max(photo.width * photo.height, master ? master.width * master.height : 0)
@@ -74,27 +61,38 @@ export async function fitsPreview(
       pixels = Math.max(pixels, layer.master.width * layer.master.height)
   }
   if (limitsDetail(device) || !canComposite(photo) || pixels > 48_000_000 || !(pixels > 0)) return false
-  if (!device) return pixels <= (browserGiB && browserGiB < 8 ? 12_000_000 : 25_000_000)
+  const input = photo.edit && { edit: photo.edit, sample: photo.sample }
+  const area = regionPixels && input && pointwise(input) ? regionPixels : 0
+  if (regionPixels !== undefined && (!Number.isSafeInteger(regionPixels) || regionPixels <= 0 ||
+      regionPixels > 8_000_000 || regionPixels >= pixels / 2)) return false
+  if (!device) return pixels <= (browserGiB && browserGiB < 8 ? 12_000_000 : 25_000_000) && (area ? 'region' : 'full')
   const memory = await device.previewMemory()
-  const { ramGiB, availableGiB } = memory
-  if (!(ramGiB >= 8 && availableGiB >= 4)) return false
-  // Auto on 16 GiB keeps 2048 px proxies. Charge the complete decode even
-  // for a tiny viewport. Leave room for resident models and interactive work.
-  if (device.compact && (ramGiB < 14 || pixels > 25_000_000)) return false
-  if (pixels <= originalPixelBudget(memory, false)) return true
-  if (ramGiB < 14 || !photo.edit) return false
-  const input = { edit: photo.edit, sample: photo.sample }
-  if (directPreview(input) || (regionPixels && pointwise(input))) {
-    // Allow a decoder, transfer and backing-store overlap, plus input,
-    // output and display copies of a bounded region. Never count a crop
-    // as a smaller sensor or assume that the encoded source is free.
-    const workingBytes = pixels * 16 + (regionPixels ?? 0) * 16
-    return availableGiB >= Math.max(pixels > 25_000_000 ? 7 : 4, 3.5 + workingBytes / 1024 ** 3)
+  const { ramGiB } = memory
+  if (ramGiB < 8 || (ramGiB < 14 && pixels > 12_000_000) || (device.compact && pixels > 25_000_000))
+    return false
+
+  // Charge a whole decode at the RGB16 pipeline's 48 bytes/pixel even
+  // when displaying a small crop. Include viewport copies and 256 MiB for
+  // worker/driver allocations in addition to the shared system reserve.
+  const sensor = pixels * 48
+  const headroom = previewHeadroom(memory, sensor + area * 32 + 256 * 1024 ** 2)
+  if (!headroom) return false
+  if (area || (input && directPreview(input))) {
+    // Large sensors can overlap another full transfer. Optionally fill
+    // the rest after the tile only with space for a complete composite
+    // plus 512 MiB for overlapping display and worker allocations.
+    if (pixels > 25_000_000 && headroom < sensor) return false
+    if (!area) return 'full'
+    return !device.compact && ramGiB >= 24 && headroom >= 2 * sensor + 512 * 1024 ** 2 ? 'full' : 'region'
   }
-  // Normal 24 MP composites include portrait and manual liquify. Extra
-  // neural inference, high resolution masters and depth retain the original
-  // requirements, independently of what fraction is on screen.
-  return pixels <= 25_000_000 && availableGiB >= 7 &&
-    !photo.edit.develop?.neural && !photo.edit.lens?.enabled &&
-    !master && !photo.edit.layers?.some((l) => l.visible && l.opacity && l.master)
+  // Full composites can hold the source, intermediate surfaces and output
+  // concurrently. Charge an additional working set for models and masters.
+  const heavy = photo.edit?.develop?.neural || photo.edit?.lens?.enabled || master ||
+    photo.edit?.layers?.some(l => l.visible && l.opacity && l.master)
+  if (ramGiB < 24 && (pixels > 25_000_000 || (pixels > 12_000_000 && (heavy || !input)))) return false
+  return headroom >= sensor * (heavy ? 3 : 2) && 'full'
+}
+
+export async function fitsPreview(...args: Parameters<typeof previewPlan>) {
+  return !!await previewPlan(...args)
 }

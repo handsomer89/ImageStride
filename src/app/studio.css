@@ -633,7 +633,8 @@ dialog.blocker::backdrop {
 }
 .raw-placeholder {
   position: absolute;
-  inset: 12px;
+  /* Match the fitted viewer's 20 px margin and 24 px footer. */
+  inset: 20px 20px 44px;
   container-type: size;
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
