@@ -16,7 +16,7 @@ on:
         description: 'Release notes (required only when publishing)'
         type: string
       verified_run_id:
-        description: 'Publish only from a prior successful Windows build on main, after a workflow-only fix'
+        description: 'After a workflow-only fix, upload a verified Windows build to the owner’s empty draft at the original tag'
         type: string
 permissions:
   contents: read
@@ -135,7 +135,7 @@ jobs:
           retention-days: 7
 
   publish:
-    name: Publish verified Windows x64 release
+    name: ${{ inputs.verified_run_id != '' && 'Verify and upload Windows x64 draft' || 'Publish verified Windows x64 release' }}
     needs: desktop
     if: >-
       ${{ !cancelled() && inputs.platform == 'win' && inputs.publish_tag != '' &&
@@ -151,7 +151,7 @@ jobs:
     concurrency: windows-release
     steps:
       # Do not check out or execute repository code with a write token.
-      - name: Verify the tested artifact, draft, check uploaded digests and publish
+      - name: Check the tested artifact and verify uploaded digests before publication
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -184,9 +184,17 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$TAG" == "v$VERSION" && "$NOTES" =~ [^[:space:]] ]]
           [[ "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
           [[ "$(gh api "$repo/actions/workflows/unit.yml/runs?event=push&head_sha=$TARGET_SHA" --jq '.workflow_runs[0].conclusion')" == success ]]
-          [[ "$(gh api "$repo/git/matching-refs/tags/$TAG" --jq 'length')" == 0 ]]
-          gh api "$repo/releases" --paginate --jq '.[].tag_name' > tags.txt
-          if grep -Fxq "$TAG" tags.txt; then exit 1; fi
+          if [[ -n "$VERIFIED_RUN" ]]; then
+            # An owner pins the older tested commit before reusing its artifact.
+            [[ "$(gh api "$repo/git/ref/tags/$TAG" --jq .object.sha)" == "$TARGET_SHA" ]]
+            id=$(gh api "$repo/releases" --jq '.[] | select(.tag_name == env.TAG and .draft and (.prerelease | not)
+              and .target_commitish == env.TARGET_SHA and .author.login == "handsomer89" and (.assets | length) == 0) | .id')
+            [[ "$id" =~ ^[0-9]+$ ]]
+          else
+            [[ "$(gh api "$repo/git/matching-refs/tags/$TAG" --jq 'length')" == 0 ]]
+            gh api "$repo/releases" --paginate --jq '.[].tag_name' > tags.txt
+            if grep -Fxq "$TAG" tags.txt; then exit 1; fi
+          fi
           base="ImageStride-$VERSION-win-x64"
           echo "Using $TARGET_SHA from Windows build $run_id, attempt $attempt"
           gh run download "$run_id" --name "$base-test-$attempt" --dir verified
@@ -198,12 +206,21 @@ jobs:
           # Git Bash marks binary input with "*". Keep binary hashing and match the manifest's two spaces.
           sha256sum --binary -- "${files[@]}" | sed 's/ \*/  /' | tee ../hashes.txt
           head -n 2 ../hashes.txt | diff -u SHA256SUMS.txt -
-          printf '%s\n' "$NOTES" > ../notes.md
-          gh release create "$TAG" "${files[@]}" --draft --target "$TARGET_SHA" \
-            --title "ImageStride $VERSION · Windows x64 正式版" --notes-file ../notes.md
-          id=$(gh api "$repo/releases" --jq '.[] | select(.tag_name == env.TAG and .draft and .target_commitish == env.TARGET_SHA) | .id')
-          [[ "$id" =~ ^[0-9]+$ ]]
+          if [[ -n "$VERIFIED_RUN" ]]; then
+            gh release upload "$TAG" "${files[@]}"
+          else
+            printf '%s\n' "$NOTES" > ../notes.md
+            gh release create "$TAG" "${files[@]}" --draft --target "$TARGET_SHA" \
+              --title "ImageStride $VERSION · Windows x64 正式版" --notes-file ../notes.md
+            id=$(gh api "$repo/releases" --jq '.[] | select(.tag_name == env.TAG and .draft and .target_commitish == env.TARGET_SHA) | .id')
+            [[ "$id" =~ ^[0-9]+$ ]]
+          fi
           gh api "$repo/releases/$id" --jq '.assets[] | (.digest | ltrimstr("sha256:")) + "  " + .name' | tr -d '\r' | sort > ../uploaded.txt
           sort ../hashes.txt | diff -u ../uploaded.txt -
-          [[ "$(gh api "$repo/git/matching-refs/tags/$TAG" --jq 'length')" == 0 ]]
-          gh api --method PATCH "$repo/releases/$id" -F draft=false -f make_latest=true --jq .html_url
+          if [[ -n "$VERIFIED_RUN" ]]; then
+            [[ "$(gh api "$repo/git/ref/tags/$TAG" --jq .object.sha)" == "$TARGET_SHA" ]]
+            echo "Verified draft $id. The owner can publish after checking the release notes."
+          else
+            [[ "$(gh api "$repo/git/matching-refs/tags/$TAG" --jq 'length')" == 0 ]]
+            gh api --method PATCH "$repo/releases/$id" -F draft=false -f make_latest=true --jq .html_url
+          fi
