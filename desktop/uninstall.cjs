@@ -1,15 +1,14 @@
 'use strict'
 
-const fs = require('node:fs')
 const { dirname, join, relative } = require('node:path')
 const { cache } = require('./uninstall/cache.cjs')
-const { ensure, inspect, names, remove, stamp } = require('./uninstall/files.cjs')
+const { downloads } = require('./uninstall/downloads.cjs')
+const { ensure, inspect, remove, stamp } = require('./uninstall/files.cjs')
 const { project, preferences, webStorage } = require('./uninstall/personal.cjs')
 const { removeEngine } = require('./uninstall/engine.cjs')
 const { packs } = require('./generation/engine-catalog.cjs')
 const { hashFile, localPath } = require('./generation/weights/files.cjs')
 const { ownedWeights } = require('./models/locations.cjs')
-const { version, targets } = require('./ai/cuda/assets.json')
 
 function options(argv, language) {
   ensure(argv.length === 2 && ['1033', '2052'].includes(language))
@@ -39,7 +38,7 @@ async function discardAsset(file, row) {
   const observed = stamp(info)
   ensure(Number(info.size) === row.bytes && (!row.stamp || observed === row.stamp))
   const entry = { path: file, bytes: row.bytes, stamp: observed, origin: 'local' }
-  ensure(await hashFile(entry, new AbortController().signal, () => {}) === row.sha256)
+  if (!row.partial) ensure(await hashFile(entry) === row.sha256)
   remove(file, info)
   return true
 }
@@ -53,7 +52,7 @@ async function cleanup({ profile, install, choices, confirm, session }) {
     try { await action() } catch { complete = false }
   }
   const personal = choices.personal && await confirm()
-  if (choices.caches) await attempt(() => cache(profile))
+  if (choices.caches) await attempt(() => cache(profile, attempt))
   let removed
   if (choices.models) {
     await attempt(async () => {
@@ -64,21 +63,9 @@ async function cleanup({ profile, install, choices, confirm, session }) {
         if (await discardAsset(file, entry)) removed.add(file)
       })
     })
-    const cuda = join(profile, 'vision-ort-' + version + '-win32-x64')
-    let cleared = false
-    for (const [name, row] of Object.entries(targets.win32.files)) {
-      await attempt(async () => {
-        if (await discardAsset(join(cuda, name), row)) cleared = true
-      })
-    }
-    if (cleared) await attempt(() => {
-      if (!names(cuda).length) fs.rmdirSync(cuda)
-    })
+    await attempt(() => downloads(profile, attempt, discardAsset))
     const home = join(profile, 'engines')
-    for (const pack of packs) {
-      await attempt(() => discardAsset(join(home, 'downloads', pack.file), pack))
-      await attempt(() => removeEngine(home, pack))
-    }
+    for (const pack of packs) await attempt(() => removeEngine(home, pack))
   }
   if (personal) {
     await attempt(() => project(profile))

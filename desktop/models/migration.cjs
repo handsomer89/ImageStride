@@ -3,50 +3,48 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
-const { directoryAt, inspectFile, hashFile, entries, token, inside } = require('../generation/weights/files.cjs')
+const { directoryAt, inspectFile, hashFile, libraryFolders, token, stable } = require('../generation/weights/files.cjs')
 const {
-  prepare, catalogs, identity, same, externalFolders, changed, conflict, noSpace, unsafe,
+  prepare, catalogs, identity, same, changed, conflict, noSpace,
 } = require('./locations.cjs')
 const bigint = { bigint: true }
 const noLinks = new Set(['ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EXDEV', 'EMLINK'])
-const stable = (stamp) => stamp.split('/').filter((_, i) => i !== 3).join('/') // hard links change ctime
-
 async function verified(entry, row, signal, checked) {
   if (!entry) return false
-  const valid = entry.bytes === row.bytes && (await hashFile(entry, signal, () => {})) === row.sha256
+  const valid = entry.bytes === row.bytes && (await hashFile(entry, signal)) === row.sha256
   checked?.set(entry.path, { valid, stamp: entry.stamp })
   return valid
 }
 
+// Record the layout number, never an arbitrary path from the journal.
+// A reused destination remains read-only, including during rollback.
+function folders(kind, dir, row) {
+  return kind === 'diffusion' ? [dir, ...libraryFolders(dir, row)] : [dir]
+}
+
 async function plan(store, kind, dir, migrate, rows, signal, checked) {
   const from = store.paths[kind]
-  const policy = store.policy(kind, dir)
-  const source = store.policy(kind)
+  const policy = store.policy(kind)
   const moves = []
-  const oldRoot = migrate && await directoryAt(from)
-  if (oldRoot && externalFolders(store.profile).some((p) => inside(p, from) || inside(from, p))) throw Error(unsafe)
+  const origin = migrate && await directoryAt(from)
+  if (origin) store.target(kind, from)
   for (const row of rows) {
     signal.throwIfAborted()
-    const current = await inspectFile(path.join(dir, row.file), true)
-    if (await verified(current, row, signal, checked)) continue
-    if (current && migrate) throw Error(conflict)
-    if (kind === 'diffusion') {
-      const candidates = await entries(dir, null, row, null, policy)
-      let valid = false
-      for (const entry of candidates.choices) {
-        if (entry.path !== current?.path && await verified(entry, row, signal, checked)) {
-          valid = true
-          break
-        }
+    let match
+    for (const [index, folder] of folders(kind, dir, row).entries()) {
+      const entry = await inspectFile(path.join(folder, row.file), index === 0)
+      if (await verified(entry, row, signal, checked)) {
+        match = { reuse: index, destination: entry.stamp }
+        break
       }
-      if (valid) continue
+      if (entry && migrate && !index) throw Error(conflict)
     }
-    if (!oldRoot) continue
-    const entry = await inspectFile(path.join(from, row.file), true)
-    if (entry && source.owns(entry) && await verified(entry, row, signal))
-      moves.push({ file: row.file, source: entry.stamp })
+    if (!origin) continue
+    const source = await inspectFile(path.join(from, row.file), true)
+    if (source && policy.owns(source) && await verified(source, row, signal))
+      moves.push({ file: row.file, source: source.stamp, ...match })
   }
-  return moves
+  return { moves, origin }
 }
 
 async function checkSpace(dir, bytes) {
@@ -129,7 +127,12 @@ async function transfer(store, tx, move, row, signal) {
 
 async function pair(tx, move, row) {
   const source = await inspectFile(path.join(tx.from, row.file), false)
-  const dest = await inspectFile(path.join(tx.to, row.file), false)
+  const folder = folders(tx.kind, tx.to, row)[move.reuse ?? 0]
+  const dest = await inspectFile(path.join(folder, row.file), false)
+  if (move.reuse != null) {
+    if (!source || !dest || source.stamp !== move.source || dest.stamp !== move.destination) throw Error(changed)
+    return { source, dest }
+  }
   const linked = !move.copy
   if (!source || !dest || source.bytes !== row.bytes || dest.bytes !== row.bytes ||
     (linked ? stable(source.stamp) !== stable(move.source) || source.stamp !== dest.stamp :
@@ -150,6 +153,7 @@ async function finish(store, tx, rows, recovery = false) {
   if (!same(store.paths[kind], committed ? to : from)) throw Error(changed)
   store.target(kind, committed ? from : to)
   for (const move of tx.moves) {
+    if (!committed && move.reuse != null) continue
     let verifiedPair = false
     try {
       const row = rows.find((r) => r.file === move.file)
@@ -162,9 +166,10 @@ async function finish(store, tx, rows, recovery = false) {
       const file = path.join(committed ? from : to, row.file)
       if (!await inspectFile(file, false)) continue
       const { source, dest } = await pair(tx, move, row)
-      if (recovery && !await verified(dest, row, new AbortController().signal)) throw Error(changed)
+      if (committed && !store.policy(kind, from).owns(source)) throw Error(changed)
+      if (recovery && !await verified(dest, row)) throw Error(changed)
       const info = await fs.lstat(file, bigint)
-      if (!info.isFile() || info.nlink !== (move.copy ? 1n : 2n) ||
+      if (!info.isFile() || info.nlink !== (move.copy || move.reuse != null ? 1n : 2n) ||
         token(info) !== (committed ? source : dest).stamp) throw Error(changed)
       verifiedPair = true
       await fs.unlink(file)
@@ -191,7 +196,7 @@ async function recoverPublication(store, ticket, catalogs) {
   store.target(kind, dir)
   const file = path.join(dir, name)
   const entry = await inspectFile(file, false)
-  if (!entry || identity(entry.stamp) !== id || !await verified(entry, row, new AbortController().signal)) return
+  if (!entry || identity(entry.stamp) !== id || !await verified(entry, row)) return
   const staged = await inspectFile(path.join(dir, part), false)
   if (staged?.stamp === entry.stamp) {
     const info = await fs.lstat(staged.path, bigint)
@@ -218,23 +223,24 @@ async function relocate(store, kind, dir, migrate, signal, rows = catalogs[kind]
   signal.throwIfAborted()
   const target = await prepare(to)
   const checked = new Map()
-  const moves = await plan(store, kind, to, migrate, rows, signal, checked)
-  const origin = moves.length ? await directoryAt(from) : undefined
+  const { moves, origin } = await plan(store, kind, to, migrate, rows, signal, checked)
+  const copies = moves.filter(move => move.reuse == null)
+  const byName = new Map(rows.map(row => [row.file, row]))
   const sameDevice = origin && origin.split('/')[0] === target.split('/')[0]
   const tx = { kind, from, to, origin, target, sameDevice, moves }
   const paths = { ...store.paths, [kind]: to }
-  if (moves.length && !sameDevice)
-    await checkSpace(to, moves.reduce((sum, m) => sum + rows.find((r) => r.file === m.file).bytes, 0))
+  if (copies.length && !sameDevice)
+    await checkSpace(to, copies.reduce((sum, m) => sum + byName.get(m.file).bytes, 0))
   signal.throwIfAborted()
   if (moves.length) store.save({ migration: tx })
   try {
-    for (const move of moves) {
+    for (const move of copies) {
       signal.throwIfAborted()
-      await transfer(store, tx, move, rows.find((r) => r.file === move.file), signal)
+      await transfer(store, tx, move, byName.get(move.file), signal)
     }
     let owned = store.data.owned
-    for (const move of moves) {
-      const { dest } = await pair(tx, move, rows.find((r) => r.file === move.file))
+    for (const move of copies) {
+      const { dest } = await pair(tx, move, byName.get(move.file))
       move.destination = dest.stamp
       owned = store.add(owned, kind, to, move.file, dest.stamp)
     }
@@ -250,7 +256,7 @@ async function relocate(store, kind, dir, migrate, signal, rows = catalogs[kind]
     throw error
   }
   const retained = moves.length ? await finish(store, store.data.migration, rows).catch(() => true) : false
-  for (const move of moves) {
+  for (const move of copies) {
     const file = path.join(to, move.file)
     const entry = await inspectFile(file, true).catch(() => null)
     if (entry && stable(entry.stamp) === stable(move.destination))

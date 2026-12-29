@@ -441,14 +441,6 @@ export default function GenerationModels({
         <h3>
           <Box size={15} />
           {tr('千问图像 2.1')}
-          <button
-            disabled={blocked}
-            title={tr('高级 · 只读复用外部 ComfyUI 模型，不会迁移或删除。')}
-            onClick={() => run('library')}
-          >
-            <FolderOpen size={14} />
-            {tr('复用已有模型库')}
-          </button>
         </h3>
         <div className="qgm-variants">
           {variants.map(({ key, label, hint }) => (
@@ -506,10 +498,10 @@ export default function GenerationModels({
         )}
         {s.external && (
           <div className="qgm-path">
-            <span title={s.external}>{tr('主模型库 · 只读')}　{s.external}</span>
+            <span title={s.external}>{tr('旧版关联模型库 · 只读')}　{s.external}</span>
             <button
               disabled={blocked}
-              title={tr('解除主模型库关联，保留 INT4 补充文件夹和所有文件')}
+              title={tr('解除旧版关联，保留 INT4 补充文件夹和所有文件')}
               onClick={() => run('disconnect')}
             >
               {tr('取消关联')}

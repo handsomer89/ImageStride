@@ -87,7 +87,7 @@ window.ImageStrideHelp = [
       <p>在「用户协议」和「软件许可证」之间切换，可用 A−、A+ 调字号，方向键或翻页键阅读。勾选后点「同意并继续」。若选择「不同意并退出」、按 Esc 或直接关窗，软件退出，保留原有项目。条款正文变更时会再次提示。</p>
       <p>进入修图后，点右上角问号切换到「帮助」。点「打开帮助文档」可在本机浏览器阅读本手册。「关于与许可」中可选读、复制协议和第三方声明。<a href="#license">查看许可范围</a>。</p>
       <h3>界面语言</h3>
-      <p>打开「设置 → 外观 → 界面语言」，选择简体中文或 English。界面立即切换，独立参数窗口也会更新。用英文时，从 Settings → Appearance → Language 切回简体中文。语言选择保存在本机，不会重置编辑或更改文件名。系统文件选择框的部分按钮随 Windows 语言显示。本手册以简体中文为主。<a href="#precision-english" lang="en">English guide to RAW and 16-bit export</a>。</p>
+      <p>打开「设置 → 外观 → 界面语言」，选择简体中文或 English。界面立即切换，独立参数窗口也会更新。用英文时，从 Settings → Appearance → Language 切回简体中文。语言选择保存在本机，不会重置编辑或更改文件名。系统文件选择框的部分按钮随 Windows 语言显示。本手册以简体中文为主。<a href="#model-folders-english" lang="en">Model folders and repair</a> · <a href="#precision-english" lang="en">English guide to RAW and 16-bit export</a>。</p>
       <p>英文界面中，「常用模型」在 Settings → AI models，「高级设置」在 Settings → Advanced settings。从后者可进入 Models &amp; Algorithms（模型与算法）或 GPU acceleration（GPU 加速）。</p>
       <h3>检查更新与重启</h3>
       <p>已发布的 Windows 1.0.0 需要先从官方发行页手动升级一次。支持更新的版本默认在启动时联网检查 GitHub 正式版。若已关闭，升级后仍保持关闭。进入「设置 → 更新」可取消勾选「自动检查更新」，也可随时手动检查。检测到新版时，设置按钮右上角会出现主题色圆点。下载和安装都需要你确认。</p>

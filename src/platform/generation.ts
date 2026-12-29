@@ -121,7 +121,6 @@ export type GenerationAction =
   | 'int4Folder'
   | 'detachInt4'
   | 'status'
-  | 'library'
   | 'prefer'
   | 'download'
   | 'verify'

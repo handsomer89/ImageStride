@@ -217,22 +217,53 @@ test('额外 CUDA 库逐项核验，完整清除后可重装，保留同名异�
   assert.equal(await readFile(unrelated, 'utf8'), 'private')
 })
 
-test('专用引擎需安装记录、完整清单和内容同时一致，保留额外、替换或私有文件', async t => {
-  const { profile } = await fixture(t)
+const { group } = createRequire(import.meta.url)('../../scripts/engine-layouts.cjs')
+const lib = 'python_embeded/Lib/site-packages/torch/lib/'
+const big = 4 * 1024 * 1024 + 1
+
+test('三份官方引擎索引覆盖原安装清单，父目录最后处理，关键大库独立核验', () => {
+  const totals = [71691, 76767, 74406]
+  for (const [i, pack] of packs.entries()) {
+    const dirs = layout(pack)
+    const seen = new Set<string>()
+    const sealed = new Set(['torch_cpu.dll', pack.library])
+    let count = dirs.length
+    for (const [dir, groups] of dirs) {
+      assert.match(dir, /^(?:ComfyUI|python_embeded)(?:\/|$)/)
+      assert.equal(seen.has(dir.slice(0, dir.lastIndexOf('/'))), false)
+      seen.add(dir)
+      for (const [size, checksum, names] of groups) {
+        assert.ok(size <= 4 * 1024 * 1024 || names.length === 1)
+        assert.match(checksum, /^[A-Za-z0-9_-]{22}$/)
+        count += names.length
+        for (const name of names) {
+          assert.doesNotMatch(name, /[\\/:]|[. ]$/)
+          if (dir + '/' === lib && sealed.delete(name)) assert.equal(names.length, 1)
+        }
+      }
+    }
+    assert.equal(count, totals[i])
+    assert.equal(sealed.size, 0)
+  }
+  assert.throws(() => group([{ name: 'ComfyUI/../private', bytes: -1 }]))
+})
+
+async function engineFixture(t: TestContext) {
+  const { profile, work } = await fixture(t)
   const home = join(profile, 'engines')
   const pack = packs[0]
-  const layouts = createRequire(import.meta.url)('../../desktop/uninstall/engine-layouts.json')
-  for (const item of packs) {
-    assert.match(layouts[item.sha256].files, /^[a-f0-9]{64}$/)
-    assert.match(layouts[item.sha256].content, /^[a-f0-9]{64}$/)
-  }
   const engine = installation(home, pack)
   await mkdir(home)
-  await activate(home, pack, new AbortController().signal, writeRuntime)
+  await activate(home, pack, new AbortController().signal, async (dir: string) => {
+    const root = await writeRuntime(dir)
+    for (const name of ['torch_cpu.dll', pack.library, 'dependency.dll'])
+      await writeFile(join(root, lib, name), Buffer.alloc(big))
+  })
+  const ticket = join(engine, '.imagestride-engine.json')
   const index = []
   for (const name of await readdir(engine, { recursive: true })) {
-    if (name === '.imagestride-engine.json') continue
     const file = join(engine, name)
+    if (file === ticket) continue
     const info = await lstat(file)
     index.push({
       name: relative(engine, file).split(sep).join('/'),
@@ -240,20 +271,84 @@ test('专用引擎需安装记录、完整清单和内容同时一致，保留�
       crc: info.isDirectory() ? 0 : crc32(await readFile(file)),
     })
   }
-  const expected = layout(index)
-  const photo = join(engine, 'ComfyUI', '原片.png')
-  await writeFile(photo, png)
-  await assert.rejects(removeEngine(home, pack, expected))
-  assert.deepEqual(await readFile(photo), png)
-  await unlink(photo)
-  const extra = join(engine, 'ComfyUI', 'other.py')
-  await writeFile(extra, '1')
-  index.push({ name: 'ComfyUI/other.py', bytes: 1, crc: crc32(Buffer.from('1')) })
-  const updated = layout(index)
-  await writeFile(extra, '2')
-  await assert.rejects(removeEngine(home, pack, updated))
-  assert.equal(await readFile(extra, 'utf8'), '2')
-  await writeFile(extra, '1')
-  await removeEngine(home, pack, updated)
+  return { work, engine, ticket, index, run: () => removeEngine(home, pack, group(index)) }
+}
+
+test('按清单直接清理已装引擎，不枚举额外目录，两份密封 DLL 零读取，其余文件只做一遍 CRC', async t => {
+  const { engine, index, run } = await engineFixture(t)
+  const fs = createRequire(import.meta.url)('node:fs')
+  const scan = t.mock.method(fs, 'readdirSync')
+  const opened = t.mock.method(fs, 'openSync')
+  const read = t.mock.method(fs, 'readSync')
+  await run()
+  const bytes = read.mock.calls.reduce((sum, call) => sum + call.result, 0)
+  const all = index.reduce((sum, row) => sum + Math.max(row.bytes, 0), 0)
+  assert.equal(bytes, all - 2 * big)
+  const files = opened.mock.calls.map(call => call.arguments[0])
+  assert.equal(files.includes(join(engine, lib, 'torch_cpu.dll')), false)
+  assert.equal(files.includes(join(engine, lib, packs[0].library)), false)
+  assert.equal(files.filter(name => name === join(engine, lib, 'dependency.dll')).length, 1)
+  t.diagnostic(`CRC 读取 ${bytes} / ${all} 字节，复用关键库身份减少 ${2 * big} 字节`)
+  assert.equal(scan.mock.callCount(), 0)
   assert.equal(existsSync(engine), false)
+})
+
+test('额外照片及未知目录不阻止清理，遗留文件不再关联可递归删除的安装凭据', async t => {
+  const { engine, run, ticket } = await engineFixture(t)
+  const photo = join(engine, 'ComfyUI', '原片.png')
+  const unknown = join(engine, 'private')
+  await mkdir(unknown)
+  await writeFile(photo, png)
+  await writeFile(join(unknown, 'export.png'), png)
+  await run()
+  assert.deepEqual(await readFile(photo), png)
+  assert.deepEqual(await readFile(join(unknown, 'export.png')), png)
+  assert.equal(existsSync(ticket), false)
+  assert.equal(existsSync(join(engine, 'python_embeded')), false)
+  assert.equal(existsSync(join(engine, 'ComfyUI', 'comfyui_version.py')), false)
+  await assert.rejects(run())
+})
+
+test('同名同大小替换、链接和联接目录各自保留，其他文件组仍清理', async t => {
+  const { engine, work, run, index } = await engineFixture(t)
+  const folder = join(engine, 'ComfyUI')
+  const target = join(work, 'private')
+  await mkdir(target)
+  await writeFile(join(target, 'other.py'), 'OK')
+  for (const name of ['modified', 'linked', 'junction']) {
+    const dir = 'ComfyUI/' + name
+    index.push({ name: dir, bytes: -1, crc: 0 })
+    index.push({ name: dir + '/other.py', bytes: 2, crc: crc32(Buffer.from('OK')) })
+    if (name !== 'junction') await mkdir(join(folder, name))
+  }
+  await symlink(target, join(folder, 'junction'), 'junction')
+  await link(join(target, 'other.py'), join(folder, 'linked/other.py'))
+  await writeFile(join(folder, 'modified/other.py'), 'NO')
+  const other = Buffer.alloc(big)
+  await writeFile(join(folder, 'modified/large.bin'), other)
+  index.push({ name: 'ComfyUI/modified/large.bin', bytes: big, crc: crc32(other) })
+  await assert.rejects(run())
+  for (const dir of [target, join(folder, 'junction'), join(folder, 'linked')])
+    assert.equal(await readFile(join(dir, 'other.py'), 'utf8'), 'OK')
+  assert.equal(await readFile(join(folder, 'modified/other.py'), 'utf8'), 'NO')
+  assert.equal(existsSync(join(folder, 'modified/large.bin')), false)
+  assert.equal(existsSync(join(engine, 'python_embeded')), false)
+})
+
+test('引擎凭据错误、关键运行库身份变化时不删除整个槽内任何文件', async t => {
+  const { engine, run, ticket } = await engineFixture(t)
+  const receipt = await readFile(ticket)
+  await unlink(ticket)
+  await assert.rejects(run())
+  await writeFile(ticket, '{}')
+  await assert.rejects(run())
+  assert.ok(existsSync(join(engine, 'python_embeded/python.exe')))
+  await writeFile(ticket, receipt)
+  const library = join(engine, lib, 'torch_cpu.dll')
+  await rename(library, library + '.previous')
+  await writeFile(library, Buffer.alloc(big))
+  await assert.rejects(run())
+  assert.ok(existsSync(join(engine, 'ComfyUI/comfyui_version.py')))
+  assert.ok(existsSync(library))
+  assert.deepEqual(await readFile(ticket), receipt)
 })

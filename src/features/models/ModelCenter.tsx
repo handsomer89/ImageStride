@@ -134,6 +134,7 @@ function ModelRow({
   const state = lib.state[id]
   const proxySuffix = ' · 系统代理'
   const source = state?.source
+  const broken = state?.state === 'error' && state.broken && !state.readOnly
   const ready = installed(id),
     pending = busy(id)
   const [details, expand] = useState(false)
@@ -141,6 +142,16 @@ function ModelRow({
   const missing = selectedModels(lib.catalog, [id]).filter((m) => !installed(m.id) && !busy(m.id))
   const paired = missing.length === 2 && id.startsWith('sam-')
   const progress = Math.floor((100 * Math.min(model.bytes, state?.received || 0)) / model.bytes)
+  const remove = (
+    <button
+      title={tr('移除{0}', tr(model.name))}
+      aria-label={tr('移除{0}', tr(model.name))}
+      onClick={() => manageModel(id, 'remove')}
+    >
+      <Trash2 size={broken ? 14 : 15} />
+      {broken && tr('移除')}
+    </button>
+  )
   return (
     <section data-model={id} className={'mc-row' + (checked ? ' picked' : '')}>
       <div className="mc-main">
@@ -152,7 +163,7 @@ function ModelRow({
               type="checkbox"
               checked={checked}
               aria-label={tr(model.name)}
-              disabled={pending}
+              disabled={pending || state?.readOnly}
               onChange={toggle}
             />
           )}
@@ -167,7 +178,7 @@ function ModelRow({
           {ready
             ? tr('已安装')
             : state?.state === 'error'
-              ? tr('未完成')
+              ? tr(broken ? '已损坏' : '未完成')
               : state?.state === 'checking'
                 ? tr('校验中')
                 : state?.state === 'queued'
@@ -181,18 +192,13 @@ function ModelRow({
         <div className="mc-actions">
           {pending ? (
             <button onClick={() => manageModel(id, 'cancel')}>{tr('取消')}</button>
-          ) : ready && state?.readOnly ? (
+          ) : state?.readOnly ? (
             <span>{tr('只读')}</span>
           ) : ready ? (
-            <button
-              title={tr('移除{0}', tr(model.name))}
-              aria-label={tr('移除{0}', tr(model.name))}
-              onClick={() => manageModel(id, 'remove')}
-            >
-              <Trash2 size={15} />
-            </button>
+            remove
           ) : (
             <>
+              {broken && remove}
               <button
                 title={tr('导入本地文件 · {0}', model.file)}
                 aria-label={tr('导入{0}', tr(model.name))}

@@ -12,7 +12,6 @@
   "正在校验已有模型…": "Verifying existing models…",
   "正在更新模型状态…": "Updating model status…",
   "部分旧文件未能移除，已保留在原位置。": "Some files could not be removed and remain in the original folder.",
-  "高级 · 只读复用外部 ComfyUI 模型，不会迁移或删除。": "Advanced · Use external ComfyUI models in read-only mode. Files will never be moved or deleted.",
   "选择视觉模型存储位置": "Choose a folder for vision models",
   "选择千问生成模型存储位置": "Choose a folder for Qwen image models",
   "请等待推理、下载或生成任务结束": "Wait for inference, downloads and generation to finish.",

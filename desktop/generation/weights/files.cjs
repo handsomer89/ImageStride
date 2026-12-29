@@ -42,6 +42,8 @@ async function directoryAt(dir) {
   }
 }
 
+// Creating or removing hard links changes ctime, not the underlying bytes.
+const stable = stamp => stamp.split('/').filter((_, i) => i !== 3).join('/')
 function token(s) {
   return [s.dev, s.ino, s.birthtimeNs, s.ctimeNs, s.mtimeNs, s.size].join('/')
 }
@@ -174,6 +176,13 @@ async function discardTarget(cache, row, kind, seen) {
   }
 }
 
+// The same layouts are used to inventory the active store and to check
+// a destination before a move. Only the flat root is ever writable.
+function libraryFolders(cache, row) {
+  const models = path.join(cache, 'models')
+  return row.folder ? [path.join(cache, row.folder), path.join(models, row.folder), models] : []
+}
+
 async function entries(cache, external, row, int4Folder, policy) {
   const extra = await int4Entries(int4Folder, row)
   const choices = extra.choices
@@ -194,10 +203,7 @@ async function entries(cache, external, row, int4Folder, policy) {
   if (external) await add(path.join(external, row.folder))
   // A selected download folder can itself contain a ComfyUI tree. Only
   // exact catalogue entries are read there. Downloads always stay flat.
-  if (policy?.custom) {
-    await add(path.join(cache, row.folder))
-    await add(path.join(cache, 'models', row.folder))
-  }
+  for (const folder of libraryFolders(cache, row)) await add(folder)
   const managed = await managedFiles(cache, row)
   if (managed.partial && policy && !policy.owns(managed.partial)) delete managed.partial
   if (managed.file && policy && !policy.owns(managed.file)) {
@@ -223,17 +229,17 @@ async function hashFile(entry, signal, progress) {
     let done = 0,
       last = Date.now()
     while (done < entry.bytes) {
-      signal.throwIfAborted()
+      signal?.throwIfAborted()
       const { bytesRead } = await handle.read(block, 0, Math.min(block.length, entry.bytes - done), done)
       if (!bytesRead) throw Error('模型文件不完整')
       sha.update(block.subarray(0, bytesRead))
       done += bytesRead
       if (Date.now() - last >= 180) {
-        progress(done)
+        progress?.(done)
         last = Date.now()
       }
     }
-    signal.throwIfAborted()
+    signal?.throwIfAborted()
     if (token(await handle.stat(bigint)) !== entry.stamp || !(await unchanged(entry)))
       throw Error('模型已变更')
     return sha.digest('hex')
@@ -261,9 +267,11 @@ async function fits(cache, bytes) {
 }
 module.exports = {
   directoryId,
+  libraryFolders,
   directoryAt,
   inspectFile,
   token,
+  stable,
   inside,
   localPath,
   findLibrary,

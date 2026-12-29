@@ -7,6 +7,7 @@ const { createHash, randomUUID } = require('node:crypto')
 const { isUint8Array } = require('node:util/types')
 const { isPng, sameFile } = require('../exports.cjs')
 const { createAssets } = require('./assets.cjs')
+const { absorbs } = require('../models/locations.cjs')
 const { localPath, token } = require('./weights/files.cjs')
 const { findRuntime } = require('./runtime.cjs')
 const { createEngines } = require('./engines.cjs')
@@ -25,7 +26,7 @@ const { createWorkerPool, probeRuntime } = require('./worker.cjs')
 const { detectHardware, planFor } = require('../performance.cjs')
 const os = require('node:os')
 const profiles = new Set(['auto', 'economy', 'balanced', 'fast'])
-const settingActions = new Set(['release', 'library', 'int4Folder', 'detachInt4', 'disconnect', 'prefer'])
+const settingActions = new Set(['release', 'int4Folder', 'detachInt4', 'disconnect', 'prefer'])
 const engineActions = new Set([
   'installEngine',
   'importEngine',
@@ -218,6 +219,8 @@ function createGeneration({
     for (const item of engine.options) Object.assign(item, support(item.device))
     return {
       ...weights,
+      // Keep a legacy link removable even while its disk is offline.
+      external: weights.external ?? prefs.external ?? null,
       busy: weights.busy || engines.busy,
       canCancel: weights.canCancel || engines.canCancel,
       engine,
@@ -265,15 +268,31 @@ function createGeneration({
   }
   async function reload(checked) {
     await assets?.close()
+    const directory = locations?.paths.diffusion ?? path.join(base, 'diffusion')
+    const policy = locations?.policy('diffusion')
+    const absorbed = {}
+    if (policy?.custom) {
+      for (const key of ['external', 'int4Folder'])
+        if (absorbs(directory, prefs[key], key)) absorbed[key] = null
+    }
+    const links = { ...prefs, ...absorbed }
     assets = createAssets({
-      directory: locations?.paths.diffusion ?? path.join(base, 'diffusion'),
-      policy: locations?.policy('diffusion'),
+      directory,
+      policy,
       checked,
-      external: prefs.external ?? null,
-      int4Folder: prefs.int4Folder,
+      external: links.external ?? null,
+      int4Folder: links.int4Folder,
       notify: publish,
     })
     await assets.scan()
+    if (Object.keys(absorbed).length) {
+      try {
+        await save(absorbed)
+      } catch {
+        // The primary folder is already committed. Retry with the next settings write.
+        Object.assign(prefs, absorbed)
+      }
+    }
   }
   async function ready() {
     if (closed) throw Error('正在退出')
@@ -373,18 +392,18 @@ function createGeneration({
           }
         },
       )
-    } else {
+    } else if (action === 'verify' || action === 'download') {
       required(variant)
       if (!variant) throw Error('请选择模型')
       if (action === 'verify') await assets.verify(variant)
-      else if (action === 'download') {
+      else {
         if (!approved || typeof approved !== 'object' || Array.isArray(approved))
           throw Error('请重新确认需要下载的文件与大小')
         const reason = blockReason(support(), variant)
         if (reason) throw Error(reason)
         await assets.install(variant, { allowProxy: proxy === true, approved })
-      } else throw Error('未知的生成设置操作')
-    }
+      }
+    } else throw Error('未知的生成设置操作')
     return state()
   }
   async function changeEngine(action, target, proxy, approved) {
@@ -477,12 +496,9 @@ function createGeneration({
       await pool.release()
       hwAvailable()
       publish()
-    } else if (action === 'library' || action === 'int4Folder') {
+    } else if (action === 'int4Folder') {
       const { filePaths, canceled } = await dialog.showOpenDialog(win, {
-        title:
-          action === 'int4Folder'
-            ? tr('选择已有千问 INT4 扩散模型和编码器的文件夹（只读）')
-            : tr('选择已有的千问模型库文件夹（只读）'),
+        title: tr('选择已有千问 INT4 扩散模型和编码器的文件夹（只读）'),
         properties: ['openDirectory'],
       })
       if (canceled || !filePaths.length) return
@@ -490,17 +506,13 @@ function createGeneration({
       const folder = weightFolder(filePaths[0])
       locations?.checkLibrary(folder)
       await pool.release()
-      if (action === 'int4Folder') {
-        await assets.setInt4Folder(folder, (int4Folder) => save({ int4Folder }))
-      } else {
-        await assets.setExternal(folder, (external) => save({ external }))
-      }
+      await assets.setInt4Folder(folder, (int4Folder) => save({ int4Folder }))
     } else if (action === 'detachInt4') {
       await pool.release()
       await assets.setInt4Folder(null, (int4Folder) => save({ int4Folder }))
     } else if (action === 'disconnect') {
       await pool.release()
-      await assets.setExternal(null, (external) => save({ external }))
+      await assets.disconnect(() => save({ external: null }))
     } else if (action === 'prefer') {
       required(variant)
       if (!variant) throw Error('请选择模型')

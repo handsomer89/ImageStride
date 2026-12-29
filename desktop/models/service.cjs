@@ -74,7 +74,7 @@ function createModelService({ app, dialog, utilityProcess, win, compact, locatio
     },
     modelInstall: (ids, proxy) => store.install(resolveIds(ids), { allowProxy: proxy === true }),
     modelCancel: (id) => store.cancel(definition(id).id),
-    modelRemove: async (id) => {
+    modelRemove: (id) => store.remove(id, async () => {
       const target = definition(id)
       const result = await dialog.showMessageBox(win, {
         type: 'question',
@@ -87,10 +87,10 @@ function createModelService({ app, dialog, utilityProcess, win, compact, locatio
         cancelId: 0,
         defaultId: 0,
       })
-      if (result.response !== 1) return
+      if (result.response !== 1) return false
       worker.stop()
-      return store.remove(id)
-    },
+      return true
+    }),
     modelImport: async (id) => {
       const model = definition(id)
       const result = await dialog.showOpenDialog(win, {

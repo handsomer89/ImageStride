@@ -205,7 +205,7 @@ type Prompt = {
   message: string
   detail: string
 }
-async function fixture(t: TestContext, configured = true) {
+async function fixture(t: TestContext, configured = true, locations?: object) {
   const { base, generated, library, services } = await temp(t)
   const engines = join(base, 'engines')
   const portable = installation(engines, packs[0])
@@ -263,6 +263,7 @@ async function fixture(t: TestContext, configured = true) {
         },
       },
       compact,
+      locations,
       detect: async () => hardware,
       probe,
       catalog: library,
@@ -309,7 +310,7 @@ test('仅接受带有本机安装记录的专用目录，虚拟环境和外部�
 })
 
 test('旧配置和无效的安装请求均不生效，重启后只恢复专用引擎的设备和只读模型库', async (t) => {
-  const { open, paths, root, external, settings, install } = await fixture(t, false)
+  const { open, paths, root, external, settings, install, config } = await fixture(t, false)
   const service = open()
   const manage = service.handlers.generationModels
   const before = await settings()
@@ -317,9 +318,9 @@ test('旧配置和无效的安装请求均不生效，重启后只恢复专用�
   assert.equal(status.runtime, undefined)
   assert.equal(status.external, null)
   await assert.rejects(service.handlers.generationRun(request), /安装生成引擎/)
-  paths.push(null, null, external)
+  paths.push(null)
   await manage('importEngine', 'nvidia')
-  await manage('library')
+  await assert.rejects(manage('library'), /未知的生成设置操作/)
   await assert.rejects(manage('runtime'), /专用/)
   await assert.rejects(manage('useEngine', 'nvidia'), /请先安装/)
   await assert.rejects(manage('installEngine', '../bad'), /有效/)
@@ -330,13 +331,13 @@ test('旧配置和无效的安装请求均不生效，重启后只恢复专用�
   const selected = await manage('useEngine', 'cpu')
   assert.deepEqual(selected.runtime, { root, version: packs[0].version, edition: 'nvidia', device: 'cpu' })
   assert.equal(selected.plan.cache.mode, 'off')
-  assert.equal((await manage('library')).external, external)
   await manage('prefer', 'standard')
   const { checks, ...saved } = await settings()
   assert.equal(checks.cpu.int8, true)
-  assert.deepEqual(saved, { device: 'cpu', edition: 'nvidia', external, variant: 'standard' })
+  assert.deepEqual(saved, { device: 'cpu', edition: 'nvidia', variant: 'standard' })
   await service.close()
   await assert.rejects(manage('status'), /退出/)
+  await fs.writeFile(config, JSON.stringify({ ...saved, checks, external }))
   const next = open().handlers.generationModels
   const persisted = await next('status')
   assert.deepEqual(persisted.runtime, selected.runtime)
@@ -349,6 +350,99 @@ test('旧配置和无效的安装请求均不生效，重启后只恢复专用�
   assert.equal((await open().handlers.generationModels('status')).external, null)
   for (const row of models)
     assert.deepEqual(await fs.readFile(join(external, row.folder, row.file)), sample(row.id))
+})
+
+test('旧版只读库离线时仍能解除关联，不会在重新接入时恢复', async (t) => {
+  const { open, external, settings } = await fixture(t)
+  await fs.rename(external, external + '-offline')
+  const manage = open().handlers.generationModels
+  assert.equal((await manage('status')).external, external)
+  assert.equal((await manage('disconnect')).external, null)
+  await fs.rename(external + '-offline', external)
+  assert.equal((await settings()).external, null)
+  assert.equal((await open().handlers.generationModels('status')).external, null)
+})
+
+for (const root of [false, true]) {
+  test(`千问主位置${root ? '切到 ComfyUI 根' : '启动时已选旧版目录'}，只读复用并保留独立 INT4 关联`, async (t) => {
+    const paths = { diffusion: '' }
+    const locations = { paths, policy: () => ({ custom: true, owns: () => false }), checkLibrary() {} }
+    const { base, config, open, external, settings, paths: picks } = await fixture(t, true, locations)
+    const library = join(base, 'ComfyUI', 'models')
+    await fs.mkdir(dirname(library))
+    await fs.rename(external, library)
+    const before = { ...(await settings()), external: library, variant: 'standard' }
+    await fs.writeFile(config, JSON.stringify(before))
+    const other = join(base, 'other')
+    const extra = join(base, 'int4', 'models')
+    await fs.mkdir(extra, { recursive: true })
+    for (const row of models.filter((r) => ['text4', 'turbo4'].includes(r.id)))
+      await fs.writeFile(join(extra, row.file), sample(row.id))
+    paths.diffusion = root ? other : library
+    const service = open()
+    const manage = service.handlers.generationModels
+    if (root) {
+      assert.equal((await manage('status')).external, library)
+      picks.push(extra)
+      assert.equal((await manage('int4Folder')).int4Folder, extra)
+      paths.diffusion = dirname(library)
+      await service.reload()
+    }
+    const current = await manage('verify', 'standard')
+    assert.equal(current.external, null)
+    assert.equal(current.variant, 'standard')
+    assert.equal(current.int4Folder, root ? extra : null)
+    assert.deepEqual(await settings(), { ...before, external: null, ...(root ? { int4Folder: extra } : {}) })
+    for (const id of ['standard', 'text', 'vae']) {
+      const file = current.files.find((f: { id: string }) => f.id === id)
+      assert.equal(file.state, 'ready')
+      assert.equal(file.origin, 'external')
+      assert.equal(file.localBytes, undefined)
+    }
+    if (root) {
+      paths.diffusion = dirname(extra)
+      await service.reload()
+      const nested = await manage('status')
+      assert.equal(nested.int4Folder, null)
+      for (const id of ['text4', 'turbo4']) {
+        const item = nested.files.find((f: { id: string }) => f.id === id)
+        assert.equal(item.state, 'available')
+        assert.equal(item.origin, 'external')
+      }
+      assert.equal((await settings()).int4Folder, null)
+    }
+    paths.diffusion = other
+    await service.reload()
+    const changed = await manage('status')
+    assert.equal(changed.external, null)
+    assert.ok(changed.files.every((f: { state: string }) => f.state === 'missing'))
+    for (const row of models)
+      assert.deepEqual(await fs.readFile(join(library, row.folder, row.file)), sample(row.id))
+  })
+}
+
+test('旧版关联清理写盘失败，主位置仍可复用模型，下次保存时补写关联变更', async (t) => {
+  const paths = { diffusion: '' }
+  const locations = { paths, policy: () => ({ custom: true, owns: () => false }) }
+  const { base, config, external, open, settings } = await fixture(t, true, locations)
+  const root = join(base, 'ComfyUI')
+  paths.diffusion = join(root, 'models')
+  await fs.mkdir(root)
+  await fs.rename(external, paths.diffusion)
+  await fs.writeFile(config, JSON.stringify({ ...(await settings()), external: root }))
+  const rename = fs.rename
+  const blocked = t.mock.method(fs, 'rename', async (from: string, to: string) => {
+    if (to === config) throw Object.assign(Error('disk full'), { code: 'ENOSPC' })
+    return rename(from, to)
+  })
+  const manage = open().handlers.generationModels
+  const active = await manage('verify', 'turbo')
+  assert.equal(active.external, null)
+  assert.equal(active.files.find((f: { id: string }) => f.id === 'turbo').state, 'ready')
+  assert.equal((await settings()).external, root)
+  blocked.mock.restore()
+  await manage('prefer', 'standard')
+  assert.equal((await settings()).external, null)
 })
 
 test('配置保存失败不泄漏临时文件，运行环境和默认版保持原样', async (t) => {
@@ -372,12 +466,8 @@ test('配置保存失败不泄漏临时文件，运行环境和默认版保持�
   )
 })
 
-test('切换或断开模型库写盘失败，不破坏原关联也不向窗口发布未保存的目录', async (t) => {
-  const { base, config, open, settings, paths, external, events } = await fixture(t)
-  const next = join(base, 'other-models')
-  const [model] = models
-  await fs.mkdir(join(next, model.folder), { recursive: true })
-  await fs.writeFile(join(next, model.folder, model.file), sample(model.id))
+test('断开旧版模型库写盘失败，不破坏原关联也不向窗口发布未保存的目录', async (t) => {
+  const { base, config, open, settings, external, events } = await fixture(t)
   const manage = open().handlers.generationModels
   const before = await settings()
   assert.equal((await manage('status')).external, external)
@@ -386,12 +476,9 @@ test('切换或断开模型库写盘失败，不破坏原关联也不向窗口�
     if (to === config) throw Object.assign(Error('disk full'), { code: 'ENOSPC' })
     return rename(from, to)
   })
-  paths.push(next)
-  for (const action of ['library', 'disconnect']) {
-    await assert.rejects(manage(action))
-    assert.equal((await manage('status')).external, external)
-    assert.deepEqual(await settings(), before)
-  }
+  await assert.rejects(manage('disconnect'))
+  assert.equal((await manage('status')).external, external)
+  assert.deepEqual(await settings(), before)
   const states = events.filter((e) => e.channel === 'studio:generation-state')
   assert.ok(states.every((e) => e.data.external === external))
   assert.deepEqual(
@@ -496,8 +583,7 @@ test('移除专用引擎必须明确确认，保留模型文件和其他目录',
   const { open, root, external, prompts, paths } = await fixture(t)
   let answer = 0
   const manage = open(() => answer).handlers.generationModels
-  paths.push(root, root)
-  await assert.rejects(manage('library'), /引擎目录之外/)
+  paths.push(root)
   await assert.rejects(manage('int4Folder'), /引擎目录之外/)
   const before = await manage('removeEngine', 'nvidia')
   assert.equal(before.runtime.root, root)

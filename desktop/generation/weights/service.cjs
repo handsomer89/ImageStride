@@ -2,7 +2,6 @@
 
 const path = require('node:path')
 const { createModelStore } = require('../../models/store.cjs')
-const { denied } = require('../../models/locations.cjs')
 const { required } = require('../catalog.cjs')
 const {
   localPath,
@@ -81,6 +80,7 @@ function weightService(options, rows) {
 
   const store = createModelStore({
     dir: cache,
+    checked: known,
     policy,
     manifest: rows,
     transport: (url, options) => active.transfer.request(url, options),
@@ -297,16 +297,8 @@ function weightService(options, rows) {
         if (selected === true) {
           checkOpen()
           await checkedTarget(cache, row, kind, seen)
-          // An in-place edit can retain the same file ID. A receipt alone
-          // cannot authorize deleting a different file's contents.
-          if (policy) {
-            if (!policy.owns(seen)) throw Error(denied)
-            if (kind === 'file') {
-              if (seen.bytes !== row.bytes) throw Error(denied)
-              const valid = cached(seen) ?? (await hashFile(seen, new AbortController().signal, () => {})) === row.sha256
-              if (!valid) throw Error(denied)
-            }
-          }
+          // Inventory only exposes owned files. Recheck identity around
+          // confirmation and worker release, even for a damaged download.
           checkOpen()
           await release()
           checkOpen()
@@ -344,16 +336,13 @@ function weightService(options, rows) {
       if (active) return snapshot()
       return serialize(refresh)
     },
-    async setExternal(dir, persist) {
+    async disconnect(persist) {
       checkOpen()
       if (active) throw Error('模型任务进行中，完成后可切换目录')
-      if (dir === undefined) throw Error('请选择模型目录')
       return serialize(async () => {
-        const next = await findLibrary(cache, rows, dir)
-        if (dir !== null && !next) throw Error('未找到匹配文件，请选择含千问权重的 models 文件夹')
-        if (persist) await persist(next)
-        preferred = next
-        selectLibrary(next)
+        if (persist) await persist()
+        preferred = null
+        selectLibrary(null)
         discovered = true
         const result = await refresh()
         emit()

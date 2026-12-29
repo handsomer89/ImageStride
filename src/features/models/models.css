@@ -94,12 +94,12 @@
 }
 .mc-main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 82px 76px 116px;
+  grid-template-columns: minmax(0, 1fr) 82px 76px minmax(116px, max-content);
   gap: 12px;
   align-items: center;
 }
 .mc-main:lang(en) {
-  grid-template-columns: minmax(0, 1fr) 82px 86px 148px;
+  grid-template-columns: minmax(0, 1fr) 82px 86px minmax(148px, max-content);
 }
 .mc-main label {
   gap: 11px;
@@ -261,7 +261,7 @@
     padding-inline: 7px;
   }
   .mc-main {
-    grid-template-columns: minmax(0, 1fr) 68px 55px 116px;
+    grid-template-columns: minmax(0, 1fr) 68px 55px minmax(116px, max-content);
     gap: 8px;
   }
   .mc-main small {

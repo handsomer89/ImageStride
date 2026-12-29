@@ -17,6 +17,9 @@ const inaccessible = '模型目录不可用，请检查磁盘和读写权限'
 const noSpace = '磁盘空间不足，请清理后继续'
 const same = (a, b) => !path.relative(a, b)
 const overlap = (a, b) => inside(a, b) || inside(b, a)
+// Legacy links can refer to ComfyUI itself or its models directory.
+const absorbs = (root, linked, key) => !!linked && (same(root, linked) ||
+  same(path.join(root, 'models'), linked) || (key === 'external' && same(root, path.join(linked, 'models'))))
 const identity = (stamp) => stamp.split('/').slice(0, 3).join('/')
 const bigint = { bigint: true }
 
@@ -36,14 +39,8 @@ function read(file) {
 // receipt + path update in one main-process turn, never across an await.
 function write(file, value) {
   const temp = file + '.' + randomUUID()
-  const fd = fs.openSync(temp, 'wx', 0o600)
   try {
-    try {
-      fs.writeFileSync(fd, JSON.stringify(value))
-      fs.fsyncSync(fd)
-    } finally {
-      fs.closeSync(fd)
-    }
+    fs.writeFileSync(temp, value, { flag: 'wx', mode: 0o600, flush: true })
     fs.renameSync(temp, file)
     if (process.platform !== 'win32') {
       try {
@@ -57,11 +54,12 @@ function write(file, value) {
   }
 }
 
-function externalFolders(profile) {
+function externalFolders(profile, target) {
   const data = read(path.join(profile, 'generation.json'))
   if (!data) return []
-  const { external, int4Folder } = JSON.parse(data.toString())
-  return [external, int4Folder].filter(Boolean).map(localPath)
+  const prefs = JSON.parse(data.toString())
+  return ['external', 'int4Folder'].filter(key => prefs[key] && !(target && absorbs(target, prefs[key], key)))
+    .map(key => localPath(prefs[key]))
 }
 
 function validate(dir, kind, { profile, install, paths, external = [] }) {
@@ -133,9 +131,10 @@ function registry(profile, install, fallback = false) {
       fs.writeFileSync(file + '.' + randomUUID() + '.bak', stored, { flag: 'wx', mode: 0o600 })
       damaged = false
     }
-    write(file, next)
+    const text = JSON.stringify(next)
+    write(file, text)
     data = next
-    last = JSON.stringify(data)
+    last = text
   }
   let last = stored?.toString()
   function add(owned, kind, dir, name, stamp) {
@@ -144,12 +143,10 @@ function registry(profile, install, fallback = false) {
   }
   function policy(kind, dir = data.paths[kind]) {
     const custom = !same(defaults[kind], dir)
-    function owns(entry) {
-      // The original private stores predate receipts. Migration and
-      // uninstall also require the exact pinned size and digest.
-      return !custom || data.owned.some((row) => row.kind === kind && same(dir, row.dir) &&
-        row.file === path.basename(entry.path) && row.identity === identity(entry.stamp))
-    }
+    const recorded = entry => data.owned.some(row => row.kind === kind && same(dir, row.dir) &&
+      row.file === path.basename(entry.path) && row.identity === identity(entry.stamp))
+    // Default private stores predate receipts. Other folders are shared.
+    const owns = entry => !custom || recorded(entry)
     const without = (name) => data.owned.filter((item) => !same(item.dir, dir) || item.file !== name)
     const pending = (name) => (data.publishing ?? []).filter((p) => p.kind !== kind || p.name !== name)
     return {
@@ -172,20 +169,17 @@ function registry(profile, install, fallback = false) {
         })
       },
       record(file, info) {
-        if (custom && !owns({ path: file, stamp: token(info) }))
+        if (!recorded({ path: file, stamp: token(info) }))
           save({ owned: add(data.owned, kind, dir, path.basename(file), token(info)) })
       },
       forget(file) {
         const owned = without(path.basename(file))
         if (owned.length !== data.owned.length) save({ owned })
       },
-      assertOwned(file, info) {
-        if (info && !owns({ path: file, stamp: token(info) })) throw Error(denied)
-      },
     }
   }
   function target(kind, dir, paths = data.paths) {
-    const external = externalFolders(profile)
+    const external = externalFolders(profile, kind === 'diffusion' && dir)
     const root = validate(dir, kind, { profile, install, paths, external })
     if (data.owned.some((item) => overlap(item.dir, root) && (kind !== item.kind || !same(item.dir, root))))
       throw Error(unsafe)
@@ -196,7 +190,7 @@ function registry(profile, install, fallback = false) {
     profile, install, policy, target, save, add,
     get data() { return data },
     get paths() { return { ...data.paths } },
-    get fresh() { return !stored && !damaged },
+    get fresh() { return !last && !damaged },
     get damaged() { return damaged },
     checkLibrary(dir) {
       if ([...Object.values(data.paths), ...data.owned.map((item) => item.dir)].some((p) => overlap(p, dir)))
@@ -223,31 +217,36 @@ async function applyInstaller(store, resources) {
   store.save({ paths })
 }
 
-// Candidates only. The uninstaller must still check SHA-256 and revalidate
-// the file identity immediately before deleting each individual weight.
+// Probe the fixed private catalogue and actual receipts only. A partial
+// download has no complete digest, so it always needs its creation receipt.
 async function ownedWeights(profile, install) {
   const store = registry(profile, install)
   const external = externalFolders(profile)
   const candidates = []
   for (const kind of kinds) {
-    const dirs = new Set([path.join(profile, kind), store.paths[kind],
-      ...store.data.owned.filter((row) => row.kind === kind).map((row) => row.dir)])
-    for (const dir of dirs) {
+    const catalog = new Map(catalogs[kind].map(row => [row.file, row]))
+    const home = path.join(profile, kind)
+    const files = [...catalog.keys()].map(file => ({ dir: home, file }))
+    for (const item of store.data.owned) {
+      if (item.kind === kind && (!same(item.dir, home) || item.file.endsWith('.part'))) files.push(item)
+    }
+    for (const { dir, file, identity: id } of files) {
+      const partial = file.startsWith('.') && file.endsWith('.part')
+      const row = catalog.get(partial ? file.slice(1, -5) : file)
+      if (!row) continue
       try {
         validate(dir, kind, { profile, install, paths: store.paths, external })
-        if (!(await directoryAt(dir))) continue
-        for (const { file, bytes, sha256 } of catalogs[kind]) {
-          const entry = await inspectFile(path.join(dir, file), true).catch(() => null)
-          if (entry?.bytes === bytes && store.policy(kind, dir).owns(entry))
-            candidates.push({ dir, kind, file, bytes, sha256, stamp: entry.stamp })
-        }
-      } catch {} // Offline, changed or unsafe folders are left alone.
+        const entry = await inspectFile(path.join(dir, file), true)
+        if (!entry || ((partial || !same(dir, home)) && identity(entry.stamp) !== id)) continue
+        if (partial ? entry.bytes <= row.bytes : entry.bytes === row.bytes)
+          candidates.push({ ...entry, dir, kind, file, partial, sha256: row.sha256 })
+      } catch {} // Leave offline, changed or redirected files alone.
     }
   }
   return candidates
 }
 
 module.exports = {
-  registry, applyInstaller, ownedWeights, prepare, catalogs, kinds, same, identity, externalFolders,
+  registry, applyInstaller, ownedWeights, prepare, catalogs, kinds, same, identity, absorbs,
   unsafe, changed, conflict, denied, inaccessible, noSpace,
 }

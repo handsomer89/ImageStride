@@ -169,9 +169,16 @@ await launch(lightProfile, 'light', async ({ app, page, quick, button, settings,
   await button('返回设置').click()
   await change(original, '不迁移', 6)
   await change(target, '迁移模型', 6)
-  assert.deepEqual(await readdir(original), [face])
-  await change(original, '迁移模型', 6)
+  assert.deepEqual(await readdir(original), [])
+  await change(original, '迁移模型', 5)
+  // Switching back never moves the user's copy. Explicit import may copy it.
   assert.deepEqual(await readdir(target), [face])
+  await button('自定义或导入').click()
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+  }, join(target, face))
+  await button('导入面部精修').click()
+  await expect(button('移除面部精修')).toBeVisible()
   assert.deepEqual(await readFile(join(target, face)), await readFile(join(original, face)))
 })
 // Reclaim only the synthetic files we just verified inside this new profile.

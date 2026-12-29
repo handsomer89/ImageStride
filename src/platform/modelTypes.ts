@@ -39,6 +39,7 @@ export type ModelPlan = {
 export type ModelState = {
   id: ModelId
   readOnly?: boolean
+  broken?: boolean
   state: 'missing' | 'checking' | 'queued' | 'downloading' | 'ready' | 'error'
   received: number
   total: number

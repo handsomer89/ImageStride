@@ -15,12 +15,20 @@ window.ImageStrideHelp.push(
     <h3 id="model-folders">更改模型存储位置</h3>
     <p>在「设置 → 常用模型 → 模型存储位置」找到「视觉模型」或「千问生成模型」，点「更改」。默认位置分别是<a href="#storage">用户资料目录</a>下的 <code>models</code> 和 <code>diffusion</code>。升级会保留原有位置和模型偏好。系统盘空间有限时，可以只把千问权重放在其他盘。</p>
     <ol>
-      <li>等待下载、推理和生成结束。选择有读写权限的本地文件夹。两处位置要分开，避免嵌套，勿用磁盘根目录、链接、安装目录或已关联的外部库。</li>
+      <li>等待下载、推理和生成结束。选择两个独立、可读写的本地文件夹，避开磁盘根目录、链接和应用安装目录。</li>
       <li>「不迁移」保留旧文件，在新位置校验现有文件。缺少的模型可稍后导入或确认下载。切换位置不会自动联网。</li>
-      <li>「迁移模型」先复用匹配文件，只迁移目标缺少的托管权重。跨盘时需有足够空间暂存副本，校验通过、保存新位置后才清理本次迁移的旧文件。遇到同名冲突，请核对文件或另选文件夹。</li>
+      <li>「迁移模型」只搬运缺少的托管权重。目标已有匹配文件时直接复用。校验通过并保存新位置后，清理旧位置的托管副本，包括两边相同的文件。跨盘时需留出暂存空间。遇到同名冲突，请核对版本或另选文件夹。</li>
       <li>「取消」保留原位置。中断后请保持两处磁盘连接，重新打开软件。遇到文件占用或校验失败时，先确认可用副本，再自行处理保留的文件。</li>
     </ol>
-    <p>自选目录中原有的匹配文件可只读复用。千问也能识别当前目录或其 <code>models</code> 子目录中的 <code>diffusion_models</code>、<code>text_encoders</code> 和 <code>vae</code>。已有共享库可用<a href="#engine">生成模型</a>中的「复用已有模型库」或「关联 INT4 文件夹」。外部文件始终只读。项目、生成图片、生成引擎和 GPU 运行库保持原位置。</p>
+    <p>自备文件只读。千问可直接选择权重所在目录、ComfyUI 的 <code>models</code> 或上一级目录，识别平铺文件和标准子目录。旧版关联继续有效，改选同一模型库时无需先解除关联。另存的 INT4 文件可在<a href="#engine">生成模型</a>中关联。</p>
+    <h3 id="model-folders-english" lang="en">Model folders and repair</h3>
+    <ul lang="en">
+      <li>In Settings → AI models → Model storage, choose separate folders for Vision models and Qwen image models. Defaults are <code>models</code> and <code>diffusion</code> in your user data folder. Upgrades keep your choices. The generation engine stays in place.</li>
+      <li>Select a folder containing Qwen weights, the ComfyUI folder or its <code>models</code> folder. Existing links still work. You can switch directly to a linked folder. Use Link INT4 folder for a separate INT4 model and encoder.</li>
+      <li>Don’t move leaves the old files in place. Move models transfers only missing downloads. After verification and a successful switch, it removes managed copies from the old folder, including duplicates. Neither choice starts a download. Your own files stay read-only.</li>
+      <li>For a damaged vision model, retry the download, import a verified copy or remove the file. For Qwen, expand the component to remove a damaged download. If your own file conflicts, check the version or choose another folder.</li>
+      <li>Windows uninstall clears only recognized temporary files, caches and logs by default. Select models and runtimes to also remove verified downloads and checkpoints. Deleting projects, including AI images in them, requires separate confirmation. Originals and exported photos are kept.</li>
+    </ul>
     <h3 id="model-resume">使用中缺少模型，如何确认、取消或重试</h3>
     <p>人像面板保留原有入口。缺「面部精修」时，将鼠标停在灰色的「自然美肤」上，或按 Tab 聚焦，可查看缺少的模型。点击「启用人脸和五官调整」，在「准备模型」核对 3.6 MiB 下载量，也可以点「暂不下载」。有已保存的人脸定位时可继续使用。合照增强不可用时仍可用基础识别，缺智能选区时仍可手动液化。</p>
     <ol>
@@ -45,7 +53,7 @@ window.ImageStrideHelp.push(
       <li>勾选单项或快捷组。「按当前方案」按<a href="#algorithms">算法偏好</a>选出缺少的依赖，「清空选择」只取消勾选。选合照增强、人物匹配、AI 祛瑕或 AI 匀肤会一并考虑面部精修。以当前勾选体积为准。</li>
       <li>「模型共享库」可按完整 IS2.M. 口令找条目。点「前往模型管理」带回选择，核对所需文件和大小。展开每行「来源与校验值」查看文件名、许可、来源与 SHA-256。共享条目只指向内置清单中的模型。</li>
       <li>点「下载所选」或该行「下载」「下载两项」。可逐项「取消」或「继续」。默认优先国内直连。若下载失败，可在此页勾选「直连全部失败后允许系统代理」再重试。只有全部直连失败才会尝试代理。关闭面板后仍会继续下载。下载请求不附带照片，完成后会校验模型文件。</li>
-      <li>已有文件可用行内文件夹按钮单独导入，或「导入文件夹」检查同一层的全部已知文件。跳过已装项和子目录，手动补齐配套组件。保持清单中的原文件名和内容，不要解压 .task。校验失败时核对大小、版本和摘要。</li>
+      <li>已有文件可用行内文件夹按钮单独导入，或「导入文件夹」检查同一层的全部已知文件。跳过已装项和子目录，手动补齐配套组件。保持清单中的原文件名和内容，不要解压 .task。显示「已损坏」时可重新下载、导入或移除。新文件校验通过后才会替换旧文件。</li>
       <li>垃圾桶移除对应本机模型。已保存的人脸定位、蒙版与修补可回看，重新计算仍需模型。AI 降噪和 AI 超清导出时会再次推理，完成交付前请保留相关权重。</li>
     </ol>
     <p>MediaPipe 人脸、姿态和分区模型会尝试可用的 WebGL 加速，不把软件渲染当作硬件。CPU 推理仍需要可用的 WebGL 上下文传图。若提示「WebGL 不可用」，请检查图形驱动与桌面会话。重新下载权重不能解决该问题，调色和常规 ONNX 的 CPU 路径仍可用。</p>
@@ -122,10 +130,10 @@ window.ImageStrideHelp.push(
     <p>表内只统计权重文件。安装包、引擎解压空间、模型运行内存与显存另计。选方案卡查看缺少组件，「设为默认」保存首选，选择本身不会开始下载。</p>
     <h3>复用已有模型或只下载缺少的文件</h3>
     <ol>
-      <li>每套取一个扩散主模型、同精度的 Qwen3-VL 8B 编码器和共用 BF16 VAE。点「复用已有模型库」，选本地 models 目录或直接包含它的上一级。主模型放 diffusion_models，编码器放 text_encoders，VAE 放 vae。按组件详情核对原文件名。</li>
-      <li>如果 INT4 主模型与编码器在另一目录，点「关联 INT4 文件夹」，可将这两份放同一层或对应子目录，VAE 仍从主库或本机缓存取得。「更换 INT4 文件夹」「解除 INT4 关联」只改补充目录，「取消关联」解除主库。外部文件只读。</li>
+      <li>每套需要扩散主模型、同精度的 Qwen3-VL 8B 编码器和共用 BF16 VAE。在「设置 → 常用模型 → 模型存储位置」更改千问目录。可平铺权重，也可将主模型放在 diffusion_models、编码器放在 text_encoders、VAE 放在 vae。按组件详情核对原文件名。</li>
+      <li>如果 INT4 主模型与编码器在另一目录，点「关联 INT4 文件夹」，可将这两份放同一层或对应子目录，VAE 仍从主库或本机缓存取得。「更换 INT4 文件夹」「解除 INT4 关联」只改补充目录，旧版模型库旁的「取消关联」只解除旧关联。外部文件只读。</li>
       <li>对显示可校验的文件先点「校验已有文件」或「校验并完成安装」，会在本机读完整文件核对 SHA-256。通过后再看「下载缺少的」体积。需要增加下载量时会暂停要求再次确认。三份均就绪且设备通过检查，才可使用此方案。</li>
-      <li>「取消任务」停止当前操作，有效断点可续传。清理未完成下载会丢弃对应断点。「移除本机组件」只清本机权重，留意共用编码器和 VAE。「清理引擎下载」清下载缓存，「移除引擎」移除专用运行目录。不要把照片、项目或外部权重放进引擎目录。</li>
+      <li>「取消任务」停止当前操作，有效断点可续传。清理未完成下载会丢弃对应断点。「移除本机组件」可删除损坏的托管权重，留意共用编码器和 VAE。「清理引擎下载」清下载缓存，「移除引擎」移除专用运行目录。不要把照片、项目或外部权重放进引擎目录。</li>
     </ol>
     <h3>离线复用时找不到文件怎么办</h3>
     <p>选择真实的本地文件夹。目录联接、文件符号链接或网络共享可能不被接受。主模型、编码器与 VAE 要分别放对位置。只装当前方案的一组即可。</p>

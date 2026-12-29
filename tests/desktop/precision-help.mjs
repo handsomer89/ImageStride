@@ -26,6 +26,7 @@ await session(ctx, async ({ app }) => {
   const result = []
   for (const [keyword,id] of [['自动选择精度 TIFF','precision-export'],['原片检查 512 640','precision-preview'],['Automatic precision WebGPU','precision-english'],
     ['8 位局部素材 景深','precision-limits'], ['DRUNet Denoise overlays','precision-english'],
+    ['千问 迁移模型','model-folders'], ['Move models Qwen','model-folders-english'],
     ['增量保存','projects'], ['分块写入','batch'], ['按照片存储','storage'],
     ['明度曲线 保色','luma-curve'], ['Luma curve histogram','luma-english']]) {
     await search.fill(keyword)

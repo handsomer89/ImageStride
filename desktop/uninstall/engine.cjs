@@ -3,91 +3,99 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { createHash } = require('node:crypto')
-const { crc32 } = require('node:zlib')
-const { setImmediate: yieldToUI } = require('node:timers/promises')
+const { brotliDecompressSync, crc32 } = require('node:zlib')
 const { directory, installation, inventory } = require('../generation/runtime.cjs')
-const { inspect, remove, stamp, ensure } = require('./files.cjs')
+const { inspect, remove, removeEmpty, stamp, ensure } = require('./files.cjs')
 
-// The launch seal alone doesn't cover additional files. Compare the entire
-// unpacked file list with the pinned 7z index before reading the payloads,
-// then also require all CRCs. This works for pre-location installations too.
-function digest(rows, content) {
-  const hash = createHash('sha256')
-  for (const { name, bytes, crc } of rows)
-    hash.update(JSON.stringify(content ? [name, bytes, crc] : [name, bytes]) + '\n')
-  return hash.digest('hex')
-}
-function order(rows) {
-  rows.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
-}
-
-function layout(rows) {
-  order(rows)
-  return { count: rows.length, files: digest(rows, false), content: digest(rows, true) }
+// Read the bundled index only for a verified installation. Its paths come
+// from the pinned releases, never from directory listings or user settings.
+let layouts
+function layout(pack) {
+  if (!layouts) {
+    const data = fs.readFileSync(path.join(__dirname, 'engine-layouts.br'))
+    ensure(createHash('sha256').update(data).digest('hex') === require('./engine-layouts.json').sha256)
+    layouts = JSON.parse(brotliDecompressSync(data))
+  }
+  return layouts[pack.sha256]
 }
 
-async function removeEngine(home, pack, expected = require('./engine-layouts.json')[pack.sha256]) {
+function checksum(rows) {
+  return createHash('sha256').update(JSON.stringify(rows)).digest().subarray(0, 16).toString('base64url')
+}
+
+function crc(file, info, buffer) {
+  const fd = fs.openSync(file, 'r')
+  try {
+    ensure(stamp(fs.fstatSync(fd, { bigint: true })) === stamp(info))
+    let value = 0, left = Number(info.size)
+    while (left) {
+      const read = fs.readSync(fd, buffer, 0, Math.min(left, buffer.length))
+      ensure(read)
+      value = crc32(buffer.subarray(0, read), value)
+      left -= read
+    }
+    return value
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+function discardGroup(dir, [bytes, expected, names], sealed, buffer) {
+  const files = names.map(name => {
+    const file = path.join(dir, name)
+    const info = inspect(file)
+    ensure(info)
+    return { name, file, info }
+  })
+  ensure(files.reduce((sum, { info }) => sum + Number(info.size), 0) === bytes)
+  const [first] = files
+  if (files.length === 1 && sealed.has(first.file)) {
+    ensure(stamp(first.info) === sealed.get(first.file))
+  } else {
+    ensure(checksum(files.map(({ name, file, info }) => [name, Number(info.size), crc(file, info, buffer)])) === expected)
+  }
+  for (const { file, info } of files) remove(file, info)
+}
+
+async function removeEngine(home, pack, expected) {
   const folder = installation(home, pack)
+  if (!inspect(folder, true)) return
   const ticket = path.join(folder, '.imagestride-engine.json')
-  if (!fs.existsSync(folder)) return
-  const { owner, runtime } = await inventory(home, pack)
-  ensure(expected && runtime && owner)
   const receipt = inspect(ticket)
-  const rows = []
-  async function visit(relative) {
-    const parent = path.join(folder, relative)
-    await directory(parent)
-    for (const child of fs.readdirSync(parent, { withFileTypes: true })) {
-      const name = relative ? relative + '/' + child.name : child.name
-      if (!relative && name === path.basename(ticket)) continue
-      ensure(relative || name === 'ComfyUI' || name === 'python_embeded')
-      ensure(rows.length < expected.count && name.length <= 512)
-      const file = path.join(folder, name)
-      if (child.isDirectory()) {
-        rows.push({ name, file, bytes: -1, crc: 0, id: await directory(file) })
-        await visit(name)
-      } else {
-        const info = inspect(file)
-        rows.push({ name, file, bytes: Number(info.size), info })
-      }
-    }
+  ensure(receipt)
+  // runtime.cjs seals the device, inode, size and mtime of these DLLs.
+  // Bind the same files across inventory() and unlink without rereading GB.
+  const sealed = new Map()
+  for (const name of ['torch_cpu.dll', pack.library]) {
+    const file = path.join(folder, 'python_embeded/Lib/site-packages/torch/lib', name)
+    const info = inspect(file)
+    ensure(info)
+    sealed.set(file, stamp(info))
   }
-  await visit('')
-  order(rows)
-  ensure(rows.length === expected.count && digest(rows, false) === expected.files)
+  const { owner, runtime } = await inventory(home, pack)
+  ensure(runtime && owner && await directory(folder) === owner)
+  const dirs = expected ?? layout(pack)
+  ensure(dirs?.length)
+  // Retire the slot before any partial removal. A later engine reinstall
+  // must never treat leftover private files as a damaged, owned runtime.
   const buffer = Buffer.allocUnsafe(1024 * 1024)
-  let n = 0
-  for (const row of rows) {
-    if (!row.info) continue
-    if (++n % 128 === 0) await yieldToUI()
-    const fd = fs.openSync(row.file, 'r')
+  remove(ticket, receipt)
+  let incomplete = false
+  for (const [relative, groups] of dirs) {
+    ensure(await directory(folder) === owner)
+    const dir = path.join(folder, relative)
     try {
-      ensure(stamp(fs.fstatSync(fd, { bigint: true })) === stamp(row.info))
-      row.crc = 0
-      let read = 0
-      while (read < row.bytes) {
-        const size = fs.readSync(fd, buffer, 0, Math.min(buffer.length, row.bytes - read))
-        ensure(size)
-        row.crc = crc32(buffer.subarray(0, size), row.crc)
-        read += size
+      const id = await directory(dir)
+      for (const group of groups) {
+        try { discardGroup(dir, group, sealed, buffer) } catch { incomplete = true }
       }
-    } finally {
-      fs.closeSync(fd)
-    }
-  }
-  ensure(digest(rows, true) === expected.content && await directory(folder) === owner)
-  // Never recursively remove the slot. A new file appearing after verification
-  // survives and prevents removal of its parent. Keep the receipt until last.
-  for (const row of rows.reverse()) {
-    if (row.info) remove(row.file, row.info)
-    else {
-      ensure(await directory(row.file) === row.id)
-      fs.rmdirSync(row.file)
-    }
+      ensure(await directory(dir) === id)
+      removeEmpty(dir)
+    } catch { incomplete = true }
   }
   ensure(await directory(folder) === owner)
-  remove(ticket, receipt)
-  fs.rmdirSync(folder)
+  removeEmpty(folder)
+  ensure(!incomplete)
 }
 
-module.exports = { layout, removeEngine }
+module.exports = { layout, checksum, removeEngine }

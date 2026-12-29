@@ -20,6 +20,13 @@ function names(dir) {
   return inspect(dir, true) ? fs.readdirSync(dir) : []
 }
 
+function removeEmpty(dir) {
+  if (!inspect(dir, true)) return
+  try { fs.rmdirSync(dir) } catch (error) {
+    if (error.code !== 'ENOTEMPTY' && error.code !== 'EEXIST') throw error
+  }
+}
+
 function header(file, length) {
   const data = Buffer.alloc(length)
   const fd = fs.openSync(file, 'r')
@@ -44,4 +51,4 @@ function discardJSON(file, valid) {
   discard(file, info => info.size <= 2n ** 21n && valid(JSON.parse(fs.readFileSync(file, 'utf8'))))
 }
 
-module.exports = { ensure, stamp, inspect, names, header, remove, discard, discardJSON }
+module.exports = { ensure, stamp, inspect, names, header, remove, removeEmpty, discard, discardJSON }

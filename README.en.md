@@ -23,6 +23,8 @@ Download the installer or portable build from [Releases](https://github.com/hand
 
 Basic editing needs no model downloads. For AI tools, choose Lightweight models (54.6 MiB) or High-detail models (185.4 MiB) in Settings → AI models. On the same page, choose separate folders for vision and Qwen weights and decide whether to move existing downloads. Windows Setup also offers both folders on first installation. The interface includes a searchable offline guide.
 
+Under **Model storage**, select your ComfyUI folder to reuse existing Qwen weights. Older links still work. **Move models** releases managed copies in the old folder after verifying the destination. **Don’t move** keeps the old files. Your own weights stay read-only. You can retry or remove damaged downloads in Settings. Windows uninstall clears only temporary files, caches and logs by default.
+
 Recommended: 16 GB RAM and an SSD for basic editing. Large RAW files and demanding AI features benefit from more memory and GPU resources. See the [hardware and models guide](docs/algorithms.md) for details.
 
 Author-tested hardware: Intel Core Ultra 7 265K, RTX 5070 Ti, and 32 GB DDR5 RAM; other hardware configurations have not been tested on physical machines.

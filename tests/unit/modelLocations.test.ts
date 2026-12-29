@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { mkdir, mkdtemp, readFile, writeFile, rename, readdir, lstat, realpath, link, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, dirname, parse } from 'node:path'
+import { Readable } from 'node:stream'
 import test, { type TestContext } from 'node:test'
 import { registry, applyInstaller, catalogs, ownedWeights } from '../../desktop/models/locations.cjs'
 import { cleanup, options } from '../../desktop/uninstall.cjs'
@@ -80,7 +81,7 @@ test('不迁移只读复用，旧文件、来源与私有文件不变；未知�
   assert.deepEqual(await readFile(join(dir, b.file)), data(b.id))
 })
 
-test('迁移部分缺失与全部已有，复用目标、保存旧副本，仅迁移托管项，重启后仍区分归属', async (t) => {
+test('迁移部分缺失与全部已有，复用目标并释放托管旧副本，重启后仍区分归属', async (t) => {
   const { dir, defaults, next, store, file, move, profile, install, signal } = await fixture(t)
   await file(defaults.models)
   await file(defaults.models, b)
@@ -94,15 +95,16 @@ test('迁移部分缺失与全部已有，复用目标、保存旧副本，仅�
   assert.equal((await lstat(join(dir, a.file))).nlink, 1)
   assert.equal((await lstat(join(dir, b.file))).ino, reused)
   await assert.rejects(lstat(src), { code: 'ENOENT' })
-  assert.deepEqual((await readdir(defaults.models)).sort(), ['private.jpg', b.file].sort())
+  assert.deepEqual(await readdir(defaults.models), ['private.jpg'])
   assert.equal(store.data.migration, undefined)
   const loaded = registry(profile, install)
   assert.equal(loaded.policy('models').owns(await inspectFile(join(dir, b.file), true)), false)
   assert.equal(loaded.policy('models').owns(await inspectFile(join(dir, a.file), true)), true)
   await file(next)
   await relocate(loaded, 'models', next, true, signal, rows)
-  assert.deepEqual(await readFile(join(dir, a.file)), data(a.id))
+  assert.deepEqual(await readdir(dir), [b.file])
   assert.deepEqual(await readdir(next), [a.file])
+  assert.equal(loaded.policy('models').owns(await inspectFile(join(next, a.file), true)), false)
 })
 
 test('拒绝同名异内容、根目录、应用和数据目录、两类互相嵌套及链接', async (t) => {
@@ -139,8 +141,25 @@ test('已有 ComfyUI 目录的固定权重只读复用，不在根目录制造�
     assert.equal(component.localBytes, undefined)
   }
   assert.deepEqual((await readdir(dir)).sort(), ['models', b.file].sort())
-  assert.deepEqual(await readdir(defaults.diffusion), [a.file])
+  assert.deepEqual(await readdir(defaults.diffusion), [])
   assert.equal(store.paths.models, defaults.models)
+  await weights.close()
+})
+
+test('迁回默认目录仍读取校验通过的 ComfyUI 子目录，清理旧托管副本后可直接使用', async t => {
+  const { dir, defaults, store, file, signal } = await fixture(t)
+  const home = defaults.diffusion
+  await file(home)
+  await relocate(store, 'diffusion', dir, true, signal, rows)
+  await file(join(home, a.folder))
+  const { checked } = await relocate(store, 'diffusion', home, true, signal, rows)
+  const weights = weightService({ directory: home, policy: store.policy('diffusion'), checked }, rows)
+  const [item] = (await weights.scan()).files
+  assert.equal(item.origin, 'external')
+  assert.equal(item.state, 'ready')
+  assert.deepEqual(await readdir(dir), [])
+  assert.deepEqual(await readdir(home), [a.folder])
+  await assert.rejects(weights.remove(a.id, 'file', assert.fail, assert.fail), /只读/)
   await weights.close()
 })
 
@@ -197,21 +216,224 @@ test('不迁移后可推理的自备视觉和千问文件，在设置清理和�
   for (const [path, contents] of protectedFiles) assert.deepEqual(await readFile(path), contents)
 })
 
-test('自选目录中原地改写的千问权重不再允许清理，同目录里另一份托管模型仍可按项清理', async (t) => {
+test('托管千问文件损坏可确认清理，已被替换的无归属文件只读，不再为删除通读权重', async (t) => {
   const { dir, defaults, store, file, signal } = await fixture(t)
   await file(defaults.diffusion, a)
   await file(defaults.diffusion, b)
   await relocate(store, 'diffusion', dir, true, signal, rows)
-  const user = Buffer.alloc(a.bytes, 7)
   const path = join(dir, a.file)
-  await writeFile(path, user)
+  const privateCopy = join(dir, b.file)
+  await rename(privateCopy, privateCopy + '.bak')
+  await writeFile(privateCopy, data(b.id))
   const weights = weightService({ directory: dir, policy: store.policy('diffusion') }, rows)
+  // Record a corrupt managed file after the write because Wine can change
+  // the creation timestamp when its contents change.
+  await writeFile(path, Buffer.alloc(a.bytes, 7))
+  store.policy('diffusion').record(path, await lstat(path, { bigint: true }))
   await weights.scan()
-  await assert.rejects(weights.remove(a.id, 'file', () => true, assert.fail), /管理|只读/)
-  assert.deepEqual(await readFile(path), user)
-  await weights.remove(b.id, 'file', () => true, () => {})
-  assert.deepEqual(await readdir(dir), [a.file])
+  await assert.rejects(weights.remove(b.id, 'file', () => true, assert.fail), /只读/)
+  await weights.remove(a.id, 'file', () => false, assert.fail)
+  const opened = t.mock.method(fs, 'open', assert.fail)
+  await weights.remove(a.id, 'file', () => true, () => {})
+  opened.mock.restore()
+  await assert.rejects(lstat(path), { code: 'ENOENT' })
+  assert.deepEqual(await readFile(privateCopy), data(b.id))
   await weights.close()
+})
+
+test('默认模型可原位修复、移除或重新下载，错误导入与下载中途被替换时保留旧文件', async (t) => {
+  const { defaults, store, file, next } = await fixture(t)
+  const dir = defaults.models
+  const source = join(next, a.file)
+  const dest = join(dir, a.file)
+  const damaged = Buffer.alloc(a.bytes)
+  await file(dir, a, damaged)
+  await file(next, a, damaged)
+  let race = false
+  const events: { broken?: boolean }[] = []
+  const local = createModelStore({ dir, policy: store.policy('models'),
+    onEvent: (event: { broken?: boolean }) => events.push(event),
+    manifest: [{ ...a, sources: [{ url: 'https://www.modelscope.cn/models/example/data', label: 'local' }] }],
+    transport: async () => {
+      if (race) await writeFile(dest, 'replaced')
+      return { status: 200, headers: {}, body: Readable.from([data(a.id)]) }
+    },
+  })
+  assert.equal((await local.list())[0].broken, true)
+  await assert.rejects(local.importFile(a.id, source), /校验/)
+  assert.equal(events.at(-1)?.broken, true)
+  assert.deepEqual(await readFile(dest), damaged)
+  await file(next)
+  const readers = t.mock.method(fs, 'open')
+  assert.equal((await local.importFile(a.id, source)).state, 'ready')
+  await local.path(a.id)
+  assert.equal(readers.mock.calls.filter(c => c.arguments[1] === 'r').length, 1)
+  readers.mock.restore()
+  assert.deepEqual(await readFile(dest), data(a.id))
+  await file(dir, a, damaged)
+  assert.equal((await local.install([a.id]))[0].state, 'ready')
+  await file(dir, a, damaged)
+  race = true
+  assert.equal((await local.install([a.id]))[0].state, 'error')
+  assert.equal(await readFile(dest, 'utf8'), 'replaced')
+  await local.remove(a.id)
+  assert.deepEqual(await readdir(dir), [])
+  await local.close()
+})
+
+test('视觉模型确认移除时保留被替换的成品和新出现的断点，异常断点不阻塞独立修复', async t => {
+  const { defaults, store, file, next } = await fixture(t)
+  const dir = defaults.models
+  const dest = join(dir, a.file)
+  const part = join(dir, '.' + a.file + '.part')
+  await file(dir, a, Buffer.from('damaged'))
+  const local = createModelStore({ dir, policy: store.policy('models'), manifest: rows })
+  await assert.rejects(local.remove(a.id, async () => {
+    await rename(dest, dest + '.backup')
+    await writeFile(dest, 'replacement')
+    await writeFile(part, 'private')
+    return true
+  }), /同名/)
+  assert.equal(await readFile(dest, 'utf8'), 'replacement')
+  assert.equal(await readFile(part, 'utf8'), 'private')
+  await rename(part, part + '.backup')
+  await mkdir(part)
+  await file(next)
+  assert.equal((await local.list())[0].broken, true)
+  assert.equal((await local.importFile(a.id, join(next, a.file))).state, 'ready')
+  await local.remove(a.id, () => true)
+  assert.equal((await lstat(part)).isDirectory(), true)
+  await assert.rejects(lstat(dest), { code: 'ENOENT' })
+  await local.close()
+})
+
+test('自选目录写入断点凭据时磁盘已满，不遗留无法续传的空文件，稍后可直接重试', async t => {
+  const { dir, store, move } = await fixture(t)
+  await move(dir, false)
+  const policy = store.policy('models')
+  const local = createModelStore({ dir, policy,
+    manifest: [{ ...a, sources: [{ url: 'https://www.modelscope.cn/models/example/data', label: 'local' }] }],
+    transport: async () => ({ status: 200, headers: {}, body: Readable.from([data(a.id)]) }),
+  })
+  const full = t.mock.method(policy, 'record', () => { throw Object.assign(Error(), { code: 'ENOSPC' }) })
+  assert.match((await local.install([a.id]))[0].error, /空间/)
+  assert.deepEqual(await readdir(dir), [])
+  full.mock.restore()
+  assert.equal((await local.install([a.id]))[0].state, 'ready')
+  await local.close()
+})
+
+test('既有 ComfyUI 关联可选作千问主目录，嵌套权重跨中断恢复不归应用所有', async t => {
+  const { dir, defaults, store, file, profile, install, signal } = await fixture(t)
+  const library = join(dir, 'models')
+  const nested = join(library, a.folder)
+  await file(nested)
+  await file(defaults.diffusion)
+  const src = join(defaults.diffusion, a.file)
+  const dest = join(nested, a.file)
+  await writeFile(join(profile, 'generation.json'), JSON.stringify({ external: library }))
+  assert.equal(store.target('diffusion', library), library)
+  assert.throws(() => store.target('models', library))
+  assert.throws(() => store.target('diffusion', nested))
+  const unlink = fs.unlink
+  const locked = t.mock.method(fs, 'unlink', async (name: string) => {
+    if (name === src) throw Object.assign(Error(), { code: 'EBUSY' })
+    return unlink(name)
+  })
+  const copied = t.mock.method(fs, 'copyFile', assert.fail)
+  const { retained } = await relocate(store, 'diffusion', dir, true, signal, rows)
+  assert.equal(retained, true)
+  assert.equal(copied.mock.callCount(), 0)
+  assert.deepEqual(store.data.owned, [])
+  locked.mock.restore()
+  await recover(registry(profile, install), { diffusion: rows })
+  assert.deepEqual(await readdir(defaults.diffusion), [])
+  assert.deepEqual(await readFile(dest), data(a.id))
+})
+
+test('复用已有目标时，提交前中断和目标被替换均保留旧副本与目标', async t => {
+  const { dir, defaults, store, file, profile, install, move } = await fixture(t)
+  await file(defaults.models)
+  await file(dir)
+  const src = join(defaults.models, a.file)
+  const dest = join(dir, a.file)
+  const original = store.save
+  const block = t.mock.method(store, 'save', patch => {
+    if (patch.paths) throw Error('interrupted')
+    original(patch)
+  })
+  await assert.rejects(move(), /interrupted/)
+  assert.deepEqual(await readFile(src), data(a.id))
+  assert.deepEqual(await readFile(dest), data(a.id))
+  block.mock.restore()
+  const unlink = fs.unlink
+  const busy = t.mock.method(fs, 'unlink', async name => {
+    if (name === src) throw Error('busy')
+    return unlink(name)
+  })
+  assert.ok((await move()).retained)
+  busy.mock.restore()
+  await writeFile(dest, 'private')
+  await recover(registry(profile, install), { models: rows })
+  assert.deepEqual(await readFile(src), data(a.id))
+  assert.equal(await readFile(dest, 'utf8'), 'private')
+})
+
+test('只在勾选模型时清理有凭据的视觉和千问断点，旧位置和目标中的私人同名文件不动', async t => {
+  const { dir, next, defaults, store, file, profile, install } = await fixture(t)
+  const previous = { ...catalogs }
+  t.after(() => { Object.assign(catalogs, previous) })
+  Object.assign(catalogs, { models: rows, diffusion: rows })
+  const part = (row = a) => '.' + row.file + '.part'
+  const paths = { models: dir, diffusion: next }
+  const keep = []
+  for (const kind of ['models', 'diffusion'] as const) {
+    for (const folder of [defaults[kind], paths[kind]]) {
+      await mkdir(folder, { recursive: true })
+      const name = join(folder, part())
+      await writeFile(name, 'partial')
+      store.policy(kind, folder).record(name, await lstat(name, { bigint: true }))
+      const other = join(folder, part(b))
+      await writeFile(other, 'private')
+      keep.push(other)
+    }
+  }
+  store.save({ paths })
+  const replaced = join(dir, part())
+  await rename(replaced, replaced + '.bak')
+  await writeFile(replaced, 'private')
+  keep.push(replaced)
+  const run = (flags: string) => cleanup({ profile, install,
+    choices: options(['ImageStride.exe', '--imagestride-uninstall=' + flags], '2052'), confirm: assert.fail })
+  await run('100')
+  assert.equal((await ownedWeights(profile, install)).filter(r => r.partial).length, 3)
+  assert.ok(await run('010'))
+  for (const root of [defaults.models, defaults.diffusion, next])
+    await assert.rejects(lstat(join(root, part())), { code: 'ENOENT' })
+  for (const name of keep) assert.equal(await readFile(name, 'utf8'), 'private')
+})
+
+test('真实下载中断后，默认目录断点有创建凭据，只有模型清理会移除它', async t => {
+  const { profile, install, defaults, store } = await fixture(t)
+  const dir = defaults.models
+  const previous = catalogs.models
+  t.after(() => { catalogs.models = previous })
+  catalogs.models = [a]
+  const local = createModelStore({ dir, policy: store.policy('models'),
+    manifest: [{ ...a, sources: [{ url: 'https://www.modelscope.cn/models/example/data', label: 'local' }] }],
+    transport: async () => ({ status: 200, headers: {}, body: Readable.from([Buffer.from('prefix')]) }),
+  })
+  const [state] = await local.install([a.id])
+  assert.equal(state.state, 'error')
+  assert.equal(state.received, 6)
+  await local.close()
+  const path = join(dir, '.' + a.file + '.part')
+  const run = (flags: string) => cleanup({ profile, install, confirm: assert.fail,
+    choices: options(['ImageStride.exe', '--imagestride-uninstall=' + flags], '2052') })
+  await run('100')
+  assert.equal(await readFile(path, 'utf8'), 'prefix')
+  assert.ok(await run('010'))
+  await assert.rejects(lstat(path), { code: 'ENOENT' })
 })
 
 test('强制 EXDEV 复制后校验，磁盘不足不提交，取消后可重试', async (t) => {
