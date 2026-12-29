@@ -4,7 +4,7 @@ const path = require('node:path')
 const fs = require('node:fs')
 const { DatabaseSync } = require('node:sqlite')
 const { randomUUID } = require('node:crypto')
-const { openLibrary } = require('../library.cjs')
+const { openLibrary, rawCacheLimit } = require('../library.cjs')
 const { thumbnailBase } = require('../thumbnail-url.mjs')
 const { decode } = require('../thumbnails.cjs')
 const { createDestinations } = require('./destinations.cjs')
@@ -99,6 +99,16 @@ function workspace(db, filename, layout, raw, compact, startup) {
   const options = { raw, compact, startup, pending: new Map(), samples: new Map() }
   const covers = new Map()
   let current, draft, exporting
+  let rawBudget = rawCacheLimit(compact)
+  function resizeRawCache(bytes = rawBudget) {
+    if (!Number.isSafeInteger(bytes) || bytes < 0) return
+    rawBudget = Math.min(bytes, rawCacheLimit(compact))
+    // A previous project kept open by a background export shares the cap.
+    const other = exporting && exporting.owner !== current
+    const share = other ? Math.floor(rawBudget / 2) : 0
+    if (other) exporting.owner.resizeRawCache(share)
+    current.resizeRawCache(rawBudget - share)
+  }
   let standby = true
   function legacyLibrary() {
     return openLibrary(filename, raw, compact, startup, { ...options, canSweep: () => false })
@@ -226,6 +236,7 @@ function workspace(db, filename, layout, raw, compact, startup) {
     }
     await current.close()
     current = target
+    resizeRawCache()
     standby = false
     return pack(snapshot)
   }
@@ -249,6 +260,7 @@ function workspace(db, filename, layout, raw, compact, startup) {
       throw error
     }
     current = target
+    resizeRawCache()
     target.activated()
     standby = false
     if (prev !== exporting?.owner) await Promise.resolve(prev.close()).catch(() => {})
@@ -410,6 +422,7 @@ function workspace(db, filename, layout, raw, compact, startup) {
       try { return await open(row.file, row) } catch {
         await current.close()
         current = idleLibrary()
+        resizeRawCache()
         standby = true
       }
     }
@@ -435,6 +448,7 @@ function workspace(db, filename, layout, raw, compact, startup) {
       const previous = exporting
       previous?.owner.prepareExport(null, 0)
       exporting = undefined
+      resizeRawCache()
       if (previous && previous.owner !== current) await previous.owner.close()
     }
   }
@@ -465,7 +479,7 @@ function workspace(db, filename, layout, raw, compact, startup) {
   }
 
   const api = {
-    exportOwner, recordExports,
+    exportOwner, recordExports, resizeRawCache,
     prepareExport(id, limit) {
       if (id !== null && (exporting ? !exporting.photos.has(id) : current.file)) return
       const owner = exporting?.owner ?? current

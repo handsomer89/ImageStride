@@ -654,7 +654,12 @@ test('切换项目后批量导出只查询原项目授权的 RAW 缓存', async 
   ws.suggest(undefined, '另一个')
   await ws.createDraft('另一个', [])
   assert.deepEqual(await ws.cachedExportRaws(requests), [photos[0].id])
-  assert.equal(await ws.read(photos[0].id, 0, false, false, undefined, true), original)
+  // One frame across two projects leaves less than a frame for the old owner.
+  ws.resizeRawCache(original.length)
+  assert.deepEqual(await ws.cachedExportRaws(requests), [])
+  ws.resizeRawCache(0)
+  assert.deepEqual(await ws.cachedExportRaws(requests), [])
+  assert.deepEqual(await ws.read(photos[0].id, 0, false, false, undefined, true), original)
   await ws.exportOwner()
   assert.deepEqual(await ws.cachedExportRaws(requests), [])
 })

@@ -63,6 +63,7 @@ else if (location.href === 'stride://editor/index.html')
     limitDetail: process.argv.includes('--studio-limit-detail'),
     memoryProfile: process.argv.find((a) => a.startsWith('--studio-profile='))?.split('=')[1] ?? 'auto',
     previewMemory: () => call('previewMemory'),
+    resizeRawCache: bytes => call('resizeRawCache', bytes),
     setMemoryProfile: (profile) => call('setMemoryProfile', profile),
     modelList: () => call('modelList'),
     storageUsage: () => call('storageUsage'),

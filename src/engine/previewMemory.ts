@@ -82,6 +82,15 @@ export function smoothMemory(previous: Memory | undefined, sample?: Memory): Mem
   return { ramGiB: sample.ramGiB, availableGiB: Math.min(sample.ramGiB, sample.availableGiB, ceiling) }
 }
 
+// Ordinary RAW PNGs are optional. Quantize like the effects cache to avoid
+// IPC on every small change in available RAM. The main process caps both projects.
+export function rawDecodeBudget(memory: Memory | undefined, working: number, background: boolean) {
+  const step = 8 * 1024 ** 2
+  const share = previewHeadroom(memory, working) * 0.05
+  const cap = (background ? 128 : 256) * 1024 ** 2
+  return Math.floor(Math.min(background ? share / 3 : share, cap) / step) * step
+}
+
 export function effectBudget(memory: Memory | undefined, working: number, background: boolean) {
   // Optional passes only. Keep room for the actual frame and transient buffers.
   const room = background ? 0 : previewHeadroom(memory, working)

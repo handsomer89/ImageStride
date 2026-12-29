@@ -7,7 +7,7 @@ import { windowDemand, workingEdge } from '../engine/displayDemand'
 import { previewEdge, type Memory } from '../engine/analysisSize'
 import { monitor } from './previewMonitor'
 import { resizeLayerCache } from '../engine/layers'
-import { effectBudget } from '../engine/previewMemory'
+import { effectBudget, rawDecodeBudget } from '../engine/previewMemory'
 import { gpuInfo } from '../engine/gpu'
 import { pointwise } from '../engine/pointwise'
 import { applyNetwork } from '../engine/develop/neural'
@@ -288,6 +288,7 @@ export function usePhoto(
     const memory = await desktop?.previewMemory?.().catch(() => undefined)
     return pressure.current === state ? memory : undefined
   }, [])
+  const lastRawBudget = useRef<number | undefined>(undefined)
   useEffect(() => monitor?.((memory, workingBytes, background) => {
     latestMemory.current = memory
     const state = pressure.current
@@ -301,6 +302,11 @@ export function usePhoto(
     const { bytes, limit } = previewCacheBudget(memory, compact, economy, workingBytes, background)
     cache.resize(bytes, limit)
     resizeLayerCache(effectBudget(memory, workingBytes, background).layers)
+    const budget = rawDecodeBudget(memory, workingBytes, background)
+    if (desktop?.resizeRawCache && budget !== lastRawBudget.current) {
+      lastRawBudget.current = budget
+      void desktop.resizeRawCache(budget).catch(() => { lastRawBudget.current = undefined })
+    }
   }), [cache, compact, economy])
   const idle = strip?.idle && visible && !draft && !overlay && !compare && !notice && !!original && !waiting
   useEffect(() => {

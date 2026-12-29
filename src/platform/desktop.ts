@@ -67,6 +67,7 @@ export type DesktopBridge = ModelBridge & {
   limitDetail?: boolean
   memoryProfile: MemoryProfile
   previewMemory: () => Promise<{ ramGiB: number; availableGiB: number }>
+  resizeRawCache?: (bytes: number) => Promise<void>
   setMemoryProfile: (profile: MemoryProfile) => Promise<MemoryProfile>
   exportOwner?: (id?: string, ids?: string[]) => Promise<void>
   prepareExport?: (id: string | null, limit: number) => Promise<void>

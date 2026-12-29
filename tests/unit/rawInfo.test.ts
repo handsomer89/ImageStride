@@ -146,6 +146,7 @@ test('自动高清只借用原文件同一档位已完成的 RAW 解码，不排
     },
   }
   const lib = openLibrary(':memory:', decoder, true)
+  lib.resizeRawCache(26) // Each of the three fixture variants uses 12–13 bytes.
   try {
     const [{ id }] = await lib.scan([file])
     const borrow = (level = 0, recover = false) => lib.read(id, level, recover, true)
@@ -177,6 +178,48 @@ test('自动高清只借用原文件同一档位已完成的 RAW 解码，不排
   }
 })
 
+test('普通 RAW 按字节收缩，回收不打断在途解码或清除相机信息', async t => {
+  const dir = await folder(t)
+  const files = ['a', 'b', 'c', 'd', 'e'].map(name => join(dir, name + '.nef'))
+  for (const file of files) await writeFile(file, 'raw')
+  const started = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>()
+  let jobs = 0
+  const lib = openLibrary(':memory:', {
+    rawExtensions,
+    async decodeRaw(file: string, _level: number, notify: (data: object) => void) {
+      jobs++
+      notify({ iso: 400 })
+      if (file === files[4]) { started.resolve(); await resume.promise }
+      return Buffer.alloc(file === files[3] ? 10 : 3)
+    },
+  }, true, { discard() {}, idle() {}, configure: async () => ({ enabled: false }) })
+  try {
+    const photos = await lib.scan(files)
+    lib.save(project(photos.map(p => ({ ...p, raw: true, thumb: thumbnail }))))
+    const [a,b,c,d,e] = photos.map(p => p.id)
+    const cached = () => lib.cachedExportRaws(photos.map(({ id }) => ({ id, fbdd: 0, recover: false })))
+    lib.resizeRawCache(9)
+    for (const id of [a,b,c,d]) await lib.read(id)
+    assert.deepEqual(await cached(), [a,b,c]) // Not capped at two. An oversize frame bypasses the cache.
+    await lib.read(b)
+    lib.resizeRawCache(6)
+    assert.deepEqual(await cached(), [a,b]) // Selected A, then the last used B.
+    const pending = lib.read(e)
+    await started.promise
+    lib.resizeRawCache(0)
+    assert.deepEqual(await cached(), [])
+    resume.resolve()
+    assert.equal((await pending).length, 3)
+    assert.deepEqual(lib.cameraInfo(a), { iso: 400 })
+    assert.deepEqual(lib.cameraInfo(e), { iso: 400 })
+    lib.resizeRawCache(9)
+    assert.deepEqual(await cached(), [])
+    assert.equal(jobs, 5)
+    await lib.read(e)
+    assert.deepEqual(await cached(), [e])
+  } finally { resume.resolve(); await lib.close() }
+})
+
 test('批量导出只借原件、档位和解码器都匹配的完成帧，冷读不挤占编辑缓存', async t => {
   const dir = await folder(t)
   const files = ['a.nef', 'b.nef', 'c.nef'].map(name => join(dir, name))
@@ -196,6 +239,7 @@ test('批量导出只借原件、档位和解码器都匹配的完成帧，冷�
   }, true)
   try {
     const [a, b, c] = await lib.scan(files)
+    lib.resizeRawCache(6) // Two three-byte frames.
     const copy = lib.copy(a.id)
     const request = (id: string, fbdd = 1, recover = true) => ({ id, fbdd, recover })
     const output = (id: string) => lib.read(id, 1, true, false, undefined, true)
@@ -358,6 +402,7 @@ test('项目加载不触发解码，触发后保留元数据，切换虚拟副�
     library.save(project([{ ...entry, thumb: thumbnail }]))
     library.close()
     library = openLibrary(db, decoder, true)
+    library.resizeRawCache(12) // Two six-byte variants of the same source.
     assert.equal(library.load().projects[0].photos[0].camera, undefined)
     assert.equal(calls.length, 0)
     const a = entry.id,

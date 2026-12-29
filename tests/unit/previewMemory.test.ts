@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import test from 'node:test'
-import { effectBudget, memoryMonitor, reservePreviewMemory, smoothMemory } from '../../src/engine/previewMemory.ts'
+import { rawDecodeBudget, effectBudget, memoryMonitor, reservePreviewMemory, smoothMemory } from '../../src/engine/previewMemory.ts'
 
 const memory = (availableGiB: number) => ({ ramGiB: 16, availableGiB })
 test('memory pressure shrinks immediately, grows slowly, and invalid readings fail closed', () => {
@@ -14,6 +14,16 @@ test('memory pressure shrinks immediately, grows slowly, and invalid readings fa
     assert.deepEqual(budget, { layers: 0, effects: 0 })
   }
   assert.deepEqual(effectBudget(memory(15), 0, false), { layers: 96 * 1024 ** 2, effects: 192 * 1024 ** 2 })
+})
+
+test('普通 RAW 预算响应保留水位、前台预约和后台状态', () => {
+  const GiB = 1024 ** 3
+  const normal = rawDecodeBudget(memory(6), 0, false)
+  assert.ok(normal > rawDecodeBudget(memory(6), GiB, false))
+  assert.ok(normal > rawDecodeBudget(memory(6), 0, true))
+  assert.equal(rawDecodeBudget(memory(2), GiB, false), 0)
+  assert.equal(rawDecodeBudget({ ramGiB: 32, availableGiB: 3 }, 0, false), 0)
+  assert.equal(rawDecodeBudget(undefined, 0, false), 0)
 })
 
 test('regular and precision subscribers share a sample and respect reservations made during IPC', async () => {

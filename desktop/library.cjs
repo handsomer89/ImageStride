@@ -18,6 +18,8 @@ function reference(payload) {
   return assetId(createHash('sha256').update(payload).digest('hex'))
 }
 
+const rawCacheLimit = compact => (compact ? 96 : 256) * 1024 ** 2
+
 function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, indexRaw, expectedRawVariant }, compact = false, startup, options = {}) {
   const db = options.db ?? new DatabaseSync(filename)
   db.exec(`
@@ -154,7 +156,22 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     const data = captures.get(rawLinks.get(id))?.camera
     return data && { ...data }
   }
-  let cachedBytes = 0
+  let cachedBytes = 0, rawBudget = rawCacheLimit(compact)
+  function resizeRawCache(bytes) {
+    rawBudget = bytes
+    if (cachedBytes > rawBudget) trimRawCache()
+  }
+  function trimRawCache() {
+    // Evict only completed PNGs. Keep the selected variant last if it fits.
+    // Raw links, metadata and pending borrowers have independent lifetimes.
+    const selected = focused && rawLinks.get(focused.id)
+    for (const [key, item] of raws) {
+      if (!item.bytes) continue
+      if (selected && item.source === selected && item.mode === focused.mode && item.bytes <= rawBudget) continue
+      retire(key)
+      if (cachedBytes <= rawBudget) break
+    }
+  }
   function retire(id) {
     const entry = raws.get(id)
     if (entry) cachedBytes -= entry.bytes
@@ -626,15 +643,10 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
           raws.set(actual, entry)
         }
         entry.bytes = bytes.length
-        cachedBytes += entry.bytes
-        let slots = raws.size
-        for (const item of raws.values()) if (item.exportOnly) slots--
-        for (const [key, item] of raws) {
-          if (cachedBytes <= (compact ? 96 : 256) * 1024 * 1024 && slots <= (compact ? 2 : 5)) break
-          if (item.bytes) {
-            retire(key)
-            slots--
-          }
+        if (entry.bytes > rawBudget) raws.delete(actual)
+        else {
+          cachedBytes += entry.bytes
+          if (cachedBytes > rawBudget) trimRawCache()
         }
       }
       return bytes
@@ -701,6 +713,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     reveal: id => embedded && (pending.get(id)?.png || embedded.get(id)) ? filename : original(id),
     originalAvailable,
     cachedExportRaws,
+    resizeRawCache,
     prepareExport,
     copy,
     read,
@@ -725,4 +738,4 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     },
   }
 }
-module.exports = { openLibrary }
+module.exports = { openLibrary, rawCacheLimit }

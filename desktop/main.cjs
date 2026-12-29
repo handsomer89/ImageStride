@@ -140,6 +140,7 @@ function bridge(setProfile, moveInspector, rawCache, cache) {
     ...storage.handlers,
     moveInspector,
     setMemoryProfile: setProfile,
+    resizeRawCache: catalog.resizeRawCache,
     previewMemory: () => {
       const ramGiB = os.totalmem() / 1024 ** 3
       const availableGiB = Math.min(ramGiB, os.freemem() / 1024 ** 3)
