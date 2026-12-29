@@ -122,10 +122,7 @@ test('只读取固定压缩流并核验整包和每个库的 SHA 与长度，损
     files: { lib: { ...spec.files.lib, sha256: 'invalid' } } } }))
   assert.deepEqual(await readdir(profile), [])
   await install(dir, options)
-  const reads = t.mock.method(require('node:fs'), 'createReadStream')
   assert.equal(await verify(dir, spec), join(dir, 'lib'))
-  assert.equal(await verify(dir, spec), join(dir, 'lib'))
-  assert.equal(reads.mock.callCount(), 1)
   await assert.rejects(verify(dir, spec, AbortSignal.abort()))
   assert.deepEqual(await readdir(dir), ['lib'])
   await writeFile(join(dir, 'extra'), 'untrusted')
@@ -133,6 +130,36 @@ test('只读取固定压缩流并核验整包和每个库的 SHA 与长度，损
   await rm(join(dir, 'extra'))
   await writeFile(join(dir, 'lib'), Buffer.alloc(bytes.length))
   await assert.rejects(verify(dir, spec))
+})
+
+test('同一时间片内等长改写 CUDA 库仍会复验，稳定后未变的组件只读取一次', async t => {
+  const dir = await temporary(t)
+  const lib = join(dir, 'lib')
+  const bytes = Buffer.alloc(64 * 1024, 7)
+  const spec = { library: 'lib', files: { lib: {
+    bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'),
+  } } }
+  await writeFile(lib, bytes)
+  const fs = require('node:fs')
+  const inspect = fs.promises.lstat
+  const stamp = await inspect(lib, { bigint: true })
+  // Reproduce a coarse filesystem clock without sleeping. Both writes
+  // report the same file ID, size and timestamps, even on later inspection.
+  t.mock.method(fs.promises, 'lstat', (file: string, options: unknown) =>
+    file === lib ? Promise.resolve(stamp) : inspect(file, options))
+  let now = Number(stamp.mtimeMs)
+  t.mock.method(Date, 'now', () => now)
+  const reads = t.mock.method(fs, 'createReadStream')
+  assert.equal(await verify(dir, spec), lib)
+  const changed = Buffer.from(bytes)
+  changed[12345]++
+  await writeFile(lib, changed)
+  now += 10_000
+  await assert.rejects(verify(dir, spec), /ORT integrity/)
+  await writeFile(lib, bytes)
+  assert.equal(await verify(dir, spec), lib)
+  assert.equal(await verify(dir, spec), lib)
+  assert.equal(reads.mock.callCount(), 3)
 })
 
 test('无设备、未确认与取消均不启用 CUDA，安装过程阻止更新，成功后重新探测', { skip: !asset }, async (t) => {

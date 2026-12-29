@@ -133,9 +133,12 @@ test('跨盘优先相对原片，虚拟副本继承；同名错片回退，缓�
   assert.equal(snapshot.projects[0].photos.length, 2)
   assert.ok(!JSON.stringify(snapshot).includes(first))
   assert.equal(reads, 0, '打开项目不探测任何原片')
+  const later = Date.now() + 10_000
+  const clock = t.mock.method(Date, 'now', () => later)
   assert.equal(current.original(photo.id), next)
   assert.equal(current.original(copy.id), next)
   assert.equal(reads, 48 * 1024, '副本共用固定抽样')
+  clock.mock.restore()
   await writeFile(next, wrong)
   assert.equal(current.original(photo.id), previous)
   await writeFile(previous, wrong)
@@ -148,6 +151,34 @@ test('跨盘优先相对原片，虚拟副本继承；同名错片回退，缓�
   assert.equal(current.db.prepare('SELECT count(*) n FROM original_paths_v1').get().n, 0)
   assert.deepEqual(await readFile(next), bytes)
   assert.deepEqual(await readFile(previous), wrong)
+})
+
+test('同一时间片内同尺寸错片和恢复都要重新抽样，副本不复用过期结果', async t => {
+  const { first, library, add } = await fixture(t)
+  const photo = await add('还原.jpg')
+  const copy = { ...photo, id: library.copy(photo.id), copyOf: photo.id }
+  library.save(content([photo, copy]))
+  const file = join(first, photo.name)
+  // A coarse filesystem clock can give an in-place rewrite both the
+  // same mtime and the same ctime. Keep the real file ID and size.
+  const stamp = BigInt(Date.now()) * 1_000_000n
+  let now = Number(stamp / 1_000_000n)
+  t.mock.method(Date, 'now', () => now)
+  for (const method of ['lstatSync', 'fstatSync'] as const) {
+    const stat = fs[method]
+    t.mock.method(fs, method, (...args: unknown[]) => {
+      const result = Reflect.apply(stat, fs, args)
+      if (result?.size === BigInt(bytes.length))
+        Object.assign(result, { mtimeNs: stamp, ctimeNs: stamp })
+      return result
+    })
+  }
+  assert.equal(library.original(copy.id), file)
+  await writeFile(file, wrong)
+  assert.equal(library.originalAvailable(photo.id), false)
+  await writeFile(file, bytes)
+  now += 10_000
+  assert.ok(bytes.equals(await library.read(copy.id)))
 })
 
 test('跨平台仅解析安全的相对引用，损坏路径、链接和异系统绝对路径不会被采用', async (t) => {
