@@ -71,6 +71,9 @@ export async function verifyDirectoryGuard(root, compile, work, compileOnly) {
       'resources/elevate.exe',
       'resources/app-update.yml',
     ])
+    await fixture('split', [...app.map(file => 'app/' + file), 'models/keep', 'diffusion/keep', 'engines/keep', 'cache/keep'])
+    await fixture('leftovers', ['models/keep', 'engines/keep'])
+    await fixture('flat-data', [...app, 'models/keep'])
     await fixture('detached', app)
     await fixture('extra', [...app, '原片.jpg'])
     await fixture('nested', [...app, 'resources/licenses/照片.jpg'])
@@ -153,7 +156,14 @@ Function .onInit
   #{ElseIf} $0 == "all"
     StrCpy $installMode "all"
     StrCpy $perMachineInstallationFolder "$EXEDIR\ImageStride 安装目录\existing"
+  #{ElseIf} $0 == "split"
+  #{OrIf} $0 == "slot"
+    StrCpy $PerUserInstallationFolder "$EXEDIR\ImageStride 安装目录\split\app"
+    #{If} $0 == "slot"
+      StrCpy $INSTDIR "$PerUserInstallationFolder"
+    #{EndIf}
   #{ElseIf} $0 == "existing"
+  #{OrIf} $0 == "flat-data"
   #{OrIf} $0 == "extra"
   #{OrIf} $0 == "nested"
   #{OrIf} $0 == "aliased"
@@ -168,6 +178,9 @@ Function .onInit
   FileClose $3
 FunctionEnd
 Section
+  FileOpen $3 "$EXEDIR\slot.log" w
+  FileWriteUTF16LE $3 "$INSTDIR"
+  FileClose $3
   SetErrorLevel 0
 SectionEnd`
   const build = (name, text) => {
@@ -185,6 +198,10 @@ SectionEnd`
       'new',
       'empty',
       'existing',
+      'split',
+      'slot',
+      'leftovers',
+      'flat-data',
       'old',
       'all',
       'other',
@@ -210,9 +227,11 @@ SectionEnd`
       if (result.error) throw result.error
       assert.equal(
         result.status,
-        ['new', 'empty', 'existing', 'old', 'all'].includes(name) ? 0 : 32,
+        ['new', 'empty', 'existing', 'split', 'slot', 'leftovers', 'old', 'all'].includes(name) ? 0 : 32,
         '目录保护 ' + name + ' ' + (await readFile(join(work, 'guard.log'), 'utf16le')),
       )
+      if (!result.status) assert.equal(await readFile(join(work, 'slot.log'), 'utf16le'),
+        join(sandbox, name === 'slot' ? 'split' : name, 'app'))
     }
     assert.equal(
       await readFile(join(sandbox, 'nested', 'resources', 'licenses', '照片.jpg'), 'utf8'),

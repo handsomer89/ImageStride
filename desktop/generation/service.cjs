@@ -8,7 +8,7 @@ const { isUint8Array } = require('node:util/types')
 const { isPng, sameFile } = require('../exports.cjs')
 const { createAssets } = require('./assets.cjs')
 const { absorbs } = require('../models/locations.cjs')
-const { localPath, token } = require('./weights/files.cjs')
+const { localPath, token, inside } = require('./weights/files.cjs')
 const { findRuntime } = require('./runtime.cjs')
 const { createEngines } = require('./engines.cjs')
 const {
@@ -156,11 +156,11 @@ function createGeneration({
   detect = () => (detecting ??= detectHardware()),
 }) {
   const base = app.getPath('userData')
-  const managed = path.join(base, 'engines')
+  const { root = base, cache = base } = locations?.layout ?? {}
+  const managed = [root, base].map(dir => path.join(dir, 'engines'))
   function weightFolder(dir) {
     const folder = localPath(dir)
-    const rel = path.relative(managed, folder)
-    if (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep))
+    if (managed.some(dir => inside(dir, folder)))
       throw Error('请将模型权重存放在专用引擎目录之外。')
     return folder
   }
@@ -172,7 +172,7 @@ function createGeneration({
   const packs = targetPlatform.rows
   const engines = createEngines({
     rows: packs,
-    base,
+    base: root, previous: base,
     resources: app.isPackaged ? path.dirname(script) : undefined,
     notify: publish,
   })
@@ -461,7 +461,7 @@ function createGeneration({
     const key = signature(hardware, next)
     if (action !== 'useEngine' || !prior.checked || prior.disabled) {
       const result = await engines.probe(target, next.edition, async (signal) => {
-        const folder = await safeDirectory(base, 'generation-temp')
+        const folder = await safeDirectory(cache, 'generation-temp')
         return probe({ runtime: { ...next, integrated: shared(hardware, target) }, script, folder, signal })
       })
       if (!result) return
@@ -476,6 +476,34 @@ function createGeneration({
     // supported one. A weight download still needs its own exact byte quote.
     const variant = blockReason(current, prefs.variant) ? (current.int8 ? 'turbo' : 'turbo4') : prefs.variant
     await save({ device: target, edition: next.edition, checks, variant })
+  }
+  async function reinstall(edition) {
+    await ready()
+    return changeSettings(async () => {
+      const target = device() === 'cpu' ? 'cpu' : edition
+      const blocked = unavailable(hardware, target)
+      if (blocked) throw Error(blocked)
+      await engines.reinstall(target, edition, async (pack, folder, bytes) => {
+        const answer = await dialog.showMessageBox(win, {
+          type: 'question', title: tr('存储管理'),
+          message: tr('重装生成引擎并在验证后清理旧引擎？'),
+          detail: [pack.name, folder, tr('仅下载引擎 · {0} MiB', Math.ceil(bytes / 2 ** 20))].join('\n'),
+          buttons: [tr('取消'), tr('重新安装')], defaultId: 0, cancelId: 0, noLink: true,
+        })
+        if (answer.response !== 1 || closed) return false
+        await pool.release()
+        return true
+      }, async (runtime, signal) => {
+        const folder = await safeDirectory(cache, 'generation-temp')
+        const result = await probe({ runtime: { ...runtime, integrated: shared(hardware, target) }, script, folder, signal })
+        signal.throwIfAborted()
+        const check = { ...result, signature: signature(hardware, runtime) }
+        const status = compatibility(hardware, target, runtime, check)
+        if (status.disabled || !status.checked) throw Error(status.reason || '生成引擎验证失败，已保留旧引擎。')
+        if (selected()?.edition === edition) await save({ checks: { ...prefs.checks, [target]: check } })
+        return true
+      })
+    })
   }
   async function changeModelSetting(action, variant) {
     if (action === 'release') {
@@ -525,13 +553,13 @@ function createGeneration({
       const weights = await assets.resolve(request.plan.variant)
       job.controller.signal.throwIfAborted()
       const root = await findRuntime(
-        managed,
+        path.dirname(path.dirname(runtime.root)),
         packs.find((p) => p.id === runtime.edition),
       )
       job.controller.signal.throwIfAborted()
       if (!root || root.root !== runtime.root || root.python !== runtime.python || root.seal !== runtime.seal)
         throw Error('生成环境已改变，请在生成模型设置中重新检查引擎。')
-      const folder = await safeDirectory(base, 'generation-temp')
+      const folder = await safeDirectory(cache, 'generation-temp')
       job.controller.signal.throwIfAborted()
       await beforeRun?.()
       job.controller.signal.throwIfAborted()
@@ -573,6 +601,8 @@ function createGeneration({
     get busy() {
       return !!(active || assets?.snapshot().busy || engines.busy || settingsPending || pool.snapshot().busy)
     },
+    previousEngines: engines.previous,
+    reinstall,
     async reload(checked) {
       if (assets) {
         await reload(checked)

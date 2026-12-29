@@ -47,8 +47,4 @@ function discard(file, valid) {
   if (info && valid(info)) remove(file, info)
 }
 
-function discardJSON(file, valid) {
-  discard(file, info => info.size <= 2n ** 21n && valid(JSON.parse(fs.readFileSync(file, 'utf8'))))
-}
-
-module.exports = { ensure, stamp, inspect, names, header, remove, removeEmpty, discard, discardJSON }
+module.exports = { ensure, stamp, inspect, names, header, remove, removeEmpty, discard }

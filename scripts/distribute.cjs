@@ -39,6 +39,8 @@ async function main() {
   const keyPath = process.env.IMAGESTRIDE_UPDATE_PUBLIC_KEY
   const key = keyPath ? publicPem(await readFile(keyPath, 'utf8')) : null
   assert.equal(metadata.imageStrideUpdateKey ?? null, key, '打包后的更新公钥与构建配置不符')
+  // Keep the archive flat for the shipped 1.1.0 updater. The first launch
+  // nests this verified package under app before creating resource folders.
   // Only the final portable ZIP receives the inventory. NSIS has already
   // built its own immutable directory guard and does not consume this file.
   await writeFile(join(app, inventory), await describe(app, version))

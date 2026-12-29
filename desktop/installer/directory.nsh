@@ -1,5 +1,5 @@
 ; Validate before starting an old uninstaller or writing application files.
-; NSIS removes the whole program directory on upgrade and on uninstall.
+; Only the program slot is registered with NSIS and recursively removed.
 ; Every candidate is read-only here. Do not use a manifest from that path.
 !ifdef BUILD_UNINSTALLER
   !define IS_PREFIX "un."
@@ -140,6 +140,55 @@ Function ${IS_PREFIX}ISValidate
 FunctionEnd
 
 !ifndef BUILD_UNINSTALLER
+  ; The wizard and /D select the resource root. An installed copy already
+  ; points to its program slot. Never pass the resource root to uninstall.
+  Function ISDestination
+    StrCpy $0 "$ISCandidate" 4 -4
+    ${If} $0 == "\app"
+      ${If} $ISCandidate == $PerUserInstallationFolder
+      ${OrIf} $ISCandidate == $perMachineInstallationFolder
+        Call ISValidate
+        Return
+      ${EndIf}
+    ${EndIf}
+
+    ; A flat 1.1.0 installation must pass the full old guard before its
+    ; uninstaller can run. Do not create app or any resources ahead of it.
+    Call ISValidate
+    ${If} $ISError != ""
+      StrCmp $ISError "$(IS_NotEmpty)" 0 done
+      ; After a normal uninstall the four data directories may remain.
+      ; Do not inspect their contents or grant them to the uninstaller.
+      FindFirst $1 $2 "$ISRoot\*.*"
+      IfErrors done
+      loop:
+        StrCmp $2 "" accepted
+        StrCmp $2 "." next
+        StrCmp $2 ".." next
+        StrCmp $2 "app" known
+        StrCmp $2 "models" known
+        StrCmp $2 "diffusion" known
+        StrCmp $2 "engines" known
+        StrCmp $2 "cache" 0 reject
+        known:
+          StrCpy $3 "$ISRoot\$2"
+          System::Call 'kernel32::GetFileAttributesW(w r3)i.r4'
+          IntOp $4 $4 & 0x410
+          StrCmp $4 16 0 reject
+        next:
+          FindNext $1 $2
+          Goto loop
+      reject:
+        FindClose $1
+        Return
+      accepted:
+        FindClose $1
+    ${EndIf}
+    StrCpy $ISCandidate "$ISRoot\app"
+    Call ISValidate
+    done:
+  FunctionEnd
+
   ; Predict electron-builder's instFilesPre suffix while the user can still
   ; edit the path. An invalid destination disables Next without a popup.
   Function .onVerifyInstDir
@@ -149,8 +198,16 @@ FunctionEnd
     ${If} $0 == ""
       StrCpy $ISCandidate "$INSTDIR\${APP_FILENAME}"
     ${EndIf}
+    Push $1
+    Push $2
+    Push $3
+    Push $4
+    Call ISDestination
+    Pop $4
+    Pop $3
+    Pop $2
+    Pop $1
     Pop $0
-    Call ISValidate
     ${If} $ISError != ""
       Abort
     ${EndIf}
@@ -160,8 +217,9 @@ FunctionEnd
   ; final destination and old install roots here, including a move upgrade.
   Section "-ImageStrideDirectoryCheck"
     StrCpy $ISCandidate "$INSTDIR"
-    Call ISValidate
+    Call ISDestination
     !insertmacro ISRequireSafeDirectory
+    StrCpy $INSTDIR "$ISRoot"
     ${If} $PerUserInstallationFolder != ""
     ${AndIf} $PerUserInstallationFolder != $INSTDIR
       StrCpy $ISCandidate "$PerUserInstallationFolder"

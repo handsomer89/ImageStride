@@ -12,18 +12,23 @@ window.ImageStrideHelp.push(
     </ul>
     <p>选择档位会记在本机。核对「模型清单」里的已安装项和待下载体积，点「下载所选模型」开始。选择「暂不下载」也能继续裁剪、基础调色、手动修补和经典放大。两档均不含<a href="#engine">千问生成模型及引擎</a>。</p>
     <p>切换档位保留已装文件，只复用同一模型 ID 且通过校验的文件。例如只装过完整的轻量模型，切换到精细模型时会复用 4 个相同文件，另外列出 4 个缺项。已装 Lite 姿态不会替代清单中的 Heavy 姿态。当前这组还在排队、下载或校验时，请等任务结束或取消后再切换。</p>
-    <h3 id="model-folders">更改模型存储位置</h3>
-    <p>在「设置 → 常用模型 → 模型存储位置」找到「视觉模型」或「千问生成模型」，点「更改」。默认位置分别是<a href="#storage">用户资料目录</a>下的 <code>models</code> 和 <code>diffusion</code>。升级会保留原有位置和模型偏好。系统盘空间有限时，可以只把千问权重放在其他盘。</p>
+    <h3 id="model-folders">存储管理与模型迁移</h3>
+    <p>在「设置 → 常用模型 → 存储管理」找到「视觉模型」或「千问生成模型」，点「更改」。Windows 新安装默认放在 <code>app</code> 同级的 <code>models</code> 和 <code>diffusion</code>。安装位置不可写时，以及在 Linux、macOS 上，默认使用<a href="#storage">用户资料目录</a>中的同名子目录。升级会保留原有位置和模型偏好。系统盘空间有限时，可以只把千问权重放在其他盘。</p>
     <ol>
-      <li>等待下载、推理和生成结束。选择两个独立、可读写的本地文件夹，避开磁盘根目录、链接和应用安装目录。</li>
+      <li>等待下载、推理和生成结束。选择两个独立、可读写的本地文件夹，避开磁盘根目录、链接和程序、缓存、引擎目录。</li>
       <li>「不迁移」保留旧文件，在新位置校验现有文件。缺少的模型可稍后导入或确认下载。切换位置不会自动联网。</li>
       <li>「迁移模型」只搬运缺少的托管权重。目标已有匹配文件时直接复用。校验通过并保存新位置后，清理旧位置的托管副本，包括两边相同的文件。跨盘时需留出暂存空间。遇到同名冲突，请核对版本或另选文件夹。</li>
       <li>「取消」保留原位置。中断后请保持两处磁盘连接，重新打开软件。遇到文件占用或校验失败时，先确认可用副本，再自行处理保留的文件。</li>
     </ol>
+    <p>「旧生成引擎」显示原位置和按安装包估算的占用。旧引擎可以继续用。要腾出原盘空间，点「重新安装」，核对新目录与下载量。只下载引擎运行时。新引擎通过文件校验和设备检测后才会清理旧引擎。取消或检测失败时仍可使用旧引擎。</p>
+    <p>「旧缓存 → 清理」只处理原位置的启动缓存、共享库资源、性能记录、日志和临时文件。已加入项目的生成图片保留在项目中。没有对应旧文件时不显示这两项。</p>
     <p>自备文件只读。千问可直接选择权重所在目录、ComfyUI 的 <code>models</code> 或上一级目录，识别平铺文件和标准子目录。升级时，软件会自动使用旧版关联的可读写模型目录，并从原默认目录补齐已有组件。已在设置中选过的位置优先。旧盘离线或只读时，仍可使用本机模型，重启后会重试。另存的 INT4 文件可在<a href="#engine">生成模型</a>中关联。</p>
     <h3 id="model-folders-english" lang="en">Model folders and repair</h3>
     <ul lang="en">
-      <li>In Settings → AI models → Model storage, choose separate folders for Vision models and Qwen image models. Defaults are <code>models</code> and <code>diffusion</code> in your user data folder. Upgrades keep your choices. The generation engine stays in place.</li>
+      <li>In Settings → AI models → Storage, check usage and change either model folder. New writable Windows installations use <code>models</code> and <code>diffusion</code> beside <code>app</code>. Linux, macOS and read-only locations use the user data folder. Updates keep your choices.</li>
+      <li>Windows Setup updates the shortcuts and replaces the program under <code>app</code>. After the first portable launch, run <code>app/ImageStride.exe</code>. Keep your own files outside the program folder.</li>
+      <li>Previous engine shows the original location and estimated installed size. Choose Reinstall to download only the runtime to <code>engines</code>. ImageStride checks the new installation and device before removing the old engine. Canceling or failing a check keeps the previous engine available.</li>
+      <li>Old cache → Clear removes old startup caches, shared resource caches, performance records, logs and temporary files. Generated images in projects stay in place. These actions appear only when old files are present.</li>
       <li>Select a folder containing Qwen weights, the ComfyUI folder or its <code>models</code> folder. Upgrades use your previously linked folder if it is writable and reuse missing components from the original downloads. A folder chosen in Settings takes priority. If the old drive is offline or read-only, local downloads remain available. ImageStride tries again on launch. Use Link INT4 folder for a separate INT4 model and encoder.</li>
       <li>Don’t move leaves the old files in place. Move models transfers only missing downloads. After verification and a successful switch, it removes managed copies from the old folder, including duplicates. Neither choice starts a download. Your own files stay read-only.</li>
       <li>For a damaged vision model, retry the download, import a verified copy or remove the file. For Qwen, expand the component to remove a damaged download. If your own file conflicts, check the version or choose another folder.</li>
@@ -130,7 +135,7 @@ window.ImageStrideHelp.push(
     <p>表内只统计权重文件。安装包、引擎解压空间、模型运行内存与显存另计。选方案卡查看缺少组件，「设为默认」保存首选，选择本身不会开始下载。</p>
     <h3>复用已有模型或只下载缺少的文件</h3>
     <ol>
-      <li>每套需要扩散主模型、同精度的 Qwen3-VL 8B 编码器和共用 BF16 VAE。在「设置 → 常用模型 → 模型存储位置」更改千问目录。可平铺权重，也可将主模型放在 diffusion_models、编码器放在 text_encoders、VAE 放在 vae。按组件详情核对原文件名。</li>
+      <li>每套需要扩散主模型、同精度的 Qwen3-VL 8B 编码器和共用 BF16 VAE。在「设置 → 常用模型 → 存储管理」更改千问目录。可平铺权重，也可将主模型放在 diffusion_models、编码器放在 text_encoders、VAE 放在 vae。按组件详情核对原文件名。</li>
       <li>如果 INT4 主模型与编码器在另一目录，点「关联 INT4 文件夹」，可将这两份放同一层或对应子目录，VAE 仍从主库或本机缓存取得。「更换 INT4 文件夹」「解除 INT4 关联」只改补充目录，不会删除文件。</li>
       <li>对显示可校验的文件先点「校验已有文件」或「校验并完成安装」，会在本机读完整文件核对 SHA-256。通过后再看「下载缺少的」体积。需要增加下载量时会暂停要求再次确认。三份均就绪且设备通过检查，才可使用此方案。</li>
       <li>「取消任务」停止当前操作，有效断点可续传。清理未完成下载会丢弃对应断点。「移除本机组件」可删除损坏的托管权重，留意共用编码器和 VAE。「清理引擎下载」清下载缓存，「移除引擎」移除专用运行目录。不要把照片、项目或外部权重放进引擎目录。</li>

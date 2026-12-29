@@ -239,7 +239,7 @@ function EverydayModels({ open, dismiss }: { open: OpenModels; dismiss?: () => v
         </span>
         <ChevronRight size={15} />
       </button>
-      {desktop?.modelLocations && <ModelFolders />}
+      {desktop?.modelLocations && <ModelFolders transferring={!!transferring} />}
     </>
   )
 }

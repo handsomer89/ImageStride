@@ -200,3 +200,33 @@ test('独立助手握手后等待旧进程退出，遇到变化保留原目录�
   assert.equal(await readFile(photo, 'utf8'), 'keep')
   assert.equal(await readFile(join(root, 'ImageStride.exe'), 'utf8'), 'synthetic ' + current)
 })
+
+test('旧版可读的平铺包首次启动转入 app，失败回滚，随后只替换程序', async t => {
+  const { nest } = await import('../../desktop/update-portable-helper.cjs')
+  const { dir, root, options } = await fixture(t)
+  const work = await mkdtemp(join(dir, 'ImageStride-layout-'))
+  const plan = { root, current, oldHash: await verify(root, current), work, files: ['original.jpg'] }
+  await assert.rejects(nest(plan, async () => {
+    await mkdir(join(root, 'cache'))
+    await writeFile(join(root, 'cache', 'keep'), 'saved')
+    throw Error('loader')
+  }), /loader/)
+  assert.equal(await verify(root, current), plan.oldHash)
+  assert.equal(await readFile(join(work, 'failed-start', 'cache', 'keep'), 'utf8'), 'saved')
+  plan.work = await mkdtemp(join(dir, 'ImageStride-layout-'))
+  const app = join(root, 'app')
+  await nest(plan, async (folder: string, files: string[]) => {
+    assert.equal(folder, app)
+    assert.deepEqual(files, plan.files)
+  })
+  for (const name of ['models', 'diffusion', 'engines', 'cache']) {
+    await mkdir(join(root, name))
+    await writeFile(join(root, name, 'keep'), name)
+  }
+  await swap(await preparePortable({ ...options, root: app }), async (folder: string) => {
+    assert.equal(folder, app)
+    await verify(folder, version)
+  })
+  for (const name of ['models', 'diffusion', 'engines', 'cache'])
+    assert.equal(await readFile(join(root, name, 'keep'), 'utf8'), name)
+})

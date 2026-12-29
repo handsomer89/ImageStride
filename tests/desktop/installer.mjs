@@ -201,8 +201,8 @@ for (const mode of ['light', 'standard', 'skip', 'en', 'restore']) {
   ]
   assert.deepEqual((await readFile(choices, 'utf8')).trim().split('\r\n'), expected)
   const [profile, vision, qwen] = (await readFile(join(work, 'paths.txt'), 'utf16le')).split('\r\n')
-  assert.equal(vision, join(profile, 'models'))
-  assert.equal(qwen, join(profile, 'diffusion'))
+  assert.equal(vision, join(work, 'fixture', 'models'))
+  assert.equal(qwen, join(work, 'fixture', 'diffusion'))
   assert.equal(await readFile(join(work, 'validation.txt'), 'utf8'), 'path=\r\n' + 'path=invalid\r\n'.repeat(5))
   const models = mode === 'standard' || mode === 'en' ? join(work, '视觉 模型') : ''
   const diffusion = mode === 'skip' || mode === 'en' ? join(work, '千问') : ''

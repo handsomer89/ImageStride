@@ -210,9 +210,9 @@ async function trimCache(dir) {
   }
 }
 
-function createHub(dir, getSession, fetchCustom = requestPublic) {
-  const sources = createSources(dir)
-  const stats = createStats(path.join(dir, 'stats'), sources, (url, options) =>
+function createHub(profile, getSession, fetchCustom = requestPublic, dir = profile) {
+  const sources = createSources(profile)
+  const stats = createStats(path.join(profile, 'stats'), sources, (url, options) =>
     url.startsWith(cloudflare) &&
     (url === cloudflare + 'v1/preset' ||
       url === cloudflare + 'v1/workflow' ||

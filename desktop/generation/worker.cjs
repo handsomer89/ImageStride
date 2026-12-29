@@ -1,7 +1,7 @@
 'use strict'
 const { spawn } = require('node:child_process')
 const { join } = require('node:path')
-const { mkdtemp, rmdir, mkdir, readdir } = require('node:fs/promises')
+const { mkdtemp, mkdir } = require('node:fs/promises')
 const { workerPool } = require('./worker-pool.cjs')
 const { isolatedEnv } = require('./portable-install.cjs')
 const diagnostics = require('../diagnostics/events.cjs')
@@ -47,12 +47,7 @@ const components = (state) => ({
 })
 
 async function cleanup(work) {
-  // Only remove the empty directories owned by this worker.
-  for (const entry of await readdir(work, { withFileTypes: true }).catch(() => [])) {
-    if (entry.isDirectory() && /^(?:input|torchinductor_.+)$/.test(entry.name))
-      await rmdir(join(work, entry.name)).catch(() => {})
-  }
-  await rmdir(work).catch(() => {})
+  try { require('../uninstall/cache.cjs').clearTree(work) } catch {} // Retry at cleanup.
 }
 
 async function openSession({ runtime, script, folder, signal, debug }, launch = spawn) {

@@ -6,6 +6,7 @@ const { Transform } = require('node:stream')
 const { pipeline } = require('node:stream/promises')
 const { createInflateRaw } = require('node:zlib')
 const { openModel, dispose } = require('../../models/transport.cjs')
+const { token } = require('../../generation/weights/files.cjs')
 const { targets, version } = require('./assets.json')
 
 const asset = process.arch === 'x64' ? targets[process.platform] : undefined
@@ -35,16 +36,23 @@ function verifier({ bytes, sha256 }, progress) {
   })
 }
 
+const verified = new Map()
 async function verify(directory, spec = asset, signal) {
+  signal?.throwIfAborted()
+  validate(!path.relative(await fs.promises.realpath(directory), directory))
   validate((await fs.promises.lstat(directory)).isDirectory())
   validate((await fs.promises.readdir(directory)).length === Object.keys(spec.files).length)
   for (const [name, file] of Object.entries(spec.files)) {
     const full = path.join(directory, name)
-    const stat = await fs.promises.lstat(full)
-    validate(stat.isFile() && stat.nlink === 1 && stat.size === file.bytes)
+    const stat = await fs.promises.lstat(full, { bigint: true })
+    validate(stat.isFile() && stat.nlink === 1n && stat.size === BigInt(file.bytes))
+    const key = token(stat) + '/' + file.sha256
+    if (stat.ino && verified.get(full) === key) continue
     const hash = createHash('sha256')
     for await (const bytes of fs.createReadStream(full, { signal })) hash.update(bytes)
     validate(hash.digest('hex') === file.sha256)
+    validate(token(await fs.promises.lstat(full, { bigint: true })) === token(stat))
+    verified.set(full, key)
   }
   return path.join(directory, spec.library)
 }

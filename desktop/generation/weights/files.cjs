@@ -80,7 +80,7 @@ async function findLibrary(root, rows) {
 function int4Path(cache, dir) {
   if (dir === null) return null
   const selected = localPath(dir)
-  if (inside(cache, selected) || inside(selected, cache)) throw Error('请将 INT4 文件夹与软件的下载目录分开')
+  if (inside(selected, cache)) throw Error('请将 INT4 文件夹与软件的下载目录分开')
   return selected
 }
 

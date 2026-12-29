@@ -116,7 +116,7 @@ async function preparePortable({ root, archive, file, current, version, protecte
 // program nor its replacement may be locked by the process doing the swap.
 async function helperRuntime(plan, temp) {
   const dir = await mkdtemp(join(temp, 'ImageStride-helper-'))
-  const source = join(plan.work, 'next')
+  const source = plan.nest ? plan.root : join(plan.work, 'next')
   const { layout } = await verifiedInventory(source, plan.nextHash)
   for (const [name, [, digest]] of Object.entries(layout.files)) {
     if (name.includes('/') || !/^(ImageStride\.exe|.*\.(?:dll|dat|bin|pak))$/i.test(name)) continue
@@ -165,10 +165,32 @@ async function handOff(plan, dir, runtime = join(dir, 'ImageStride.exe')) {
   return child.pid
 }
 
+async function organizePortable(app, files) {
+  const root = dirname(process.resourcesPath)
+  if (process.argv.includes('--keep-flat') || require('node:path').basename(root).toLowerCase() === 'app' ||
+      !disk.existsSync(join(root, inventory)) || require('./updates.cjs').packageKind(process.resourcesPath) !== 'portable')
+    return false
+  const temp = app.getPath('temp')
+  if (['home', 'desktop', 'downloads', 'documents', 'pictures', 'music', 'videos', 'appData', 'userData', 'temp']
+    .some(name => contains(root, app.getPath(name)))) return false
+  const current = app.getVersion()
+  const oldHash = await verify(root, current)
+  const work = await mkdtemp(join(dirname(root), 'ImageStride-layout-'))
+  const plan = { root, work, current, oldHash, nextHash: oldHash, files, nest: true, pid: process.pid }
+  try {
+    const dir = await helperRuntime(plan, temp)
+    await handOff(plan, dir)
+    return true
+  } catch (e) {
+    await disk.promises.rmdir(work).catch(() => {})
+    throw e
+  }
+}
+
 async function startPortable(options) {
   const plan = await preparePortable(options)
   const dir = await helperRuntime(plan, options.temp)
   await handOff(plan, dir)
 }
 
-module.exports = { startPortable, preparePortable, handOff }
+module.exports = { organizePortable, startPortable, preparePortable, handOff }

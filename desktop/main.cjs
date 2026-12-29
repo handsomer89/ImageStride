@@ -24,6 +24,7 @@ const { createExporter } = require('./exports.cjs')
 const raw = require('./raw.cjs')
 const { readPrecisionRaw, frameResponse, linearRevision } = require('./raw/linear.cjs')
 const { createRawCache } = require('./raw/startup-cache.cjs')
+const { storageLayout } = require('./storage.cjs')
 const { registry, applyInstaller } = require('./models/locations.cjs')
 const { recover } = require('./models/migration.cjs')
 const { locationBridge } = require('./models/location-bridge.cjs')
@@ -102,9 +103,10 @@ function local(e) {
     e.senderFrame.url === documentURL
   )
 }
-function bridge(setProfile, moveInspector, rawCache) {
+function bridge(setProfile, moveInspector, rawCache, cache) {
   exporter = createExporter({ dialog, shell, window: win })
-  const hub = createHub(path.join(app.getPath('userData'), 'hub'), () => session.fromPartition('imagestride-library'))
+  const hub = createHub(path.join(app.getPath('userData'), 'hub'), () => session.fromPartition('imagestride-library'),
+    undefined, path.join(cache, 'hub'))
   updater = createUpdater({
     app,
     shell,
@@ -223,6 +225,10 @@ function bridge(setProfile, moveInspector, rawCache) {
   })
 }
 async function boot() {
+  if (app.isPackaged && process.platform === 'win32') {
+    const { organizePortable } = require('./update-portable.cjs')
+    if (await organizePortable(app, requestedFiles(process.argv)).catch(() => false)) return app.quit()
+  }
   const dir = app.getPath('userData')
   fs.mkdirSync(dir, { recursive: true })
   const preferences = path.join(dir, 'window.json')
@@ -454,8 +460,12 @@ async function boot() {
     win.show()
   })
   if (!(await agreement.require(win, ipcMain)) || quitting || win.isDestroyed()) return
+  const install = process.platform === 'darwin' && app.isPackaged
+    ? path.resolve(process.resourcesPath, '../..') : path.dirname(process.execPath)
+  const windows = app.isPackaged && process.platform === 'win32'
+  const layout = await storageLayout(dir, install, windows)
   diagnostics.start({
-    dir, version: app.isPackaged ? app.getVersion() : require('../package.json').version,
+    dir: layout.cache, version: app.isPackaged ? app.getVersion() : require('../package.json').version,
     compact: lowMemory, profile,
   })
   // Observe fatal exceptions without changing Electron's handling or saving stacks.
@@ -475,15 +485,13 @@ async function boot() {
         { code: details.reason, exitCode: details.exitCode })
   })
   html = fs.readFileSync(path.join(__dirname, '../dist/windows/index.html'))
-  const rawCache = createRawCache(dir, lowMemory)
-  const install = process.platform === 'darwin' && app.isPackaged
-    ? path.resolve(process.resourcesPath, '../..') : path.dirname(process.execPath)
-  const locations = registry(dir, install, true)
+  const rawCache = createRawCache(layout.cache, lowMemory, dir)
+  const locations = registry(dir, install, true, layout)
   try {
     if (locations.damaged) throw Error()
     await recover(locations)
     await locations.upgrade()
-    if (app.isPackaged && process.platform === 'win32') await applyInstaller(locations, process.resourcesPath)
+    if (windows) await applyInstaller(locations, process.resourcesPath)
   } catch {
     dialog.showErrorBox('ImageStride', tr('未能应用安装时选择的模型位置，请在设置中重新选择'))
   }
@@ -504,7 +512,7 @@ async function boot() {
     const { width, height } = win.getNormalBounds()
     saveSettings(width, height, next)
     return profile
-  }, inspector.move, rawCache)
+  }, inspector.move, rawCache, layout.cache)
   queued.push(...requestedFiles(process.argv))
   try {
     await win.loadURL(documentURL)

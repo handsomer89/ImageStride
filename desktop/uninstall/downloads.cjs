@@ -19,7 +19,7 @@ function checkpoint(file, row) {
   return row
 }
 
-async function downloads(profile, attempt, discardAsset) {
+async function downloads(profile, attempt, discardAsset, legacy = false) {
   async function clear(dir, entries) {
     let removed = false
     for (const [name, row, staged] of entries) await attempt(async () => {
@@ -31,14 +31,17 @@ async function downloads(profile, attempt, discardAsset) {
 
   const cuda = 'vision-ort-' + version + '-win32-x64'
   const libraries = Object.entries(targets.win32.files)
-  await attempt(() => clear(join(profile, cuda), libraries))
   const staged = [['runtime.nupkg', targets.win32], ...libraries].map(([file, row]) => [file, row, true])
-  for (const name of names(profile)) {
-    if (!name.startsWith(cuda) || !/^\.tmp-[A-Za-z0-9]{6}$/.test(name.slice(cuda.length))) continue
-    await attempt(() => clear(join(profile, name), staged))
+  const home = join(profile, 'engines')
+  for (const directory of legacy ? [profile, home] : [home]) {
+    await attempt(() => clear(join(directory, cuda), libraries))
+    for (const name of names(directory)) {
+      if (!name.startsWith(cuda) || !/^\.tmp-[A-Za-z0-9]{6}$/.test(name.slice(cuda.length))) continue
+      await attempt(() => clear(join(directory, name), staged))
+    }
   }
 
-  const dir = join(profile, 'engines', 'downloads')
+  const dir = join(home, 'downloads')
   const entries = []
   for (const name of names(dir)) {
     // An interrupted offline import has an additional randomUUID suffix.

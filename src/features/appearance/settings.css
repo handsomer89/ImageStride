@@ -326,9 +326,15 @@
 #migration-target svg {
   color: var(--accent);
 }
+.is-folder-grid .is-size {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+  text-align: right;
+}
 .is-folder-grid {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   column-gap: 16px;
 }
 .is-folder-grid > div {

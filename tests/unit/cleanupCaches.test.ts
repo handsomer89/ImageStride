@@ -45,7 +45,7 @@ async function fixture(t: TestContext) {
   return { root, profile, put, run, prefix }
 }
 
-test('缓存清理复核生成会话的可重建代码，不动输入图片、已生成资产和未知同名文件', async t => {
+test('清理会话、损坏日志和缓存，保留输入图片、生成资产和个人文件', async t => {
   const { profile, put, run } = await fixture(t)
   const work = join(profile, 'generation-temp')
   await mkdir(work)
@@ -57,6 +57,8 @@ test('缓存清理复核生成会话的可重建代码，不动输入图片、�
   const remove = [
     await put(cache + 'qg/' + key + '.py', code),
     await put(cache + 'locks/' + key + '.lock', ''),
+    await put('diagnostics/events-0.jsonl', 'truncated log'),
+    await put(cache + 'tmp/other/kernel.so', 'broken'),
     await put('diagnostics/events-1.jsonl', log),
     await put('diagnostics/events-2.jsonl', ''),
     await put('hub/' + sha('asset') + '.islook.' + randomUUID() + '.tmp', 'asset'),
@@ -67,9 +69,7 @@ test('缓存清理复核生成会话的可重建代码，不动输入图片、�
     'generated/ImageStride-2000-01-01-12345678-abc.png',
     'generation-temp/session-xY1234/input/original.png',
     'generation-temp/session-xY1234/export.jpg',
-    cache + 'qg/' + key.slice(0, -1) + 'a.py',
-    cache + 'locks/private.lock', 'diagnostics/events-0.jsonl',
-    'hub/' + sha('asset') + '.islook.' + randomUUID() + '.tmp',
+    'diagnostics/private.txt',
   ]
   const retained = await Promise.all(keep.map(name => put(name, code)))
   assert.equal(await run(true), true)
@@ -138,4 +138,31 @@ test('缓存和安装下载避开目录联接与多重硬链接，仍处理其�
   assert.equal(await run(true), false)
   assert.ok(existsSync(linked) && existsSync(hard))
   assert.deepEqual(await readFile(join(other, 'runtime.nupkg')), archive)
+})
+
+test('分层卸载只清理专用缓存，保留资料和外部链接，勾选模型才清除引擎断点', async t => {
+  const { root, profile, put, prefix } = await fixture(t)
+  const base = join(root, 'ImageStride')
+  const install = join(base, 'app')
+  const hub = join(base, 'cache', 'hub')
+  await mkdir(install, { recursive: true })
+  const keep = await Promise.all(['generated/image.png', 'hub/hub-sources.json', 'Local Storage/data']
+    .map(name => put(name, 'keep')))
+  for (const name of ['last-raw-v1.cache', 'diagnostics/events-0.jsonl', 'hub/broken.isidx']) {
+    const file = join(base, 'cache', name)
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, 'truncated')
+  }
+  await symlink(join(profile, 'Local Storage'), join(hub, 'link'), 'junction')
+  const checkpoint = join(base, partial)
+  await mkdir(dirname(checkpoint), { recursive: true })
+  await writeFile(checkpoint, prefix(packs[0]))
+  const run = (models: boolean) => cleanup({ profile, root: base, install, choices: { caches: !models, models }, confirm: assert.fail })
+  assert.equal(await run(false), true)
+  for (const file of [join(base, 'cache', 'last-raw-v1.cache'), join(base, 'cache', 'diagnostics'), join(hub, 'broken.isidx')])
+    assert.ok(!existsSync(file))
+  assert.ok(existsSync(checkpoint))
+  assert.equal(await run(true), true)
+  assert.ok(!existsSync(checkpoint))
+  for (const file of keep) assert.equal(await readFile(file, 'utf8'), 'keep')
 })

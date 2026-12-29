@@ -2,10 +2,11 @@
 
 const fs = require('node:fs/promises')
 const path = require('node:path')
-const { createHash } = require('node:crypto')
-const { localPath } = require('./weights/files.cjs')
+const { createHash, randomUUID } = require('node:crypto')
+const { localPath, directoryId } = require('./weights/files.cjs')
 
 const receipt = '.imagestride-engine.json'
+const retired = '.imagestride-retired.json'
 const portable = 'ComfyUI_windows_portable'
 const installation = (base, pack) => path.join(localPath(base), pack.id + '-' + pack.version)
 
@@ -15,7 +16,7 @@ async function directory(folder) {
   const stat = await fs.lstat(folder, { bigint: true })
   if (!stat.isDirectory() || path.relative(folder, await fs.realpath(folder)))
     throw Error('引擎目录已变化或指向其他位置。')
-  return [stat.dev, stat.ino, stat.birthtimeNs].join('/')
+  return directoryId(stat)
 }
 
 async function regular(filename) {
@@ -86,11 +87,13 @@ async function inspect(folder, pack) {
   }
 }
 
-async function ownership(folder, pack) {
+async function ownership(folder, pack, file = receipt) {
   const id = await directory(folder)
-  const data = JSON.parse(await small(path.join(folder, receipt), 2048))
-  if (data?.id !== id || data?.sha256 !== pack.sha256) throw Error('引擎安装记录不匹配。')
-  return data
+  const data = JSON.parse(await small(path.join(folder, file), 2048))
+  // Windows receipts written before the split also contain birthtime.
+  const legacy = process.platform === 'win32' && data.id === id + '/' + (await fs.lstat(folder, { bigint: true })).birthtimeNs
+  if ((!legacy && data.id !== id) || data.sha256 !== pack.sha256) throw Error('引擎安装记录不匹配。')
+  return { ...data, id }
 }
 
 async function findRuntime(base, pack) {
@@ -111,8 +114,12 @@ async function inventory(base, pack) {
     return { blocked: true }
   }
   const owned = await ownership(folder, pack).catch(() => null)
-  if (!owned) return { blocked: true }
-  const runtime = await findRuntime(base, pack)
+  if (!owned) {
+    const old = await ownership(folder, pack, retired).catch(() => null)
+    return old ? { retired: old.id } : { blocked: true }
+  }
+  const inspected = await inspect(folder, pack).catch(() => null)
+  const runtime = inspected?.seal === owned.seal ? inspected : undefined
   return { runtime, damaged: !runtime, owner: owned.id }
 }
 
@@ -142,6 +149,13 @@ async function activate(base, pack, signal, extract) {
       flag: 'wx',
       mode: 0o600,
     })
+    // A completed cleanup can leave private files or locked dependencies.
+    // Preserve those leftovers outside the slot only when reinstalling.
+    const old = await ownership(target, pack, retired).catch(() => null)
+    if (old && !(await fs.lstat(path.join(target, receipt)).catch(() => null))) {
+      signal.throwIfAborted()
+      await fs.rename(target, target + '.preserved-' + randomUUID())
+    }
     if (
       (await directory(staging)) !== ticket ||
       (await directory(base)) !== parent ||
@@ -169,4 +183,4 @@ async function activate(base, pack, signal, extract) {
   }
 }
 
-module.exports = { directory, installation, findRuntime, inventory, activate, discardInstallation }
+module.exports = { receipt, retired, directory, installation, findRuntime, inventory, activate, discardInstallation }

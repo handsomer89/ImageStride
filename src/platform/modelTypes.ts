@@ -107,7 +107,17 @@ export type NoisePacket16 = {
   denoiseWindow: DenoiseWindow
 }
 export type ModelLocations = { models: string; diffusion: string }
+export type StorageUsage = {
+  models: number
+  diffusion: number
+  profile: string
+  cache: number
+  engines: { id: string; name: string; path: string; bytes: number }[]
+}
 export type ModelBridge = {
+  storageUsage: () => Promise<StorageUsage>
+  clearOldCache: () => Promise<void>
+  reinstallEngine: (edition: string) => Promise<void>
   modelLocations: () => Promise<ModelLocations>
   modelPickLocation: (kind: keyof ModelLocations) => Promise<string | undefined>
   modelChangeLocation: (kind: keyof ModelLocations, migrate: boolean) => Promise<ModelLocations & { retained?: boolean; refreshFailed?: boolean }>

@@ -9,10 +9,12 @@ const { probe } = require('./session.cjs')
 // No CUDA scan on startup. A GPU request or the settings page can discover
 // an installed runtime. Only an explicit, native-confirmed action can install.
 function createCudaManager({
-  profile, dialog, win, inspect = probe, download = install, check = verify,
+  profile, root = profile, dialog, win, inspect = probe, download = install, check = verify,
   supported = () => fs.existsSync(helper),
 }) {
-  const directory = path.join(profile, 'vision-ort-' + version + '-' + process.platform + '-x64')
+  const name = 'vision-ort-' + version + '-' + process.platform + '-x64'
+  const previous = path.join(profile, name)
+  const directory = fs.existsSync(previous) ? previous : path.join(root, 'engines', name)
   const size = Math.ceil((asset?.bytes ?? 0) / 2 ** 20)
   let cards = []
   let state
@@ -78,6 +80,9 @@ function createCudaManager({
             if (previous !== 'invalid') throw Error('Runtime changed')
             await fs.promises.rename(directory, directory + '.invalid-' + randomUUID())
           }
+          const parent = path.dirname(directory)
+          await fs.promises.mkdir(parent, { recursive: true })
+          if (path.relative(await fs.promises.realpath(parent), parent)) throw Error('Runtime changed')
           await download(directory, {
             signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20 * 60 * 1000)]),
             progress: (bytes) => { received = bytes },

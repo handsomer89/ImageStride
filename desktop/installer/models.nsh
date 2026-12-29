@@ -28,7 +28,7 @@
   !insertmacro ISLabel Cleaning "正在检查并清理所选文件…" "Checking and removing selected files…"
   !insertmacro ISLabel CleanupFailed "部分数据可能未清理。将继续卸载 ImageStride。" "Some data may remain. ImageStride will still be uninstalled."
 !else
-  !insertmacro ISLabel Directory "请使用默认目录，或选择一个专用空目录。已有安装可原位升级。请将照片、模型、项目和代码保存在安装目录之外。" "Use the default or an empty folder, or upgrade in place. Keep photos, models, projects and code outside the app folder."
+  !insertmacro ISLabel Directory "请使用默认目录，或选择一个专用空目录。已有安装可原位升级。程序安装在 app 子目录。" "Use the default or an empty folder, or upgrade in place. Program files go in the app subfolder."
   !insertmacro ISLabel Accept "我已阅读并同意《用户协议》和《软件许可证》" "I have read and accept the User Agreement and Software License."
   !insertmacro ISLabel Terms "请阅读 ImageStride 用户协议和 CC BY-NC-SA 4.0 软件许可证。可用滚轮或翻页键查看全文。" "Read the ImageStride User Agreement and CC BY-NC-SA 4.0 license. Scroll or press Page Down to read all terms."
   !insertmacro ISLabel Consent "同意条款后方可继续安装。如不同意，请点击「取消」退出。" "Accept the terms to continue or click Cancel to exit."
@@ -193,6 +193,7 @@
   Var ISModelChoice
   Var ISModelFont
   Var ISUserData
+  Var ISDefaultRoot
   Var ISVisionPath
   Var ISQwenPath
   Var ISVisionEdit
@@ -254,9 +255,17 @@
           SetShellVarContext all
         ${EndIf}
       !endif
-      StrCpy $ISVisionPath "$ISUserData\models"
-      StrCpy $ISQwenPath "$ISUserData\diffusion"
     ${EndIf}
+    Call ISModelRoot
+    ${If} $ISVisionPath == ""
+    ${OrIf} $ISVisionPath == "$ISDefaultRoot\models"
+      StrCpy $ISVisionPath "$7\models"
+    ${EndIf}
+    ${If} $ISQwenPath == ""
+    ${OrIf} $ISQwenPath == "$ISDefaultRoot\diffusion"
+      StrCpy $ISQwenPath "$7\diffusion"
+    ${EndIf}
+    StrCpy $ISDefaultRoot "$7"
     ${NSD_CreateLabel} 3u 73u 292u 10u "$(IS_Vision)"
     Pop $0
     ${NSD_CreateDirRequest} 3u 84u 239u 15u "$ISVisionPath"
@@ -328,6 +337,16 @@
 
   ; Read-only initial validation. The app revalidates the locations and
   ; permissions in the actual user's context before accepting the request.
+  Function ISModelRoot
+    StrCpy $7 "$INSTDIR"
+    !ifdef allowToChangeInstallationDirectory
+      ${StrContains} $0 "${APP_FILENAME}" $INSTDIR
+      ${If} $0 == ""
+        StrCpy $7 "$INSTDIR\${APP_FILENAME}"
+      ${EndIf}
+    !endif
+  FunctionEnd
+
   Function ISCheckPath
     StrCpy $9 "invalid"
     StrCpy $2 $0 2 1
@@ -352,6 +371,7 @@
     System::Call 'shlwapi::PathIsPrefixW(w r0,w r2)i.r3'
     StrCmp $3 0 0 done
     paths:
+      StrCmp $0 "$7\$1" ancestor
       System::Call 'shlwapi::PathIsPrefixW(w r0,w r7)i.r3'
       StrCmp $3 0 0 done
       System::Call 'shlwapi::PathIsPrefixW(w r7,w r0)i.r3'
@@ -395,13 +415,7 @@
     ${If} $ISModelChoice == ""
       Abort
     ${EndIf}
-    StrCpy $7 "$INSTDIR"
-    !ifdef allowToChangeInstallationDirectory
-      ${StrContains} $0 "${APP_FILENAME}" $INSTDIR
-      ${If} $0 == ""
-        StrCpy $7 "$INSTDIR\${APP_FILENAME}"
-      ${EndIf}
-    !endif
+    Call ISModelRoot
     StrCpy $0 $ISVisionPath
     StrCpy $1 "models"
     Call ISCheckPath
@@ -423,6 +437,19 @@
   FunctionEnd
 !macroend
 
+; Write exact UTF-16 code units, including non-ASCII install paths.
+; The bundled x86 stub can truncate FileWriteUTF16LE to an empty file.
+!macro ISWriteWide Text
+  StrCpy $5 "${Text}"
+  StrLen $6 $5
+  IntOp $6 $6 * 2
+  System::Call 'kernel32::WriteFile(p r0, w r5, i r6, *i .r7, p 0)i.r8'
+  ${If} $8 == 0
+  ${OrIf} $7 != $6
+    SetErrors
+  ${EndIf}
+!macroend
+
 !macro customInstall
   ; Auto-update uses /currentuser. A machine-wide install must not
   ; accidentally acquire a second, per-user copy. The isolated wizard
@@ -432,9 +459,9 @@
     FileOpen $0 "$INSTDIR\resources\ImageStride-edition" w
     ${IfNot} ${Errors}
       ${If} $installMode == "CurrentUser"
-        FileWriteUTF16LE $0 "$INSTDIR"
+        !insertmacro ISWriteWide "$INSTDIR"
       ${Else}
-        FileWriteUTF16LE $0 "manual"
+        !insertmacro ISWriteWide "manual"
       ${EndIf}
       FileClose $0
     ${EndIf}
@@ -453,10 +480,10 @@
       FileWrite $0 "[models]$\r$\nbatch=$1$\r$\nchoice=$ISModelChoice$\r$\n"
       FileClose $0
     ${EndIf}
-    ${If} $ISVisionPath == "$ISUserData\models"
+    ${If} $ISVisionPath == "$ISDefaultRoot\models"
       StrCpy $ISVisionPath ""
     ${EndIf}
-    ${If} $ISQwenPath == "$ISUserData\diffusion"
+    ${If} $ISQwenPath == "$ISDefaultRoot\diffusion"
       StrCpy $ISQwenPath ""
     ${EndIf}
     ${If} $ISVisionPath != ""
@@ -464,8 +491,8 @@
       FileOpen $0 "$INSTDIR\resources\model-locations.ini" w
       ${IfNot} ${Errors}
         FileWriteWord $0 0xFEFF
-        FileWriteUTF16LE $0 "[models]$\r$\nprofile=$ISUserData$\r$\n"
-        FileWriteUTF16LE $0 "models=$ISVisionPath$\r$\ndiffusion=$ISQwenPath$\r$\n"
+        !insertmacro ISWriteWide "[models]$\r$\nprofile=$ISUserData$\r$\n"
+        !insertmacro ISWriteWide "models=$ISVisionPath$\r$\ndiffusion=$ISQwenPath$\r$\n"
         FileClose $0
       ${EndIf}
     ${EndIf}

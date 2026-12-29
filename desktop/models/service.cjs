@@ -24,7 +24,7 @@ function createModelService({ app, dialog, utilityProcess, win, compact, locatio
     },
   })
   let store = open()
-  const cuda = createCudaManager({ profile, dialog, win })
+  const cuda = createCudaManager({ profile, root: locations?.layout?.root, dialog, win })
   let reportedCuda
   async function adapters() {
     const [cards, nvidia] = await Promise.all([graphicsAdapters(), cuda.adapters()])
@@ -40,7 +40,7 @@ function createModelService({ app, dialog, utilityProcess, win, compact, locatio
   const worker = createInference({
     cudaDirectory: cuda.directory,
     utilityProcess,
-    profile,
+    profile: locations?.layout?.cache ?? profile,
     version: app.getVersion?.(),
     adapters,
     store: { path: (id) => store.path(id) },

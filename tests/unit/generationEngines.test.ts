@@ -281,3 +281,34 @@ test('解压取消或目标被占用不激活残件，也不覆盖外部目录�
   assert.equal(retry.snapshot('nvidia').options[0].damaged, true)
   assert.deepEqual(await fs.readFile(file), source('nvidia'))
 })
+
+test('旧引擎维持可用直到新目录安装后通过设备测试，取消和测试失败可重试且不重下', async t => {
+  const { activate } = await import('../../desktop/generation/runtime.cjs')
+  const { base, home } = await setup(t)
+  const root = join(base, 'new')
+  await fs.mkdir(home)
+  await fs.mkdir(join(root, 'engines'), { recursive: true })
+  const setupEngine = (dir: string) => activate(dir, packs[0], new AbortController().signal, writeRuntime)
+  const first = await setupEngine(home)
+  const manager = createEngines({ base: root, previous: base, notify() {}, transport: rejectNetwork })
+  const reinstall = (confirm: () => boolean, probe: () => boolean | Promise<boolean>) =>
+    manager.reinstall('nvidia', 'nvidia', confirm, probe)
+  assert.equal((await manager.previous())[0].id, 'nvidia')
+  await reinstall(() => false, assert.fail)
+  assert.equal(manager.resolve('nvidia').root, first.root)
+  const replacement = await setupEngine(join(root, 'engines'))
+  await assert.rejects(reinstall(() => true, () => { throw Error('probe') }), /probe/)
+  assert.equal(manager.resolve('nvidia').root, first.root)
+  const offline = replacement.root + '.offline'
+  await assert.rejects(reinstall(() => true, async () => {
+    await fs.rename(replacement.root, offline)
+    return true
+  }), /目录发生变化/)
+  assert.equal(manager.resolve('nvidia').root, first.root)
+  await fs.rename(offline, replacement.root)
+  await reinstall(() => true, () => true)
+  assert.equal(manager.resolve('nvidia').root, replacement.root)
+  assert.deepEqual(await manager.previous(), [])
+  await assert.rejects(fs.stat(first.python), { code: 'ENOENT' })
+  await manager.close()
+})

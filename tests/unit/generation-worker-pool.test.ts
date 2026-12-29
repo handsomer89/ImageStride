@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdtemp, readdir, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -142,6 +142,10 @@ test('连续不同指令、画幅和图层复用一套权重，进度与 RGBA �
   assert.equal(pool.snapshot().busy, false)
   assert.ok(pool.snapshot().resident && pool.snapshot().expiresAt > Date.now())
   assert.doesNotMatch(JSON.stringify(updates), /仅本次使用|第二张图片|frames|rgba|weights|prompt|seed|script/)
+  const [session] = await readdir(input.folder)
+  const cacheDir = join(input.folder, session, 'torchinductor_fixture', 'cache')
+  await mkdir(cacheDir, { recursive: true })
+  await writeFile(join(cacheDir, 'interrupted.bin'), 'temporary')
   await pool.release()
   assert.equal(children[0].kills, 1)
   assert.equal(pool.snapshot().resident, false)

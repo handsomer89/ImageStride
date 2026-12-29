@@ -1,6 +1,7 @@
 'use strict'
 
 const { tr } = require('../locale.cjs')
+const { storageUsage, oldCache } = require('../storage.cjs')
 const { relocate } = require('./migration.cjs')
 const { kinds, changed, inaccessible, conflict, noSpace, same, unsafe } = require('./locations.cjs')
 const { directoryAt } = require('../generation/weights/files.cjs')
@@ -32,6 +33,16 @@ function locationBridge({ locations, models, generation, dialog, win }) {
   }
   const handlers = {
     modelLocations: () => locations.paths,
+    storageUsage: () => storageUsage(locations, generation),
+    async clearOldCache() {
+      idle()
+      if (locations.layout.cache === locations.profile) return
+      await guard(() => oldCache(locations.profile, true))()
+    },
+    async reinstallEngine(edition) {
+      idle()
+      await guard(() => generation.reinstall(edition))()
+    },
     async modelPickLocation(kind) {
       idle()
       selection = undefined

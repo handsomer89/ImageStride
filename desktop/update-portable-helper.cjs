@@ -78,11 +78,11 @@ async function verify(root, version, expected) {
   return hash
 }
 
-function start(root) {
+function start(root, args = []) {
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
   return new Promise((resolve, reject) => {
-    const child = spawn(join(root, executable), [], { cwd: root, env, detached: true, stdio: 'ignore' })
+    const child = spawn(join(root, executable), args, { cwd: root, env, detached: true, stdio: 'ignore' })
     child.once('error', reject)
     child.once('spawn', () => {
       // An immediate loader failure should restore the old directory.
@@ -97,6 +97,37 @@ function start(root) {
       })
     })
   })
+}
+
+// v1.1.0's updater accepts only the original flat, signed archive. Nest
+// that verified directory once after the running executable exits. All
+// subsequent swaps operate on the app slot alone.
+async function nest({ root, work, current, oldHash, files }, restart = start) {
+  ensure(dirname(root) === dirname(work) && basename(work).startsWith('ImageStride-layout-'))
+  await directory(work)
+  ensure(!(await readdir(work)).length)
+  await verify(root, current, oldHash)
+  const program = join(root, 'app')
+  const previous = join(work, 'previous')
+  await rename(root, previous)
+  let moved = false
+  let created = false
+  try {
+    await disk.promises.mkdir(root)
+    created = true
+    await rename(previous, program)
+    moved = true
+    await restart(program, files)
+  } catch (error) {
+    if (moved) await rename(program, previous)
+    if (created) await disk.promises.rmdir(root).catch(async error => {
+      if (!['ENOTEMPTY', 'EEXIST'].includes(error.code)) throw error
+      await rename(root, join(work, 'failed-start'))
+    })
+    await rename(previous, root)
+    throw error
+  }
+  await disk.promises.rmdir(work).catch(() => {})
 }
 
 // Both destinations are reserved inside a newly created sibling directory.
@@ -150,7 +181,8 @@ async function main() {
   try {
     await waitForExit(plan.pid)
     exited = true
-    await swap(plan)
+    if (plan.nest) await nest(plan)
+    else await swap(plan)
   } catch {
     const note =
       '更新未完成。请保留此文件夹并检查原程序目录和 previous 备份。\r\n' +
@@ -159,7 +191,7 @@ async function main() {
     // Start only a verified restored program. Leave all other files intact.
     if (!exited) return
     await verify(plan.root, plan.current, plan.oldHash)
-    await start(plan.root)
+    await start(plan.root, plan.nest ? ['--keep-flat', ...plan.files] : [])
   }
 }
 
@@ -177,5 +209,6 @@ module.exports = {
   validName,
   ensure,
   swap,
+  nest,
   waitForExit,
 }

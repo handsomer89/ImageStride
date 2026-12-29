@@ -4,8 +4,8 @@ import { withIdleVision } from '../../engine/portrait/detect'
 import { tr } from '../../i18n/index'
 import { desktop } from '../../platform/desktop'
 import { refreshModels } from '../../platform/models'
-import type { ModelLocations } from '../../platform/modelTypes'
-import { messageOf } from '../generation/GenerationModels'
+import type { ModelLocations, StorageUsage } from '../../platform/modelTypes'
+import { messageOf, weightSize } from '../generation/GenerationModels'
 
 const names = { models: '视觉模型', diffusion: '千问生成模型' }
 type Kind = keyof ModelLocations
@@ -18,14 +18,35 @@ const stages = {
   refresh: '正在更新模型状态…',
 }
 
-export default function ModelFolders() {
+export default function ModelFolders({ transferring }: { transferring?: boolean }) {
   const [paths, setPaths] = useState<ModelLocations>()
+  const [usage, setUsage] = useState<StorageUsage>()
+  const [working, setWorking] = useState('')
   const [picking, setPicking] = useState(false)
   const [target, setTarget] = useState<Target>()
   const [stage, setStage] = useState<keyof typeof stages>()
   const [error, warn] = useState('')
   const [retained, setRetained] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
+  function refresh() {
+    void desktop!.storageUsage().then(setUsage, (e) => warn(messageOf(e)))
+  }
+  async function manage(id: string) {
+    warn('')
+    setWorking(id)
+    try {
+      if (id === 'cache') await desktop!.clearOldCache()
+      else await desktop!.reinstallEngine(id)
+    } catch (e) {
+      warn(messageOf(e))
+    } finally {
+      setWorking('')
+      refresh()
+    }
+  }
+  useEffect(() => {
+    if (!transferring) refresh()
+  }, [transferring])
   useEffect(() => {
     void desktop!.modelLocations().then(setPaths, (e) => warn(messageOf(e)))
   }, [])
@@ -57,6 +78,7 @@ export default function ModelFolders() {
       await withIdleVision(kind === 'models', async () => {
         const next = await desktop!.modelChangeLocation(kind, migrate)
         setPaths(next)
+        refresh()
         setRetained(!!next.retained)
         if (next.refreshFailed) warn('读取模型目录失败，请检查本机存储空间和权限。')
         if (next[kind] === paths?.[kind]) return
@@ -83,15 +105,16 @@ export default function ModelFolders() {
     }
   }
   return (
-    <section className="is-model-folders" aria-label={tr('模型存储位置')}>
-      <h4><HardDrive size={16} />{tr('模型存储位置')}</h4>
+    <section className="is-model-folders" aria-label={tr('存储管理')}>
+      <h4><HardDrive size={16} />{tr('存储管理')}</h4>
       <div className="is-folder-grid">
         {(['models', 'diffusion'] as const).map((kind) => (
           <div key={kind}>
             <span>{tr(names[kind])}</span>
             <span title={paths?.[kind]}>{paths?.[kind]}</span>
+            <span className="is-size">{usage ? weightSize(usage[kind]) : '…'}</span>
             <button
-              disabled={!paths || picking}
+              disabled={!paths || picking || !!working}
               onClick={() => void pick(kind)}
               aria-label={tr('更改{0}存储位置', tr(names[kind]))}
             >
@@ -99,6 +122,28 @@ export default function ModelFolders() {
             </button>
           </div>
         ))}
+        {usage?.engines.map(({ id, name, path, bytes }) => (
+          <div key={id}>
+            <span>{tr('旧生成引擎')}</span>
+            <span title={path}>{name} · {path}</span>
+            <span className="is-size">≈ {weightSize(bytes)}</span>
+            {working === id ? (
+              <button onClick={() => void desktop!.generation.models('cancel')}>
+                <LoaderCircle className="mc-spin" size={14} />{tr('取消')}
+              </button>
+            ) : (
+              <button disabled={!!working || picking} onClick={() => void manage(id)}>{tr('重新安装')}</button>
+            )}
+          </div>
+        ))}
+        {!!usage?.cache && (
+          <div>
+            <span>{tr('旧缓存')}</span>
+            <span title={usage.profile}>{usage.profile}</span>
+            <span className="is-size">{weightSize(usage.cache)}</span>
+            <button disabled={!!working || picking} onClick={() => void manage('cache')}>{tr('清理')}</button>
+          </div>
+        )}
       </div>
       {retained && <p role="status">{tr('部分旧文件未能移除，已保留在原位置。')}</p>}
       {error && <p role="alert">{tr(error)}</p>}

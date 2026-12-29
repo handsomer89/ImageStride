@@ -58,11 +58,11 @@ async function digest(key, file, bytes) {
   return hash.digest()
 }
 
-function createRawCache(directory, compact) {
+function createRawCache(directory, compact, profile = directory) {
   const path = join(directory, 'last-raw-v1.cache')
   const staging = path + '.part'
-  const disabled = path + '.off'
-  const optedIn = path + '.on'
+  const disabled = join(profile, 'last-raw-v1.cache.off')
+  const optedIn = join(profile, 'last-raw-v1.cache.on')
   const limitMiB = compact ? 96 : 128
   const limit = limitMiB * 1024 * 1024
   let enabled = false

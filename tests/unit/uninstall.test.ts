@@ -9,7 +9,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test, { type TestContext } from 'node:test'
-import { crc32 } from 'node:zlib'
 import { PNG } from 'pngjs'
 import { cleanup, confirmation, options } from '../../desktop/uninstall.cjs'
 import { layout, removeEngine } from '../../desktop/uninstall/engine.cjs'
@@ -73,14 +72,17 @@ test('默认清理只删除经识别的临时文件、缓存和日志，原片�
     await put('last-raw-v1.cache', raw),
     await put('last-raw-v1.cache.part', raw),
     await put('diagnostics/events-0.jsonl', log),
+    await put('diagnostics/events-1.jsonl', 'corrupt'),
+    await put('Cache/Cache_Data/index', 'corrupt'),
+    await put('hub/' + sha('unrecognized') + '.islook', 'corrupt'),
     await put('GPUCache/data_3', Buffer.from('c3ca04c100000200', 'hex')),
     await put('hub/' + sha('cached') + '.isflow', 'cached'),
     await put('vision-backends-v1.json', JSON.stringify([{ key: sha('abc'), failed: false, warm: [], cold: [] }])),
   ]
   const keep = [
-    'library.sqlite3', 'generated/ImageStride-2000-01-01-12345678-abc.png', 'GPUCache/export.png',
-    'diagnostics/events-1.jsonl', 'diagnostics/private.txt', 'Cache/Cache_Data/index', 'last-raw-v1.cache.off',
-    'window.json', 'generation.json', 'models/.face_landmarker.task.part', 'hub/' + sha('unrecognized') + '.islook',
+    'library.sqlite3', 'generated/ImageStride-2000-01-01-12345678-abc.png', 'GPUCache/export.png', 'Cache/original.3FR', 'Code Cache/camera.SRW',
+    'diagnostics/private.txt', 'last-raw-v1.cache.off',
+    'window.json', 'generation.json', 'models/.face_landmarker.task.part',
     'models/private.onnx', 'engines/unknown/runtime.dll', 'generation-temp/session-secret/photo.dng',
   ]
   keep.push('hub/' + createHash('sha256').update(png).digest('hex') + '.webp')
@@ -101,7 +103,8 @@ test('项目二次确认保护编辑、生成原图和设置；仅可删除当�
   const orphan = await picture('win32')
   const original = await put('generated/ImageStride-2026-12-29-12345678-abc.png', png)
   const exported = await put('generated/导出.png', png)
-  const pref = await put('window.json', '{"width":1200,"height":800,"maximized":true,"memory":"auto"}')
+  const pref = await put('window.json', 'corrupt')
+  const settings = await put('generation.json', 'corrupt')
   await put('Local Storage/leveldb/CURRENT', 'MANIFEST-000001\n')
   await put('Local Storage/leveldb/MANIFEST-000001', 'synthetic')
   const imported = await app.scan([original])
@@ -120,7 +123,7 @@ test('项目二次确认保护编辑、生成原图和设置；仅可删除当�
     assert.equal(clearStorageData.mock.callCount(), 0)
   }
   assert.equal(await run('001', () => true), true)
-  for (const file of [database, pref, output(generated)]) assert.equal(existsSync(file), false, file)
+  for (const file of [database, pref, settings, output(generated)]) assert.equal(existsSync(file), false, file)
   for (const file of [original, exported, output(legacy), output(replaced), output(orphan)])
     assert.deepEqual(await readFile(file), png)
   assert.equal(clearStorageData.mock.callCount(), 1)
@@ -221,7 +224,7 @@ const { group } = createRequire(import.meta.url)('../../scripts/engine-layouts.c
 const lib = 'python_embeded/Lib/site-packages/torch/lib/'
 const big = 4 * 1024 * 1024 + 1
 
-test('三份官方引擎索引覆盖原安装清单，父目录最后处理，关键大库独立核验', () => {
+test('三份官方引擎目录仅列文件名，父目录最后处理', () => {
   const totals = [71691, 76767, 74406]
   for (const [i, pack] of packs.entries()) {
     const dirs = layout(pack)
@@ -232,14 +235,10 @@ test('三份官方引擎索引覆盖原安装清单，父目录最后处理，�
       assert.match(dir, /^(?:ComfyUI|python_embeded)(?:\/|$)/)
       assert.equal(seen.has(dir.slice(0, dir.lastIndexOf('/'))), false)
       seen.add(dir)
-      for (const [size, checksum, names] of groups) {
-        assert.ok(size <= 4 * 1024 * 1024 || names.length === 1)
-        assert.match(checksum, /^[A-Za-z0-9_-]{22}$/)
-        count += names.length
-        for (const name of names) {
-          assert.doesNotMatch(name, /[\\/:]|[. ]$/)
-          if (dir + '/' === lib && sealed.delete(name)) assert.equal(names.length, 1)
-        }
+      count += groups.length
+      for (const name of groups) {
+        assert.doesNotMatch(name, /[\\/:]|[. ]$/)
+        if (dir + '/' === lib) sealed.delete(name)
       }
     }
     assert.equal(count, totals[i])
@@ -267,34 +266,23 @@ async function engineFixture(t: TestContext) {
     const info = await lstat(file)
     index.push({
       name: relative(engine, file).split(sep).join('/'),
-      bytes: info.isDirectory() ? -1 : info.size,
-      crc: info.isDirectory() ? 0 : crc32(await readFile(file)),
+      directory: info.isDirectory(),
     })
   }
-  return { work, engine, ticket, index, run: () => removeEngine(home, pack, group(index)) }
+  return { work, home, engine, ticket, index, run: () => removeEngine(home, pack, group(index)) }
 }
 
-test('按清单直接清理已装引擎，不枚举额外目录，两份密封 DLL 零读取，其余文件只做一遍 CRC', async t => {
-  const { engine, index, run } = await engineFixture(t)
+test('引擎清理无需读取 DLL 或计算 CRC', async t => {
+  const { engine, run } = await engineFixture(t)
   const fs = createRequire(import.meta.url)('node:fs')
-  const scan = t.mock.method(fs, 'readdirSync')
-  const opened = t.mock.method(fs, 'openSync')
   const read = t.mock.method(fs, 'readSync')
   await run()
-  const bytes = read.mock.calls.reduce((sum, call) => sum + call.result, 0)
-  const all = index.reduce((sum, row) => sum + Math.max(row.bytes, 0), 0)
-  assert.equal(bytes, all - 2 * big)
-  const files = opened.mock.calls.map(call => call.arguments[0])
-  assert.equal(files.includes(join(engine, lib, 'torch_cpu.dll')), false)
-  assert.equal(files.includes(join(engine, lib, packs[0].library)), false)
-  assert.equal(files.filter(name => name === join(engine, lib, 'dependency.dll')).length, 1)
-  t.diagnostic(`CRC 读取 ${bytes} / ${all} 字节，复用关键库身份减少 ${2 * big} 字节`)
-  assert.equal(scan.mock.callCount(), 0)
+  assert.equal(read.mock.callCount(), 0)
   assert.equal(existsSync(engine), false)
 })
 
-test('额外照片及未知目录不阻止清理，遗留文件不再关联可递归删除的安装凭据', async t => {
-  const { engine, run, ticket } = await engineFixture(t)
+test('额外照片及未知目录不阻止清理和重新安装，旧目录单独保留', async t => {
+  const { engine, run, ticket, home } = await engineFixture(t)
   const photo = join(engine, 'ComfyUI', '原片.png')
   const unknown = join(engine, 'private')
   await mkdir(unknown)
@@ -306,10 +294,14 @@ test('额外照片及未知目录不阻止清理，遗留文件不再关联可�
   assert.equal(existsSync(ticket), false)
   assert.equal(existsSync(join(engine, 'python_embeded')), false)
   assert.equal(existsSync(join(engine, 'ComfyUI', 'comfyui_version.py')), false)
-  await assert.rejects(run())
+  await run()
+  const runtime = await activate(home, packs[0], new AbortController().signal, writeRuntime)
+  assert.ok(existsSync(runtime.python))
+  const saved = (await readdir(home)).find(name => name.includes('.preserved-'))!
+  assert.deepEqual(await readFile(join(home, saved, 'ComfyUI', '原片.png')), png)
 })
 
-test('同名同大小替换、链接和联接目录各自保留，其他文件组仍清理', async t => {
+test('链接和联接目录保留，其他运行文件清理，打断后仍可继续', async t => {
   const { engine, work, run, index } = await engineFixture(t)
   const folder = join(engine, 'ComfyUI')
   const target = join(work, 'private')
@@ -317,8 +309,8 @@ test('同名同大小替换、链接和联接目录各自保留，其他文件�
   await writeFile(join(target, 'other.py'), 'OK')
   for (const name of ['modified', 'linked', 'junction']) {
     const dir = 'ComfyUI/' + name
-    index.push({ name: dir, bytes: -1, crc: 0 })
-    index.push({ name: dir + '/other.py', bytes: 2, crc: crc32(Buffer.from('OK')) })
+    index.push({ name: dir, directory: true })
+    index.push({ name: dir + '/other.py', directory: false })
     if (name !== 'junction') await mkdir(join(folder, name))
   }
   await symlink(target, join(folder, 'junction'), 'junction')
@@ -326,17 +318,19 @@ test('同名同大小替换、链接和联接目录各自保留，其他文件�
   await writeFile(join(folder, 'modified/other.py'), 'NO')
   const other = Buffer.alloc(big)
   await writeFile(join(folder, 'modified/large.bin'), other)
-  index.push({ name: 'ComfyUI/modified/large.bin', bytes: big, crc: crc32(other) })
+  index.push({ name: 'ComfyUI/modified/large.bin', directory: false })
   await assert.rejects(run())
   for (const dir of [target, join(folder, 'junction'), join(folder, 'linked')])
     assert.equal(await readFile(join(dir, 'other.py'), 'utf8'), 'OK')
-  assert.equal(await readFile(join(folder, 'modified/other.py'), 'utf8'), 'NO')
+  assert.equal(existsSync(join(folder, 'modified/other.py')), false)
+  await rm(join(folder, 'junction'))
+  await run()
   assert.equal(existsSync(join(folder, 'modified/large.bin')), false)
   assert.equal(existsSync(join(engine, 'python_embeded')), false)
 })
 
 test('引擎凭据错误、关键运行库身份变化时不删除整个槽内任何文件', async t => {
-  const { engine, run, ticket } = await engineFixture(t)
+  const { engine, run, ticket, home } = await engineFixture(t)
   const receipt = await readFile(ticket)
   await unlink(ticket)
   await assert.rejects(run())

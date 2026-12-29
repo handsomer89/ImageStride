@@ -84,7 +84,7 @@ await session(ctx, async ({ page, btn, choose, work, screenshot, profile, digest
   assert.equal(cache.mode, 'off')
   assert.ok(evidence.stages.some((x) => x.stage === 'sampling'))
   assert.ok(evidence.ticks > 5)
-  const temp = join(profile, 'generation-temp')
+  const temp = join(profile, 'asset-cache', 'generation-temp')
   await expect.poll(() => readdir(temp).then((items) => items.length)).toBe(0)
   evidence.afterMiB = mib(freemem())
   await screenshot('economy')

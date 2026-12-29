@@ -5,7 +5,7 @@ const { join } = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { DatabaseSync } = require('node:sqlite')
 const { hashFile, token } = require('../generation/weights/files.cjs')
-const { ensure, header, discard, discardJSON, inspect, names, remove } = require('./files.cjs')
+const { ensure, header, discard, inspect, names, remove } = require('./files.cjs')
 
 // Check the live project's schema without recovery, migration, opening its
 // originals, or letting SQLite create or modify either journal sidecar.
@@ -61,30 +61,28 @@ async function project(profile) {
 }
 
 function preferences(profile, models) {
-  discardJSON(join(profile, 'window.json'), row => Number.isInteger(row?.width) &&
-    Number.isInteger(row.height) && typeof row.maximized === 'boolean' &&
-    ['auto', 'standard', 'compact'].includes(row.memory))
-  discardJSON(join(profile, 'generation.json'), row =>
-    ['standard', 'turbo4', 'turbo'].includes(row?.variant) && !row.runtime)
-  discardJSON(join(profile, 'agreement.json'), row => row?.schema === 1 && row.accepted === true &&
-    [row.agreementHash, row.licenseHash].every(key => /^[a-f0-9]{64}$/.test(key)))
-  for (const suffix of ['.off', '.on']) discard(join(profile, 'last-raw-v1.cache' + suffix), info => !info.size)
-  const selection = join(profile, 'model-selection-seen.txt')
-  discard(selection, info => info.size <= 21n && /^\d{15,21}$/.test(fs.readFileSync(selection, 'utf8')))
+  for (const name of ['window.json', 'generation.json', 'agreement.json', 'model-selection-seen.txt',
+    'last-raw-v1.cache.off', 'last-raw-v1.cache.on']) discard(join(profile, name), () => true)
   // Retain ownership for skipped or disconnected model disks, even if the
   // user also opted to remove personal settings.
-  if (models) discardJSON(join(profile, 'model-locations.json'), row =>
-    row?.version === 1 && !row.migration && !row.publishing?.length && row.paths?.models && row.paths.diffusion && Array.isArray(row.owned) &&
-    row.owned.every(entry => models.has(join(entry.dir, entry.file))))
+  const locations = join(profile, 'model-locations.json')
+  discard(locations, info => {
+    if (info.size > 2n ** 21n) return false
+    const text = fs.readFileSync(locations, 'utf8')
+    let row
+    try { row = JSON.parse(text) } catch { return true }
+    return !row?.migration && !row?.publishing?.length &&
+      (!Array.isArray(row?.owned) || row.owned.every(entry => models?.has(join(entry.dir, entry.file))))
+  })
   const hub = join(profile, 'hub')
-  discardJSON(join(hub, 'hub-sources.json'), row => Array.isArray(row?.sources) && !!row.active?.preset)
+  discard(join(hub, 'hub-sources.json'), () => true)
   const stats = join(hub, 'stats')
   for (const name of names(stats)) {
     const file = join(stats, name)
     if (/^[a-f0-9]{64}\.identity$/.test(name))
       discard(file, info => info.size === 64n && /^[a-f0-9]{64}$/.test(fs.readFileSync(file, 'utf8')))
     if (/^(?:official|[a-f0-9]{16})-(?:preset|workflow)\.json$/.test(name))
-      discardJSON(file, data => data?.rows && typeof data.rows === 'object')
+      discard(file, () => true)
   }
 }
 

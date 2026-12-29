@@ -50,7 +50,7 @@ await session(ctx, async ({ page, btn, choose, canvas, digest }) => {
   await page.keyboard.press('Escape')
   console.log({ shown: await shown.jsonValue(), visibleMs, editableMs, canvas: await canvas.evaluate((c) => [c.width, c.height]) })
 })
-const cacheBytes = (await stat(join(ctx.profile, 'last-raw-v1.cache'))).size
+const cacheBytes = (await stat(join(ctx.profile, 'asset-cache', 'last-raw-v1.cache'))).size
 assert.ok(cacheBytes > 32)
 const start = performance.now()
 await session(ctx, async ({ page, canvas, digest }) => {

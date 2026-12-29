@@ -243,7 +243,7 @@ function checkProject(profile, exposure) {
 }
 
 async function checkLog(profile, mode, stats) {
-  const directory = join(profile, 'diagnostics')
+  const directory = join(profile, 'asset-cache', 'diagnostics')
   const files = await readdir(directory).catch((error) => {
     if (error.code === 'ENOENT') return []
     throw error

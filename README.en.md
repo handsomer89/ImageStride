@@ -23,7 +23,9 @@ Download the installer or portable build from [Releases](https://github.com/hand
 
 Basic editing needs no model downloads. For AI tools, choose Lightweight models (54.6 MiB) or High-detail models (185.4 MiB) in Settings → AI models. On the same page, choose separate folders for vision and Qwen weights and decide whether to move existing downloads. Windows Setup also offers both folders on first installation. The interface includes a searchable offline guide.
 
-Manage Qwen weights under **Model storage**. On upgrade, ImageStride adopts a previously linked ComfyUI model folder if it is available and writable. A folder you already chose in Settings takes priority. **Move models** releases managed copies in the old folder after verifying the destination. **Don’t move** keeps the old files. Your own weights stay read-only. You can retry or remove damaged downloads in Settings. Windows uninstall clears only temporary files, caches and logs by default.
+New writable Windows installations keep the program in `ImageStride/app` alongside `models`, `diffusion`, `engines` and `cache`. After the first portable launch, open `app/ImageStride.exe`. Read-only locations, Linux and macOS use writable user data. Projects and settings stay in place.
+
+Use **Settings → AI models → Storage** to check usage, change model folders and clear old caches. Keep using an existing engine or choose **Reinstall** to download just the runtime. ImageStride removes the old engine after the new one passes its checks. On upgrade, ImageStride adopts a previously linked ComfyUI model folder if it is available and writable. A folder you already chose in Settings takes priority. **Move models** releases managed copies in the old folder after verifying the destination. **Don’t move** keeps the old files. Your own weights stay read-only. You can retry or remove damaged downloads in Settings. Windows uninstall clears only temporary files, caches and logs by default.
 
 Recommended: 16 GB RAM and an SSD for basic editing. Large RAW files and demanding AI features benefit from more memory and GPU resources. See the [hardware and models guide](docs/algorithms.md) for details.
 

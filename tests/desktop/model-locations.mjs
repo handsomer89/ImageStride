@@ -11,6 +11,8 @@ const ctx = await workspace('storage')
 const names = { models: '视觉模型', diffusion: '千问生成模型' }
 const defaults = { models: join(ctx.profile, 'models'), diffusion: join(ctx.profile, 'diffusion') }
 const targets = { models: join(ctx.work, '视觉模型'), diffusion: join(ctx.work, '千问模型') }
+await mkdir(join(ctx.profile, 'diagnostics'), { recursive: true })
+await writeFile(join(ctx.profile, 'diagnostics', 'events-1.jsonl'), '{"event":"app.ready"}\n')
 const sentinel = 'untouched'
 const sample = 'original.jpg'
 for (const path of [...Object.values(defaults), ...Object.values(targets)]) {
@@ -33,7 +35,7 @@ await session(ctx, async ({ app, page, btn, choose, screenshot, digest }) => {
   const settings = await openSettings(page)
   await btn('常用模型', settings).click()
   const locations = async () => page.evaluate(() => window.imageStride.modelLocations())
-  const folders = page.getByRole('region', { name: '模型存储位置' })
+  const folders = page.getByRole('region', { name: '存储管理' })
   const confirm = page.getByRole('dialog', { name: '是否将已下载的模型迁移至新位置？' })
   const change = (kind) => btn('更改' + names[kind] + '存储位置', folders)
   const check = async (paths) => {
@@ -44,6 +46,11 @@ await session(ctx, async ({ app, page, btn, choose, screenshot, digest }) => {
   await check(defaults)
   await btn('轻量模型', settings).click()
   await expect(change('diffusion')).toBeInViewport({ ratio: 1 })
+  await expect(folders.getByText('旧缓存')).toBeVisible()
+  await screenshot('storage-management')
+  await btn('清理', folders).click()
+  await expect(folders.getByText('旧缓存')).toHaveCount(0)
+  await assert.rejects(stat(join(ctx.profile, 'diagnostics', 'events-1.jsonl')), { code: 'ENOENT' })
   await screenshot('settings-model-folders')
   for (const kind of ['models', 'diffusion']) {
     await choose([targets[kind]])

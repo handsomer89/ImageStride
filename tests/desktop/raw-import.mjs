@@ -12,7 +12,7 @@ const files = Array.from({ length: 14 }, (_, i) => join(ctx.work, 'image-' + i +
 const unsupported = join(ctx.work, 'bad.nef')
 await writeFile(unsupported, 'not a raw photo')
 for (const file of files) await writeFile(file, data)
-const cache = join(ctx.profile, 'last-raw-v1.cache')
+const cache = join(ctx.profile, 'asset-cache', 'last-raw-v1.cache')
 let first
 await session(ctx, async ({ page, btn, choose, digest, canvas }) => {
   await useOrdinaryRaw(page)

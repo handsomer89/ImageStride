@@ -1,7 +1,8 @@
 'use strict'
 
 const { dirname, join, relative } = require('node:path')
-const { cache } = require('./uninstall/cache.cjs')
+const { resourceRoot } = require('./storage.cjs')
+const { cache, privateCache } = require('./uninstall/cache.cjs')
 const { downloads } = require('./uninstall/downloads.cjs')
 const { ensure, inspect, remove, stamp } = require('./uninstall/files.cjs')
 const { project, preferences, webStorage } = require('./uninstall/personal.cjs')
@@ -45,14 +46,19 @@ async function discardAsset(file, row) {
 
 // No path comes from command-line arguments or renderer IPC. Guard groups
 // independently so one locked cache file won't interrupt ordinary uninstall.
-async function cleanup({ profile, install, choices, confirm, session }) {
+async function cleanup({ profile, install, choices, confirm, session, root = profile }) {
   ensure(inspect(profile, true))
   let complete = true
   async function attempt(action) {
     try { await action() } catch { complete = false }
   }
   const personal = choices.personal && await confirm()
-  if (choices.caches) await attempt(() => cache(profile, attempt))
+  if (choices.caches) {
+    await attempt(() => cache(profile, attempt))
+    const folders = [join(profile, 'asset-cache')]
+    if (root !== profile) folders.push(join(root, 'cache'))
+    for (const dir of folders) await attempt(() => privateCache(dir, true, attempt))
+  }
   let removed
   if (choices.models) {
     await attempt(async () => {
@@ -63,9 +69,11 @@ async function cleanup({ profile, install, choices, confirm, session }) {
         if (await discardAsset(file, entry)) removed.add(file)
       })
     })
-    await attempt(() => downloads(profile, attempt, discardAsset))
-    const home = join(profile, 'engines')
-    for (const pack of packs) await attempt(() => removeEngine(home, pack))
+    for (const base of new Set([profile, root])) {
+      const home = join(base, 'engines')
+      await attempt(() => downloads(base, attempt, discardAsset, base === profile))
+      for (const pack of packs) await attempt(() => removeEngine(home, pack))
+    }
   }
   if (personal) {
     await attempt(() => project(profile))
@@ -84,7 +92,7 @@ async function uninstall(app, dialog, session) {
   ensure(!relative(profile, join(app.getPath('appData'), 'ImageStride')))
   ensure(inspect(join(install, 'Uninstall ImageStride.exe')))
   const confirm = async () => (await dialog.showMessageBox(confirmation(language === '1033'))).response === 1
-  return cleanup({ profile, install, choices, confirm, session })
+  return cleanup({ profile, install, choices, confirm, session, root: resourceRoot(profile, install, true) })
 }
 
 module.exports = { uninstall, options, confirmation, cleanup }

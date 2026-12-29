@@ -55,13 +55,19 @@ function write(file, value) {
 }
 
 function generationPrefs(profile) {
-  return JSON.parse(read(path.join(profile, 'generation.json')) || '{}')
+  const data = read(path.join(profile, 'generation.json'))
+  try {
+    const prefs = JSON.parse(data || '{}')
+    if (prefs && typeof prefs === 'object') return prefs
+  } catch {} // A broken optional setting must not disable the managed stores.
+  return {}
 }
 
 function externalFolders(profile, target, pending) {
   const prefs = generationPrefs(profile)
   if (pending !== undefined) prefs.external = pending
-  return ['external', 'int4Folder'].filter(key => prefs[key] && !(target && absorbs(target, prefs[key], key)))
+  return ['external', 'int4Folder'].filter(key => prefs[key] && !(target && (absorbs(target, prefs[key], key) ||
+    (key === 'int4Folder' && inside(target, prefs[key])))))
     .map(key => localPath(prefs[key]))
 }
 
@@ -107,7 +113,8 @@ async function prepare(dir) {
   return id
 }
 
-function registry(profile, install, fallback = false) {
+function registry(profile, install, fallback = false, layout = { root: profile, cache: profile }) {
+  const reserved = layout.root === profile ? [] : [layout.cache, path.join(layout.root, 'engines')]
   const defaults = { models: path.join(profile, 'models'), diffusion: path.join(profile, 'diffusion') }
   const file = path.join(profile, 'model-locations.json')
   const initial = { version: 1, paths: defaults, owned: [] }
@@ -185,7 +192,7 @@ function registry(profile, install, fallback = false) {
     }
   }
   function target(kind, dir, paths = data.paths) {
-    const external = externalFolders(profile, kind === 'diffusion' && dir, pending)
+    const external = [...reserved, ...externalFolders(profile, kind === 'diffusion' && dir, pending)]
     const root = validate(dir, kind, { profile, install, paths, external })
     if (data.owned.some((item) => overlap(item.dir, root) && (kind !== item.kind || !same(item.dir, root))))
       throw Error(unsafe)
@@ -216,7 +223,7 @@ function registry(profile, install, fallback = false) {
     } catch {} // Never interrupt startup for an unavailable old preference.
   }
   return {
-    profile, install, policy, target, save, add, upgrade,
+    profile, install, layout, policy, target, save, add, upgrade,
     get fallback() {
       if (same(data.paths.diffusion, defaults.diffusion)) return pending ?? undefined
       if (data.diffusionFallback === defaults.diffusion) return defaults.diffusion
@@ -226,7 +233,8 @@ function registry(profile, install, fallback = false) {
     get fresh() { return !last && !damaged },
     get damaged() { return damaged },
     checkLibrary(dir) {
-      if ([...Object.values(data.paths), ...data.owned.map((item) => item.dir)].some((p) => overlap(p, dir)))
+      if ([...reserved, install, data.paths.models, ...data.owned.map((item) => item.dir)]
+        .some((p) => p && !same(p, data.paths.diffusion) && overlap(p, dir)) || inside(dir, data.paths.diffusion))
         throw Error(unsafe)
     },
   }
@@ -239,14 +247,23 @@ async function applyInstaller(store, resources) {
   if (!resources || !store.fresh || ['library.sqlite3', 'model-selection-seen.txt', 'generation.json', 'models', 'diffusion']
     .some((file) => fs.existsSync(path.join(profile, file)))) return
   const marker = read(path.join(resources, 'model-locations.ini'))
-  if (!marker) return
-  const match = /^\uFEFF\[models\]\r?\nprofile=([^\r\n]+)\r?\nmodels=([^\r\n]*)\r?\ndiffusion=([^\r\n]*)\r?\n?$/.exec(marker.toString('utf16le'))
-  if (!match || !same(localPath(match[1]), profile)) return
+  const match = marker && /^\uFEFF\[models\]\r?\nprofile=([^\r\n]+)\r?\nmodels=([^\r\n]*)\r?\ndiffusion=([^\r\n]*)\r?\n?$/.exec(marker.toString('utf16le'))
+  const { root } = store.layout
+  const request = match && same(localPath(match[1]), profile) ? match : []
+  if (!request.length && root === profile) return
   const paths = store.paths
   for (const [i, kind] of kinds.entries()) {
-    if (match[i + 2]) paths[kind] = store.target(kind, match[i + 2], paths)
+    paths[kind] = store.target(kind, request[i + 2] || path.join(root, kind), paths)
   }
-  for (const [i, kind] of kinds.entries()) if (match[i + 2]) await prepare(paths[kind])
+  for (const [i, kind] of kinds.entries()) {
+    try {
+      await prepare(paths[kind])
+    } catch (error) {
+      if (request[i + 2]) throw error
+      // One unavailable default must not reset the other model location.
+      paths[kind] = store.paths[kind]
+    }
+  }
   store.save({ paths })
 }
 
