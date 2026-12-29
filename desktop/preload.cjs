@@ -94,6 +94,7 @@ else if (location.href === 'stride://editor/index.html')
     },
     exportOwner: (id, ids) => call('exportOwner', id, ids),
     cachedExportRaws: (requests) => call('cachedExportRaws', requests),
+    prepareExport: (id, limit) => call('prepareExport', id, limit),
     recordExports: (id, ids) => call('recordExports', id, ids),
     onMigration: (fn) => listen('studio:migration', fn),
     savePresets: (change) => call('savePresets', change),

@@ -349,6 +349,52 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
       return {} // Missing files and stale entries never leak paths to the UI.
     }
   }
+  // One compressed original, never a decoded frame. A speculative read
+  // cannot import a file, borrow a RAW, or grant permission to export it.
+  let ahead
+  function prepareExport(id, limit) {
+    ahead?.controller.abort()
+    ahead = undefined
+    if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id) ||
+        !Number.isSafeInteger(limit) || limit <= 0 || !livePhoto(id)) return
+    const file = currentFile(id)
+    if (!file || raw.has(suffix(file))) return
+    const controller = new AbortController()
+    ahead = { id, controller, read: prefetch(file, limit, controller.signal).catch(() => undefined) }
+  }
+  async function prefetch(file, limit, signal) {
+    const handle = await fs.open(file, 'r')
+    try {
+      // Limit the read on the handle we inspected, even if the path is
+      // replaced or the file grows. Yield between chunks for foreground I/O.
+      const stat = await handle.stat()
+      if (signal.aborted || !stat.isFile() || stat.size > Math.min(limit, 64 * 1024 ** 2)) return
+      const bytes = Buffer.allocUnsafe(stat.size)
+      let offset = 0
+      while (offset < bytes.length) {
+        signal.throwIfAborted()
+        const part = await handle.read(bytes, offset, Math.min(bytes.length - offset, 512 * 1024), offset)
+        if (!part.bytesRead) return
+        offset += part.bytesRead
+      }
+      return { key: rawKey(file, stat), bytes }
+    } finally {
+      await handle.close()
+    }
+  }
+  async function readBytes(id, file, stat, signal, exportOnly) {
+    if (exportOnly && ahead?.id === id) {
+      const slot = ahead
+      ahead = undefined
+      const stop = () => slot.controller.abort()
+      signal?.addEventListener('abort', stop, { once: true })
+      const ready = await slot.read
+      signal?.removeEventListener('abort', stop)
+      signal?.throwIfAborted()
+      if (ready?.key === rawKey(file, stat)) return ready.bytes
+    }
+    return fs.readFile(file, { signal })
+  }
   async function read(id, fbdd = 0, recover = false, cacheOnly = false, signal, exportOnly = false) {
     signal?.throwIfAborted()
     checkFbdd(fbdd)
@@ -380,7 +426,8 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     }
     if (!camera && fbdd) throw Error('Bayer 去噪仅适用于 RAW 原片')
     if (!camera && recover) throw Error('高光保护仅适用于 RAW 原片')
-    const bytes = camera ? await readRaw(id, file, stat, fbdd, recover, signal, exportOnly) : await fs.readFile(file, { signal })
+    const bytes = camera ? await readRaw(id, file, stat, fbdd, recover, signal, exportOnly)
+      : await readBytes(id, file, stat, signal, exportOnly)
     signal?.throwIfAborted()
     if (original(id) !== file || ((links || exportOnly) && rawKey(file, stat) !== rawKey(file, await fs.stat(file))))
       throw Error('未找到原片')
@@ -462,6 +509,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     return pending.has(id) || !!existing.get(id)
   }
   function revokeRemoved() {
+    if (ahead && !livePhoto(ahead.id)) prepareExport(null, 0)
     for (const entry of decoding) {
       for (const user of entry.users) if (!livePhoto(user.id)) user.revoke()
     }
@@ -653,6 +701,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     reveal: id => embedded && (pending.get(id)?.png || embedded.get(id)) ? filename : original(id),
     originalAvailable,
     cachedExportRaws,
+    prepareExport,
     copy,
     read,
     rawIndex,
@@ -664,6 +713,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     extensions,
     close() {
       if (closing || db.isOpen === false) return closing
+      prepareExport(null, 0)
       const idle = masters.close()
       if (!idle && !startup && !decoding.size) return release()
       const drains = [...decoding].map(entry => {

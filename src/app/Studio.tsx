@@ -2372,6 +2372,10 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       {(modal === 'export' || exportTask) && (
         <ExportDialog
           items={batch}
+          activeId={current?.id}
+          foreground={!!(draft || dragging || panelBusy || busy.current || autoGuard.pending || precisionPending ||
+            finishPreview || quickLooks || ws.preview ||
+            looksJob.pending || notice || s.importing || s.backgroundImport)}
           presets={library.presets}
           accelerated={accelerated}
           projectId={project.id}

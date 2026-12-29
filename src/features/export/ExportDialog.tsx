@@ -3,6 +3,8 @@ import { prepareOutput } from '../../engine/precision/client'
 import { exportResidentRevision, revisionOf } from '../../engine/precision/input'
 import { exportController } from '../../platform/storage'
 import { exportQueue } from './exportQueue'
+import { exportReadAhead } from './readAhead'
+import { monitor } from '../../app/previewMonitor'
 import type { PrecisionBackend } from '../../engine/precision/pipeline'
 import { precisionRoute } from '../../engine/precision/policy'
 import { presetTitle } from '../presets/display'
@@ -69,6 +71,8 @@ type Props = {
   items: Photo[]
   presets: Preset[]
   accelerated: boolean
+  foreground?: boolean
+  activeId?: string
   open: boolean
   projectId: string
   projectName: string
@@ -148,6 +152,8 @@ export default function ExportDialog({
   items: selection,
   presets,
   accelerated,
+  foreground = false,
+  activeId,
   projectId,
   projectName,
   open,
@@ -228,6 +234,12 @@ export default function ExportDialog({
   const [ratio, setRatio] = useState(0)
   const dialog = useRef<HTMLDialogElement>(null)
   const job = useRef<AbortController | null>(null)
+  const ahead = useRef<ReturnType<typeof exportReadAhead> | undefined>(undefined)
+  const busy = useRef(foreground)
+  useEffect(() => {
+    busy.current = foreground
+    ahead.current?.cancel()
+  }, [activeId, projectId, foreground])
   const [index, setIndex] = useState(0)
   const transparent = items.some((item) => keepsAlpha(item, look))
   const [selectedFormat, setFormat] = useState<OutputFormat>('image/jpeg')
@@ -560,6 +572,8 @@ export default function ExportDialog({
       const zip = !desktop && batch.length > 1 ? archive() : null
       let single: Blob | undefined
       if (zip && batch.length >= 65535) throw new Error('照片过多，请分批导出')
+      if (desktop?.prepareExport && monitor && batch.length > 1)
+        ahead.current = exportReadAhead(desktop.prepareExport, monitor, signal)
       const queue = await exportQueue(batch, encoder, signal, desktop ? {
         cachedExportRaws: desktop.cachedExportRaws, resident: exportResidentRevision, revision: revisionOf,
       } : undefined)
@@ -589,17 +603,24 @@ export default function ExportDialog({
           // a missing original from a previously encoded preview.
           if (entry.sample === undefined && desktop?.originalAvailable && !(await desktop.originalAvailable(id)))
             throw Error(tr('原片缺失'))
+          ahead.current?.claim()
           const file = await encoder.prepare(request, render, signal, (stage, ratio) => {
             advance(ratio)
             networkStage(tr(stage) + ' · ')
           })
+          ahead.current?.consumed()
           if (signal.aborted) break
           blob = file.blob
           let actual = name
           if (desktop) {
             networkStage(tr('正在写入 · '))
             // A write already in flight must finish and count towards the saved photos.
-            actual = await writeBlob(desktop, folder, name, blob, signal)
+            const writing = writeBlob(desktop, folder, name, blob, signal)
+            const next = queue[position + 1]
+            if (next && ahead.current && !busy.current && !encoder.hasTrial(next.photo)) {
+              try { ahead.current.prepare(next, blob.size) } catch { ahead.current.cancel() }
+            }
+            actual = await writing
           }
           if (file.warnings?.length) incomplete++
           if (file.fallback) fallbacks++
@@ -616,6 +637,8 @@ export default function ExportDialog({
             format: request.format,
           })
         } catch (err) {
+          // Once writing starts the slot belongs to the next photo.
+          if (!blob) ahead.current?.cancel()
           if (signal.aborted) break
           blob = undefined
           const reason = err instanceof Error ? err.message : '处理失败'
@@ -694,6 +717,8 @@ export default function ExportDialog({
         publish('failed')
       }
     } finally {
+      ahead.current?.close()
+      ahead.current = undefined
       desktop?.diagnosticEvent?.(errors.size ? 'export.failed' : 'export.done', {
         count: saved.size - written.size, failed: errors.size, cancelled: signal.aborted, ms: performance.now() - started,
         format: format.slice(6), fallback: fallbacks > previousFallbacks,

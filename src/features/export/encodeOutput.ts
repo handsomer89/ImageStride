@@ -205,6 +205,10 @@ export class OutputEncoder {
     this.proof = undefined
   }
 
+  hasTrial(photo: Photo) {
+    return this.proof?.photo === photo || this.frame?.photo === photo
+  }
+
   beginBatch<T extends OutputRequest>(requests: T[]) {
     const pending = requests.find((item) => item.photo === this.frame?.photo)
     if (!pending || this.frame?.key !== rasterKey(pending)) {

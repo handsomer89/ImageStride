@@ -433,6 +433,7 @@ function workspace(db, filename, layout, raw, compact, startup) {
       exporting = { owner: current, id, photos: new Set(ids) }
     } else {
       const previous = exporting
+      previous?.owner.prepareExport(null, 0)
       exporting = undefined
       if (previous && previous.owner !== current) await previous.owner.close()
     }
@@ -465,6 +466,11 @@ function workspace(db, filename, layout, raw, compact, startup) {
 
   const api = {
     exportOwner, recordExports,
+    prepareExport(id, limit) {
+      if (id !== null && (exporting ? !exporting.photos.has(id) : current.file)) return
+      const owner = exporting?.owner ?? current
+      owner.prepareExport(id, limit)
+    },
     cachedExportRaws(requests) {
       return (exporting?.owner ?? current).cachedExportRaws(requests, exporting?.photos)
     },

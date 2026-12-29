@@ -160,6 +160,12 @@ function bridge(setProfile, moveInspector, rawCache, cache) {
     project: projectFiles.project,
     exportOwner: catalog.exportOwner,
     cachedExportRaws: catalog.cachedExportRaws,
+    prepareExport: (id, limit) => {
+      // Recheck at admission. The current disk write is expected to be busy.
+      if (id !== null && (models.busy || generation.busy || catalog.decoding ||
+          os.freemem() < 2 * 1024 ** 3 + limit)) return
+      catalog.prepareExport(id, limit)
+    },
     recordExports: catalog.recordExports,
     load: async (view) => {
       // Consume a shell-open request once, after consent but before choosing

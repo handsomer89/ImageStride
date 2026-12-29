@@ -609,6 +609,35 @@ test('空锁可恢复，活锁跨进程互斥，异常退出可重开，未知�
   assert.equal(await readFile(file, 'utf8'), 'project')
 })
 
+test('切换项目后预读只接受原导出范围，项目释放后不能重新借用', async t => {
+  const { file, folder, open } = await fixture(t)
+  const other = join(folder, 'outside.png')
+  await writeFile(other, original)
+  const ws = open()
+  const photos = await ws.scan([file, other])
+  for (const photo of photos) await ws.read(photo.id)
+  ws.suggest(photos[0].id)
+  const { active } = await ws.createDraft('批次', photos.map(p => ({ ...p, thumb })))
+  await ws.exportOwner(active, [photos[0].id])
+  ws.suggest(undefined, '其他')
+  await ws.createDraft('其他', [])
+  const fs = (await import('node:fs/promises')).default
+  const opened: string[] = []
+  const read = fs.open
+  t.mock.method(fs, 'open', (path: string, mode: string) => {
+    if (mode === 'r') opened.push(path)
+    return read(path, mode)
+  })
+  ws.prepareExport(photos[1].id, 1024)
+  ws.prepareExport(photos[0].id, 1024)
+  assert.deepEqual(opened, [file])
+  assert.deepEqual(await ws.read(photos[0].id, 0, false, false, undefined, true), original)
+  await ws.exportOwner()
+  ws.prepareExport(photos[0].id, 1024)
+  assert.deepEqual(opened, [file])
+  await assert.rejects(ws.read(photos[0].id, 0, false, false, undefined, true))
+})
+
 test('切换项目后批量导出只查询原项目授权的 RAW 缓存', async t => {
   const { profile, folder, open } = await fixture(t)
   const ws = open(profile, { rawExtensions: ['nef'], decodeRaw: async () => original })
