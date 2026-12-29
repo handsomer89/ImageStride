@@ -15,10 +15,14 @@ on:
       release_notes:
         description: 'Release notes (required only when publishing)'
         type: string
+      verified_run_id:
+        description: 'Publish only from a prior successful Windows build on main, after a workflow-only fix'
+        type: string
 permissions:
   contents: read
 jobs:
   desktop:
+    if: inputs.verified_run_id == ''
     name: ${{ matrix.target }} · ${{ matrix.target == 'mac' && 'arm64' || 'x64' }}
     runs-on: ${{ matrix.target == 'mac' && 'macos-26' || matrix.target == 'linux' && 'ubuntu-22.04' || 'windows-2022' }}
     outputs:
@@ -134,7 +138,9 @@ jobs:
     name: Publish verified Windows x64 release
     needs: desktop
     if: >-
-      ${{ success() && inputs.platform == 'win' && inputs.publish_tag != '' &&
+      ${{ !cancelled() && inputs.platform == 'win' && inputs.publish_tag != '' &&
+          ((inputs.verified_run_id == '' && needs.desktop.result == 'success') ||
+           (inputs.verified_run_id != '' && needs.desktop.result == 'skipped')) &&
           github.ref == 'refs/heads/main' && github.repository == 'handsomer89/ImageStride' &&
           github.actor == 'handsomer89' && github.triggering_actor == 'handsomer89' }}
     runs-on: windows-2022
@@ -151,28 +157,51 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.desktop.outputs.version }}
+          VERIFIED_RUN: ${{ inputs.verified_run_id }}
           TAG: ${{ inputs.publish_tag }}
           NOTES: ${{ inputs.release_notes }}
         run: |
           set -euo pipefail
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$TAG" == "v$VERSION" && "$NOTES" =~ [^[:space:]] ]]
           repo="repos/$GH_REPO"
+          export TARGET_SHA="$GITHUB_SHA"
+          run_id="$GITHUB_RUN_ID"
+          attempt="$GITHUB_RUN_ATTEMPT"
+          if [[ -n "$VERIFIED_RUN" ]]; then
+            [[ "$VERIFIED_RUN" =~ ^[1-9][0-9]+$ ]]
+            run_id="$VERIFIED_RUN"
+            run="$repo/actions/runs/$run_id"
+            # The earlier publish job may have failed. The build and every test must have passed.
+            gh api "$run" --jq 'select(.event == "workflow_dispatch" and .head_branch == "main"
+              and .path == ".github/workflows/desktop.yml" and .display_title == "ImageStride · main · win"
+              and .actor.login == "handsomer89" and .triggering_actor.login == "handsomer89"
+              and .status == "completed") | [.head_sha, .run_attempt] | @tsv' | tr -d '\r' > source.tsv
+            read -r TARGET_SHA attempt < source.tsv
+            [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ && "$attempt" =~ ^[1-9][0-9]*$ ]]
+            [[ "$(gh api "$run/jobs" --jq '[.jobs[] | select(.name == "win · x64" and .conclusion == "success")] | length')" == 1 ]]
+            [[ "$(gh api "$repo/compare/$TARGET_SHA...$GITHUB_SHA" --jq 'select(.status == "ahead") | [.files[].filename] == [".github/workflows/desktop.yml"]')" == true ]]
+            VERSION=$(gh api "$repo/contents/package.json?ref=$TARGET_SHA" -H 'Accept: application/vnd.github.raw+json' --jq .version)
+          fi
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$TAG" == "v$VERSION" && "$NOTES" =~ [^[:space:]] ]]
           [[ "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
-          [[ "$(gh api "$repo/actions/workflows/unit.yml/runs?event=push&head_sha=$GITHUB_SHA" --jq '.workflow_runs[0].conclusion')" == success ]]
+          [[ "$(gh api "$repo/actions/workflows/unit.yml/runs?event=push&head_sha=$TARGET_SHA" --jq '.workflow_runs[0].conclusion')" == success ]]
           [[ "$(gh api "$repo/git/matching-refs/tags/$TAG" --jq 'length')" == 0 ]]
           gh api "$repo/releases" --paginate --jq '.[].tag_name' > tags.txt
           if grep -Fxq "$TAG" tags.txt; then exit 1; fi
           base="ImageStride-$VERSION-win-x64"
-          gh run download "$GITHUB_RUN_ID" --name "$base-test-$GITHUB_RUN_ATTEMPT" --dir verified
+          echo "Using $TARGET_SHA from Windows build $run_id, attempt $attempt"
+          gh run download "$run_id" --name "$base-test-$attempt" --dir verified
           cd verified
+          shopt -s dotglob nullglob
+          entries=(*)
+          [[ ${#entries[@]} == 3 ]]
           files=("$base-setup.exe" "$base-portable.zip" SHA256SUMS.txt)
           # Git Bash marks binary input with "*". Keep binary hashing and match the manifest's two spaces.
           sha256sum --binary -- "${files[@]}" | sed 's/ \*/  /' | tee ../hashes.txt
           head -n 2 ../hashes.txt | diff -u SHA256SUMS.txt -
           printf '%s\n' "$NOTES" > ../notes.md
-          gh release create "$TAG" "${files[@]}" --draft --target "$GITHUB_SHA" \
+          gh release create "$TAG" "${files[@]}" --draft --target "$TARGET_SHA" \
             --title "ImageStride $VERSION · Windows x64 正式版" --notes-file ../notes.md
-          id=$(gh api "$repo/releases" --jq '.[] | select(.tag_name == env.TAG and .draft and .target_commitish == env.GITHUB_SHA) | .id')
+          id=$(gh api "$repo/releases" --jq '.[] | select(.tag_name == env.TAG and .draft and .target_commitish == env.TARGET_SHA) | .id')
           [[ "$id" =~ ^[0-9]+$ ]]
           gh api "$repo/releases/$id" --jq '.assets[] | (.digest | ltrimstr("sha256:")) + "  " + .name' | tr -d '\r' | sort > ../uploaded.txt
           sort ../hashes.txt | diff -u ../uploaded.txt -
