@@ -33,15 +33,17 @@ export type PrecisionFrame = {
 // Cancellation is immediate for the caller. Give a worker holding the only
 // sensor a short chance to return it, without retaining its rendered output.
 function reclaim(worker: Worker, restore: (frame?: RawLinearFrame) => void) {
-  const timer = window.setTimeout(() => finish(), 3000)
-  function finish(frame?: RawLinearFrame) {
-    window.clearTimeout(timer)
-    worker.onmessage = worker.onerror = worker.onmessageerror = null
-    worker.terminate()
-    restore(frame)
-  }
-  worker.onmessage = ({ data }) => finish(data.original)
-  worker.onerror = worker.onmessageerror = () => finish()
+  return new Promise<void>(resolve => {
+    const timer = window.setTimeout(() => finish(), 3000)
+    function finish(frame?: RawLinearFrame) {
+      window.clearTimeout(timer)
+      worker.onmessage = worker.onerror = worker.onmessageerror = null
+      worker.terminate()
+      try { restore(frame) } finally { resolve() }
+    }
+    worker.onmessage = ({ data }) => finish(data.original)
+    worker.onerror = worker.onmessageerror = () => finish()
+  })
 }
 
 export function preparePrecision(
@@ -50,7 +52,7 @@ export function preparePrecision(
     original?: ReturnType<typeof originalLoan>; area?: Crop; idle?: boolean; output?: boolean
   } = {},
 ): Promise<PrecisionFrame> {
-  return fullSize.run(signal, async () => {
+  const run = (cancel: (reason: unknown) => void) => fullSize.run<PrecisionFrame>(signal, async () => {
     const { width, height } = photo
     if (area && (!fullSize.automatic(signal) || !photo.raw || !pointwise(photo))) throw Error('当前资源不足')
     // Output size overrides per-photo enlargement. Active enlargement is
@@ -145,7 +147,9 @@ export function preparePrecision(
         }
       } catch (error) {
         if (restore && !(source instanceof Blob) && !source.data.byteLength && signal.aborted) {
-          reclaim(worker, restore)
+          // Notify the caller now, but keep both reservations until the worker exits.
+          cancel(error)
+          await reclaim(worker, restore)
         } else {
           release()
           restore?.(!(source instanceof Blob) && source.data.byteLength ? source : undefined)
@@ -154,6 +158,7 @@ export function preparePrecision(
       }
     })
   }, photo.width * photo.height * 48)
+  return new Promise<PrecisionFrame>((resolve, reject) => { run(reject).then(resolve, reject) })
 }
 
 // Only the output encoder takes this path. The same underlying renderer is

@@ -272,6 +272,71 @@ test('取消独占导出放弃解码，并发编辑接管的帧留在内存', as
   }
 })
 
+for (const mode of ['独占', '共享', '取消', '移除副本']) {
+  test('移除同源照片时只保留仍获授权的 RAW 导出借用 · ' + mode, async t => {
+    const file = join(await folder(t), 'alias.nef')
+    await writeFile(file, 'raw')
+    const started = Promise.withResolvers<AbortSignal>()
+    const joined = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    let jobs = 0, requests = 0
+    const lib = openLibrary(':memory:', {
+      rawExtensions,
+      async expectedRawVariant(level: number) {
+        if (level === 1 && ++requests === 2) joined.resolve()
+      },
+      async decodeRaw(_file: string, level: number, notify: (value: object) => void, _recover: boolean, { signal }) {
+        if (level === 1) {
+          jobs++
+          started.resolve(signal)
+          await resume.promise
+        }
+        notify({ model: 'test' })
+        return Buffer.from('frame' + level)
+      },
+    })
+    try {
+      const [source] = await lib.scan([file])
+      const a = { ...source, thumb: thumbnail }
+      // Create and save B before A owns a decode. Only A has an editing link.
+      const b = { ...a, id: lib.copy(a.id), copyOf: a.id }
+      lib.save(project([a, b]))
+      await lib.read(a.id)
+      const controller = new AbortController()
+      const output = (id: string) => lib.read(id, 1, false, false, controller.signal, true)
+      const result = output(b.id)
+      const signal = await started.promise
+      const shared = mode === '共享' || mode === '取消'
+      const reads = Promise.allSettled(shared ? [result, lib.read(a.id, 1)] : [result])
+      if (shared) {
+        await joined.promise
+        await new Promise<void>(resolve => setImmediate(resolve))
+      }
+      const removed = mode === '移除副本' ? b : a
+      lib.save(project([removed === a ? b : a]))
+      assert.equal(signal.aborted, removed === b)
+      if (mode === '取消') {
+        controller.abort()
+        assert.ok(signal.aborted)
+      }
+      resume.resolve()
+      const [copy, editor] = await reads
+      if (removed === b || mode === '取消') assert.equal(copy.status, 'rejected')
+      else assert.deepEqual(copy, { status: 'fulfilled', value: Buffer.from('frame1') })
+      if (shared) assert.equal(editor.status, 'rejected')
+      if (removed === a) await assert.rejects(lib.read(b.id, 1, false, true), /缓存/)
+      assert.deepEqual(await lib.cachedExportRaws([{ id: removed.id, fbdd: 0, recover: false }]), [])
+      const exportRead = (id: string) => lib.read(id, 1, false, false, undefined, true)
+      await assert.rejects(exportRead(removed.id), /未找到原片/)
+      await assert.rejects(exportRead('unknown'), /未找到原片/)
+      assert.equal(jobs, 1)
+    } finally {
+      resume.resolve()
+      await lib.close()
+    }
+  })
+}
+
 test('项目加载不触发解码，触发后保留元数据，切换虚拟副本和降噪级别独立缓存', async (t) => {
   const dir = await folder(t)
   const file = join(dir, 'test.nef')

@@ -147,7 +147,8 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     rawLinks.delete(id)
     if (--captures.get(key).users > 0) return
     captures.delete(key)
-    for (const [id, entry] of raws) if (entry.source === key) retire(id)
+    // A pending export can still belong to another photo with no editing link.
+    for (const [id, entry] of raws) if (entry.source === key && !entry.exportOnly) retire(id)
   }
   function cameraInfo(id) {
     const data = captures.get(rawLinks.get(id))?.camera
@@ -301,6 +302,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
       pending.delete(id)
       samples.delete(id)
     }
+    revokeRemoved()
     for (const id of rawLinks.keys()) if (!kept.has(id) && !pending.has(id)) detach(id)
     selectRaw(library)
     return header?.revisionV2
@@ -350,6 +352,8 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
   async function read(id, fbdd = 0, recover = false, cacheOnly = false, signal, exportOnly = false) {
     signal?.throwIfAborted()
     checkFbdd(fbdd)
+    // A deleted copy's redo link is not an export authorization.
+    if (exportOnly && copies.has(id) && !livePhoto(id)) throw Error('未找到原片')
     if (generated && !cacheOnly) {
       const image = generated.read(id)
       if (image) return image
@@ -369,6 +373,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     // An automatic preview may borrow a finished PNG. Never wait on, start
     // or promote a RAW decode ahead of the user's next photo or export.
     if (cacheOnly) {
+      if (exportOnly && currentFile(id) !== file) throw Error('未找到原片')
       const cached = camera && rendered(rawKey(file, stat), variant(fbdd, recover))
       if (!cached?.bytes) throw Error('RAW 解码缓存不可用')
       return cached.result
@@ -380,6 +385,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     if (original(id) !== file || ((links || exportOnly) && rawKey(file, stat) !== rawKey(file, await fs.stat(file))))
       throw Error('未找到原片')
     await captureImport(id, file, stat, camera ? undefined : bytes)
+    if (exportOnly && currentFile(id) !== file) throw Error('未找到原片')
     return bytes
   }
   async function captureImport(id, file, stat, bytes) {
@@ -451,18 +457,29 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     }
     return frame
   }
+  function livePhoto(id) {
+    while (pending.has(id) && copies.has(id)) id = copies.get(id)
+    return pending.has(id) || !!existing.get(id)
+  }
+  function revokeRemoved() {
+    for (const entry of decoding) {
+      for (const user of entry.users) if (!livePhoto(user.id)) user.revoke()
+    }
+  }
   // The promise belongs to the source+variant. A cancelled consumer never
   // owns another tab's decode, nor a completed cache entry.
-  function borrow(entry, signal) {
+  function borrow(entry, id, signal, exportOnly) {
     if (entry.bytes) return entry.result
-    entry.users++
     return new Promise((resolve, reject) => {
-      let done = false
+      const user = { id, exportOnly, revoke: () => finish(reject, Error('未找到原片')) }
+      entry.users.add(user)
       function finish(callback, value) {
-        if (done) return
-        done = true
+        if (!entry.users.delete(user)) return
         signal?.removeEventListener('abort', stop)
-        if (!--entry.users && !entry.bytes && raws.get(entry.key) === entry) retire(entry.key)
+        if (!entry.bytes && raws.get(entry.key) === entry) {
+          if (!entry.users.size) retire(entry.key)
+          else if (!exportOnly) entry.exportOnly = [...entry.users].every(user => user.exportOnly)
+        }
         callback(value)
       }
       const stop = () => finish(reject, signal.reason)
@@ -497,9 +514,10 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
         checkFbdd(fbdd)
         const mode = variant(fbdd, recover)
         if (!rendered(source, mode)) continue
-        const file = original(id)
+        const file = currentFile(id)
+        if (!file) continue
         const expected = expectedRawVariant && await expectedRawVariant(fbdd, recover)
-        if (rawKey(file, await fs.stat(file)) === source && original(id) === file &&
+        if (rawKey(file, await fs.stat(file)) === source && currentFile(id) === file &&
             rawRequest(source, mode, expected).current?.bytes) hits.push(id)
       } catch { /* Offline or changed originals are handled by the normal per-photo read. */ }
     }
@@ -510,7 +528,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     const mode = variant(fbdd, recover)
     const expected = expectedRawVariant && await expectedRawVariant(fbdd, recover)
     signal?.throwIfAborted()
-    if (original(id) !== file) throw Error('原片在导入期间发生了变化，请重新导入')
+    if ((exportOnly ? currentFile(id) : original(id)) !== file) throw Error('原片在导入期间发生了变化，请重新导入')
     if (!exportOnly) attach(id, source)
     const { key, current } = rawRequest(source, mode, expected)
     if (current) {
@@ -519,9 +537,9 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
         raws.delete(current.key)
         raws.set(current.key, current)
       }
-      return borrow(current, signal)
+      return borrow(current, id, signal, exportOnly)
     }
-    const entry = { bytes: 0, source, mode, request: key, key, controller: new AbortController(), users: 0, exportOnly }
+    const entry = { bytes: 0, source, mode, request: key, key, controller: new AbortController(), users: new Set(), exportOnly }
     // Never label the worker's fallback with the anticipated native backend.
     const onVariant = (actual) => { entry.variant = actual }
     const notify = (camera) => {
@@ -578,19 +596,22 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     }).finally(() => decoding.delete(entry))
     decoding.add(entry)
     raws.set(key, entry)
-    return borrow(entry, signal)
+    return borrow(entry, id, signal, exportOnly)
   }
   // The renderer releases only rejected/unconsumed imports or aliases that
   // have left undo history. Save and release share the same transaction queue.
   function discard(ids) {
     if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string')) throw Error('无效的照片引用')
+    const released = []
     for (const id of ids) {
       if (!pending.has(id) && !copies.has(id)) continue
       copies.delete(id)
       pending.delete(id)
       samples.delete(id)
-      if (!existing.get(id)) detach(id)
+      if (!existing.get(id)) released.push(id)
     }
+    revokeRemoved()
+    for (const id of released) detach(id)
   }
   function copy(id) {
     const file = existing.get(id)

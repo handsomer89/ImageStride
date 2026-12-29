@@ -84,6 +84,9 @@ export class WorkspaceHistory extends RecentRaw<Parked> {
     this.background = background
     this.sample(memory)
   }
+  initialEffects(memory?: Memory) {
+    return effectBudget(memory, this.working, this.background).effects
+  }
   sample(memory?: Memory) {
     this.resize(recentRawBudget(memory, desktop?.compact ?? true,
       desktop?.memoryProfile === 'auto' && !desktop.limitDetail, this.working, this.background))
@@ -116,7 +119,7 @@ export class PrecisionWorkspace {
   private last?: Preview
   private controller = new AbortController()
   private releaseProxy?: () => void
-  private effects = 0
+  private effects?: number
   private retained = 0
   private releaseEffects?: () => void
   private releaseNoise?: () => void
@@ -157,7 +160,7 @@ export class PrecisionWorkspace {
       const { cache, memory, draft } = await budgetFor(photo)
       signal.throwIfAborted()
       recent.sample(memory)
-      if (memory) this.pressure(memory, 0, false)
+      this.effects ??= recent.initialEffects(memory)
       this.edge = hit.display.edge
       this.draftEdge = draft
       this.paused = pixelsInMemory
@@ -178,8 +181,11 @@ export class PrecisionWorkspace {
           await openInput(photo, signal, { reuse: false })
         signal.throwIfAborted()
         revision = input.revision
+        // Pressure can arrive while the decoder still owns the source.
+        // A new worker has seen no budget yet, even when the value is unchanged.
+        this.effects ??= recent.initialEffects(memory)
         this.worker = new PreviewWorker()
-        if (memory) this.pressure(memory, 0, false)
+        this.worker.postMessage({ effects: this.effects } satisfies PreviewJob)
         const loaded = await this.request<{ original?: RawLinearFrame; noise: NoiseMeasurement }>({
           source: input.source, width, height, edge: this.edge, draft, retain: cache && !!revision,
         })
@@ -219,7 +225,7 @@ export class PrecisionWorkspace {
       this.worker.postMessage({ resume, edge: this.edge, draft: this.draftEdge } satisfies PreviewJob,
         transfer)
       this.paused = undefined
-      this.worker.postMessage({ effects: this.effects } satisfies PreviewJob)
+      this.worker.postMessage({ effects: this.effects ?? 0 } satisfies PreviewJob)
     }
     const worker = this.worker!
     let timer = 0
@@ -292,7 +298,7 @@ export class PrecisionWorkspace {
     this.active = current
     if (current.key) this.releaseNoise ??= rasters.retain(this.proxyBytes)
     void this.request<Bitmaps>({ ...job, edit, base }).then(({ original, edited, backend, retained }) => {
-      if (!this.controller.signal.aborted) this.account(Math.min(retained ?? 0, this.effects))
+      if (!this.controller.signal.aborted) this.account(Math.min(retained ?? 0, this.effects ?? 0))
       this.active = undefined
       if (!current.key) {
         this.releaseNoise?.()

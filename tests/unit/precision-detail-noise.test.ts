@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import { compileFunction } from 'node:vm'
 import ts from 'typescript'
 import { blank, type Photo } from '../../src/core/model.ts'
@@ -219,5 +220,59 @@ test('前台导出抢占高清，取消和渲染失败后归还转移的 RAW，�
     active.release()
     unbind()
     history.clear()
+  }
+})
+
+test('取消立即返回，但借出 RAW 的 Worker 结束前仍占用整图预算，重试不能提前启动', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const photo = { id: 'test', width: 1024, height: 1024, raw: true, edit: blank() } as Photo
+  const workers = new Set<Worker>()
+  class Worker {
+    onmessage!: (event: object) => void
+    onerror!: () => void
+    source!: RawLinearFrame
+    postMessage(job: { source: RawLinearFrame }, transfer: ArrayBuffer[]) {
+      this.source = structuredClone(job.source, { transfer })
+      workers.add(this)
+    }
+    reply() { this.onmessage({ data: { original: this.source, error: '渲染失败' } }) }
+    terminate() { workers.delete(this) }
+  }
+  const { client } = loadClient(Worker, () => 'rev')
+  const original = {
+    clear() {},
+    read: async () => ({ source: { data: new ArrayBuffer(6) } as RawLinearFrame, restore() {} }),
+  }
+  const run = (signal: AbortSignal) => client.prepareOutput(photo, 0, signal, { original })
+  // The mock desktop has 10 GiB of raster headroom. Leave room for just one job.
+  const release = rasters.retain(10 * 1024 ** 3 - photo.width * photo.height * 48)
+  const states = []
+  try {
+    for (const end of ['reply', 'error', 'timeout']) {
+      const controller = new AbortController()
+      const first = run(controller.signal)
+      await setImmediate()
+      const [old] = workers
+      controller.abort()
+      await assert.rejects(first, { name: 'AbortError' })
+      const reserved = fullSize.busy()
+      const retry = assert.rejects(run(new AbortController().signal), /渲染失败/)
+      await setImmediate()
+      t.mock.timers.tick(2999)
+      states.push([reserved, workers.size])
+      if (end === 'reply') old.reply()
+      else if (end === 'error') old.onerror()
+      else t.mock.timers.tick(1)
+      await setImmediate()
+      assert.ok(!workers.has(old))
+      const [next] = workers
+      next.reply()
+      await retry
+      assert.equal(workers.size, 0)
+      assert.equal(fullSize.busy(), false)
+    }
+    assert.deepEqual(states, [[true, 1], [true, 1], [true, 1]])
+  } finally {
+    release()
   }
 })
