@@ -21,7 +21,7 @@ A desktop photo editor for photographers who want natural-looking portraits, pre
 
 Download the installer or portable build from [Releases](https://github.com/handsomer89/ImageStride/releases). The Windows x64 release is available; Linux x64 and macOS Apple Silicon have [source build support](docs/platforms.md). Check Releases for the packages actually available. Features in the source may be newer than the published installers.
 
-Basic editing needs no model downloads. For AI tools, choose Lightweight models (54.6 MiB) or High-detail models (185.4 MiB) in Settings → AI models. The interface includes a searchable offline guide.
+Basic editing needs no model downloads. For AI tools, choose Lightweight models (54.6 MiB) or High-detail models (185.4 MiB) in Settings → AI models. On the same page, choose separate folders for vision and Qwen weights and decide whether to move existing downloads. Windows Setup also offers both folders on first installation. The interface includes a searchable offline guide.
 
 Recommended: 16 GB RAM and an SSD for basic editing. Large RAW files and demanding AI features benefit from more memory and GPU resources. See the [hardware and models guide](docs/algorithms.md) for details.
 

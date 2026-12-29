@@ -1,0 +1,253 @@
+'use strict'
+
+const fs = require('node:fs')
+const path = require('node:path')
+const os = require('node:os')
+const { randomUUID } = require('node:crypto')
+const { manifest: models } = require('./manifest.cjs')
+const { manifest: diffusion } = require('../generation/catalog.cjs')
+const { localPath, inside, directoryAt, inspectFile, token } = require('../generation/weights/files.cjs')
+const catalogs = { models, diffusion }
+const kinds = Object.keys(catalogs)
+const unsafe = '请为两类模型选择独立的本地文件夹，避开根目录、链接、应用和其他数据目录'
+const changed = '文件或目录已变化，请重新选择'
+const conflict = '目标位置有同名文件，已保留原文件，请检查后重试'
+const denied = '仅可移除或替换由 ImageStride 管理的文件'
+const inaccessible = '模型目录不可用，请检查磁盘和读写权限'
+const noSpace = '磁盘空间不足，请清理后继续'
+const same = (a, b) => !path.relative(a, b)
+const overlap = (a, b) => inside(a, b) || inside(b, a)
+const identity = (stamp) => stamp.split('/').slice(0, 3).join('/')
+const bigint = { bigint: true }
+
+function read(file) {
+  let info
+  try {
+    info = fs.lstatSync(file)
+  } catch (error) {
+    if (error.code === 'ENOENT') return
+    throw error
+  }
+  if (!info.isFile() || info.nlink !== 1 || info.size > 1024 * 1024) throw Error(changed)
+  return fs.readFileSync(file)
+}
+
+// The two stores can finish downloads concurrently. Serialize the small
+// receipt + path update in one main-process turn, never across an await.
+function write(file, value) {
+  const temp = file + '.' + randomUUID()
+  const fd = fs.openSync(temp, 'wx', 0o600)
+  try {
+    try {
+      fs.writeFileSync(fd, JSON.stringify(value))
+      fs.fsyncSync(fd)
+    } finally {
+      fs.closeSync(fd)
+    }
+    fs.renameSync(temp, file)
+    if (process.platform !== 'win32') {
+      try {
+        const dir = fs.openSync(path.dirname(file), 'r')
+        try { fs.fsyncSync(dir) } finally { fs.closeSync(dir) }
+      } catch {} // Some filesystems do not support syncing directories.
+    }
+  } catch (error) {
+    try { fs.unlinkSync(temp) } catch {}
+    throw error
+  }
+}
+
+function externalFolders(profile) {
+  const data = read(path.join(profile, 'generation.json'))
+  if (!data) return []
+  const { external, int4Folder } = JSON.parse(data.toString())
+  return [external, int4Folder].filter(Boolean).map(localPath)
+}
+
+function validate(dir, kind, { profile, install, paths, external = [] }) {
+  if (!kinds.includes(kind)) throw Error(unsafe)
+  const root = localPath(dir)
+  const other = kind === 'models' ? 'diffusion' : 'models'
+  const home = os.homedir()
+  if (
+    same(root, path.parse(root).root) || same(root, home) || dir.startsWith('//') ||
+    ['Desktop', 'Pictures', 'Documents', 'Downloads', 'Music', 'Videos'].some((name) => same(root, path.join(home, name))) ||
+    (process.platform === 'win32' && root.slice(3).split(/[\\/]/).some((component) =>
+      /[. ]$|[<>"|?*]|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(component))) ||
+    (overlap(root, profile) && !same(root, path.join(profile, kind))) ||
+    (install && overlap(root, install)) ||
+    overlap(root, paths[other]) || external.some((item) => overlap(root, item))
+  ) throw Error(unsafe)
+  return root
+}
+
+// Check the nearest existing ancestor before creating anything. A recursive
+// mkdir through a junction could otherwise create folders outside the target.
+async function prepare(dir) {
+  let parent = dir
+  while (!(await directoryAt(parent))) {
+    const next = path.dirname(parent)
+    if (next === parent) throw Error(unsafe)
+    parent = next
+  }
+  await fs.promises.mkdir(dir, { recursive: true })
+  const id = await directoryAt(dir)
+  if (!id) throw Error(unsafe)
+  const probe = path.join(dir, '.imagestride-' + randomUUID())
+  const out = await fs.promises.open(probe, 'wx', 0o600)
+  let stamp
+  try {
+    stamp = token(await out.stat(bigint))
+  } finally {
+    await out.close()
+  }
+  if ((await inspectFile(probe, true))?.stamp !== stamp) throw Error(changed)
+  await fs.promises.unlink(probe)
+  return id
+}
+
+function registry(profile, install, fallback = false) {
+  const defaults = { models: path.join(profile, 'models'), diffusion: path.join(profile, 'diffusion') }
+  const file = path.join(profile, 'model-locations.json')
+  const initial = { version: 1, paths: defaults, owned: [] }
+  let stored, data = initial, damaged = false
+  try {
+    stored = read(file)
+    if (stored) data = JSON.parse(stored.toString())
+    if (data?.version !== 1 || !Array.isArray(data.owned) ||
+        data.owned.some((item) => !kinds.includes(item.kind) || localPath(item.dir) !== item.dir) ||
+        (data.publishing && !Array.isArray(data.publishing))) throw Error(changed)
+    for (const kind of kinds) validate(data.paths[kind], kind, { profile, install, paths: data.paths })
+  } catch (error) {
+    // A damaged optional preference must not lock the user out of editing.
+    // Uninstall always uses strict mode and never falls back to other paths.
+    if (!fallback) throw error
+    data = initial
+    damaged = true
+  }
+  function save(patch) {
+    const next = { ...data, ...patch }
+    if (read(file)?.toString() !== last) throw Error(changed)
+    if (damaged) {
+      if (!stored || !patch.paths) throw Error(changed)
+      fs.writeFileSync(file + '.' + randomUUID() + '.bak', stored, { flag: 'wx', mode: 0o600 })
+      damaged = false
+    }
+    write(file, next)
+    data = next
+    last = JSON.stringify(data)
+  }
+  let last = stored?.toString()
+  function add(owned, kind, dir, name, stamp) {
+    const records = owned.filter((x) => !same(x.dir, dir) || x.file !== name)
+    return [...records, { dir, kind, file: name, identity: identity(stamp) }]
+  }
+  function policy(kind, dir = data.paths[kind]) {
+    const custom = !same(defaults[kind], dir)
+    function owns(entry) {
+      // The original private stores predate receipts. Migration and
+      // uninstall also require the exact pinned size and digest.
+      return !custom || data.owned.some((row) => row.kind === kind && same(dir, row.dir) &&
+        row.file === path.basename(entry.path) && row.identity === identity(entry.stamp))
+    }
+    const without = (name) => data.owned.filter((item) => !same(item.dir, dir) || item.file !== name)
+    const pending = (name) => (data.publishing ?? []).filter((p) => p.kind !== kind || p.name !== name)
+    return {
+      custom, owns,
+      // A crash between link() and unlink() otherwise leaves two hard links
+      // that the storage guard correctly refuses to open as writable files.
+      reserve(file, staged, info) {
+        const name = path.basename(file)
+        const ticket = { kind, name, part: path.basename(staged), id: identity(token(info)) }
+        save({ publishing: [...pending(name), ticket] })
+      },
+      complete(file, info) {
+        const name = path.basename(file)
+        const part = '.' + name + '.part'
+        const downloaded = data.publishing?.some((p) => p.kind === kind && p.name === name && p.part === part)
+        const owned = downloaded ? without(part) : data.owned
+        save({
+          publishing: pending(name),
+          owned: custom ? add(owned, kind, dir, name, token(info)) : owned,
+        })
+      },
+      record(file, info) {
+        if (custom && !owns({ path: file, stamp: token(info) }))
+          save({ owned: add(data.owned, kind, dir, path.basename(file), token(info)) })
+      },
+      forget(file) {
+        const owned = without(path.basename(file))
+        if (owned.length !== data.owned.length) save({ owned })
+      },
+      assertOwned(file, info) {
+        if (info && !owns({ path: file, stamp: token(info) })) throw Error(denied)
+      },
+    }
+  }
+  function target(kind, dir, paths = data.paths) {
+    const external = externalFolders(profile)
+    const root = validate(dir, kind, { profile, install, paths, external })
+    if (data.owned.some((item) => overlap(item.dir, root) && (kind !== item.kind || !same(item.dir, root))))
+      throw Error(unsafe)
+    if (!same(root, paths[kind]) && overlap(root, paths[kind])) throw Error(unsafe)
+    return root
+  }
+  return {
+    profile, install, policy, target, save, add,
+    get data() { return data },
+    get paths() { return { ...data.paths } },
+    get fresh() { return !stored && !damaged },
+    get damaged() { return damaged },
+    checkLibrary(dir) {
+      if ([...Object.values(data.paths), ...data.owned.map((item) => item.dir)].some((p) => overlap(p, dir)))
+        throw Error(unsafe)
+    },
+  }
+}
+
+// Installer intent applies only to the original Windows account on a new
+// profile. It is never a download instruction and cannot override upgrades.
+async function applyInstaller(store, resources) {
+  const { profile } = store
+  if (!resources || !store.fresh || ['library.sqlite3', 'model-selection-seen.txt', 'generation.json', 'models', 'diffusion']
+    .some((file) => fs.existsSync(path.join(profile, file)))) return
+  const marker = read(path.join(resources, 'model-locations.ini'))
+  if (!marker) return
+  const match = /^\uFEFF\[models\]\r?\nprofile=([^\r\n]+)\r?\nmodels=([^\r\n]*)\r?\ndiffusion=([^\r\n]*)\r?\n?$/.exec(marker.toString('utf16le'))
+  if (!match || !same(localPath(match[1]), profile)) return
+  const paths = store.paths
+  for (const [i, kind] of kinds.entries()) {
+    if (match[i + 2]) paths[kind] = store.target(kind, match[i + 2], paths)
+  }
+  for (const [i, kind] of kinds.entries()) if (match[i + 2]) await prepare(paths[kind])
+  store.save({ paths })
+}
+
+// Candidates only. The uninstaller must still check SHA-256 and revalidate
+// the file identity immediately before deleting each individual weight.
+async function ownedWeights(profile, install) {
+  const store = registry(profile, install)
+  const external = externalFolders(profile)
+  const candidates = []
+  for (const kind of kinds) {
+    const dirs = new Set([path.join(profile, kind), store.paths[kind],
+      ...store.data.owned.filter((row) => row.kind === kind).map((row) => row.dir)])
+    for (const dir of dirs) {
+      try {
+        validate(dir, kind, { profile, install, paths: store.paths, external })
+        if (!(await directoryAt(dir))) continue
+        for (const { file, bytes, sha256 } of catalogs[kind]) {
+          const entry = await inspectFile(path.join(dir, file), true).catch(() => null)
+          if (entry?.bytes === bytes && store.policy(kind, dir).owns(entry))
+            candidates.push({ dir, kind, file, bytes, sha256, stamp: entry.stamp })
+        }
+      } catch {} // Offline, changed or unsafe folders are left alone.
+    }
+  }
+  return candidates
+}
+
+module.exports = {
+  registry, applyInstaller, ownedWeights, prepare, catalogs, kinds, same, identity, externalFolders,
+  unsafe, changed, conflict, denied, inaccessible, noSpace,
+}

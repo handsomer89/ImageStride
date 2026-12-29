@@ -441,7 +441,11 @@ export default function GenerationModels({
         <h3>
           <Box size={15} />
           {tr('千问图像 2.1')}
-          <button disabled={blocked} onClick={() => run('library')}>
+          <button
+            disabled={blocked}
+            title={tr('高级 · 只读复用外部 ComfyUI 模型，不会迁移或删除。')}
+            onClick={() => run('library')}
+          >
             <FolderOpen size={14} />
             {tr('复用已有模型库')}
           </button>

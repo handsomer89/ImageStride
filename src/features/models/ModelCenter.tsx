@@ -181,6 +181,8 @@ function ModelRow({
         <div className="mc-actions">
           {pending ? (
             <button onClick={() => manageModel(id, 'cancel')}>{tr('取消')}</button>
+          ) : ready && state?.readOnly ? (
+            <span>{tr('只读')}</span>
           ) : ready ? (
             <button
               title={tr('移除{0}', tr(model.name))}

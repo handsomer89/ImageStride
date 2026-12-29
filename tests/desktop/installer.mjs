@@ -35,7 +35,8 @@ const compile = (name) =>
 await verifyDirectoryGuard(root, compile, work, compileOnly)
 await verifyAgreementWizard(root, compile, work, compileOnly)
 const page = await readFile(join(root, 'desktop/installer/models.nsh'), 'utf8')
-assert.equal(page.match(/nsDialogs::Show/g)?.length, 1)
+const modelPage = page.indexOf('Function ISModelPage')
+assert.equal(page.slice(modelPage).match(/nsDialogs::Show/g)?.length, 1)
 // The controls are real Win32 controls. Instead of waiting for a user, exercise
 // the actual callback in the newly created dialog and proceed immediately.
 const state = (label) => String.raw`
@@ -45,6 +46,11 @@ const state = (label) => String.raw`
     GetDlgItem $4 $HWNDPARENT 1
     System::Call 'user32::IsWindowEnabled(p r4)i.r5'
     FileWrite $6 "${label}=$ISModelChoice,$1,$2,$3,$5$\r$\n"`
+const checkPath = (path) => String.raw`
+    StrCpy $0 "${path}"
+    StrCpy $1 "models"
+    Call ISCheckPath
+    FileWrite $6 "path=$9$\r$\n"`
 const checks = String.raw`
     FileOpen $7 "$EXEDIR\labels.txt" w
     #{NSD_GetText} $ISLight $1
@@ -55,6 +61,26 @@ const checks = String.raw`
     FileWriteUTF16LE $7 "$1$\r$\n"
     FileWriteUTF16LE $7 "$(IS_LightTools)$\r$\n$\r$\n$(IS_StandardTools)$\r$\n"
     FileClose $7
+    FileOpen $7 "$EXEDIR\paths.txt" w
+    FileWriteUTF16LE $7 "$APPDATA\ImageStride$\r$\n$ISVisionPath$\r$\n$ISQwenPath"
+    FileClose $7
+    StrCpy $7 "$INSTDIR"
+    FileOpen $6 "$EXEDIR\validation.txt" w
+    ${checkPath('$ISVisionPath')}
+    ${checkPath('$ISQwenPath')}
+    ${checkPath('relative')}
+    ${checkPath('C:\\')}
+    ${checkPath('$INSTDIR\\weights')}
+    ${checkPath('$EXEDIR\\ImageStride 安装目录\\link\\weights')}
+    FileClose $6
+    #{If} $testMode == "standard"
+    #{OrIf} $testMode == "en"
+      #{NSD_SetText} $ISVisionEdit "$EXEDIR\视觉 模型"
+    #{EndIf}
+    #{If} $testMode == "skip"
+    #{OrIf} $testMode == "en"
+      #{NSD_SetText} $ISQwenEdit "$EXEDIR\千问"
+    #{EndIf}
     FileOpen $6 "$EXEDIR\choices.txt" w
     ${state('initial')}
     SendMessage $ISLight #{BM_CLICK} 0 0
@@ -72,14 +98,17 @@ const checks = String.raw`
     FileClose $6
     Abort`.replaceAll('#{', '$' + '{')
 assert.doesNotMatch(page, /GlobalMemoryStatusEx|IS_STANDARD_MEMORY|Recommended|推荐/)
-await writeFile(join(work, 'page.nsh'), page.replace('nsDialogs::Show', () => checks))
+await writeFile(
+  join(work, 'page.nsh'),
+  page.slice(0, modelPage) + page.slice(modelPage).replace('nsDialogs::Show', () => checks),
+)
 const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 const harness = String.raw`Unicode true
 Name "ImageStride 模型选择测试"
 OutFile "wizard.exe"
 RequestExecutionLevel user
 AutoCloseWindow true
-!define IS_LAYOUT "release/${version}/ImageStride-layout.nsh"
+!define IS_LAYOUT "${join('release', version, 'ImageStride-layout.nsh')}"
 !include "page.nsh"
 !include MUI2.nsh
 !include FileFunc.nsh
@@ -128,12 +157,13 @@ if (compileOnly) {
 }
 const run = (args) => execFileSync(join(work, 'wizard.exe'), args, opts)
 const marker = join(work, 'fixture', 'resources', 'model-selection.ini')
+const locations = join(work, 'fixture', 'resources', 'model-locations.ini')
 const choices = join(work, 'choices.txt')
 const modes = ['/S', 'update', 'existing', 'existing-system']
 for (const mode of modes) {
   run([mode])
   assert.ok(!existsSync(choices), mode)
-  assert.ok(!existsSync(marker), mode)
+  assert.ok(!existsSync(marker) && !existsSync(locations), mode)
 }
 const states = {
   light: 'light,1,0,0,1',
@@ -152,7 +182,9 @@ for (const mode of ['light', 'standard', 'skip', 'en', 'restore']) {
     const plan = modelPlan(tier)
     const list = labels.slice(3).join('\r\n').split('\r\n\r\n')[i]
     assert.ok(labels[i].includes((plan.bytes / 1024 ** 2).toFixed(1) + ' MiB'))
-    assert.equal(list.split(mode === 'en' ? ', ' : '、').length, plan.ids.length)
+    const [title, ...rows] = list.split('\r\n')
+    assert.equal(title, names[i])
+    assert.equal(rows.length, plan.ids.length)
     for (const id of plan.ids) {
       const model = id === 'smooth' ? 'U-Net' : definition(id).model
       assert.ok(list.includes(model), model)
@@ -168,12 +200,25 @@ for (const mode of ['light', 'standard', 'skip', 'en', 'restore']) {
     'final=' + states[choice],
   ]
   assert.deepEqual((await readFile(choices, 'utf8')).trim().split('\r\n'), expected)
+  const [profile, vision, qwen] = (await readFile(join(work, 'paths.txt'), 'utf16le')).split('\r\n')
+  assert.equal(vision, join(profile, 'models'))
+  assert.equal(qwen, join(profile, 'diffusion'))
+  assert.equal(await readFile(join(work, 'validation.txt'), 'utf8'), 'path=\r\n' + 'path=invalid\r\n'.repeat(5))
+  const models = mode === 'standard' || mode === 'en' ? join(work, '视觉 模型') : ''
+  const diffusion = mode === 'skip' || mode === 'en' ? join(work, '千问') : ''
+  if (models || diffusion) {
+    assert.equal(
+      await readFile(locations, 'utf16le'),
+      `\uFEFF[models]\r\nprofile=${profile}\r\nmodels=${models}\r\ndiffusion=${diffusion}\r\n`,
+    )
+  } else assert.ok(!existsSync(locations))
   const saved = await readFile(marker, 'utf8')
   assert.match(saved, new RegExp('^\\[models\\]\\r\\nbatch=\\d{18}\\r\\nchoice=' + choice + '\\r\\n$'))
 }
 for (const mode of modes) {
+  await writeFile(locations, 'stale', 'utf16le')
   await writeFile(marker, '[models]\r\nbatch=134427141514563879\r\nids=face,matte\r\n')
   run([mode])
-  assert.ok(!existsSync(marker), mode + ' 升级后不能保留旧选择')
+  assert.ok(!existsSync(marker) && !existsSync(locations), mode + ' 升级后不能保留旧选择')
 }
 console.log('模型向导中英文、无预选、三项互斥和大小、返回恢复、首次安装、静默及升级测试全部通过', work)

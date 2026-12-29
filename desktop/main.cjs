@@ -24,6 +24,9 @@ const { createExporter } = require('./exports.cjs')
 const raw = require('./raw.cjs')
 const { readPrecisionRaw, frameResponse, linearRevision } = require('./raw/linear.cjs')
 const { createRawCache } = require('./raw/startup-cache.cjs')
+const { registry, applyInstaller } = require('./models/locations.cjs')
+const { recover } = require('./models/migration.cjs')
+const { locationBridge } = require('./models/location-bridge.cjs')
 const { createModelService } = require('./models/service.cjs')
 const { createGeneration } = require('./generation/service.cjs')
 const { createAgreement } = require('./agreement.cjs')
@@ -51,9 +54,18 @@ protocol.registerSchemesAsPrivileged([
 ])
 app.commandLine.appendSwitch('force_high_performance_gpu')
 app.commandLine.appendSwitch('disable-background-networking')
+const uninstalling = process.platform === 'win32' && process.argv[1]?.startsWith('--imagestride-uninstall=')
+if (uninstalling) {
+  app.disableHardwareAcceleration()
+  // Don't reopen the shader caches the uninstaller is about to remove.
+  app.commandLine.appendSwitch('disable-gpu-shader-disk-cache')
+}
 const primary = app.requestSingleInstanceLock()
-if (!primary) app.quit()
-let win, exporter, catalog, models, generation, updater, updates
+if (!primary) {
+  if (uninstalling) app.exit(1)
+  else app.quit()
+}
+let win, exporter, catalog, models, generation, updater, updates, storage
 let ready = false,
   quitting = false,
   waiting = false
@@ -119,8 +131,7 @@ function bridge(setProfile, moveInspector, rawCache) {
     ...updates.handlers,
     diagnostics: diagnosticsBridge({ app, dialog, shell, win }),
     setLanguage,
-    ...models.handlers,
-    ...generation.handlers,
+    ...storage.handlers,
     moveInspector,
     setMemoryProfile: setProfile,
     previewMemory: () => {
@@ -270,7 +281,8 @@ async function boot() {
         },
       })
     if (request.url.startsWith(site + 'vision/'))
-      return visionAsset(request.url.slice((site + 'vision/').length), models.store)
+      return storage.guard(visionAsset)(request.url.slice((site + 'vision/').length), models.store)
+        .catch(() => new Response(null, { status: 503 }))
     if (request.url.startsWith(thumbnailBase)) {
       try {
         const image = catalog.thumbnail(request.url)
@@ -464,9 +476,20 @@ async function boot() {
   })
   html = fs.readFileSync(path.join(__dirname, '../dist/windows/index.html'))
   const rawCache = createRawCache(dir, lowMemory)
+  const install = process.platform === 'darwin' && app.isPackaged
+    ? path.resolve(process.resourcesPath, '../..') : path.dirname(process.execPath)
+  const locations = registry(dir, install, true)
+  try {
+    if (locations.damaged) throw Error()
+    await recover(locations)
+    if (app.isPackaged && process.platform === 'win32') await applyInstaller(locations, process.resourcesPath)
+  } catch {
+    dialog.showErrorBox('ImageStride', tr('未能应用安装时选择的模型位置，请在设置中重新选择'))
+  }
   catalog = openLibrary(path.join(dir, 'library.sqlite3'), raw, lowMemory, rawCache)
-  models = createModelService({ app, dialog, utilityProcess, win, compact: lowMemory })
+  models = createModelService({ app, dialog, utilityProcess, win, locations, compact: lowMemory })
   generation = createGeneration({
+    locations,
     app,
     win,
     dialog,
@@ -474,6 +497,7 @@ async function boot() {
     compact: lowMemory,
     beforeRun: () => models.releaseBeforeGeneration(),
   })
+  storage = locationBridge({ locations, models, generation, dialog, win })
   bridge((next) => {
     if (!profiles.has(next)) throw Error(tr('无效的内存模式'))
     const { width, height } = win.getNormalBounds()
@@ -487,7 +511,13 @@ async function boot() {
     if (!quitting) throw error
   }
 }
-if (primary) {
+if (primary && uninstalling) {
+  // Only the interactive Windows uninstaller enters this branch. Never open
+  // the editor, project, model services or updater as part of removing data.
+  app.whenReady()
+    .then(() => require('./uninstall.cjs').uninstall(app, dialog, session))
+    .then(complete => app.exit(complete ? 0 : 1), () => app.exit(1))
+} else if (primary) {
   if (process.platform === 'darwin') {
     // Finder may deliver open-file before app.whenReady or consent.
     app.on('open-file', (event, file) => {
@@ -531,7 +561,7 @@ if (primary) {
     const timeout = setTimeout(finish, 5500)
     Promise.allSettled(
       [
-        ...[generation, models, raw, exporter, catalog].map((owner) => Promise.resolve().then(() => owner?.close())),
+        ...[storage, generation, models, raw, exporter, catalog].map((owner) => Promise.resolve().then(() => owner?.close())),
         updater?.cancel(),
       ],
     ).then(() => diagnostics.close()).finally(() => {

@@ -2,6 +2,8 @@ const fs = require('node:fs/promises')
 const { constants } = require('node:fs')
 const { join, resolve, relative, isAbsolute } = require('node:path')
 const { createHash, randomUUID } = require('node:crypto')
+const { token, directoryId } = require('../generation/weights/files.cjs')
+const { conflict, denied } = require('./locations.cjs')
 const { openModel, dispose, endpoint, abortable } = require('./transport.cjs')
 
 class StorageError extends Error {}
@@ -41,19 +43,19 @@ function message(error) {
 
 // Scope all mutable files to a single, non-redirected directory. The store
 // never writes through a symlink, a junction or a file with additional links.
-function storage(dir) {
+function storage(dir, policy) {
   const root = resolve(dir)
   let folder
   async function check() {
-    if (!folder) await fs.mkdir(root, { recursive: true })
+    if (!folder && !policy?.custom) await fs.mkdir(root, { recursive: true })
     const current = await fs.lstat(root, bigint)
     if (
       !current.isDirectory() ||
       relative(root, await fs.realpath(root)) ||
-      (folder && folder !== identity(current))
+      (folder && folder !== directoryId(current))
     )
       throw new StorageError('模型目录已变更，请检查存储位置')
-    folder = identity(current)
+    folder = directoryId(current)
   }
   async function stat(file) {
     await check()
@@ -67,11 +69,17 @@ function storage(dir) {
     if (!info.isFile() || info.nlink !== 1n) throw new StorageError('模型文件不能是链接或目录')
     return info
   }
-  async function discard(file) {
-    if (await stat(file)) await fs.unlink(file)
+  async function discard(file, expected) {
+    const info = await stat(file)
+    if (!info) return
+    if (expected && stamp(info) !== expected) throw new StorageError(conflict)
+    policy?.assertOwned(file, info)
+    await fs.unlink(file)
+    policy?.forget(file)
   }
   async function writable(file, offset, expected, signal) {
     const prior = await stat(file)
+    policy?.assertOwned(file, prior)
     if ((prior && stamp(prior)) !== (expected && stamp(expected)))
       throw new StorageError('下载暂存文件已变更')
     signal.throwIfAborted()
@@ -86,6 +94,7 @@ function storage(dir) {
       )
         throw new StorageError('下载暂存文件已变更')
       signal.throwIfAborted()
+      if (!prior) policy?.record(file, current)
       if (offset === 0 && prior) await out.truncate(0)
       return out
     } catch (error) {
@@ -146,9 +155,9 @@ function validateResponse(response, total, offset) {
   return offset
 }
 
-function createModelStore({ dir, manifest, onEvent = () => {}, transport }) {
+function createModelStore({ dir, manifest, onEvent = () => {}, transport, policy, checked }) {
   if (!isAbsolute(dir)) throw Error('需要绝对模型目录')
-  const cache = storage(dir)
+  const cache = storage(dir, policy)
   const rows = new Map()
   const names = new Set()
   const jobs = new Map()
@@ -193,7 +202,9 @@ function createModelStore({ dir, manifest, onEvent = () => {}, transport }) {
     if (!rows.has(id)) throw Error('未知模型')
     return rows.get(id)
   }
+  const readOnly = new Set()
   function publish(m, state, received = 0, extra = {}) {
+    if (readOnly.has(m.id)) extra = { ...extra, readOnly: true }
     const event = Object.freeze({ id: m.id, state, received, total: m.bytes, ...extra })
     states.set(m.id, event)
     if (!closed)
@@ -204,7 +215,15 @@ function createModelStore({ dir, manifest, onEvent = () => {}, transport }) {
   }
   async function valid(m, file, signal) {
     const info = await cache.stat(file)
+    if (file === m.file && policy) {
+      if (info && !policy.owns({ path: file, stamp: token(info) })) readOnly.add(m.id)
+      else readOnly.delete(m.id)
+    }
     if (lengthOf(info) !== m.bytes) return false
+    if (file === m.file && checked?.get(file)?.stamp === token(info)) {
+      if (!checked.get(file).valid) return false
+      verified.set(m.id, stamp(info))
+    }
     if (file === m.file && verified.get(m.id) === stamp(info)) return true
     const digest = await hash(file, info, signal)
     const after = await cache.stat(file)
@@ -214,7 +233,9 @@ function createModelStore({ dir, manifest, onEvent = () => {}, transport }) {
     return true
   }
   async function partial(m) {
-    const size = lengthOf(await cache.stat(m.part))
+    const info = await cache.stat(m.part)
+    if (info && policy && !policy.owns({ path: m.part, stamp: token(info) })) return 0
+    const size = lengthOf(info)
     return size <= m.bytes ? size : 0
   }
   async function inspect(m) {
@@ -235,11 +256,38 @@ function createModelStore({ dir, manifest, onEvent = () => {}, transport }) {
   async function activate(m, file, signal) {
     publish(m, 'checking', m.bytes)
     if (!(await valid(m, file, signal))) throw new IntegrityError('模型 SHA-256 校验失败，请检查来源')
-    await cache.stat(m.file)
+    const current = await cache.stat(m.file)
     signal.throwIfAborted()
-    await fs.rename(file, m.file)
+    let installed
+    if (policy) {
+      // A picker can point to a folder with private files. Never let rename
+      // silently replace a file which appeared while the download was running.
+      if (current) throw new StorageError(conflict)
+      const staged = await cache.stat(file)
+      policy.reserve(m.file, file, staged)
+      let linked = true
+      try {
+        await fs.link(file, m.file)
+      } catch (error) {
+        if (!['ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EXDEV', 'EMLINK'].includes(error.code)) throw error
+        linked = false
+        await fs.copyFile(file, m.file, constants.COPYFILE_EXCL)
+      }
+      const dest = await fs.lstat(m.file, bigint)
+      const prior = await fs.lstat(file, bigint)
+      if (!dest.isFile() || identity(prior) !== identity(staged) ||
+          (linked && (prior.nlink !== 2n || identity(dest) !== identity(staged)))) throw new StorageError(conflict)
+      await fs.unlink(file)
+      installed = await cache.stat(m.file)
+      if (!installed || identity(installed) !== identity(dest)) throw new StorageError(conflict)
+    } else await fs.rename(file, m.file)
     verified.delete(m.id)
     if (!(await valid(m, m.file))) throw new IntegrityError('模型安装后校验失败')
+    if (policy) {
+      if (verified.get(m.id) !== stamp(installed)) throw new StorageError(conflict)
+      policy.complete(m.file, installed)
+      readOnly.delete(m.id)
+    }
     return publish(m, 'ready', m.bytes)
   }
 
@@ -311,7 +359,11 @@ function createModelStore({ dir, manifest, onEvent = () => {}, transport }) {
       clearInterval(rateTimer)
       stop.removeEventListener('abort', cancel)
       dispose(response?.body)
-      await file?.close()
+      try {
+        if (file && policy?.custom) policy.record(m.part, await file.stat(bigint))
+      } finally {
+        await file?.close()
+      }
     }
   }
 
@@ -320,6 +372,8 @@ function createModelStore({ dir, manifest, onEvent = () => {}, transport }) {
     if (prior.state !== 'ready') publish(m, 'checking', prior.received)
     if (await valid(m, m.file, signal))
       return prior.state === 'ready' ? prior : publish(m, 'ready', m.bytes)
+    if (policy && await cache.stat(m.file)) throw new StorageError(conflict)
+    policy?.assertOwned(m.part, await cache.stat(m.part))
     if (prior.state === 'ready') publish(m, 'checking')
     let failure
     if (lengthOf(await cache.stat(m.part)) >= m.bytes) {
@@ -458,8 +512,11 @@ function createModelStore({ dir, manifest, onEvent = () => {}, transport }) {
       cancel(id)
       await jobs.get(id)?.promise.catch(() => {})
       return schedule(m, 'remove', async () => {
+        const file = await cache.stat(m.file)
+        policy?.assertOwned(m.file, file)
+        if (policy && file && !(await valid(m, m.file))) throw new StorageError(denied)
         await cache.discard(m.part)
-        await cache.discard(m.file)
+        if (file) await cache.discard(m.file, stamp(file))
         verified.delete(id)
         return publish(m, 'missing')
       })
@@ -469,17 +526,22 @@ function createModelStore({ dir, manifest, onEvent = () => {}, transport }) {
       if (!isAbsolute(source)) throw Error('请从本地文件选择器导入')
       return schedule(m, 'import', async (signal) => {
         publish(m, 'checking')
+        if (policy && await valid(m, m.file, signal)) return publish(m, 'ready', m.bytes)
+        if (policy && await cache.stat(m.file)) throw new StorageError(conflict)
+        policy?.assertOwned(m.part, await cache.stat(m.part))
         const info = await fs.lstat(source)
         if (!info.isFile() || info.size !== m.bytes) throw new IntegrityError('模型文件大小不匹配')
         const temp = m.part + '.' + randomUUID()
         await cache.stat(temp)
         await fs.copyFile(source, temp, constants.COPYFILE_EXCL)
+        const staged = await cache.stat(temp)
         try {
           const ready = await activate(m, temp, signal)
           await cache.discard(m.part)
           return ready
         } finally {
-          await cache.discard(temp)
+          const remaining = await cache.stat(temp)
+          if (remaining && stamp(remaining) === stamp(staged)) await fs.unlink(temp)
         }
       })
     },

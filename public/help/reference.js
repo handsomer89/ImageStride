@@ -436,13 +436,20 @@ window.ImageStrideHelp.push(
           <tr><td><code>library.sqlite3</code></td><td>项目、路径、缩略图、标记、调整、个人预设、蒙版和部分图层原尺寸素材。可能包含人脸坐标、局部像素和文字。</td></tr>
           <tr><td><code>generated/</code></td><td>通过「加入项目」「保存透明层」另存的生成 PNG。它们也是项目引用的原片，移出项目后仍可能留在磁盘。</td></tr>
           <tr><td>编辑器本地存储</td><td>外观与算法偏好、预设分类收藏、工作流、图库筛选排序、导出方案等。需要迁移配方时，另行导出原生文件。</td></tr>
-          <tr><td><code>models/</code>、<code>diffusion/</code>、<code>engines/</code></td><td>常规模型、生成权重、专用引擎。外部关联的权重另在自选位置。请在模型管理内清理和重新准备。</td></tr>
+          <tr><td><code>models/</code>、<code>diffusion/</code>、<code>engines/</code></td><td>视觉模型、千问权重和专用引擎的默认位置。另行备份<a href="#model-folders">自选模型目录</a>和外部关联的权重。<code>model-locations.json</code> 记录自选位置与托管文件归属。</td></tr>
           <tr><td><code>vision-backends-v1.json</code></td><td>常规 AI 设备选择用的本机性能记录，含耗时、内存变化和失败标记。无需迁移。</td></tr>
           <tr><td><code>diagnostics/</code></td><td>本机诊断日志，无需随项目迁移。可从<a href="#diagnostics-storage">故障诊断</a>中清除。</td></tr>
           <tr><td><code>last-raw-v1.cache</code></td><td>可选的单张 RAW 启动缓存，含完整未编辑画面。默认关闭。可在「设置 → 高级设置」停用并清除，或单独清除旧版缓存。</td></tr>
           <tr><td><code>hub/</code></td><td>共享目录和资源缓存、来源配置、本机互动记录及启用统计时的随机标识。请勿作为公开反馈附件。</td></tr>
         </tbody>
       </table>
+      <h3 id="uninstall-options">Windows 卸载时会删除什么</h3>
+      <ul>
+        <li>默认只勾选「清除临时文件、缓存和日志」。已加入项目的 AI 生成图片属于项目资产。</li>
+        <li>另选「删除 AI 模型和运行库」可清理经过核验的默认、当前和旧位置中的托管文件。共享模型、无法确认归属的文件、未核实的下载断点和含额外文件的引擎会保留。</li>
+        <li>「删除本地项目和个人数据」默认关闭，二次确认后才删除项目、编辑记录、偏好和可确认归属的项目生成图。删除后无法恢复，请先备份。旧版缺少归属记录的生成图片会保留。</li>
+      </ul>
+      <p>原片和已导出的照片均保留。升级、静默安装和静默卸载不会执行上述清理。</p>
       <h3>备份前后</h3>
       <ol>
         <li>确认需要的 AI 候选已另存或加入图层。等导入与导出结束，确认顶栏「已保存到本机」，正常退出应用再复制资料。</li>

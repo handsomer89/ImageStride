@@ -1,5 +1,5 @@
-// Exercise only the read-only NSIS guard. The fixture has no installer
-// payload, registration or deletion instructions and never runs an uninstaller.
+// Exercise directory checks and the cleanup page in isolated NSIS hosts.
+// No application payload, registry writes or file deletion instructions.
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { join, dirname, relative } from 'node:path'
@@ -67,6 +67,7 @@ export async function verifyDirectoryGuard(root, compile, work, compileOnly) {
     await fixture('existing', [
       ...app,
       'resources/model-selection.ini',
+      'resources/model-locations.ini',
       'resources/elevate.exe',
       'resources/app-update.yml',
     ])
@@ -230,27 +231,107 @@ SectionEnd`
     assert.match(english, /repo=0\r\nempty=1/)
   }
 
-  // Syntax-check the corresponding uninstaller branch without invoking it.
+  // Use the real controls with an inert executable which only records the
+  // cleanup request outside the fixture. No registry or deletion instructions.
+  const cleanup = await fixture('cleanup', ['resources/app.asar'])
+  const stub = String.raw`Unicode true
+Name "ImageStride 清理参数测试"
+OutFile "@cleanup@\ImageStride.exe"
+SilentInstall silent
+RequestExecutionLevel user
+!include FileFunc.nsh
+Section
+  ReadEnvStr $0 IMAGESTRIDE_UNINSTALL
+  #{GetParameters} $1
+  FileOpen $2 "$EXEDIR\..\calls.txt" a
+  FileSeek $2 0 END
+  FileWrite $2 "$0 $1$\r$\n"
+  FileClose $2
+SectionEnd`
+  await build('stub.nsi', stub.replaceAll('@cleanup@', cleanup))
+  const pages = await readFile(join(root, 'desktop/installer/models.nsh'), 'utf8')
+  const checks = String.raw`
+    #{If} $testMode == "all"
+      SendMessage $ISCaches #{BM_CLICK} 0 0
+      SendMessage $ISAssets #{BM_CLICK} 0 0
+      SendMessage $ISPersonal #{BM_CLICK} 0 0
+    #{ElseIf} $testMode == "none"
+      SendMessage $ISCaches #{BM_CLICK} 0 0
+    #{EndIf}
+    Call un.ISCleanupLeave
+    Abort`.replaceAll('#{', '$' + '{')
+  await writeFile(join(work, 'cleanup.nsh'), pages.replace('nsDialogs::Show', () => checks))
   const uninstall = String.raw`Unicode true
-Name "ImageStride 目录保护语法测试"
-OutFile "compile-only.exe"
+Name "ImageStride 卸载隔离测试"
+OutFile "staging.exe"
+SilentInstall silent
 RequestExecutionLevel user
 !define PROJECT_DIR "@work@"
 !define VERSION "@version@"
 !define APP_EXECUTABLE_FILENAME "ImageStride.exe"
 !define BUILD_UNINSTALLER
-!include "@root@\desktop\installer\models.nsh"
+!include "cleanup.nsh"
 !include MUI2.nsh
+!include FileFunc.nsh
+Var PerUserInstallationFolder
+Var perMachineInstallationFolder
+Var testMode
+!define isUpdated '$testMode == "update"'
+!define isDeleteAppData '$testMode == "delete"'
+!insertmacro customUnWelcomePage
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro customHeader
+Function un.onInit
+  #{GetParameters} $testMode
+  StrCpy $LANGUAGE 2052
+  StrCpy $INSTDIR "@cleanup@"
+  StrCpy $PerUserInstallationFolder "$INSTDIR"
+  StrCpy $perMachineInstallationFolder ""
+  #{If} $testMode == "all"
+    StrCpy $LANGUAGE 1033
+    StrCpy $PerUserInstallationFolder ""
+    StrCpy $perMachineInstallationFolder "$INSTDIR"
+  #{EndIf}
+  !insertmacro customUnInit
+FunctionEnd
 Section
-  WriteUninstaller "$EXEDIR\not-run.exe"
+  WriteUninstaller "@cleanup@\Uninstall ImageStride.exe"
 SectionEnd
 Section "uninstall"
+  SetAutoClose true
   !insertmacro customUnInstall
+  FileOpen $1 "$INSTDIR\..\finished.txt" w
+  FileWrite $1 "finished=$ISCleanup"
+  FileClose $1
 SectionEnd`
-  await build('syntax.nsi', uninstall)
-  if (!compileOnly) console.log('安装目录保护、迁移与重装、非空目录、旧目录额外文件、图库和目录链接检查通过')
+  await build('syntax.nsi', uninstall.replaceAll('@cleanup@', cleanup))
+  if (!compileOnly) {
+    const opts = { cwd: work, windowsHide: true, timeout: 15_000 }
+    execFileSync(join(work, 'staging.exe'), [], opts)
+    // NSIS expects the trailing _?= argument without quotes, even when
+    // the path contains spaces. Wait for the actual process, not a temp copy.
+    const exe = join(cleanup, 'Uninstall ImageStride.exe')
+    const run = (...args) => spawnSync(exe, [...args, '_?=' + cleanup], {
+      ...opts, argv0: '"' + exe + '"', windowsVerbatimArguments: true,
+    })
+    const calls = join(sandbox, 'calls.txt')
+    const finished = join(sandbox, 'finished.txt')
+    for (const [mode, flags] of [['user', '100'], ['all', '011'], ['none', '000'], ['update', ''], ['/S', '']]) {
+      await writeFile(finished, 'pending')
+      assert.equal(run(mode).status, 0, mode)
+      assert.equal(await readFile(finished, 'utf8'), 'finished=' + flags, mode)
+    }
+    assert.equal(run('/S', '--delete-app-data').status, 32)
+    const extra = join(cleanup, '原片.nef')
+    await writeFile(extra, 'keep')
+    assert.equal(run('/S').status, 32)
+    assert.equal(await readFile(extra, 'utf8'), 'keep')
+    assert.equal(
+      await readFile(calls, 'utf8'),
+      '2052 --imagestride-uninstall=100\r\n1033 --imagestride-uninstall=011\r\n',
+    )
+    console.log('安装目录保护、链接检查、卸载清理参数、静默和升级保护全部通过')
+  }
 }

@@ -38,6 +38,7 @@ export type ModelPlan = {
 }
 export type ModelState = {
   id: ModelId
+  readOnly?: boolean
   state: 'missing' | 'checking' | 'queued' | 'downloading' | 'ready' | 'error'
   received: number
   total: number
@@ -104,7 +105,12 @@ export type NoisePacket16 = {
   rect: PixelRect
   denoiseWindow: DenoiseWindow
 }
+export type ModelLocations = { models: string; diffusion: string }
 export type ModelBridge = {
+  modelLocations: () => Promise<ModelLocations>
+  modelPickLocation: (kind: keyof ModelLocations) => Promise<string | undefined>
+  modelChangeLocation: (kind: keyof ModelLocations, migrate: boolean) => Promise<ModelLocations & { retained?: boolean; refreshFailed?: boolean }>
+  modelCancelLocation: () => Promise<void>
   visionRuntime?: (action: 'status' | 'check' | 'install' | 'cancel') => Promise<VisionRuntime | undefined>
   modelAdapters: () => Promise<GpuAdapter[] | undefined>
   modelList: () => Promise<{

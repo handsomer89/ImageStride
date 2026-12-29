@@ -5,7 +5,7 @@ const { weightService } = require('./weights/service.cjs')
 
 // Entry for the Electron main process only. IPC accepts a version name,
 // never a manifest, file destination, URL or renderer-supplied filesystem path.
-function createAssets({ directory, external, int4Folder, notify }) {
-  return weightService({ directory, external, int4Folder, notify }, manifest)
+function createAssets({ directory, external, int4Folder, notify, policy, checked }) {
+  return weightService({ directory, external, int4Folder, notify, policy, checked }, manifest)
 }
 module.exports = { createAssets }

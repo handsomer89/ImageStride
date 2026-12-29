@@ -20,6 +20,7 @@ let workerGpu: boolean | undefined
 let loadedPose: Plan['pose']
 let cooldown = 0
 let queue: Promise<unknown> = Promise.resolve()
+let pending = 0
 
 function release() {
   worker?.terminate()
@@ -81,10 +82,20 @@ async function run<T>(canvas: HTMLCanvasElement, gpu: boolean, plan?: Plan): Pro
     cooldown = window.setTimeout(release, desktop?.compact ? 20000 : 60000)
   }
 }
-function enqueue<T>(fn: () => Promise<T>) {
-  const result = queue.then(() => fullSize.run(undefined, fn))
+function enqueue<T>(fn: () => Promise<T>, bytes?: number) {
+  pending++
+  const result = queue.then(() => fullSize.run(undefined, fn, bytes)).finally(() => { pending-- })
   queue = result.catch(release)
   return result
+}
+// MediaPipe runs in this renderer, outside the main process task guard.
+// Keep new jobs behind the folder change until the catalog is refreshed.
+export function withIdleVision<T>(unload: boolean, change: () => Promise<T>) {
+  if (pending || fullSize.busy()) throw Error('请等待推理、下载或生成任务结束')
+  return enqueue(() => {
+    if (unload) release()
+    return change()
+  }, 0)
 }
 async function withFallback<T>(canvas: HTMLCanvasElement, gpu: boolean, plan?: Plan) {
   const task = plan ? (plan.pose ?? 'face') : 'segment'

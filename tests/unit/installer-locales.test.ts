@@ -26,8 +26,9 @@ test('安装器自定义中英文文字一一对应，共用动态参数和 NSIS
 
 test('模型页三选一，无硬件预选，说明确认后联网，静默安装及升级不写入偏好', async () => {
   const source = await readFile(new URL('../../desktop/installer/models.nsh', import.meta.url), 'utf8')
-  assert.equal(source.match(/\$\{NSD_CreateRadioButton\}/g)?.length, 3)
-  assert.doesNotMatch(source, /NSD_CreateCheckBox|NSD_CreateDropList|ISModelAdd/)
+  const setup = source.slice(source.indexOf('!macro customPageAfterChangeDir'))
+  assert.equal(setup.match(/\$\{NSD_CreateRadioButton\}/g)?.length, 3)
+  assert.doesNotMatch(setup, /NSD_CreateCheckBox|NSD_CreateDropList|ISModelAdd/)
   assert.match(source, /首次打开软件时需先接受协议，再确认下载/)
   assert.match(source, /accept the terms and confirm the download at first launch/)
   assert.match(source, /设置 → 高级设置 → 模型与算法/)
@@ -41,7 +42,7 @@ test('模型页三选一，无硬件预选，说明确认后联网，静默安�
   for (const tier of ['LIGHT', 'STANDARD'])
     for (const field of ['SIZE', 'COUNT', 'MODELS_ZH', 'MODELS_EN'])
       assert.ok(source.includes('${IS_' + tier + '_' + field + '}'))
-  const page = source.slice(source.indexOf('Function ISModelPage'), source.indexOf('nsDialogs::Show'))
+  const page = setup.slice(setup.indexOf('Function ISModelPage'), setup.indexOf('nsDialogs::Show'))
   assert.match(page, /\$\{Silent\}[\s\S]*\$\{isUpdated\}\s+Abort/)
   assert.match(page, /\$PerUserInstallationFolder[\s\S]*\$perMachineInstallationFolder != ""\s+Abort/)
   assert.doesNotMatch(page, /StrCpy \$ISModelChoice/)
@@ -51,4 +52,25 @@ test('模型页三选一，无硬件预选，说明确认后联网，静默安�
   assert.match(install, /\$\{AndIfNot\} \$\{Silent\}\s+\$\{AndIfNot\} \$\{isUpdated\}/)
   assert.match(install, /choice=\$ISModelChoice/)
   assert.doesNotMatch(install, /ids=|https?:\/\//)
+})
+
+test('安装与卸载保留同页路径、清理默认值，并在删除程序前仅调用授权清理入口', async () => {
+  const source = await readFile(new URL('../../desktop/installer/models.nsh', import.meta.url), 'utf8')
+  const setup = source.slice(source.indexOf('!macro customPageAfterChangeDir'), source.indexOf('!macro customInstall'))
+  assert.equal(setup.match(/^\s*Page custom /gm)?.length, 1)
+  assert.equal(setup.match(/\$\{NSD_CreateDirRequest\}/g)?.length, 2)
+  assert.equal(setup.match(/\$\{NSD_CreateBrowseButton\}/g)?.length, 2)
+  const cleanup = source.slice(source.indexOf('!macro customUnWelcomePage'), source.indexOf('!macro customPageAfterChangeDir'))
+  assert.equal(cleanup.match(/\$\{NSD_CreateCheckBox\}/g)?.length, 3)
+  assert.deepEqual(cleanup.match(/\$\{NSD_Check\} \$\w+/g), ['${NSD_Check} $ISCaches'])
+  assert.match(cleanup, /Call un\.ISValidate[\s\S]*\$\{IfNot\} \$\{Silent\}\s+\$\{AndIfNot\} \$\{isUpdated\}[\s\S]*ExecWait/)
+  assert.match(source, /!macro preInit\s+!insertmacro ISRejectDeleteAll/)
+  assert.match(source, /!macro customUnInit\s+!insertmacro ISRejectDeleteAll/)
+  assert.doesNotMatch(cleanup, /RMDir|\bDelete\b/)
+  // Verify the actual electron-builder hook order when the dependency changes.
+  const template = await readFile(
+    new URL('../../node_modules/app-builder-lib/templates/nsis/uninstaller.nsh', import.meta.url),
+    'utf8',
+  )
+  assert.match(template, /call un\.checkAppRunning[\s\S]*!insertmacro customUnInstall\s[\s\S]*RMDir \/r \$INSTDIR/)
 })

@@ -32,15 +32,14 @@ function planLabels(tier) {
     zh.push(name.split(' · ')[0] + '（' + network + '）')
     en.push(captions[id] + ' (' + network + ')')
   }
-  // Two entries per line keep network names intact at common display scales.
-  const list = (items, separator) =>
-    items.map((text, i) => (i && i % 2 === 0 ? '$\\r$\\n' : '') + text).join(separator)
+  // The Details dialog can fit one network per line without wrapping names.
+  const list = (items) => items.join('$\\r$\\n')
   const prefix = '!define IS_' + tier.toUpperCase()
   return [
     prefix + '_SIZE "' + (bytes / 1024 ** 2).toFixed(1) + ' MiB"',
     prefix + '_COUNT ' + ids.length,
-    prefix + '_MODELS_ZH "' + list(zh, '、') + '"',
-    prefix + '_MODELS_EN "' + list(en, ', ') + '"',
+    prefix + '_MODELS_ZH "' + list(zh) + '"',
+    prefix + '_MODELS_EN "' + list(en) + '"',
   ]
 }
 
@@ -52,6 +51,7 @@ async function prepareLayout(appOutDir, output) {
     'Uninstall ImageStride.exe',
     'uninstallerIcon.ico',
     'resources\\model-selection.ini',
+    'resources\\model-locations.ini',
     'resources\\app-update.yml',
     'resources\\elevate.exe',
   ])
@@ -64,7 +64,7 @@ async function prepareLayout(appOutDir, output) {
         throw Error('安装文件名或类型不受支持 ' + path)
       if (entry.isDirectory()) {
         folders.add(path)
-        await collect(path)
+        await collect(join(prefix, entry.name))
       } else files.add(path)
     }
   }

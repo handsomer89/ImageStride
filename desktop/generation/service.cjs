@@ -3,11 +3,11 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { language, tr } = require('../locale.cjs')
-const { randomUUID } = require('node:crypto')
+const { createHash, randomUUID } = require('node:crypto')
 const { isUint8Array } = require('node:util/types')
 const { isPng, sameFile } = require('../exports.cjs')
 const { createAssets } = require('./assets.cjs')
-const { localPath } = require('./weights/files.cjs')
+const { localPath, token } = require('./weights/files.cjs')
 const { findRuntime } = require('./runtime.cjs')
 const { createEngines } = require('./engines.cjs')
 const {
@@ -94,10 +94,12 @@ async function writeNew(filename, data, commit) {
       created = await out.stat({ bigint: true })
       await out.writeFile(data)
       await out.sync()
+      // Some filesystems report creation time from the first completed write.
+      if (process.platform === 'win32') created = await out.stat({ bigint: true })
     } finally {
       await out.close()
     }
-    return await commit()
+    return await commit(created)
   } catch (error) {
     const partial = await fs.lstat(filename, { bigint: true }).catch(() => undefined)
     if (created && partial?.isFile() && sameFile(created, partial)) await fs.unlink(filename).catch(() => {})
@@ -107,7 +109,7 @@ async function writeNew(filename, data, commit) {
 
 // A candidate is kept in the editor's memory until its explicit adoption.
 // The generated PNG is a new original and does not replace any existing file.
-async function adopt(base, bytes, library) {
+async function adopt(base, bytes, library, platform = process.platform) {
   if (!isUint8Array(bytes) || bytes.length < 45 || bytes.length > 300 * 1024 * 1024)
     throw Error('生成图像数据无效')
   const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -118,9 +120,23 @@ async function adopt(base, bytes, library) {
     folder,
     'ImageStride-' + new Date().toISOString().slice(0, 10) + '-' + randomUUID().slice(0, 12) + '.png',
   )
-  return writeNew(filename, data, async () => {
+  return writeNew(filename, data, async (created) => {
     const [photo] = await library.scan([filename])
     if (!photo) throw Error('无法将生成图加入资料库')
+    // Only a receipt created alongside this exact Windows output can make
+    // it eligible for removal after explicit project deletion. Failure to
+    // record it must never fail adoption or remove the image.
+    if (platform === 'win32') {
+      try {
+        const records = await safeDirectory(base, 'generated-receipts')
+        const info = await fs.lstat(filename, { bigint: true })
+        if (info.isFile() && info.nlink === 1n && sameFile(info, created)) {
+          const record = { id: photo.id, stamp: token(info), sha256: createHash('sha256').update(data).digest('hex') }
+          await fs.writeFile(path.join(records, path.basename(filename) + '.json'),
+            JSON.stringify(record), { flag: 'wx', mode: 0o600 })
+        }
+      } catch {} // Without proof of ownership the original stays in place.
+    }
     return photo
   })
 }
@@ -133,6 +149,7 @@ function createGeneration({
   compact,
   runner,
   beforeRun,
+  locations,
   probe = probeRuntime,
   targetPlatform = platformTarget(),
   detect = () => (detecting ??= detectHardware()),
@@ -158,6 +175,7 @@ function createGeneration({
     resources: app.isPackaged ? path.dirname(script) : undefined,
     notify: publish,
   })
+  let initialChecks
   let settingsTail = Promise.resolve()
   let settingsPending = 0
   let prefs = { variant: 'turbo' },
@@ -242,8 +260,15 @@ function createGeneration({
     } catch {}
     const [detected] = await Promise.all([detect(), engines.scan()])
     hardware = await portableHardware(targetPlatform, detected)
+    await reload(initialChecks)
+    initialChecks = undefined
+  }
+  async function reload(checked) {
+    await assets?.close()
     assets = createAssets({
-      directory: path.join(base, 'diffusion'),
+      directory: locations?.paths.diffusion ?? path.join(base, 'diffusion'),
+      policy: locations?.policy('diffusion'),
+      checked,
       external: prefs.external ?? null,
       int4Folder: prefs.int4Folder,
       notify: publish,
@@ -463,6 +488,7 @@ function createGeneration({
       if (canceled || !filePaths.length) return
       idle(true)
       const folder = weightFolder(filePaths[0])
+      locations?.checkLibrary(folder)
       await pool.release()
       if (action === 'int4Folder') {
         await assets.setInt4Folder(folder, (int4Folder) => save({ int4Folder }))
@@ -551,6 +577,15 @@ function createGeneration({
   return {
     get busy() {
       return !!(active || assets?.snapshot().busy || engines.busy || settingsPending || pool.snapshot().busy)
+    },
+    async reload(checked) {
+      if (assets) {
+        await reload(checked)
+        publish()
+      } else {
+        // Preserve validated identities until the first generation panel opens.
+        initialChecks = checked
+      }
     },
     release() {
       if (active) stop(active.id)

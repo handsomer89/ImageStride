@@ -22,6 +22,7 @@ import QuickDownload, { bytes } from '../models/QuickDownload'
 import { ModelButton, useModels, type OpenModels } from '../models/ModelCenter'
 import { LanguagePicker, Updates, type Preferences } from './Updates'
 import AppearanceSettings from './AppearanceSettings'
+import ModelFolders from './ModelFolders'
 import Diagnostics from './Diagnostics'
 import HubSettings from './HubSettings'
 import { observePrecision, precisionEnabled, setPrecisionEnabled } from '../../engine/precision/policy'
@@ -238,6 +239,7 @@ function EverydayModels({ open, dismiss }: { open: OpenModels; dismiss?: () => v
         </span>
         <ChevronRight size={15} />
       </button>
+      {desktop?.modelLocations && <ModelFolders />}
     </>
   )
 }

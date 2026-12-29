@@ -23,11 +23,19 @@ function localPath(dir) {
   return path.resolve(dir)
 }
 
+// Some Windows filesystems expose the last-write time as directory
+// creation time. File creation would then invalidate the store itself.
+// The volume serial + file index identify an NT directory across writes.
+function directoryId(info) {
+  return process.platform === 'win32' && info.ino !== 0n
+    ? [info.dev, info.ino].join('/')
+    : [info.dev, info.ino, info.birthtimeNs].join('/')
+}
 async function directoryAt(dir) {
   try {
     const info = await fs.lstat(dir, bigint)
     if (!info.isDirectory() || !same(dir, await fs.realpath(dir))) throw Error('模型目录不能是链接')
-    return [info.dev, info.ino, info.birthtimeNs].join('/')
+    return directoryId(info)
   } catch (e) {
     if (missing(e)) return false
     throw e
@@ -166,7 +174,7 @@ async function discardTarget(cache, row, kind, seen) {
   }
 }
 
-async function entries(cache, external, row, int4Folder) {
+async function entries(cache, external, row, int4Folder, policy) {
   const extra = await int4Entries(int4Folder, row)
   const choices = extra.choices
   let error = extra.error,
@@ -184,7 +192,19 @@ async function entries(cache, external, row, int4Folder) {
     }
   }
   if (external) await add(path.join(external, row.folder))
+  // A selected download folder can itself contain a ComfyUI tree. Only
+  // exact catalogue entries are read there. Downloads always stay flat.
+  if (policy?.custom) {
+    await add(path.join(cache, row.folder))
+    await add(path.join(cache, 'models', row.folder))
+  }
   const managed = await managedFiles(cache, row)
+  if (managed.partial && policy && !policy.owns(managed.partial)) delete managed.partial
+  if (managed.file && policy && !policy.owns(managed.file)) {
+    if (managed.file.bytes === row.bytes) choices.push({ ...managed.file, origin: 'external' })
+    else error = '模型大小不匹配，请核对文件版本'
+    delete managed.file
+  }
   if (managed.unsafe) error = '无法安全读取模型，请检查目录和访问权限'
   if (managed.file) {
     if (managed.file.bytes === row.bytes) choices.push(managed.file)
@@ -240,6 +260,11 @@ async function fits(cache, bytes) {
   return !volume || volume.bavail * volume.bsize >= bytes
 }
 module.exports = {
+  directoryId,
+  directoryAt,
+  inspectFile,
+  token,
+  inside,
   localPath,
   findLibrary,
   int4Path,

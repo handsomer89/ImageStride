@@ -308,3 +308,104 @@
   padding-top: 7px;
   border-top: 1px solid var(--line);
 }
+
+.is-model-folders {
+  margin-top: 16px;
+}
+.is-model-folders h4,
+.is-migration-actions,
+.is-migration-actions span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.is-model-folders h4 {
+  margin-bottom: 6px;
+}
+.is-model-folders h4 svg,
+#migration-target svg {
+  color: var(--accent);
+}
+.is-folder-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: 16px;
+}
+.is-folder-grid > div {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: center;
+  min-height: 37px;
+}
+.is-folder-grid > div + div {
+  border-top: 1px solid var(--line);
+}
+.is-folder-grid span[title] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--sub);
+  user-select: text;
+}
+.is-folder-grid button {
+  font-size: 12px;
+  height: 28px;
+  padding: 0 9px;
+  background: var(--bar);
+  border: 1px solid var(--line);
+}
+.is-folder-grid button:hover,
+.is-migration-actions button:not(.primary):hover {
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+.is-model-folders p[role='alert'] {
+  color: #ffb497;
+}
+.popup.is-model-migration {
+  width: min(446px, 90vw);
+  padding: 22px;
+}
+.is-model-migration h3 {
+  margin: 0;
+  font-size: 16px;
+}
+#migration-target {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 9px;
+  margin: 16px 0 20px;
+  border-radius: 6px;
+  background: var(--bar);
+  padding: 12px;
+}
+#migration-target span {
+  grid-column: 2;
+  overflow-wrap: anywhere;
+  user-select: text;
+  max-height: 22vh;
+  overflow: auto;
+}
+#migration-target span,
+#migration-note {
+  color: var(--sub);
+  font-size: 12px;
+}
+.is-migration-actions {
+  justify-content: flex-end;
+}
+.is-migration-actions span {
+  margin-right: auto;
+}
+.is-migration-actions button:not(.primary) {
+  height: 34px;
+  padding: 0 15px;
+  border: 1px solid var(--line);
+}
+#migration-note {
+  display: block;
+  text-align: right;
+  margin-top: 12px;
+}

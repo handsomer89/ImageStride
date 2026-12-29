@@ -10,19 +10,20 @@ const { modelPlan } = require('./recommend.cjs')
 const { createModelStore } = require('./store.cjs')
 const diagnostics = require('../diagnostics/events.cjs')
 
-function createModelService({ app, dialog, utilityProcess, win, compact }) {
+function createModelService({ app, dialog, utilityProcess, win, compact, locations }) {
   let closed = false
   const profile = app.getPath('userData')
-  const dir = path.join(profile, 'models')
-  fs.mkdirSync(dir, { recursive: true })
-  const store = createModelStore({
-    dir,
+  const open = (checked) => createModelStore({
+    dir: locations?.paths.models ?? path.join(profile, 'models'),
+    policy: locations?.policy('models'),
+    checked,
     manifest,
     onEvent(event) {
       if (event.state === 'error') diagnostics.record('model.failed', { model: event.id })
       if (!closed && !win.isDestroyed()) win.webContents.send('studio:model-event', event)
     },
   })
+  let store = open()
   const cuda = createCudaManager({ profile, dialog, win })
   let reportedCuda
   async function adapters() {
@@ -42,7 +43,7 @@ function createModelService({ app, dialog, utilityProcess, win, compact }) {
     profile,
     version: app.getVersion?.(),
     adapters,
-    store,
+    store: { path: (id) => store.path(id) },
     compact,
     devices: async (preferred) => deviceOrder(await adapters(), preferred),
     progress(event) {
@@ -151,7 +152,13 @@ function createModelService({ app, dialog, utilityProcess, win, compact }) {
   }
   win.once('closed', close)
   return {
-    handlers, store, close, releaseIdle: worker.releaseIdle, releaseBeforeGeneration: worker.releaseBeforeGeneration,
+    get store() { return store },
+    async reload(checked) {
+      const previous = store
+      store = open(checked)
+      await previous.close()
+    },
+    handlers, close, releaseIdle: worker.releaseIdle, releaseBeforeGeneration: worker.releaseBeforeGeneration,
     get busy() { return store.busy || cuda.busy || worker.busy },
   }
 }

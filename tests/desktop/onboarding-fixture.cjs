@@ -36,6 +36,9 @@ store.createModelStore = (options) => {
     for (let left = row.bytes; left > 0; left -= chunk.length) hash.update(chunk.subarray(0, left))
     return { ...row, sha256: hash.digest('hex') }
   })
+  // Give the migration verifier the same synthetic digests as the downloader.
+  if (manifest.some((row) => row.id === 'face'))
+    require('../../desktop/models/locations.cjs').catalogs.models = manifest
   return create({
     ...options,
     manifest,

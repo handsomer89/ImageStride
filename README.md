@@ -21,7 +21,7 @@
 
 在 [Releases](https://github.com/handsomer89/ImageStride/releases) 下载安装版或免安装版。Windows x64 已有正式发行；Linux x64 和 macOS Apple Silicon 已支持[源码构建](docs/platforms.md)。具体可下载的平台以发行页为准。仓库源码功能可能比已发布安装包更新。
 
-基础修图无需下载模型。需要 AI 功能时，可在「设置 → 常用模型」选择轻量（54.6 MiB）或精细（185.4 MiB）。软件内置可搜索的离线帮助手册。
+基础修图无需下载模型。需要 AI 功能时，可在「设置 → 常用模型」选择轻量（54.6 MiB）或精细（185.4 MiB）。同一页可分别更改视觉模型和千问生成权重的存储位置，并选择是否迁移。Windows 首次安装时也可指定位置。软件内置可搜索的离线帮助手册。
 
 基础修图建议 16 GB 内存和固态硬盘。高像素 RAW 和复杂 AI 功能需要更多内存和显卡资源，详见[设备与算法说明](docs/algorithms.md)。
 

@@ -86,6 +86,7 @@ test('legacy profile preserves opt-outs until explicitly restored and never down
     ['ImageStride.DirectML', 'cpu'],
   ])
   let installs = 0
+  let installed = ['face', 'pose-lite', 'quick']
   const plan = modelPlan('standard')
   Object.assign(globalThis, {
     localStorage: {
@@ -95,7 +96,7 @@ test('legacy profile preserves opt-outs until explicitly restored and never down
     bridge: {
       modelList: async () => ({
         catalog,
-        states: ['face', 'pose-lite', 'quick'].map((id) => ({ id, state: 'ready' })),
+        states: installed.map((id) => ({ id, state: 'ready' })),
         plans: [modelPlan('light'), plan],
         initial: plan.ids,
         initialMode: 'standard',
@@ -119,6 +120,18 @@ test('legacy profile preserves opt-outs until explicitly restored and never down
     assert.equal(api.models().preferences.pose, 'lite')
     assert.equal(api.models().preferences.faces, 'base')
     assert.equal(storage.has('model-strategies'), false)
+    api.chooseBundle('light')
+    installed = ['pose-heavy']
+    await api.refreshModels()
+    assert.equal(api.installed('face'), false)
+    assert.equal(api.installed('pose-heavy'), true)
+    assert.equal(api.models().tier, 'light')
+    assert.equal(api.models().automatic, false)
+    assert.equal(api.models().preferences.pose, 'lite')
+    assert.equal(installs, 0)
+    installed = ['face', 'pose-lite', 'quick']
+    await api.refreshModels()
+    api.chooseBundle('standard')
     api.setPreferences()
     assert.equal(api.models().automatic, true)
     assert.equal(api.models().preferences.pose, 'lite') // only the lightweight variant is installed

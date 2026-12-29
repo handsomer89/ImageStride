@@ -2,6 +2,7 @@
 
 const path = require('node:path')
 const { createModelStore } = require('../../models/store.cjs')
+const { denied } = require('../../models/locations.cjs')
 const { required } = require('../catalog.cjs')
 const {
   localPath,
@@ -9,7 +10,6 @@ const {
   int4Path,
   findInt4Folder,
   entries,
-  managedFiles,
   checkedTarget,
   discardTarget,
   hashFile,
@@ -21,12 +21,12 @@ const { approval, limitedTransfer } = require('./transfer.cjs')
 // Internal dependency injection is for local fixtures. The public API in
 // assets.cjs always uses the fixed and digest-pinned Qwen catalogue.
 function weightService(options, rows) {
-  const { directory, int4Folder: savedInt4, notify, transport } = options
+  const { directory, int4Folder: savedInt4, notify, transport, policy } = options
   let preferred = options.external ?? null
   const cache = localPath(directory)
   const index = new Map(rows.map((row) => [row.id, row]))
   const states = new Map(rows.map((row) => [row.id, { state: 'missing', received: 0 }]))
-  const known = new Map()
+  const known = new Map(options.checked)
   const inventory = new Map()
   const failures = new Map()
   const restart = new Map()
@@ -81,6 +81,7 @@ function weightService(options, rows) {
 
   const store = createModelStore({
     dir: cache,
+    policy,
     manifest: rows,
     transport: (url, options) => active.transfer.request(url, options),
     onEvent({ id, state, received, source }) {
@@ -106,7 +107,7 @@ function weightService(options, rows) {
     return entry
   }
   async function scanRow(row) {
-    const data = await entries(cache, external, row, int4Folder)
+    const data = await entries(cache, external, row, int4Folder, policy)
     inventory.set(row.id, data.managed)
     // Forget detached paths only. A change to one library should not trigger
     // a fresh multi-GiB read of files still supplied by the other library.
@@ -177,7 +178,7 @@ function weightService(options, rows) {
     const [event] = await store.install([row.id], { allowProxy })
     signal.throwIfAborted()
     if (event.state !== 'ready') {
-      inventory.set(row.id, await managedFiles(cache, row))
+      inventory.set(row.id, (await entries(cache, external, row, int4Folder, policy)).managed)
       let error = event.error || '下载未完成，可继续下载'
       let received = event.received
       if ((transfer.restart || restart.get(row.id) === received) && received > 0 && received < row.bytes) {
@@ -191,7 +192,7 @@ function weightService(options, rows) {
       set(row.id, 'error', received, { error })
       return false
     }
-    const data = await entries(cache, external, row, int4Folder)
+    const data = await entries(cache, external, row, int4Folder, policy)
     inventory.set(row.id, data.managed)
     const local = data.choices.find((item) => item.origin === 'local')
     // Re-check once against the store's verified identity before the
@@ -296,10 +297,21 @@ function weightService(options, rows) {
         if (selected === true) {
           checkOpen()
           await checkedTarget(cache, row, kind, seen)
+          // An in-place edit can retain the same file ID. A receipt alone
+          // cannot authorize deleting a different file's contents.
+          if (policy) {
+            if (!policy.owns(seen)) throw Error(denied)
+            if (kind === 'file') {
+              if (seen.bytes !== row.bytes) throw Error(denied)
+              const valid = cached(seen) ?? (await hashFile(seen, new AbortController().signal, () => {})) === row.sha256
+              if (!valid) throw Error(denied)
+            }
+          }
           checkOpen()
           await release()
           checkOpen()
           await discardTarget(cache, row, kind, seen)
+          policy?.forget(seen.path)
           failures.delete(id)
           if (kind === 'partial') restart.delete(id)
           await scanRow(row)

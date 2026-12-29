@@ -60,7 +60,7 @@ const hooks = registerHooks({
     return next(name, ctx)
   },
 })
-const { analyze, segment } = await import('../../src/engine/portrait/detect.ts')
+const { analyze, segment, withIdleVision } = await import('../../src/engine/portrait/detect.ts')
 hooks.deregister()
 const photo = () => ({ width: 3072, height: 2048 }) as HTMLCanvasElement
 function expire(delay: number) {
@@ -121,5 +121,27 @@ test('软件 WebGL 只检测一次，直接回退 CPU 且不再重试显卡', as
   assert.deepEqual(sessions[n].calls, ['GPU/pose-heavy'])
   assert.equal(sessions[n].stopped, true)
   assert.deepEqual(sessions[n + 1].calls, ['CPU/pose-heavy', 'CPU/pose-heavy', 'CPU/segment'])
+  expire(60000)
+})
+
+test('识别任务阻止模型位置变更，切换视觉目录时释放驻留会话，刷新结束后才能开始下一次识别', async () => {
+  desktop.compact = false
+  const active = segment(photo(), false)
+  assert.throws(() => withIdleVision(true, async () => {}), /请等待推理/)
+  await active
+  const warm = sessions.at(-1)!
+  await withIdleVision(false, async () => {})
+  assert.equal(warm.stopped, false)
+  const gate = Promise.withResolvers<void>()
+  const change = withIdleVision(true, async () => {
+    assert.equal(warm.stopped, true)
+    await gate.promise
+  })
+  const next = segment(photo(), false)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(sessions.at(-1), warm)
+  gate.resolve()
+  await Promise.all([next, change])
+  assert.notEqual(sessions.at(-1), warm)
   expire(60000)
 })

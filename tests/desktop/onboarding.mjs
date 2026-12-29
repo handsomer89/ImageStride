@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, realpath, writeFile, unlink } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, writeFile, unlink } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron, expect as baseExpect } from '@playwright/test'
@@ -42,7 +42,11 @@ async function launch(profile, tier, test) {
     await expect.poll(async () => (await probe()).lists).toBe(1)
     assert.deepEqual((await probe()).requests, [])
     assert.deepEqual((await probe()).batches, [])
+    await app.evaluate(({ dialog }) => {
+      dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] })
+    })
     await test({
+      app,
       page,
       probe,
       consent,
@@ -81,6 +85,8 @@ await launch(lightProfile, 'light', async ({ page, probe, quick, button, consent
   await page.screenshot({ path: join(lightProfile, 'initial.png') })
   await quick.locator('.primary').click()
   await expect(quick.locator('progress')).toHaveAttribute('value', /^[1-9]/)
+  await button('更改千问生成模型存储位置').click()
+  await expect(page.locator('.is-model-folders [role=alert]')).toContainText('请等待推理、下载或生成任务结束')
   await button('取消下载').click()
   await expect(quick).toContainText('已保留')
   await expect(quick.locator('.primary')).toContainText('继续下载')
@@ -125,7 +131,7 @@ await launch(lightProfile, 'light', async ({ page, quick, probe, set, button, se
   await expect(button('NAFNet', methods)).toHaveAttribute('aria-pressed', 'true')
   await expect(button('自动', methods)).toHaveAttribute('aria-pressed', 'true')
 })
-await launch(lightProfile, 'light', async ({ page, quick, button, settings }) => {
+await launch(lightProfile, 'light', async ({ app, page, quick, button, settings, probe }) => {
   assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('model-strategies'))), {
     automatic: true,
   })
@@ -138,6 +144,35 @@ await launch(lightProfile, 'light', async ({ page, quick, button, settings }) =>
   for (const id of ['detail', 'pose-heavy']) await expect(quick.locator('[data-model="' + id + '"]')).toBeVisible()
   await button('轻量模型').click()
   await expect(quick).toContainText('已安装 6 / 6')
+
+  // The target has one matching, privately supplied file. It must be used
+  // immediately and never moved or removed, even when switching back.
+  const original = join(lightProfile, 'models')
+  const target = await mkdtemp(join(local, 'weights-'))
+  const face = definition('face').file
+  await copyFile(join(original, face), join(target, face))
+  const change = async (dir, action, count) => {
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+    }, dir)
+    await button('更改视觉模型存储位置').click()
+    await button(action).click()
+    await expect(page.locator('.is-model-migration')).toHaveCount(0)
+    await expect(page.getByTitle(dir, { exact: true })).toBeVisible()
+    await expect(quick).toContainText('已安装 ' + count + ' / 6')
+    assert.deepEqual((await probe()).requests, [])
+  }
+  await change(target, '不迁移', 1)
+  await button('自定义或导入').click()
+  await expect(page.locator('.mc-row[data-model=face] .mc-actions')).toContainText('只读')
+  await expect(button('移除面部精修')).toHaveCount(0)
+  await button('返回设置').click()
+  await change(original, '不迁移', 6)
+  await change(target, '迁移模型', 6)
+  assert.deepEqual(await readdir(original), [face])
+  await change(original, '迁移模型', 6)
+  assert.deepEqual(await readdir(target), [face])
+  assert.deepEqual(await readFile(join(target, face)), await readFile(join(original, face)))
 })
 // Reclaim only the synthetic files we just verified inside this new profile.
 const fixtureDir = join(lightProfile, 'models')

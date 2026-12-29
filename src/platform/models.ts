@@ -128,6 +128,17 @@ export function currentPlan() {
 function record(event: ModelState) {
   publish({ state: { ...snapshot.state, [event.id]: event } })
 }
+// Re-scan only the installed files. Installer hints and the saved tier apply
+// once at startup and must never be replayed when changing folders.
+export async function refreshModels() {
+  try {
+    const { catalog, states, plans } = await desktop!.modelList()
+    publish({ catalog, plans, state: Object.fromEntries(states.map((s) => [s.id, s])), error: undefined })
+  } catch {
+    publish({ state: {}, error: '读取模型目录失败，请检查本机存储空间和权限。' })
+    throw Error('读取模型目录失败，请检查本机存储空间和权限。')
+  }
+}
 let boot: Promise<ModelId[]> | undefined
 export function initModels(): Promise<ModelId[]> {
   if (!desktop) return Promise.resolve([])
