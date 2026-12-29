@@ -166,8 +166,9 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --name "$base-test-$GITHUB_RUN_ATTEMPT" --dir verified
           cd verified
           files=("$base-setup.exe" "$base-portable.zip" SHA256SUMS.txt)
-          sha256sum -- "${files[@]:0:2}" | diff -u SHA256SUMS.txt -
-          sha256sum -- "${files[@]}" | tee ../hashes.txt
+          # Git Bash marks binary input with "*". Keep binary hashing and match the manifest's two spaces.
+          sha256sum --binary -- "${files[@]}" | sed 's/ \*/  /' | tee ../hashes.txt
+          head -n 2 ../hashes.txt | diff -u SHA256SUMS.txt -
           printf '%s\n' "$NOTES" > ../notes.md
           gh release create "$TAG" "${files[@]}" --draft --target "$GITHUB_SHA" \
             --title "ImageStride $VERSION · Windows x64 正式版" --notes-file ../notes.md
