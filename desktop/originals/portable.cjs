@@ -81,18 +81,18 @@ function originalPaths(db, filename, extensions) {
       if (path.relative(fs.realpathSync.native(file), file)) return
       const cached = cache.get(file)
       const stable = info.ino !== 0n && info.mtimeNs < cutoff && info.ctimeNs < cutoff
-      if (stable && cached && unchanged(cached.info, info)) return cached.digest === row.digest
+      if (stable && cached && unchanged(cached.info, info)) return cached.digest === row.digest ? info : undefined
       cache.delete(file)
       const { digest } = sampleFileSync(file, info)
-      if (digest !== row.digest) return false
-      if (!stable) return true
+      if (digest !== row.digest) return
+      if (!stable) return info
       if (cache.size >= 512) cache.delete(cache.keys().next().value)
       cache.set(file, { info, digest })
-      return true
+      return info
     } catch {
       // Missing drives, unreadable files and stale links must not prevent
       // other photos in this project from opening.
-      return false
+      return
     }
   }
 
@@ -104,8 +104,14 @@ function originalPaths(db, filename, extensions) {
     if (!style || !extensions.includes(style.extname(row.original).slice(1).toLowerCase())) return
     const names = new Set([resolveLink(filename, row.original, row.relative)])
     if (localPath(row.original, row.platform)) names.add(row.original)
-    for (const file of names) if (file && verify(file, row)) return file
-    for (const file of localFallbacks(row, style)) if (!names.has(file) && verify(file, row)) return file
+    for (const file of names) {
+      const info = file && verify(file, row)
+      if (info) return { file, info }
+    }
+    for (const file of localFallbacks(row, style)) {
+      const info = !names.has(file) && verify(file, row)
+      if (info) return { file, info }
+    }
   }
   return { register, resolve, set }
 }

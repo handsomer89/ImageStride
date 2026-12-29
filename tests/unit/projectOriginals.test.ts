@@ -153,6 +153,29 @@ test('跨盘优先相对原片，虚拟副本继承；同名错片回退，缓�
   assert.deepEqual(await readFile(previous), wrong)
 })
 
+test('已保存的普通照片复用定位时的文件状态，读取中同内容替换仍被拒绝', async t => {
+  const { first, archive, library, add } = await fixture(t)
+  const photo = await add('选片.png')
+  library.save(content([photo]))
+  const file = join(first, photo.name)
+  const stats = t.mock.method(fs.promises, 'stat')
+  const checks = t.mock.method(fs, 'lstatSync')
+  assert.ok(bytes.equals(await library.read(photo.id)))
+  assert.equal(checks.mock.calls.filter(c => c.arguments[0] === file).length, 2)
+  assert.equal(stats.mock.calls.filter(c => c.arguments[0] === file).length, 0)
+
+  const read = fs.promises.readFile
+  t.mock.method(fs.promises, 'readFile', async (...args: unknown[]) => {
+    const data = await Reflect.apply(read, fs.promises, args)
+    if (args[0] === file) {
+      await rename(file, join(archive, photo.name))
+      await writeFile(file, bytes)
+    }
+    return data
+  })
+  await assert.rejects(library.read(photo.id), /未找到原片/)
+})
+
 test('同一时间片内同尺寸错片和恢复都要重新抽样，副本不复用过期结果', async t => {
   const { first, library, add } = await fixture(t)
   const photo = await add('还原.jpg')
