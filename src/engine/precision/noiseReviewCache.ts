@@ -5,9 +5,10 @@ import type { PixelRect } from '../../platform/modelTypes.ts'
 // comparison does not change the right proof. Neither side's grading or
 // classic filters change the upstream model input.
 export function reviewKeys(
-  region: string, v: DevelopSettings, classic: boolean, iso: number | undefined,
-  hardware: boolean, adapter: string,
+  area: string, v: DevelopSettings, classic: boolean, iso: number | undefined,
+  hardware: boolean, adapter: string, margin = 0,
 ) {
+  const region = area + ';' + margin
   const model = denoiseKey({ develop: v }, hardware, adapter)
   const inference = model ? JSON.stringify([region, decodeVariant(v), model]) : ''
   const grade = [region, !!v.recover, v.profile?.kind, v.profile?.amount]
@@ -16,7 +17,10 @@ export function reviewKeys(
   const right = JSON.stringify([detail, inference])
   const left = JSON.stringify(classic ? [detail, iso] : grade)
   const original = JSON.stringify([region, !!v.recover])
-  return { inference, right, left, original }
+  // Only the already displayed baseline is independent of the filter halo.
+  // Reusing pixel buffers still requires the exact padded region above.
+  const baseline = classic ? left : JSON.stringify([area, !!v.recover, v.profile?.kind, v.profile?.amount])
+  return { inference, right, left, original, baseline }
 }
 
 // A draft may be replaced while awaiting the same inference. Only changes

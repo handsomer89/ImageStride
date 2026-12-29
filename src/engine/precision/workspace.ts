@@ -26,7 +26,7 @@ export type Preview = {
   hardware: boolean
   adapter?: string
 }
-type Bitmaps = { retained?: number; original?: ImageBitmap; edited: ImageBitmap; backend: PrecisionBackend }
+type Bitmaps = { hasSelected: boolean; retained?: number; original?: ImageBitmap; edited: ImageBitmap; backend: PrecisionBackend }
 type Request = Pick<Preview, 'edit' | 'draft' | 'hardware' | 'adapter'> & { display?: number }
 type InFlight = { key: string; draft: boolean; noise?: ReturnType<typeof connectNoise>; cancelled?: boolean }
 type OnError = (error: unknown, noiseKey?: string) => void
@@ -349,10 +349,10 @@ export class PrecisionWorkspace {
     const current: InFlight = { key: denoiseKey(job.edit, job.hardware, job.adapter), draft: job.draft }
     this.active = current
     if (current.key) this.releaseNoise ??= rasters.retain(this.proxyBytes)
-    void this.request<Bitmaps>({ ...job, edit, base }).then(({ original, edited, backend, retained }) => {
+    void this.request<Bitmaps>({ ...job, edit, base }).then(({ original, edited, backend, retained, hasSelected }) => {
       if (!this.controller.signal.aborted) this.account(Math.min(retained ?? 0, this.effects ?? 0))
       this.active = undefined
-      if (!current.key) {
+      if (!hasSelected) {
         this.releaseNoise?.()
         this.releaseNoise = undefined
       }

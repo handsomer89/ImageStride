@@ -114,7 +114,8 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     )
     const edited = displayCanvas(image).transferToImageBitmap()
     interactive.record(draft, input, backend.kind === 'webgpu', performance.now() - start)
-    self.postMessage({ original, edited, backend, retained: trimEffects() }, { transfer: original ? [original, edited] : [edited] })
+    self.postMessage({ original, edited, backend, retained: trimEffects(), hasSelected: !!prepareNoise.denoised() },
+      { transfer: original ? [original, edited] : [edited] })
   } catch (error) {
     original?.close()
     const message = error instanceof Error ? error.message : ''

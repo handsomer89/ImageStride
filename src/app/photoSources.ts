@@ -84,12 +84,14 @@ export class PhotoSources<T extends Surface> {
   // A late reply cannot attach to a reloaded source with the same ID.
   rememberNoise(key: string, frame: T, pass: string, output?: ImageData) {
     const entry = this.ready.get(key)
-    if (this.selected !== key || entry?.frame !== frame) return
-    this.dropNoise(key)
-    if (!pass || !output || this.limit <= 1 || output.width !== frame.width || output.height !== frame.height ||
+    // Undoing AI does not invalidate its input. Only a completed replacement
+    // or normal cache eviction should displace the single reusable result.
+    if (this.selected !== key || entry?.frame !== frame || !pass || !output) return
+    if (this.limit <= 1 || output.width !== frame.width || output.height !== frame.height ||
         output.data.byteLength !== frame.width * frame.height * 4) return
     const size = sourceBytes(output)
     if (size + entry.size > this.budget) return
+    this.dropNoise(key)
     entry.noise = { pass, output, size }
     this.used += size
     this.makeRoom()

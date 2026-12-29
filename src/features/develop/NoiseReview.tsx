@@ -55,6 +55,7 @@ type Tile = {
   right: string
   left: string
   source?: string
+  baseline?: string
   classic: boolean
   comparison: ImageData
   original?: ImageData
@@ -206,8 +207,8 @@ function Review({ photo, preview, iso, settings: values, onApply, onClose, contr
   )
   const region = box ? [box.x, box.y, box.w, box.h].join(',') : ''
   const margin = image && 'preview' in image && !values.neural ? developMargin(values) : halo
-  const { inference: modelKey, right, left, original: sourceKey } = reviewKeys(
-    region + ';' + margin, values, useClassic, iso, hardwareEnabled(), values.neural ? preferredAdapter() : 'auto',
+  const { inference: modelKey, right, left, original: sourceKey, baseline: baselineKey } = reviewKeys(
+    region, values, useClassic, iso, hardwareEnabled(), values.neural ? preferredAdapter() : 'auto', margin,
   )
   const key = right + ';' + left
   const centerPatch = patch?.key === key && !difference && !moving && stage === 'rendering' ? patch : undefined
@@ -352,7 +353,7 @@ function Review({ photo, preview, iso, settings: values, onApply, onClose, contr
             if (!pixels) {
               // Only overlay a patch on a matching baseline. Never use it for
               // a difference, a held original, or to enable Apply.
-              const center = comparison && margin && !difference ? reviewCenter(box) : undefined
+              const center = tile?.baseline === baselineKey && margin && !difference ? reviewCenter(box) : undefined
               if (center) {
                 const part = withContext(image, center, margin)
                 const sample = await full.render(decodedCrop(p, part), values, signal)
@@ -378,7 +379,8 @@ function Review({ photo, preview, iso, settings: values, onApply, onClose, contr
             signal.throwIfAborted()
             session.settled(values)
             setPatch(undefined)
-            setTile({ area: region, key, right, left, source: sourceKey, pixels, comparison, original, classic: useClassic, offset })
+            setTile({ area: region, key, right, left, source: sourceKey, baseline: baselineKey,
+              pixels, comparison, original, classic: useClassic, offset })
             setStage('ready')
             return
           }

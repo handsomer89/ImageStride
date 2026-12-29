@@ -49,6 +49,8 @@ export function previewNoise(restored?: CachedNoise) {
     }
     if (key) {
       if (selected?.key === key && geometry(selected.input) === size) input = selected.input
+      // An exact history hit stays charged to history during the gesture.
+      else if (draft && recent.has(id)) input = recent.get(id)!
       else {
         const hit = draft ? draftAiKey === id && take('draft-ai') : take(id)
         if (hit) input = hit

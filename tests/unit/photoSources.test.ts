@@ -33,8 +33,13 @@ test('普通 JPEG 与 RAW 切回时复用相同参数的 AI 输入，调色不�
     assert.equal(cache.bytes, 320)
     assert.equal(cache.denoised('jpeg', first!, pass), undefined)
   }
+  const redo = denoiseKey({ develop: { ...photo.develop, model: 'drunet' } }, true)
+  const prior = cache.denoised('jpeg', first!, redo)
+  assert.ok(prior)
   cache.rememberNoise('jpeg', first!, '')
-  assert.equal(cache.bytes, 240)
+  assert.equal(cache.denoised('jpeg', first!, ''), undefined)
+  assert.equal(cache.denoised('jpeg', first!, redo), prior)
+  assert.equal(cache.bytes, 320)
 })
 
 test('降噪结果按整个缓冲计费，压力先释放结果，过期任务不能回填重载或已离开的工作图', async () => {

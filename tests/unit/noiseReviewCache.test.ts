@@ -17,6 +17,14 @@ test('左侧比较、右侧细节和模型输入按各自的依赖失效', () =>
     gpu = true, adapter = 'auto') => reviewKeys(area, { ...ai, ...changes }, classic, 200, gpu, adapter)
   const start = keys()
   const classic = keys({}, true)
+  const center = (patch: Partial<DevelopSettings>, margin: number, area = '0,0,640,512') =>
+    reviewKeys(area, { ...developDefaults, ...patch }, false, 200, false, 'auto', margin)
+  const before = center({}, 0), adjusted = center({ luminance: 30 }, 2)
+  assert.equal(before.baseline, adjusted.baseline)
+  assert.notEqual(before.left, adjusted.left)
+  assert.notEqual(before.baseline, center({ recover: true }, 2).baseline)
+  assert.notEqual(before.baseline, center({ profile: { kind: 'portrait', amount: 50 } }, 2).baseline)
+  assert.notEqual(before.baseline, center({}, 2, '1,0,640,512').baseline)
   assert.equal(classic.inference, start.inference)
   assert.equal(classic.right, start.right)
   assert.notEqual(classic.left, start.left)
@@ -156,36 +164,41 @@ test('16 位 worker 在同一推理结果上重做细节和对比，释放后拒
   assert.equal((await send({ ...request, id: id++, prepared: 1 }))?.error, true)
 })
 
-test('低内存释放非活动 RAW，切换解码取消过期读取且同档共用一个任务', async () => {
+async function mockReview(MockWorker: unknown, openInput: unknown, retain = () => () => {}) {
   const code = ts.transpileModule(readFileSync(new URL('../../src/engine/precision/noiseReview.ts', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   })
   const review = {} as typeof import('../../src/engine/precision/noiseReview')
+  const run = (_: unknown, task: () => unknown) => task()
+  const imports: Record<string, unknown> = {
+    '../rasterBudget': { rasters: { retain } },
+    './noiseReviewWorker?worker&inline': { default: MockWorker },
+    '../develop/settings': await import('../../src/engine/develop/settings.ts'),
+    '../fullSize': { fullSize: { run } },
+    './input': {
+      withPrecisionBudget: (_: unknown, __: unknown, task: (budget: object) => unknown) => task({ cache: false }),
+      openInput,
+    },
+  }
+  compileFunction(code.outputText, ['require', 'exports', 'window'])((key: string) => imports[key], review, globalThis)
+  return review.reviewSession({ width: 3, height: 2, raw: true, edit: blank() } as import('../../src/core/model.ts').Photo)
+}
+
+test('低内存释放非活动 RAW，切换解码取消过期读取且同档共用一个任务', async () => {
   let pinned = 0, reads = 0, cancelled = 0
   class MockWorker {
     onmessage?: (e: object) => void
     postMessage() { this.onmessage?.({ data: { measurement: { y: 0, color: 0 } } }) }
     terminate() {}
   }
-  const run = (_: unknown, task: () => unknown) => task()
-  const imports: Record<string, unknown> = {
-    '../rasterBudget': { rasters: { retain() { pinned++; return () => { pinned-- } } } },
-    './noiseReviewWorker?worker&inline': { default: MockWorker },
-    '../develop/settings': await import('../../src/engine/develop/settings.ts'),
-    '../fullSize': { fullSize: { run } },
-    './input': {
-      withPrecisionBudget: (_: unknown, __: unknown, task: (budget: object) => unknown) => task({ cache: false }),
-      openInput: async (photo: { edit: { develop: DevelopSettings } }, signal: AbortSignal) => {
-        reads++
-        if (photo.edit.develop.fbdd === 2) await new Promise((_, reject) => {
-          signal.addEventListener('abort', () => { cancelled++; reject(signal.reason) })
-        })
-        return { source: new Blob() }
-      },
-    },
+  const openInput = async (photo: { edit: { develop: DevelopSettings } }, signal: AbortSignal) => {
+    reads++
+    if (photo.edit.develop.fbdd === 2) await new Promise((_, reject) => {
+      signal.addEventListener('abort', () => { cancelled++; reject(signal.reason) })
+    })
+    return { source: new Blob() }
   }
-  compileFunction(code.outputText, ['require', 'exports', 'window'])((key: string) => imports[key], review, globalThis)
-  const session = review.reviewSession({ width: 3, height: 2, raw: true, edit: blank() } as import('../../src/core/model.ts').Photo)
+  const session = await mockReview(MockWorker, openInput, () => { pinned++; return () => { pinned-- } })
   const signal = new AbortController().signal
   const alternate = { ...developDefaults, fbdd: 1 }
   const initial = session.get(alternate, signal)
@@ -207,3 +220,43 @@ test('低内存释放非活动 RAW，切换解码取消过期读取且同档共�
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(pinned, 0)
 })
+
+for (const end of ['构造失败', '释放超时', '正常归还']) {
+  test('降噪窗口借用 RAW 后只归还一次 · ' + end, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const source = { data: new ArrayBuffer(36) }
+    const restored: (typeof source | undefined)[] = []
+    let terminated = 0
+    class MockWorker {
+      onmessage!: (event: object) => void
+      original!: typeof source
+      constructor() { if (end === '构造失败') throw Error('worker unavailable') }
+      postMessage(job: { source: typeof source } | 'release', transfer: ArrayBuffer[]) {
+        if (job === 'release') {
+          if (end === '正常归还') this.onmessage({ data: { source: this.original } })
+          return
+        }
+        this.original = structuredClone(job.source, { transfer })
+        this.onmessage({ data: { measurement: { y: 0, color: 0 } } })
+      }
+      terminate() { terminated++ }
+    }
+    const session = await mockReview(MockWorker, async () => ({
+      source, restore: (frame?: typeof source) => restored.push(frame),
+    }))
+    const ready = session.get(developDefaults, new AbortController().signal)
+    if (end === '构造失败') {
+      await assert.rejects(ready)
+      assert.deepEqual(restored, [source])
+      return
+    }
+    await ready
+    assert.equal(source.data.byteLength, 0)
+    session.close()
+    await new Promise(resolve => setImmediate(resolve))
+    if (end === '释放超时') assert.equal(restored.length, 0)
+    t.mock.timers.tick(5000)
+    assert.equal(terminated, 1)
+    assert.deepEqual(restored.map(frame => frame?.data.byteLength), [end === '释放超时' ? undefined : 36])
+  })
+}

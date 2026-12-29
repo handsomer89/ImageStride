@@ -1,6 +1,7 @@
 import { rasters } from '../rasterBudget'
 import NoiseWorker from './noiseReviewWorker?worker&inline'
 import type { ReviewJob } from './noiseReviewWorker'
+import type { RawLinearFrame } from './surface'
 import type { NoiseMeasurement } from '../develop/meter'
 import { decodeVariant, type DevelopSettings } from '../develop/settings'
 import type { Photo } from '../../core/model'
@@ -16,24 +17,31 @@ import { hardwareEnabled } from '../pipeline'
 async function openFrame(photo: Photo, signal: AbortSignal) {
   const { width, height } = photo
   const { source, restore } = await openInput(photo, signal)
-  if (signal.aborted) {
-    if (!(source instanceof Blob)) restore?.(source)
+  let worker: Worker
+  try {
     signal.throwIfAborted()
+    worker = new NoiseWorker()
+  } catch (error) {
+    if (!(source instanceof Blob)) restore?.(source)
+    throw error
   }
-  const worker = new NoiseWorker()
   let serial = 0
   const failure = () => Error('RAW 降噪解码失败，请切换档位后重试。')
   const close = () => {
-    if (restore) {
-      const timer = window.setTimeout(() => worker.terminate(), 5000)
-      worker.onmessage = ({ data }) => {
-        if (!data.source) return
-        window.clearTimeout(timer)
-        restore(data.source)
-        worker.terminate()
-      }
-      worker.postMessage('release')
-    } else worker.terminate()
+    if (!restore) return worker.terminate()
+    // A failed transfer still owns the original here. After transfer, keep
+    // the loan until the worker returns it or is definitively terminated.
+    const timer = window.setTimeout(() => finish(), 5000)
+    const finish = (frame?: RawLinearFrame) => {
+      window.clearTimeout(timer)
+      worker.onmessage = worker.onerror = worker.onmessageerror = null
+      worker.terminate()
+      restore(frame)
+    }
+    if (!(source instanceof Blob) && source.data.byteLength) return finish(source)
+    worker.onmessage = ({ data }) => { if (data.source) finish(data.source) }
+    worker.onerror = worker.onmessageerror = () => finish()
+    try { worker.postMessage('release') } catch { finish() }
   }
   let deadline = 0
   let cancel: () => void
