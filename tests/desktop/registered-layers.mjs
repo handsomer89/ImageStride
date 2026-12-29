@@ -4,6 +4,8 @@ import assert from 'node:assert/strict'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { PNG } from 'pngjs'
+import { openLibrary } from '../../desktop/library.cjs'
+import { blank } from '../../src/core/model.ts'
 import { expect, session, workspace } from './session.mjs'
 
 const ctx = await workspace('registered-layers')
@@ -44,37 +46,36 @@ const layer = {
   font: 'Microsoft YaHei',
   bold: false,
 }
-// A different PNG forces the inactive project's cover to perform its own decode.
+// A different PNG forces the second project's artwork to perform its own decode.
 mark.data.set([255, 255, 255, 255], 0)
 const watermark = 'data:image/png;base64,' + PNG.sync.write(mark).toString('base64')
-await session(ctx, async ({ page, choose }) => {
-  await choose(inputs.map((item) => join(ctx.work, item)))
-  await page.keyboard.press('Control+o')
-  await expect(page.locator('.isv-meta')).toContainText(name)
-  await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible()
-  await page.evaluate(
-    async ({ name, layer, legacy, watermark }) => {
-      const lib = await window.imageStride.load()
-      const project = lib.projects.find((p) => p.id === lib.active)
-      const current = project.photos.find((p) => p.id === project.current)
-      if (current.name !== name || current.width !== 150) throw Error('只允许合成图库')
-      current.edit.layers = [layer]
-      current.edit.crop = layer.photoFrame.area
-      const old = project.photos.find((p) => p.name === legacy)
-      project.photos = project.photos.filter((p) => p !== old)
-      old.edit.crop = layer.photoFrame.area
-      const stamp = { ...layer, id: 'old-watermark', name: '旧水印', src: watermark }
-      delete stamp.photoFrame
-      old.edit.layers = [
-        stamp,
-        { ...stamp, name: '受损素材', id: 'damaged', src: 'data:image/png;base64,iVBORw0KGgo=' },
-      ]
-      lib.projects.push({ id: 'old-catalog', name: '旧图层项目', current: old.id, photos: [old] })
-      await window.imageStride.save(lib)
-    },
-    { name, layer, legacy, watermark },
-  )
-})
+// Seed both projects before launch. The editor migrates the catalog into
+// separate documents, and a normal save only updates the active one.
+await mkdir(ctx.profile, { recursive: true })
+const catalog = openLibrary(join(ctx.profile, 'library.sqlite3'), { rawExtensions: [] })
+try {
+  const photos = await catalog.scan(inputs.map(item => join(ctx.work, item)))
+  for (const photo of photos) {
+    const data = await catalog.read(photo.id)
+    Object.assign(photo, { width: background.width, height: background.height, edit: blank(),
+      thumb: 'data:image/png;base64,' + data.toString('base64'), exported: false })
+  }
+  const [current, target, old] = photos
+  current.edit.layers = [layer]
+  current.edit.crop = old.edit.crop = area
+  const stamp = { ...layer, id: 'old-watermark', name: '旧水印', src: watermark }
+  delete stamp.photoFrame
+  old.edit.layers = [
+    stamp,
+    { ...stamp, name: '受损素材', id: 'damaged', src: 'data:image/png;base64,iVBORw0KGgo=' },
+  ]
+  await catalog.saveDelta({ deltaV2: true, full: true, packet: {
+    active: 'scene', presets: [], presetEdition: 2, projects: [
+      { id: 'scene', name: '贴合图层', current: current.id, photos: [current, target] },
+      { id: 'old-catalog', name: '旧图层项目', current: old.id, photos: [old] },
+    ],
+  } })
+} finally { await catalog.close() }
 
 const pixel = (png, x, y) =>
   Array.from(png.data.subarray(4 * (y * png.width + x), 4 * (y * png.width + x + 1)))
@@ -180,16 +181,21 @@ await session(ctx, async (opts) => {
       }, other),
     )
     .toEqual(['text'])
-  // The unrelated damaged image above must not block reopening the active
-  // project. Check the legacy cover before the old project has been opened.
+  // The inactive project only serves its unedited thumbnail. Its damaged
+  // layer must not block the other project or the cover appearing.
   await opts.panel('调色')
   await page.getByTitle('返回主页', { exact: true }).click()
   const cover = btn('打开项目「旧图层项目」')
   const check = (...targets) => markers(opts, 120, 60, [24, 12], [96, 48], targets)
-  await check(cover.locator('canvas'))
+  const thumb = cover.locator('img')
+  await expect(thumb).toHaveJSProperty('naturalWidth', background.width)
+  await expect(thumb).toHaveJSProperty('naturalHeight', background.height)
   await cover.click()
   await expect(page.locator('.isv-meta')).toContainText(legacy)
   await check(opts.canvas, btn(legacy).locator('canvas'))
+  await page.getByTitle('返回主页', { exact: true }).click()
+  await check(cover.locator('canvas'))
+  await cover.click()
 
   const dir = join(ctx.work, 'broken-export')
   await mkdir(dir)
