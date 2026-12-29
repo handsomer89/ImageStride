@@ -6,6 +6,7 @@ import { bindExportHistory, sourceKey } from '../engine/precision/input'
 import { usesByteAssets, observePrecision, precisionEnabled, precisionFallbackReason, precisionRoute } from '../engine/precision/policy'
 import { PrecisionWorkspace, WorkspaceHistory, type Preview } from '../engine/precision/workspace'
 import { monitor } from './previewMonitor'
+import { rawFitDemand } from '../engine/displayDemand'
 import { preferredAdapter } from '../platform/models'
 import { denoiseFailure } from '../platform/inferenceError'
 import { tr } from '../i18n/index'
@@ -13,6 +14,7 @@ import { tr } from '../i18n/index'
 export function usePrecisionPhoto(
   current: Photo | undefined, edit: Edit, draft: boolean, hardware: boolean,
   reload: number, visible: boolean, comparison: boolean, missingModel: boolean, project?: string, displayEdge?: { current: number },
+  stage?: { current: HTMLElement | null },
 ) {
   const enabled = useSyncExternalStore(observePrecision, precisionEnabled)
   const [recent] = useState(() => new WorkspaceHistory())
@@ -100,8 +102,12 @@ export function usePrecisionPhoto(
       session.current = null
     }
     try {
-      session.current ??= new PrecisionWorkspace(photo, recent, (frame) => setResult({ key, frame }), fail,
-        () => setOpening({ key, reading: true }))
+      if (!session.current) {
+        const pane = photo.raw && stage?.current
+        const demand = pane ? rawFitDemand(photo, pane.clientWidth, pane.clientHeight, window.devicePixelRatio || 1) : 0
+        session.current = new PrecisionWorkspace(photo, recent, (frame) => setResult({ key, frame }), fail,
+          () => setOpening({ key, reading: true }), demand)
+      }
       session.current.render(edit, draft, hardware, adapter, displayEdge?.current)
     } catch (error) {
       fail(error)

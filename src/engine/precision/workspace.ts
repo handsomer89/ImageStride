@@ -142,17 +142,17 @@ export class PrecisionWorkspace {
   private onError: OnError
 
   constructor(photo: Photo, recent: WorkspaceHistory, onFrame: (frame: Preview) => void, onError: OnError,
-    onRead?: () => void) {
+    onRead?: () => void, fitDemand = 0) {
     this.photo = photo
     this.onFrame = onFrame
     this.onError = onError
     this.key = sourceKey(photo)
     this.pending = recent.take(this.key)
-    void fullSize.run(this.controller.signal, () => this.open(photo, recent, onRead),
+    void fullSize.run(this.controller.signal, () => this.open(photo, recent, fitDemand, onRead),
       this.pending?.display ? 0 : photo.width * photo.height * 48).catch(error => this.failed(error))
   }
 
-  private async open(photo: Photo, recent: WorkspaceHistory, onRead?: () => void) {
+  private async open(photo: Photo, recent: WorkspaceHistory, fitDemand: number, onRead?: () => void) {
     const { signal } = this.controller
     const { width, height } = photo
     const prior = this.pending
@@ -183,7 +183,7 @@ export class PrecisionWorkspace {
       prior?.display?.proxy.cancel?.()
       await withPrecisionBudget(photo, signal, async ({ cache, edge, draft, memory }) => {
         recent.sample(memory)
-        this.edge = memory ? workingEdge(edge, windowDemand(), width, height,
+        this.edge = memory ? workingEdge(edge, fitDemand || windowDemand(), width, height,
           !!desktop?.limitDetail || (!!desktop?.compact && desktop.memoryProfile !== 'auto'), memory) : edge
         this.draftEdge = draft
         if (!hit?.source) onRead?.()

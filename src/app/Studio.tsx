@@ -304,6 +304,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const visibleIds = useRef<string[]>([])
   const filmKeys = useRef<((e: KeyboardEvent) => boolean) | null>(null)
   const displayEdge = useRef(0)
+  const stage = useRef<HTMLDivElement>(null)
   const zoomCommand = useRef<((key: ViewCommand) => void) | null>(null)
   // An immutable snapshot within this project, never the OS clipboard.
   const copySource = useRef<Photo | null>(null)
@@ -415,6 +416,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       photos,
       visibleIds,
       displayEdge,
+      stage,
       project: project.id,
       idle:
         !modal && !s.importing && !s.backgroundImport && exportTask?.kind !== 'running' &&
@@ -1657,6 +1659,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                 />
               )}
               <div
+                ref={stage}
                 className={
                   'stage' +
                   (current.transparent || edit.background?.mode === 'transparent' ? ' show-alpha' : '')
