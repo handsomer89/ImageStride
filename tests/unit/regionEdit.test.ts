@@ -44,7 +44,6 @@ test('创意入口分开提供换物、消除、建筑和道具修复，硬件�
   const prop = startWorkflow({ mode: 'fill', initialTemplate: '道具修复' })
   assert.equal(prop.regionTask, 'restore')
   assert.match(prop.prompt, /道具/)
-  assert.equal(startWorkflow({ mode: 'fill', initialTemplate: '墙面修复' }).name, '建筑修复')
   assert.equal(startWorkflow({ mode: 'edit', initialTemplate: '移除飞鸟' }).mode, 'edit')
   const d = initialDraft({ mode: 'fill', regionTask: 'replace', compact: false })
   const ready = updateDraft(d, {

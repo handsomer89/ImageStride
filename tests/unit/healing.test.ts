@@ -11,18 +11,10 @@ import {
 import { brushMask } from '../../src/engine/healing/mask.ts'
 import { containsPoint, clampReference } from '../../src/engine/healing/lasso.ts'
 import { fit, layout, local, screen, zoomAround } from '../../src/features/healing/viewport.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Pixels {
-  data: Uint8ClampedArray
-  width: number
-  height: number
-  constructor(width: number, height: number) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(width * height * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Pixels })
+installImageData()
+
 function make(width: number, height: number, sample: (x: number, y: number) => number[]) {
   const image = new ImageData(width, height)
   for (let y = 0, i = 0; y < height; y++)

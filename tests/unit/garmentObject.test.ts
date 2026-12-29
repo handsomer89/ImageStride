@@ -18,17 +18,10 @@ import {
   guardQueue,
   type GuardPrediction,
 } from '../../src/features/garment/guardPoints.ts'
-class Frame {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(w: number, h: number) {
-    this.width = w
-    this.height = h
-    this.data = new Uint8ClampedArray(w * h * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Frame })
+import { installImageData } from '../fixtures/imageData.ts'
+
+installImageData()
+
 function map(w: number, h: number, coverage: (x: number, y: number) => number) {
   return pack(
     w,

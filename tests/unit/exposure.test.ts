@@ -19,18 +19,10 @@ import { xmpExport } from '../../src/core/presets/xmpExport.ts'
 import { defaults as controls, propose } from '../../src/engine/harmonize/index.ts'
 import { meter, softShift } from '../../src/engine/harmonize/meter.ts'
 import { colorGains, defaults, gains, processImage, softResponse } from '../../src/engine/imaging.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Pixels {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(width: number, height: number) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(width * height * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Pixels })
+installImageData()
+
 const render = (raw: ImageData, e: Edit) => processImage(raw, e.values, e.individuals, e.softExposure)
 const soft: Preset = { name: '柔和', values: { exposure: 0.5 }, softExposure: true }
 const old: Preset = { name: '线性', values: { exposure: 0.5 } }

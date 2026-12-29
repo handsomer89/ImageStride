@@ -17,18 +17,9 @@ import {
   startPartialRegion,
   type RegionLayer,
 } from '../../src/engine/masks/semantic.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Pixels {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(w: number, h: number) {
-    this.width = w
-    this.height = h
-    this.data = new Uint8ClampedArray(w * h * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Pixels })
+installImageData()
 
 function frame(w: number, h: number, color: (x: number, y: number) => number[] | number) {
   const raw = new ImageData(w, h)

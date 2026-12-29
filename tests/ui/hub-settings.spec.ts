@@ -1,46 +1,24 @@
 import { expect, test } from '@playwright/test'
-import { build } from 'vite'
+import { buildReactFixture } from './react-fixture'
 import { createSources } from '../../desktop/hub-sources.cjs'
 
 // Exercise the real settings popup, renderer bridge and disk store in a
 // disposable Playwright directory. No catalog, Worker or user profile access.
 test('共享库设置 · 双官方来源、独立统计、编辑自建来源和删除确认', async ({ page }, info) => {
-  const entry = process.cwd().replaceAll('\\', '/') + '/src/hub-settings-fixture.tsx'
-  const built = await build({
-    configFile: false,
-    logLevel: 'error',
-    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
-    esbuild: { jsx: 'automatic' },
-    build: {
-      write: false,
-      target: 'es2022',
-      lib: { entry: 'hub-settings-fixture', formats: ['iife'], name: 'HubSettingsFixture' },
-    },
-    plugins: [{
-      name: 'hub-settings-fixture',
-      resolveId(id) {
-        if (id.endsWith('hub-settings-fixture')) return entry
-      },
-      load(id) {
-        if (id !== entry) return
-        return `
-          import { useState } from 'react'
-          import { createRoot } from 'react-dom/client'
-          import '/src/app/studio.css'
-          import { Popup } from '/src/app/Help'
-          import Settings from '/src/features/appearance/Settings'
-          function App() {
-            const [page, onPage] = useState('外观')
-            return <Popup title="设置" close={() => {}}>
-              <Settings page={page} onPage={onPage} openModels={() => {}} openDevice={() => {}} accelerated />
-            </Popup>
-          }
-          createRoot(document.body).render(<App />)
-        `
-      },
-    }],
-  })
-  if (!Array.isArray(built)) throw Error('无法构建设置窗口')
+  const bundle = await buildReactFixture('hub-settings-fixture', 'HubSettingsFixture', `
+    import { useState } from 'react'
+    import { createRoot } from 'react-dom/client'
+    import '/src/app/studio.css'
+    import { Popup } from '/src/app/Help'
+    import Settings from '/src/features/appearance/Settings'
+    function App() {
+      const [page, onPage] = useState('外观')
+      return <Popup title="设置" close={() => {}}>
+        <Settings page={page} onPage={onPage} openModels={() => {}} openDevice={() => {}} accelerated />
+      </Popup>
+    }
+    createRoot(document.body).render(<App />)
+  `)
   const store = createSources(info.outputPath('sources'))
   const requests: string[] = []
   page.on('request', (r) => requests.push(r.url()))
@@ -48,10 +26,8 @@ test('共享库设置 · 双官方来源、独立统计、编辑自建来源和�
   await page.setContent('<!doctype html><html lang="zh-CN"><body></body></html>')
   await page.exposeFunction('configureSources', store.configure)
   await page.addScriptTag({ content: 'window.imageStride = {hubSources: window.configureSources}' })
-  for (const item of built[0].output)
-    if (item.type === 'asset' && item.fileName.endsWith('.css'))
-      await page.addStyleTag({ content: String(item.source) })
-  await page.addScriptTag({ content: built[0].output.find((item) => item.type === 'chunk')!.code })
+  await page.addStyleTag({ content: bundle.style })
+  await page.addScriptTag({ content: bundle.script })
   const box = page.getByRole('dialog', { name: '设置' })
   const btn = (name: string) => box.getByRole('button', { name, exact: true })
   const select = (name: string) => box.getByRole('combobox', { name, exact: true })

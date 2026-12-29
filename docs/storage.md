@@ -181,9 +181,13 @@ Linux、Node 24.22.3，4 个虚拟 CPU、16 GiB 容器上限。使用 500 条模
 
 ### 回归测试
 
-运行 `node --experimental-strip-types --test tests/unit/projectFiles.test.ts tests/unit/projectDestinations.test.ts tests/unit/projectOriginals.test.ts tests/unit/projectIncremental.test.ts` 检查项目迁移、中断恢复、空间不足、备份、目录建议、原片路径和 500 张照片的增量写入。
+运行 `node --experimental-strip-types --test --test-concurrency=2 tests/unit/project*.test.ts` 检查项目迁移、中断恢复、空间不足、备份、目录建议、原片路径和 500 张照片的增量写入。
 
-运行 `npm run build:editor` 后，用 `node tests/desktop/project-startup.mjs -` 验证首次与再次启动、显式打开文件、缺失提示与移出列表。用 `node tests/desktop/project-files.mjs -` 验证拖入、新建、备份及异地打开。可将环境变量 `IMAGESTRIDE_TEST_VOLUME` 指向另一可写卷。用 `node tests/desktop/project-migration.mjs -` 验证迁移、释放空间和拔盘后的启动恢复。
+执行 `npm run build:editor` 后运行 `npm run test:projects`。已有解包程序可直接运行 `npm run test:projects -- "<启动程序路径>"`。三个脚本串行运行，各用独立资料目录。
+
+- [project-startup.mjs](../tests/desktop/project-startup.mjs)检查普通启动不预加载、不锁定项目，带中文和空格的文件参数冷启动、第二进程转交、缺失提示、重新定位与移出列表。另一个 [startup.mjs](../tests/desktop/startup.mjs)专测首页加载中快速退出。操作系统文件关联须按[安装后清单](platforms.md#安装后手工验收)另测。
+- [project-files.mjs](../tests/desktop/project-files.mjs)检查拖入、新建、备份、异地打开和原片保护。要实测跨卷，设置 `IMAGESTRIDE_TEST_VOLUME` 指向另一可写测试卷。
+- [project-migration.mjs](../tests/desktop/project-migration.mjs)检查迁移、释放空间和模拟拔盘后的启动恢复。
 
 运行 `node --experimental-strip-types --test tests/unit/library.test.ts tests/unit/assets.test.ts tests/unit/saveQueue.test.ts tests/unit/thumbnails.test.ts tests/unit/photoHistory.test.ts tests/unit/relocate.test.ts tests/unit/exports.test.ts tests/unit/transparentLayers.test.ts` 检查连续保存、去重、回滚、重做、千张照片的工作区清单体积、原片跨系统重新定位、导出权限与长文件名和透明图层。
 

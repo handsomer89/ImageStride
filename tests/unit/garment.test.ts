@@ -25,18 +25,10 @@ import {
   garmentQuick,
   withGarmentSettings,
 } from '../../src/features/garment/controls.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Frame {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(width: number, height: number) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(width * height * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Frame })
+installImageData()
+
 function frame(width: number, height: number, color: (x: number, y: number) => number[] | number) {
   const raw = new ImageData(width, height)
   for (let y = 0; y < height; y++)

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
-import { build } from 'vite'
+import { buildReactFixture, type ReactFixture } from './react-fixture'
 
 // The same recipe is used in all three dialogs. No image loads, model calls,
 // desktop library or GitHub requests are needed to test the exported fields.
@@ -38,27 +38,9 @@ const fixture = `
   }
   createRoot(document.body).render(<Host/>)
 `
-let js: string, css: string
+let bundle: ReactFixture
 test.beforeAll(async () => {
-  const file = process.cwd().replaceAll('\\', '/') + '/src/keyword-fixture.tsx'
-  const result = await build({
-    configFile: false,
-    logLevel: 'error',
-    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
-    esbuild: { jsx: 'automatic' },
-    build: { write: false, target: 'es2022', lib: { entry: 'keyword-fixture', formats: ['iife'], name: 'Keywords' } },
-    plugins: [
-      {
-        name: 'keyword-fixture',
-        resolveId: (id) => id.endsWith('keyword-fixture') ? file : undefined,
-        load: (id) => id === file ? fixture : undefined,
-      },
-    ],
-  })
-  if (!Array.isArray(result)) throw Error('未能构建关键词测试入口')
-  const parts = result[0].output
-  js = parts.find((p) => p.type === 'chunk')!.code
-  css = parts.map((p) => p.type === 'asset' && p.fileName.endsWith('.css') ? p.source : '').join('\n')
+  bundle = await buildReactFixture('keyword-fixture', 'Keywords', fixture)
 })
 test.beforeEach(async ({ page }) => {
   // Use a secure, intercepted origin for the native pack checksum API.
@@ -67,8 +49,8 @@ test.beforeEach(async ({ page }) => {
     body: '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><body></body></html>',
   }))
   await page.goto('https://keywords.invalid/')
-  await page.addStyleTag({ content: css })
-  await page.addScriptTag({ content: js })
+  await page.addStyleTag({ content: bundle.style })
+  await page.addScriptTag({ content: bundle.script })
 })
 
 function controls(page: Page) {

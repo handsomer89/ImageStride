@@ -1,0 +1,42 @@
+name: Unit tests
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'README*.md'
+      - 'AGENTS.md'
+      - '.github/ISSUE_TEMPLATE/**'
+  pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - 'README*.md'
+      - 'AGENTS.md'
+      - '.github/ISSUE_TEMPLATE/**'
+permissions:
+  contents: read
+concurrency:
+  group: unit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  unit:
+    name: Node 24 · CPU
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install locked packages without Electron or GPU setup
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run offline unit tests with two workers
+        run: |
+          export NODE_COMPILE_CACHE="$RUNNER_TEMP/node-compile-cache"
+          export IMAGESTRIDE_TEST_PYTHON="$(command -v python3)"
+          npm test
+      - name: Check Playwright test discovery without a browser
+        run: npm run test:ui -- --list

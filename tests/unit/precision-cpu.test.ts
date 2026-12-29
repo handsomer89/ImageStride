@@ -13,18 +13,9 @@ import { applySemantic, defaultRegion } from '../../src/engine/masks/semantic.ts
 import { mixColors } from '../../src/engine/mixer.ts'
 import { renderCpu, unsupportedEdit } from '../../src/engine/precision/cpu.ts'
 import type { LinearSurface } from '../../src/engine/precision/surface.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class TestImage {
-  data: Uint8ClampedArray
-  width: number
-  height: number
-  constructor(width: number, height: number) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(width * height * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: TestImage })
+installImageData()
 
 function srgb(width: number, height: number, sample: (i: number) => number): LinearSurface {
   return { width, height, data: Uint16Array.from({ length: width * height * 3 }, (_, i) => sample(i)),

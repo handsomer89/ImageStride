@@ -4,17 +4,11 @@ import assert from 'node:assert/strict'
 import { blank } from '../../src/core/model.ts'
 import { processImage } from '../../src/engine/imaging.ts'
 import { renderCpu } from '../../src/engine/precision/cpu.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Raster {
-  constructor(width, height) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(width * height * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Raster })
+installImageData()
 const width = 1920, height = 1080
-const ordinary = new Raster(width, height)
+const ordinary = new ImageData(width, height)
 const rgb = () => new Uint16Array(width * height * 3)
 const srgb = { width, height, data: rgb(), scale: 1, transfer: 'srgb' }
 const linear = { width, height, data: rgb(), scale: 1 }

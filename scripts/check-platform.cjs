@@ -38,6 +38,7 @@ for (const name of members) {
 }
 const disk = fs.readdirSync(resources, { recursive: true })
 for (const name of [...members, ...disk]) {
+  assert.doesNotMatch(name, /^(?:app\.asar\.unpacked[\\/])?tests(?:[\\/]|$)/i)
   assert.doesNotMatch(name, /\.(?:onnx|task|gguf|safetensors|tflite|ckpt|pth|pt|pem|p12|pfx|nef|dng|sqlite3?|whl|pyc)$|facefinder\.bin|onnxruntime_providers_|(?:^|[\\/])(?:\.git|\.cache|\.local|__pycache__)[\\/]/i)
 }
 for (const name of ['dist/windows/index.html', 'desktop/main.cjs', 'desktop/preload.cjs',

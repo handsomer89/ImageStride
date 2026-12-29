@@ -16,7 +16,8 @@ declare global {
 }
 
 // 在隔离的空白页直接比较两条渲染路径。测试入口仅在内存中构建，不加入应用包。
-test.beforeEach(async ({ page }) => {
+let script: string
+test.beforeAll(async () => {
   const result = await build({
     configFile: false,
     logLevel: 'error',
@@ -46,7 +47,10 @@ test.beforeEach(async ({ page }) => {
     },
   })
   if (!Array.isArray(result)) throw new Error('测试入口构建失败')
-  await page.addScriptTag({ content: result[0].output[0].code })
+  script = result[0].output[0].code
+})
+test.beforeEach(async ({ page }) => {
+  await page.addScriptTag({ content: script })
 })
 
 test('硬件 WebGL2 · 对照 CPU 检查预设、人像、颗粒、混色与跨块边界', async ({ page }) => {

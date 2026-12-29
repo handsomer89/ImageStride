@@ -41,6 +41,19 @@ Linux 和 Apple Silicon 的前置工具、打包、首启测试与本机签名�
 3. **查看和应用**　[LookBook](../src/features/presets/LookBook.tsx) 展示本机预设，单击或按 Enter 请求应用。用[整套处理](../src/app/useLookApplication.ts)统一调度解码、定位、降噪和渲染。增加模型依赖时同步 [RequiredModels](../src/features/presets/RequiredModels.tsx) 和[缺失模型说明](../src/features/presets/modelNotes.ts)。
 4. **输出**　[导出窗口](../src/features/export/ExportDialog.tsx) 的临时修图预设只作用于本批快照，按张处理。[导出准备](../src/features/export/prepareLook.ts) 在确定 RAW 解码参数后按需读取原片，复用解码结果。[编码器](../src/features/export/encodeOutput.ts) 只在输出参数与配方仍一致时复用试算字节。验证尺寸、透明度、失败重试和图库「已导出」标记。
 
+## 如何选择测试
+
+| 时机 | 入口与范围 |
+| --- | --- |
+| 日常提交 | [单测工作流](../.github/workflows/unit.yml)在推送到 main 和提交 PR 时运行，跳过仅改 docs、README、AGENTS 或议题模板的提交。Ubuntu、Node 24，运行 `npm test` 和 `npm run test:ui -- --list`。后者只检查用例能否被发现。 |
+| 发布前 | 手动运行[三平台构建与验收](platforms.md#在-github-上构建测试包)。每个平台构建一次，核验包内容及原生组件，再串行验收启动、RAW、高精度导出、[独立项目](storage.md#回归测试)和[更新](updates.md#可重复验证)。 |
+| 专项验证 | 按变更选用下方浏览器、模型、设备及大图测试。用 16 或 32 GiB 设备上的 24–50 MP 代表常规负载。耗时、P95、内存与显存用于同机对照，不作为共享构建机的通过条件。 |
+
+只跑第一层时，在干净目录执行 `npm ci --ignore-scripts --no-audit --no-fund` 即可。单测同时最多运行两个文件，覆盖 CPU 像素与形变、RAW 策略、编辑资产、项目安全及升级等。CI 指定系统 Python 3 运行本地替身。未编译的原生组件和系统专属用例会按条件跳过，查看测试输出核对原因。要跑桌面测试请先用常规 `npm ci` 安装 Electron，使用合成数据和隔离资料目录。
+
+- [高精度压力测试](rendering.md)用 `npm run benchmark:precision`，默认 24 MP，可设 `IMAGESTRIDE_TEST_MP=48`。[预览分档](preview-performance.md)用 `npm run benchmark:preview`，默认 24 和 48 MP。只有手动加压时才设 `IMAGESTRIDE_TEST_MP=96`。真实 RAW 另见下方 `benchmark:win`。
+- 实机对照时设 `IMAGESTRIDE_REQUIRE_GPU=1`，运行 `npm run test:ui -- tests/ui/gpu.spec.ts --workers=1`。真实模型另用 `npm run benchmark:denoise` 和 `npm run test:sface`，先按[降噪](neural-denoise.md)和[匹配](matching.md)指定本机权重。专项变量只在本次测试进程中设置。
+
 ## 构建和验证
 
 三平台签名更新构建需显式配置 `IMAGESTRIDE_UPDATE_PUBLIC_KEY`。请先阅读[离线生成密钥、签署清单和发布检查](updates.md)。没有公钥的构建只检查版本，并提供手动更新入口。不要将私钥、密码或测试密钥写入仓库。
@@ -62,6 +75,7 @@ Windows x64 打包还需要 Visual Studio 2022 的 C++ 桌面开发工具、MSVC
 | `npm test` | 运行单元测试。部分目录连接防护用例需要创建临时目录连接的权限。 |
 | `npm run build` 后执行 `npm run test:ui` | 类型检查，生成两份单文件前端，验收浏览器离线交互与 GPU、CPU 对照。Windows 默认使用 Edge。 |
 | `npm run build:editor` 后执行 `npm run test:desktop` | 构建桌面前端并对源码版运行冒烟测试，含[合成 Bayer DNG](../tests/fixtures/dng.mjs)。 |
+| `npm run build:editor` 后执行 `npm run test:projects` | 串行验证项目启动、项目文件与迁移。直接复用已有程序可运行 `npm run test:projects -- "<启动程序路径>"`。 |
 | `npm run pack:win` | 生成 Windows x64 独立程序目录。 |
 | `npm run build:win -- --publish never` | 同时生成 NSIS 安装包和独立程序目录，不向外发布。 |
 | `npm run dist:win` | 构建并检查安装资源，打包免安装 ZIP，检查压缩包完整性并写入两份发行资产的 `SHA256SUMS.txt`。只写入本机。 |
@@ -89,7 +103,7 @@ Windows x64 打包还需要 Visual Studio 2022 的 C++ 桌面开发工具、MSVC
 
 ## 桌面测试与模型准备
 
-执行 `npm run build` 后运行 `npm run test:updates`。该测试使用本地 Electron、独立资料目录、模拟的 GitHub 响应和临时 Ed25519 密钥，从设置入口验证两种版本。只替代网络、原生确认选择和最终平台切换，不调用真实安装器。
+执行 `npm run build:editor` 后运行 `npm run test:updates`。该测试使用本地 Electron、独立资料目录、模拟的 GitHub 响应和临时 Ed25519 密钥，从设置入口验证两种版本。只替代网络、原生确认选择和最终平台切换，不调用真实安装器。
 
 改工作区时，先根据变更选择 [几何测试](../tests/unit/workspaceLayout.test.ts)、[停靠与排序](../tests/desktop/workspace.mjs)、[构图与快捷入口](../tests/desktop/workspace-editing.mjs) 或 [液化保护](../tests/desktop/guard-default.mjs)。例如 `node tests/desktop/workspace.mjs - dock film` 只运行停靠和胶片条。`node tests/desktop/workspace-editing.mjs - shortcut` 和 `node tests/desktop/guard-default.mjs -` 使用本地 face、pose-lite 和 segment 模型。相同输入和代码的检查复用记录。
 
@@ -116,6 +130,8 @@ npm run test:workflow
 | 晨雾白纱、落日余温和经典黑白 | `preset-effects.mjs` | 无 |
 | 合照自然精修和两款测试配方 | [whole-looks.mjs](../tests/desktop/whole-looks.mjs) | `face pose-heavy segment abpn smooth drunet` |
 | 合成 DNG 的 RAW 影调、高光保护、降噪前后与导出 | `raw-profiles.mjs`、`raw-comparison.mjs` | 无 |
+| RAW 连续切换、降噪切换与故障恢复 | [raw-navigation.mjs](../tests/desktop/raw-navigation.mjs)、[denoise-navigation.mjs](../tests/desktop/denoise-navigation.mjs)、[precision-recovery.mjs](../tests/desktop/precision-recovery.mjs) | 后两项使用 `drunet` |
+| 智能选区离线验证 | [sam-offline.mjs](../tests/desktop/sam-offline.mjs) | `sam-encoder sam-decoder` |
 | 衣物调整与手持物保护 | `garment.mjs`、`garment-object.mjs` | 前者用 `segment`，后者用 `sam-encoder sam-decoder` |
 | AI 生成模板、当前编辑取图、局部重绘操作 | `creative-tools.mjs`、`generation-source.mjs`、`region-edit.mjs` | 常规工作流不采样，独立执行时保持 `IMAGESTRIDE_TEST_GENERATION` 未设置或为 `0` |
 | 点选物件、无模型回退、模板 | `node tests/desktop/region-object.mjs - missing ready templates` | `ready` 用 `sam-encoder sam-decoder` |
@@ -149,4 +165,5 @@ npm run test:workflow
 - `whole-looks.mjs` 在 `.local/whole-looks-*/` 输出练习原图、三份原尺寸 PNG、`metrics.json` 和 `compare.html`。对照为「合照自然精修」和[两款测试配方](../tests/fixtures/portrait-look.mjs)，分别检查 DRUNet 降噪与 AI 匀肤。文件名 `classic`、`neural`、`hybrid` 仅标识对照栏位。像素差值只能确认效果有变化，主观质量仍需看片判断。
 - `npm run benchmark:portrait` 将内置样片放大到 6000 × 4000，检查两种编辑器内存模式下的工作集、专用显存和导出。`-- --learned` 增加人像及选区模型，`-- --studio` 检查降噪、形变保护、光影与景深。`-- --look` 导入降噪测试配方，使用 `face pose-heavy yunet abpn segment drunet`。结果位于 `.local/perf-portrait-*/report.json`。
 - `npm run benchmark:win` 需要获准使用的 CR2 和 NEF，分别放在 `.local/raw-lab/sample0.CR2` 和 `.local/raw-lab/sample2.NEF`，结果位于 `.local/benchmark-*/report.json`。
+- [合成对照](../tests/desktop/composition-report.mjs)可复用真实生成验收的两份输出。执行 `node tests/desktop/composition-report.mjs <native-layers 目录> <variants 目录>` 检查三种合成的差异和中央人脸像素保护。
 - [人像效果对照](../tests/desktop/retouch-effects.mjs)和[姿态对照](pose-compare.md)会将原图和结果嵌入离线报告。只选可公开的测试图。将报告按[索引规则](../tests/desktop/report-index.mjs)放入 `.local/comparisons/`，执行 `node tests/desktop/report-index.mjs .local/comparisons` 和 `node tests/desktop/check-reports.mjs .local/comparisons`，检查页面与交互。

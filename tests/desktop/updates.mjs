@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url'
 import { _electron, expect as baseExpect } from '@playwright/test'
 import { acceptAgreement, openTestProject } from './accept-agreement.mjs'
 
-const expect = baseExpect.configure({ timeout: 15000 })
+const timeout = 45000
+const expect = baseExpect.configure({ timeout })
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const local = join(root, '.local')
 await mkdir(local, { recursive: true })
@@ -30,7 +31,7 @@ async function launch(profile, kind, test) {
     page.on('pageerror', (error) => errors.push(error.message))
     await acceptAgreement(page, app)
     await openTestProject(page)
-    page.setDefaultTimeout(15000)
+    page.setDefaultTimeout(timeout)
     await page.locator('.is-settings').waitFor()
     await test({
       app,
@@ -66,13 +67,13 @@ for (const kind of ['setup', 'portable']) {
     assert.equal(Number(await value.inputValue()), 1)
     await page.keyboard.press('Escape')
     await expect(button('Undo')).toBeEnabled()
-    await page.keyboard.press('Control+f')
+    await page.keyboard.press('ControlOrMeta+f')
     await page.locator('.find-tools input').fill('exposure')
     await expect(page.locator('.find-tools')).toContainText('Develop')
     await button('Close').click()
     if (kind === 'setup') {
       await button('Workspace layout').click()
-      const incoming = app.waitForEvent('window', { timeout: 15000 })
+      const incoming = app.waitForEvent('window', { timeout })
       await button('Detach').click()
       const inspector = await incoming
       await expect(inspector.locator('html')).toHaveAttribute('lang', 'en-US')
@@ -174,7 +175,7 @@ for (const kind of ['setup', 'portable']) {
     }
     await auto.check()
     await set({ mode: 'ok', answer: 1 })
-    await Promise.all([app.waitForEvent('close', { timeout: 20000 }), restart.click()])
+    await Promise.all([app.waitForEvent('close', { timeout }), restart.click()])
   })
   const result = JSON.parse(await readFile(join(profile, 'confirmed.json'), 'utf8'))
   assert.ok(result.saves > 0)

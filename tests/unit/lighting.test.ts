@@ -22,18 +22,9 @@ import {
 } from '../../src/engine/lighting/index.ts'
 import { pack, unpack } from '../../src/engine/masks/raster.ts'
 import type { Landmarks } from '../../src/engine/portrait/types.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Frame {
-  data: Uint8ClampedArray
-  width: number
-  height: number
-  constructor(width: number, height: number) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(width * height * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Frame })
+installImageData()
 
 const picture = (w: number, h: number, sample: (x: number, y: number) => number | number[]) => {
   const image = new ImageData(w, h)

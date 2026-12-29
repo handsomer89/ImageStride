@@ -1,6 +1,6 @@
-// node tests/desktop/preview-tiers.mjs [path/to/ImageStride.exe]
-// Real files, isolated profiles. Run with at least 14 GiB of RAM and 8 GiB
-// free. This exercises a 96 MP manual read, not a routine startup test.
+// node tests/desktop/preview-tiers.mjs [executable|-]
+// Synthetic PNGs, isolated profiles. Use at least 14 GiB RAM and 8 GiB free.
+// Set IMAGESTRIDE_TEST_MP=96 to add the 96 MP manual inspection.
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -8,7 +8,8 @@ import { PNG } from 'pngjs'
 import { expect, session, workspace } from './session.mjs'
 
 const ctx = await workspace('preview-tiers')
-const rows = [[6000, 4000], [8000, 6000], [12000, 8000]]
+const rows = [[6000, 4000], [8000, 6000]]
+if (process.env.IMAGESTRIDE_TEST_MP === '96') rows.push([12000, 8000])
 const name = (width) => 'grid-' + width + '.png'
 function grid(width, height) {
   const png = new PNG({ width, height })
@@ -72,7 +73,7 @@ for (const profile of ['auto', 'standard']) {
     for (const [w, h] of rows) {
       if (profile === 'standard' && w === 6000) continue
       await choose([join(ctx.work, name(w))])
-      await page.keyboard.press('Control+o')
+      await page.keyboard.press('ControlOrMeta+o')
       await expect(viewer.locator('.isv-meta')).toContainText(name(w))
       await expect(canvas).toBeVisible()
       await expect(viewer).toHaveAttribute('data-preview', 'proxy')

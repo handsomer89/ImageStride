@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { build } from 'vite'
+import { buildReactFixture, type ReactFixture } from './react-fixture'
 
 // Use the real dialog, catalog and file codecs. Replace the desktop bridge, with
 // explicit barriers for late completions. No GitHub or OS clipboard access.
@@ -236,41 +236,15 @@ const fixture = `
   }
   createRoot(document.getElementById('app')).render(<Host/>)
 `
-let js: string, css: string
+let bundle: ReactFixture
 test.beforeAll(async () => {
-  const entry = process.cwd().replaceAll('\\', '/') + '/src/hub-fixture.tsx'
-  const result = await build({
-    configFile: false,
-    logLevel: 'error',
-    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
-    esbuild: { jsx: 'automatic' },
-    build: {
-      write: false,
-      target: 'es2022',
-      lib: { entry: 'hub-fixture', formats: ['iife'], name: 'hubFixture' },
-    },
-    plugins: [
-      {
-        name: 'hub-fixture',
-        resolveId(id) {
-          if (id.endsWith('hub-fixture')) return entry
-        },
-        load(id) {
-          if (id === entry) return fixture
-        },
-      },
-    ],
-  })
-  if (!Array.isArray(result)) throw Error('无法构建共享库测试入口')
-  const parts = result[0].output
-  js = parts.find((p) => p.type === 'chunk')!.code
-  css = parts.map((p) => (p.type === 'asset' && p.fileName.endsWith('.css') ? String(p.source) : '')).join('\n')
+  bundle = await buildReactFixture('hub-fixture', 'hubFixture', fixture)
 })
 test.beforeEach(async ({ page }) => {
   await page.setContent('<!doctype html><html lang="zh-CN"><body><div id="app"></div></body></html>')
-  await page.addStyleTag({ content: css })
+  await page.addStyleTag({ content: bundle.style })
   await page.addScriptTag({ content: transport })
-  await page.addScriptTag({ content: js })
+  await page.addScriptTag({ content: bundle.script })
 })
 
 test('共享库 · 普通搜索仅列最新版，指定口令锁定类型、编号和版本', async ({ page }) => {

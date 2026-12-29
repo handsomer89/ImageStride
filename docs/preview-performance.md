@@ -96,7 +96,7 @@ node tests/desktop/pixel-inspection.mjs -
 node tests/desktop/raw-import.mjs -
 ```
 
-若主机内存至少 14 GiB、可用至少 8 GiB，可另执行 `node tests/desktop/preview-tiers.mjs -`。该测试使用独立资料库生成 24、48 和 96 MP PNG，在自动和标准档验证实际工作图、高清加载或受限提示，并主动进行一次 96 MP 原片检查。没有充足内存时请跳过这项大图压力测试。
+若主机内存至少 14 GiB、可用至少 8 GiB，可另执行 `npm run benchmark:preview`。该测试使用独立资料库生成 24 和 48 MP PNG，在自动和标准档验证实际工作图、高清加载或受限提示。只有设置 `IMAGESTRIDE_TEST_MP=96` 才会额外生成 96 MP PNG 并主动进行原片检查，核对尺寸和中心像素。没有充足内存时请跳过这项大图压力测试。
 
 
 ## 线性 RAW 集成后的复测

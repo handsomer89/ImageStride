@@ -7,18 +7,10 @@ import { processImage, defaults as base, type Adjustments } from '../../src/engi
 import { meter, burst, type Meter } from '../../src/engine/harmonize/meter.ts'
 import { propose, defaults } from '../../src/engine/harmonize/index.ts'
 import { frameQueue, planBatch, type Reading } from '../../src/engine/harmonize/batch.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Frame {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(width: number, height: number) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(width * height * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Frame })
+installImageData()
+
 function chart(pixel: (x: number, y: number, v: number) => number[] = (x, y, v) => [v, v, v]) {
   const image = new ImageData(240, 160)
   for (let y = 0; y < image.height; y++)

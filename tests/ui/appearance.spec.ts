@@ -1,7 +1,5 @@
-import { writeFile } from 'node:fs/promises'
-import { pathToFileURL } from 'node:url'
 import { expect, test, type Page } from '@playwright/test'
-import { build } from 'vite'
+import { buildReactFixture, type ReactFixture } from './react-fixture'
 import { themes, themeKey } from '../../src/features/appearance/theme'
 
 // Exercise real styles (including the generation footer's more specific
@@ -23,57 +21,32 @@ const shell = `
     <div class="isv-viewer"><div class="isv-options"><button class="isv-apply"></button></div></div>
   </body>
 `
-let script: string, style: string
+let bundle: ReactFixture
 test.beforeAll(async () => {
-  const entry = process.cwd().replaceAll('\\', '/') + '/src/appearance-probe.tsx'
-  const result = await build({
-    configFile: false,
-    logLevel: 'error',
-    esbuild: { jsx: 'automatic' },
-    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
-    plugins: [
-      {
-        name: 'appearance-probe',
-        resolveId(id) {
-          if (id.endsWith('appearance-probe')) return entry
-        },
-        load(id) {
-          if (id !== entry) return
-          return `
-        import { createRoot } from 'react-dom/client'
-        import '/src/app/studio.css'
-        import '/src/app/windows.css'
-        import '/src/features/develop/develop.css'
-        import '/src/features/editor/sync.css'
-        import '/src/features/editor/viewer.css'
-        import '/src/features/export/export.css'
-        import '/src/features/finishing/finishing.css'
-        import '/src/features/generation/workflow.css'
-        import AppearanceSettings from '/src/features/appearance/AppearanceSettings.tsx'
-        createRoot(document.getElementById('preferences')).render(<AppearanceSettings/>)
-      `
-        },
-      },
-    ],
-    build: {
-      write: false,
-      target: 'es2022',
-      lib: { entry: 'appearance-probe', formats: ['iife'], name: 'appearanceProbe' },
-    },
-  })
-  if (!Array.isArray(result)) throw Error('无法构建外观测试入口')
-  const output = result[0].output
-  script = output.find((item) => item.type === 'chunk')!.code
-  style = output
-    .map((item) => (item.type === 'asset' && item.fileName.endsWith('.css') ? String(item.source) : ''))
-    .join('\n')
+  bundle = await buildReactFixture('appearance-probe', 'appearanceProbe', `
+    import { createRoot } from 'react-dom/client'
+    import '/src/app/studio.css'
+    import '/src/app/windows.css'
+    import '/src/features/develop/develop.css'
+    import '/src/features/editor/sync.css'
+    import '/src/features/editor/viewer.css'
+    import '/src/features/export/export.css'
+    import '/src/features/finishing/finishing.css'
+    import '/src/features/generation/workflow.css'
+    import AppearanceSettings from '/src/features/appearance/AppearanceSettings.tsx'
+    createRoot(document.getElementById('preferences')).render(<AppearanceSettings/>)
+  `)
+})
+const url = 'https://appearance.invalid/'
+test.beforeEach(async ({ page }) => {
+  await page.route(url, route => route.fulfill({
+    contentType: 'text/html', body: '<!doctype html><meta charset="UTF-8">' + shell,
+  }))
 })
 async function start(page: Page) {
-  const path = test.info().outputPath('appearance.html')
-  await writeFile(path, '<!doctype html><meta charset="UTF-8">' + shell)
-  await page.goto(pathToFileURL(path).href)
-  await page.addStyleTag({ content: style })
-  await page.addScriptTag({ content: script })
+  await page.goto(url)
+  await page.addStyleTag({ content: bundle.style })
+  await page.addScriptTag({ content: bundle.script })
   await expect(page.getByRole('radiogroup', { name: '主题色' })).toBeVisible()
 }
 const radio = (page: Page, name: string) => page.getByRole('radio', { name, exact: true })

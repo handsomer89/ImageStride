@@ -9,18 +9,10 @@ import {
 } from '../../src/engine/develop/settings.ts'
 import { manualSettings, rawStart, sameDetails } from '../../src/engine/develop/rawRecipes.ts'
 import { parsePresetFile, serializePreset } from '../../src/core/presetFiles.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Pixels {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(w: number, h: number) {
-    this.width = w
-    this.height = h
-    this.data = new Uint8ClampedArray(w * h * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Pixels })
+installImageData()
+
 const v = { ...developDefaults, brightDetail: 84 }
 function image(base: number) {
   const input = new ImageData(72, 64)

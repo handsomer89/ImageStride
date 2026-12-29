@@ -17,18 +17,10 @@ import { defaults, gains, processImage } from '../../src/engine/imaging.ts'
 import { levelValue } from '../../src/engine/finishing/tables.ts'
 import { parsePresetFile, serializePreset } from '../../src/core/presetFiles.ts'
 import { blank, modified, scaledPreset } from '../../src/core/model.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Frame {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(w: number, h: number) {
-    this.width = w
-    this.height = h
-    this.data = new Uint8ClampedArray(4 * w * h)
-  }
-}
-Object.assign(globalThis, { ImageData: Frame })
+installImageData()
+
 function strip(...colors: number[][]) {
   const image = new ImageData(colors.length, 1)
   colors.forEach((c, i) => image.data.set([c[0], c[1], c[2], c[3] ?? 255], 4 * i))

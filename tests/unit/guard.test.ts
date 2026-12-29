@@ -17,18 +17,9 @@ import { portraitDefaults, type Point } from '../../src/engine/portrait/types.ts
 import { applyBackdrop, backgroundDefaults, type BackgroundEdit } from '../../src/engine/masks/backdrop.ts'
 import { packImage } from '../../src/engine/masks/backgroundImage.ts'
 import { pack, unpack } from '../../src/engine/masks/raster.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Pixels {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(w: number, h: number) {
-    this.width = w
-    this.height = h
-    this.data = new Uint8ClampedArray(w * h * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Pixels })
+installImageData()
 
 // Distinct, high-contrast door jamb and shelves beside a movable subject.
 const width = 212,

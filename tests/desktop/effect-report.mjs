@@ -26,6 +26,12 @@ export function differences(reference, image) {
   const psnr = 10 * Math.log10((255 * 255 * 3 * image.width * image.height) / squared)
   return { changedPixels, absoluteRGB, peakRGB, psnr: +psnr.toFixed(3) }
 }
+
+export async function writeComparison(dir, metrics) {
+  await writeFile(join(dir, 'metrics.json'), JSON.stringify(metrics, null, 2))
+  execFileSync(process.execPath, [join(root, 'tests/desktop/compare-report.mjs'), dir], { stdio: 'inherit' })
+}
+
 export async function report(dir, source, variants, labels, note, focus = { x: 0.6, y: 0.48 }) {
   const metrics = { focus, note }
   const pixels = new Set()
@@ -36,7 +42,6 @@ export async function report(dir, source, variants, labels, note, focus = { x: 0
     pixels.add(score.absoluteRGB)
   }
   assert.equal(pixels.size, 3, 'three modes should produce distinct results')
-  await writeFile(join(dir, 'metrics.json'), JSON.stringify(metrics, null, 2))
-  execFileSync(process.execPath, [join(root, 'tests/desktop/compare-report.mjs'), dir], { stdio: 'inherit' })
+  await writeComparison(dir, metrics)
   console.log(labels.map((s, i) => [s, metrics[['classic', 'neural', 'hybrid'][i]].changedPixels]))
 }

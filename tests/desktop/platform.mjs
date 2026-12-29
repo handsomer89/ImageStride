@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, realpath, writeFile, readFile, stat } from 'node:fs/pro
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { _electron, expect as baseExpect } from '@playwright/test'
-import { acceptAgreement, openTestProject } from './accept-agreement.mjs'
+import { acceptAgreement, editorArgs, openTestProject } from './accept-agreement.mjs'
 import { makeDng } from '../fixtures/dng.mjs'
 
 const expect = baseExpect.configure({ timeout: 20000 })
@@ -25,7 +25,7 @@ const profile = join(folder, '资料 profile')
 async function launch(stage) {
   const application = await _electron.launch({
     executablePath, cwd:root, timeout:45000,
-    args:['--user-data-dir=' + profile, ...(stage === 'open' && !mac ? [pathToFileURL(file).href] : [])],
+    args: editorArgs(profile, executablePath, stage === 'open' && !mac ? [pathToFileURL(file).href] : []),
   })
   const errors = []
   try {

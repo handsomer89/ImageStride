@@ -98,7 +98,7 @@ node scripts/sign-release.cjs verify $env:IMAGESTRIDE_UPDATE_PUBLIC_KEY --target
 
 ```powershell
 node --experimental-strip-types --test tests/unit/updates.test.ts tests/unit/update-bridge.test.ts tests/unit/update-portable.test.ts
-npm run build
+npm run build:editor
 npm run test:updates
 ```
 

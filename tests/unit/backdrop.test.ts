@@ -7,18 +7,9 @@ import {
   type BackgroundSettings,
 } from '../../src/engine/masks/backdrop.ts'
 import { pack, unpack } from '../../src/engine/masks/raster.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Pixels {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(width: number, height: number) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(width * height * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Pixels })
+installImageData()
 
 function image(w: number, h: number, color: number[]) {
   const p = new ImageData(w, h)

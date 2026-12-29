@@ -1,18 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { colorNames, mixColors, type Mix } from '../../src/engine/mixer.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class TestImage {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(width: number, height: number) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(4 * width * height)
-  }
-}
-Object.assign(globalThis, { ImageData: TestImage })
+installImageData()
 
 const wheel = [
   [240, 0, 0],

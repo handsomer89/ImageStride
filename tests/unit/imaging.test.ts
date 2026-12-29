@@ -1,20 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { defaults, histogram, processImage, type Adjustments } from '../../src/engine/imaging.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-// Only the byte layout of the browser API is needed by these pure pixel tests.
-class TestImage {
-  data: Uint8ClampedArray
-  width: number
-  height: number
-
-  constructor(width: number, height: number) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(width * height * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: TestImage })
+installImageData()
 
 function solid(width: number, height: number, rgba: number[]) {
   const image = new ImageData(width, height)

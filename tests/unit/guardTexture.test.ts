@@ -6,18 +6,9 @@ import { revealBackground } from '../../src/engine/guard/reveal.ts'
 import { pack, unpack } from '../../src/engine/masks/raster.ts'
 import { backgroundDefaults } from '../../src/engine/masks/backdrop.ts'
 import { portraitDefaults, type Point } from '../../src/engine/portrait/types.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Pixels {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(width: number, height: number) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(width * height * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Pixels })
+installImageData()
 
 // The 40 × 40 confidence map covers 24 × 16 image pixels per sample,
 // matching a 256-square model on a roughly 24 MP horizontal original.

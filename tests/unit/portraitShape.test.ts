@@ -16,18 +16,9 @@ import {
   type Point,
   type Shape,
 } from '../../src/engine/portrait/types.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Pixels {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(w: number, h: number) {
-    this.width = w
-    this.height = h
-    this.data = new Uint8ClampedArray(4 * w * h)
-  }
-}
-Object.assign(globalThis, { ImageData: Pixels })
+installImageData()
 
 // Red and green encode source coordinates, so a rendered pixel tells us both
 // direction and distance of an edit. No photographs or model downloads needed.

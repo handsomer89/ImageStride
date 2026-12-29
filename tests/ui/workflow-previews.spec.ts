@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { build } from 'vite'
+import { buildReactFixture } from './react-fixture'
 
 // Use real IndexedDB and IntersectionObserver with tiny, synthetic JPEG pairs.
 // The fixture has no desktop bridge, photos, network requests or model jobs.
@@ -61,35 +61,15 @@ const fixture = `
 test.use({ viewport: { width: 1024, height: 650 }, launchOptions: { args: ['--disable-gpu'] } })
 
 test('本地工作流 · 按可见区域读取并释放预览，键盘选中和标题复用同一张图', async ({ page }) => {
-  const entry = process.cwd().replaceAll('\\', '/') + '/src/workflow-preview-fixture.tsx'
-  const built = await build({
-    configFile: false,
-    logLevel: 'error',
-    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
-    esbuild: { jsx: 'automatic' },
-    build: {
-      write: false,
-      target: 'es2022',
-      lib: { entry: 'workflow-preview-fixture', formats: ['iife'], name: 'WorkflowPreviewFixture' },
-    },
-    plugins: [{
-      name: 'workflow-preview-fixture',
-      resolveId: (id) => id.endsWith('workflow-preview-fixture') ? entry : undefined,
-      load: (id) => id === entry ? fixture : undefined,
-    }],
-  })
-  if (!Array.isArray(built)) throw Error('未能构建工作流预览测试入口')
+  const bundle = await buildReactFixture('workflow-preview-fixture', 'WorkflowPreviewFixture', fixture)
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   await page.route('https://local.invalid/', (route) =>
     route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="zh-CN"><body></body></html>' }),
   )
   await page.goto('https://local.invalid/')
-  for (const part of built[0].output) {
-    if (part.type === 'asset' && part.fileName.endsWith('.css'))
-      await page.addStyleTag({ content: String(part.source) })
-  }
-  await page.addScriptTag({ content: built[0].output.find((p) => p.type === 'chunk')!.code })
+  await page.addStyleTag({ content: bundle.style })
+  await page.addScriptTag({ content: bundle.script })
   const reads = () => page.evaluate(() => (window as Window & { previewReads: string[] }).previewReads)
   const picker = page.getByRole('button', { name: '选择工作流' })
   const gallery = page.getByRole('dialog', { name: '工作流库' })

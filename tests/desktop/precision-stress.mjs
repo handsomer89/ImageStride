@@ -1,5 +1,6 @@
 // Opt-in memory and IPC check. Build the editor and native RAW helper first.
-// Uses one generated DNG, an isolated profile and ~800 MB of output/fixture disk.
+// Set IMAGESTRIDE_TEST_MP=24 (default), 48 or 96. The synthetic DNG and TIFF
+// together need ~192, 384 or 768 MB in the isolated workspace.
 // No full-resolution pixel transfer to the test driver or decoded output copy.
 import assert from 'node:assert/strict'
 import { mkdir, open, readdir, stat, writeFile } from 'node:fs/promises'
@@ -11,12 +12,12 @@ import { expect, session, workspace } from './session.mjs'
 // Optional local copy of the public CC0 S5IIX pair. Do not download
 // automatically or write originals, models or pixel samples to a report.
 const raw = process.env.IMAGESTRIDE_TEST_RW2
-const sizes = {24:[6000,4000],48:[8000,6000],96:[12000,8000]}
-const synthetic = sizes[process.env.IMAGESTRIDE_TEST_MP || '96']
-assert.ok(synthetic)
+const sizes = { 24: [6000, 4000], 48: [8000, 6000], 96: [12000, 8000] }
+const synthetic = sizes[process.env.IMAGESTRIDE_TEST_MP || '24']
+assert.ok(Array.isArray(synthetic), 'IMAGESTRIDE_TEST_MP 应为 24、48 或 96')
 const [width, height] = raw ? basename(raw) === 'P1055419.RW2' ? [12008, 8008] : [6008, 4008] : synthetic
 if (raw) assert.match(basename(raw), /^P105541[59]\.RW2$/)
-const ctx = await workspace('precision-96mp')
+const ctx = await workspace('precision-stress')
 const source = raw ? resolve(raw) : join(ctx.work, 'gradient-' + width + '.dng')
 const folder = join(ctx.work, 'TIFF')
 const report = { ms: {}, peakMiB: {}, samples: 0, errors: [], linear: [] }
@@ -66,7 +67,7 @@ try {
     try {
       await choose([source])
       await measure('import', async () => {
-        await page.keyboard.press('Control+o')
+        await page.keyboard.press('ControlOrMeta+o')
         await expect(page.locator('.isv-meta')).toContainText(basename(source), wait)
         await expect(page.locator('.isv-precision')).toHaveAttribute('title', /高精度/, wait)
         report.memory = await page.evaluate(async () => ({

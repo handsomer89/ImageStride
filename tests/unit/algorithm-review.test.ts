@@ -16,18 +16,10 @@ import {
   type Result,
 } from '../../src/features/models/compare.ts'
 import { pack } from '../../src/engine/masks/raster.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Frame {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(width: number, height: number) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(width * height * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Frame })
+installImageData()
+
 const image = (width: number, height: number, sample: (x: number, y: number) => number[]) => {
   const result = new ImageData(width, height)
   for (let y = 0; y < height; y++)

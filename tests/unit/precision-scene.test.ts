@@ -16,18 +16,6 @@ import { applyScene, hasScene, unsupportedScene } from '../../src/engine/precisi
 import type { LinearSurface, Rgb16 } from '../../src/engine/precision/surface.ts'
 import { mesh } from '../fixtures/portrait.ts'
 
-class Pixels {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(width: number, height: number) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(4 * width * height)
-  }
-}
-Object.assign(globalThis, { ImageData: Pixels })
-
 const surface = (width: number, height: number, sample: (x: number, y: number, c: number) => number) => ({
   width, height,
   data: Uint16Array.from({ length: width * height * 3 }, (_, i) =>

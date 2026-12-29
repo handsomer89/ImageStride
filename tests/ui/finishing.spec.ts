@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
-import { build } from 'vite'
+import { buildReactFixture, type ReactFixture } from './react-fixture'
 import type { FinishSettings } from '../../src/engine/finishing/settings'
 
 declare global {
@@ -56,42 +56,14 @@ const probe = `
   }
   root.render(<Panel/>)
 `
-let script: string, style: string
+let bundle: ReactFixture
 test.beforeAll(async () => {
-  const entry = process.cwd().replaceAll('\\', '/') + '/src/finish-probe.tsx'
-  const result = await build({
-    configFile: false,
-    logLevel: 'error',
-    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
-    esbuild: { jsx: 'automatic' },
-    plugins: [
-      {
-        name: 'finish-probe',
-        resolveId(id) {
-          if (id.endsWith('finish-probe')) return entry
-        },
-        load(id) {
-          if (id === entry) return probe
-        },
-      },
-    ],
-    build: {
-      write: false,
-      target: 'es2022',
-      lib: { entry: 'finish-probe', formats: ['iife'], name: 'finishProbe' },
-    },
-  })
-  if (!Array.isArray(result)) throw Error('构建测试入口失败')
-  const files = result[0].output
-  script = files.find((f) => f.type === 'chunk')!.code
-  style = files
-    .map((f) => (f.type === 'asset' && f.fileName.endsWith('.css') ? String(f.source) : ''))
-    .join('\n')
+  bundle = await buildReactFixture('finish-probe', 'finishProbe', probe)
 })
 test.beforeEach(async ({ page }) => {
   await page.setContent('<div id="panel" class="inspector" style="width:300px;max-height:100vh"></div>')
-  await page.addStyleTag({ content: style })
-  await page.addScriptTag({ content: script })
+  await page.addStyleTag({ content: bundle.style })
+  await page.addScriptTag({ content: bundle.script })
   await expect(page.locator('.fin-panel')).toBeVisible()
 })
 test('后调色 · 按住只旁路所选分组，松开或取消恢复，历史与其他快捷键保持不变', async ({ page }) => {

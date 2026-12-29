@@ -39,6 +39,7 @@ const installed = (await readdir(dir, { recursive: true })).map((f) => f.replace
 const forbidden = /\.(onnx|task|pt|pth|pth\.tar|safetensors|tflite|ckpt)$/i
 const names = new Set(manifest.map((m) => m.file))
 for (const f of [...installed, ...files]) {
+  assert.doesNotMatch(f, /^(?:resources\/(?:app\.asar\.unpacked\/)?)?tests(?:\/|$)/i)
   assert.ok(!forbidden.test(f) && !names.has(f.split('/').at(-1)) && !f.endsWith('facefinder.bin'), f)
   assert.ok(!/(?:^|\/)(?:\.local|\.git|test-results|playwright-report)(?:\/|$)/.test(f), f)
 }

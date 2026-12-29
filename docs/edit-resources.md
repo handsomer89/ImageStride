@@ -62,7 +62,7 @@ Linux x64，Node 24.22.3，Electron 45.8.2，虚拟显示，容器限制 4 核�
 
 ### 原生解码和 16 位 TIFF
 
-用 [Electron 导出用例](../tests/desktop/precision-96mp.mjs)操作实际选择文件夹、预览、导出和完成按钮。每张照片各在独立资料目录运行一次，先做同样的全尺寸校样。成片写出时间包含进程间传输、落盘和完成界面，不是单独的编码时间。下表为 Linux x64 本地打包目录中的最终版本。
+用 [Electron 导出用例](../tests/desktop/precision-stress.mjs)操作实际选择文件夹、预览、导出和完成按钮。每张照片各在独立资料目录运行一次，先做同样的全尺寸校样。成片写出时间包含进程间传输、落盘和完成界面，不是单独的编码时间。下表为 Linux x64 本地打包目录中的最终版本。
 
 | DNG | 导入 / 校样 / 写出，秒 | 校样 / 写出峰值，MiB | TIFF 字节数 | 通道位深 | 样区不同码值 |
 | --- | --- | --- | ---: | --- | ---: |
@@ -105,6 +105,6 @@ npx playwright test --workers=1 tests/ui/precision-export.spec.ts tests/ui/preci
 IMAGESTRIDE_WEBGPU_SOFTWARE=1 npx playwright test --workers=1 tests/ui/precision-webgpu.spec.ts
 ```
 
-- 在本机构建目录测试时，可给支持二进制路径的桌面用例传入可执行文件。对 `node tests/desktop/precision-96mp.mjs` 分别设置环境变量 `IMAGESTRIDE_TEST_MP` 为 `24`、`48`、`96`。预留足够磁盘空间，先后单独测量，避免和模型推理争用。
+- 在本机构建目录测试时，可给支持二进制路径的桌面用例传入可执行文件。运行 `npm run benchmark:precision` 默认测 24 MP。可设置 `IMAGESTRIDE_TEST_MP=48`，仅在手动压力测试时选 `96`。预留足够磁盘空间，先后单独测量，避免和模型推理争用。
 - 本地模型目录用 `IMAGESTRIDE_TEST_MODELS` 指定，按文件清单验证后运行 `tests/desktop/precision-noise.mjs` 和 `tests/desktop/portrait-recovery.mjs`。单测设置 `IMAGESTRIDE_NAFNET_TEST_MODEL`、`IMAGESTRIDE_DRUNET_TEST_MODEL` 为相应 ONNX 文件路径，可独立核对流式、局部窗口和整图结果。测试不下载权重。
 - 发布前还需在实机验证真实相机 RAW、持续批量输出、不同文件系统的排他发布、GPU 峰值和驱动回收、更新与系统关机竞争。保留原 GPU 误差门槛。模拟软件适配器不代表显卡性能。

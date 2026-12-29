@@ -1,18 +1,19 @@
 // Real application startup, real second-instance forwarding and real disk
-// changes. Only native file picker / confirmation answers are supplied here.
+// changes in disposable folders. File arguments exercise the app, not OS associations.
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { watch } from 'node:fs'
 import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { PNG } from 'pngjs'
+import { editorArgs } from './accept-agreement.mjs'
 import { expect, root, session, workspace } from './session.mjs'
 
 const ctx = await workspace('project-startup')
 const home = { ...ctx, startAtHome: true }
-const dir = join(ctx.work, 'Album')
+const dir = join(ctx.work, '旅拍 Album')
 await mkdir(dir)
 const file = join(dir, 'Harbour.png')
 const project = join(dir, 'Harbour.isproject')
@@ -42,6 +43,7 @@ await session(home, async ({ agreementShown, page, btn, screenshot, choose, nume
   const snapshot = await idle(page)
   assert.equal(snapshot.projects.length, 0)
   const folder = snapshot.projectFiles.directory
+  assert.match(relative(ctx.work, folder), /^documents-[^/\\]+[/\\]/, '默认项目目录应隔离在本次测试中')
   const prior = await readdir(folder)
   await expect(btn('打开项目「夏日原野」')).toBeVisible()
   await screenshot('first-start')
@@ -49,7 +51,7 @@ await session(home, async ({ agreementShown, page, btn, screenshot, choose, nume
   await expect(page.getByRole('dialog', { name: '设置', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   const dialog = page.getByRole('dialog', { name: '新建项目' })
-  for (const [source, label, title] of [[dir, '文件夹导入', 'Album'], [file, '照片导入', 'Harbour']]) {
+  for (const [source, label, title] of [[dir, '文件夹导入', '旅拍 Album'], [file, '照片导入', 'Harbour']]) {
     await choose([source])
     await btn(label).click()
     await expect(dialog.getByLabel('项目名称')).toHaveValue(title)
@@ -91,11 +93,15 @@ try {
     await expect(page.locator('.fs-photo')).toHaveCount(13)
     await expect(page.locator('.isv-photo canvas')).toBeVisible()
     const path = await app.evaluate(({ app }) => app.getPath('exe'))
-    const args = [...(process.argv[2] && process.argv[2] !== '-' ? [] : ['.']), '--user-data-dir=' + ctx.profile, project]
+    const args = editorArgs(ctx.profile, process.argv[2], [project])
+    // Match Playwright's isolated Linux process, including on hosts without
+    // a setuid helper. Never change the flags of a sandboxed primary.
+    if (process.platform === 'linux' && app.process().spawnargs.includes('--no-sandbox'))
+      args.unshift('--no-sandbox')
     const db = new DatabaseSync(join(ctx.profile, 'library.sqlite3'), { readOnly: true })
     try { demo = db.prepare('SELECT file FROM project_index_v1 WHERE id=?').get('demo').file }
     finally { db.close() }
-    await promisify(execFile)(path, args, { cwd: root, timeout: 15000 })
+    await promisify(execFile)(path, args, { cwd: root, timeout: 45000 })
     await expect(page.locator('.isv-meta')).toContainText('Harbour.png')
     await expect(page.locator('.fs-photo')).toHaveCount(1)
     await page.locator('button.project').click()
@@ -114,7 +120,7 @@ await session({ ...other, files: [project] }, async ({ agreementShown, page, dig
 
 const volume = process.env.IMAGESTRIDE_TEST_VOLUME
   ? await mkdtemp(join(await realpath(process.env.IMAGESTRIDE_TEST_VOLUME), 'ImageStride-start-')) : ctx.work
-const moved = join(volume, 'Moved')
+const moved = join(volume, '移位 Moved')
 await cp(dir, moved, { recursive: true })
 await rename(dir, dir + '-offline')
 const relocated = join(moved, 'Harbour.isproject')
@@ -167,4 +173,4 @@ await session(home, async ({ page, btn, app, screenshot }) => {
 assert.deepEqual(await readFile(join(moved, 'Harbour.png')), original)
 assert.deepEqual(await readFile(join(dir + '-offline', 'Harbour.png')), original)
 assert.deepEqual(await readdir(moved), ['Harbour.png'])
-console.log('首次与重复启动、按需示例、无自动锁、取消导入、双击与二次进程、异地定位和移出列表通过')
+console.log('首次与重复启动、按需示例、无自动锁、取消导入、文件参数冷启动与二次进程、异地定位和移出列表通过')

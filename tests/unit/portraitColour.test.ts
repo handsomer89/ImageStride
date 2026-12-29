@@ -4,51 +4,11 @@ import { enhanceSkin } from '../../src/engine/portrait/skin.ts'
 import { colourCorrections } from '../../src/engine/portrait/skinFinish/colour.ts'
 import { encodeRepair, retouchSkin } from '../../src/engine/portrait/repair.ts'
 import { changePortrait, valuesFor } from '../../src/engine/portrait/settings.ts'
-import { portraitDefaults, skinColourKeys, type Point, type Skin } from '../../src/engine/portrait/types.ts'
+import { portraitDefaults, skinColourKeys, type Skin } from '../../src/engine/portrait/types.ts'
 import { parsePresetFile, serializePreset } from '../../src/core/presetFiles.ts'
 import { blank, scaledPreset } from '../../src/core/model.ts'
 import { extractStyle, fieldGroups } from '../../src/engine/matching/style.ts'
-
-// Synthetic geometry and colour patches only. No photo or trained detector
-// is used by these tests.
-class TestImage {
-  data: Uint8ClampedArray
-  width: number
-  height: number
-  constructor(w: number, h: number) {
-    this.width = w
-    this.height = h
-    this.data = new Uint8ClampedArray(w * h * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: TestImage })
-
-function mesh(dx = 0): Point[] {
-  const points = Array.from({ length: 478 }, () => ({ x: (128 + dx) / 256, y: 0.5 }))
-  function ring(indices: number[], x: number, y: number, rx: number, ry: number, start = -Math.PI) {
-    indices.forEach((id, i) => {
-      const t = start + (2 * Math.PI * i) / indices.length
-      points[id] = { x: (x + dx + rx * Math.cos(t)) / 256, y: (y + ry * Math.sin(t)) / 256 }
-    })
-  }
-  ring(
-    [10, 338, 297, 284, 389, 454, 361, 397, 379, 400, 152, 176, 150, 172, 132, 234, 162, 54, 67, 109],
-    128,
-    128,
-    98,
-    115,
-    -Math.PI / 2,
-  )
-  ring([33, 160, 159, 158, 133, 153, 145, 144], 88, 102, 21, 9)
-  ring([263, 387, 386, 385, 362, 380, 374, 373], 168, 102, 21, 9)
-  ring([70, 63, 105, 66, 107, 55, 65, 52, 53, 46], 88, 80, 25, 6)
-  ring([300, 293, 334, 296, 336, 285, 295, 282, 283, 276], 168, 80, 25, 6)
-  ring([61, 40, 37, 0, 267, 270, 291, 321, 314, 17, 84, 91], 128, 181, 34, 14)
-  ring([78, 80, 13, 310, 308, 318, 14, 88], 128, 181, 22, 7)
-  ring([98, 5, 327, 326, 2, 97], 128, 143, 19, 10)
-  points[6].y = 100 / 256
-  return points
-}
+import { skinMesh as mesh } from '../fixtures/portrait.ts'
 
 const full = { skinBalance: 100, skinRedness: 100, skinYellow: 100, skinLift: 100 }
 const off = { skinBalance: 0, skinRedness: 0, skinYellow: 0, skinLift: 0 }

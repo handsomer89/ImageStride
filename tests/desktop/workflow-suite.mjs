@@ -1,13 +1,14 @@
-// Run in series so unrelated GPU jobs never contend for the same VRAM.
+// Run in series. Each script keeps its own disposable profile.
 import { existsSync, readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-const exe = process.argv[3]
-  ? resolve(process.argv[3])
-  : join(root, 'release', version, 'win-unpacked', 'ImageStride.exe')
+const mode = process.argv[2]
+const projects = ['project-startup', 'project-files', 'project-migration']
+const target = process.argv[3] ?? (mode === 'projects' ? '-' : join(root, 'release', version, 'win-unpacked', 'ImageStride.exe'))
+const exe = target === '-' ? '-' : resolve(target)
 const common = [
   'agreement',
   'settings',
@@ -68,9 +69,10 @@ const cuda = ['generation', 'generation-variants', 'generation-layers', 'region-
 if (process.env.IMAGESTRIDE_TEST_QWEN_INT4) cuda.push('generation-precision')
 if (process.env.IMAGESTRIDE_TEST_QWEN_INT4 && process.env.IMAGESTRIDE_TEST_ECONOMY === '1')
   cuda.push('generation-economy')
-const mode = process.argv[2]
-if (!['studio', 'cuda'].includes(mode) || !existsSync(exe)) throw Error('请先构建对应版本的 Windows 桌面版。')
-const tests = mode === 'cuda' ? cuda : common
+const tests = { projects, studio: common, cuda }[mode]
+if (!Array.isArray(tests)) throw Error('请选择 projects、studio 或 cuda')
+const required = exe === '-' && mode === 'projects' ? join(root, 'dist/windows/index.html') : exe
+if (!existsSync(required)) throw Error('请先构建待测桌面版，缺少 ' + required)
 const env = { ...process.env, IMAGESTRIDE_TEST_GENERATION: mode === 'cuda' ? '1' : '0' }
 const engines = mode === 'cuda' ? await (await import('./generation-fixture.mjs')).suiteEngine() : undefined
 if (engines) env.IMAGESTRIDE_TEST_ENGINE_POOL = engines.name

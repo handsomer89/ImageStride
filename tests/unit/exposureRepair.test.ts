@@ -2,18 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { exposureRepair } from '../../src/engine/develop/exposureRepair.ts'
 import { defaults, processImage } from '../../src/engine/imaging.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Pixels {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(width: number, height: number) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(width * height * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Pixels })
+installImageData()
 
 type Colour = number | readonly [number, number, number]
 type Strip = readonly [columns: number, low: Colour, high?: Colour, alpha?: number]

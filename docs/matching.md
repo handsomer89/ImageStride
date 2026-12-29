@@ -58,11 +58,12 @@
 
 RTX 5070 Ti、32 GB 内存的测试机上，固定对齐后的单人原图加镜像推理中位数为 CPU 12.46 ms、DirectML 1.58 ms，两端相似度保留四位小数一致。模型初始化约 75 ms、969 ms。耗时未包含读图、定位和界面更新时间。这组小样本不用于估算实际识别准确率。
 
-在仓库根目录有已校验的可选模型时运行以下 PowerShell 命令。移除两个环境变量后可只跑无需权重的算法测试。桌面脚本另需已构建的应用及 face、yunet、sface、abpn、smooth 五个离线模型，使用独立临时项目。
+在仓库根目录有已校验的可选模型时运行以下 PowerShell 命令。其中 `node` 单测无需权重，`npm run test:sface` 单独核验[本机模型](../tests/manual/matchingModel.test.ts)。桌面脚本另需已构建的应用及 face、yunet、sface、abpn、smooth 五个离线模型，使用独立临时项目。
 
 ```powershell
 $env:IMAGESTRIDE_SFACE_TEST_MODEL = (Resolve-Path '.local/models/face_recognition_sface_2021dec.onnx').Path
 $env:IMAGESTRIDE_SFACE_TEST_DML = '1'
 node --experimental-strip-types --test tests/unit/matching*.test.ts tests/unit/toneMode.test.ts
+npm run test:sface
 node tests/desktop/matching.mjs
 ```

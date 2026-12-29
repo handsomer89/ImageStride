@@ -8,18 +8,9 @@ import { applyComplexion } from '../../src/engine/portrait/complexion.ts'
 import { pack } from '../../src/engine/masks/raster.ts'
 import { portraitDefaults } from '../../src/engine/portrait/types.ts'
 import { sameEdit } from '../../src/core/equality.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Pixels {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(w: number, h: number) {
-    this.width = w
-    this.height = h
-    this.data = new Uint8ClampedArray(w * h * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Pixels })
+installImageData()
 
 test('checkpoint adapter rejects unexpected input before attempting to construct an ONNX graph', () => {
   for (const fn of [buildDetector, buildRepair, buildSmoothing]) {

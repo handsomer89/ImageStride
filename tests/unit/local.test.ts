@@ -1,18 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { applyLocal, localDefaults, type LocalAdjust } from '../../src/engine/localAdjust.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class TestImage {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(width: number, height: number) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(width * height * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: TestImage })
+installImageData()
 
 function patch(w = 11, h = 11, color = [128, 128, 128, 255]) {
   const image = new ImageData(w, h)

@@ -8,18 +8,9 @@ import {
   type Curves,
   type CurvePoint,
 } from '../../src/engine/curves.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class TestImage {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(width: number, height: number) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(width * height * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: TestImage })
+installImageData()
 
 test('未调整和对角线曲线均返回原图', () => {
   const image = new ImageData(1, 1)

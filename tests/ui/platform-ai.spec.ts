@@ -1,30 +1,15 @@
 import { test, expect } from '@playwright/test'
-import { build } from 'vite'
+import { buildReactFixture } from './react-fixture'
 
 // Exercise the real device panel and persisted preferences with a local
 // bridge fixture. The native confirmation and package checks are unit-tested.
 test('常规 AI 设备 · 下载可取消，CUDA 与 DirectML 独立选择，CoreML 不显示 GPU 编号', async ({ page }) => {
-  const entry = process.cwd().replaceAll('\\', '/') + '/src/vision-device-fixture.tsx'
-  const built = await build({
-    configFile: false, logLevel: 'error',
-    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
-    esbuild: { jsx: 'automatic' },
-    build: { write: false, target: 'es2022', lib: { entry: 'vision-device-fixture', formats: ['iife'], name: 'VisionFixture' } },
-    plugins: [{
-      name: 'vision-device-fixture',
-      resolveId(id) { if (id.endsWith('vision-device-fixture')) return entry },
-      load(id) {
-        if (id !== entry) return
-        return `
-          import { createRoot } from 'react-dom/client'
-          import '/src/app/studio.css'
-          import VisionDevice from '/src/features/appearance/VisionDevice'
-          createRoot(document.body).render(<div className="device-info"><VisionDevice enabled /></div>)
-        `
-      },
-    }],
-  })
-  if (!Array.isArray(built)) throw Error('无法构建设备设置')
+  const bundle = await buildReactFixture('vision-device-fixture', 'VisionFixture', `
+    import { createRoot } from 'react-dom/client'
+    import '/src/app/studio.css'
+    import VisionDevice from '/src/features/appearance/VisionDevice'
+    createRoot(document.body).render(<div className="device-info"><VisionDevice enabled /></div>)
+  `)
   await page.route('https://studio.test/', (route) => route.fulfill({
     contentType: 'text/html', body: '<!doctype html><html><body></body></html>',
   }))
@@ -55,11 +40,8 @@ test('常规 AI 设备 · 下载可取消，CUDA 与 DirectML 独立选择，Cor
   })
   async function render() {
     await page.addScriptTag({ content: 'window.imageStride = { modelAdapters, visionRuntime }' })
-    if (!Array.isArray(built)) throw Error('无法构建设备设置')
-    for (const item of built[0].output)
-      if (item.type === 'asset' && item.fileName.endsWith('.css'))
-        await page.addStyleTag({ content: String(item.source) })
-    await page.addScriptTag({ content: built[0].output.find((item) => item.type === 'chunk')!.code })
+    await page.addStyleTag({ content: bundle.style })
+    await page.addScriptTag({ content: bundle.script })
   }
   await render()
   const choice = page.getByRole('combobox')

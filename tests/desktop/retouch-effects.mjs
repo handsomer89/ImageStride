@@ -1,10 +1,10 @@
 // Run with: node tests/desktop/retouch-effects.mjs <exe or -> <portrait>
 // The report compares decoded full-resolution exports, never mock-ups.
 import { resolve, join, basename } from 'node:path'
-import { writeFile, readFile, mkdir, copyFile } from 'node:fs/promises'
-import { execFileSync } from 'node:child_process'
+import { readFile, mkdir, copyFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
-import { workspace, session, expect, root, openHardware, openModels } from './session.mjs'
+import { workspace, session, expect, openHardware, openModels } from './session.mjs'
+import { differences, writeComparison } from './effect-report.mjs'
 const fixture = resolve(process.argv[3] || 'src/assets/summer.png')
 const originalFile = await readFile(fixture)
 const context = await workspace('effects', ['face', 'abpn', 'smooth', 'matte', 'segment'])
@@ -12,27 +12,9 @@ const metrics = {
   focus: { x: 0.519, y: 0.7325 },
   note: '同图、同裁切，祛痘与祛斑均为 85，质感保留为 0。AI 和混合模式开启深色痣保护。',
 }
-function compare(source, dst) {
-  assert.equal(dst.width, source.width)
-  assert.equal(dst.height, source.height)
-  let changedPixels = 0,
-    total = 0,
-    max = 0
-  for (let i = 0; i < dst.data.length; i += 4) {
-    let change = 0
-    for (let j = 0; j < 3; j++) change += Math.abs(dst.data[i + j] - source.data[i + j])
-    if (change) changedPixels++
-    total += change
-    max = Math.max(max, change)
-  }
-  return { changedPixels, absoluteRGB: total, peakRGB: max }
-}
-function report(dir, data) {
-  return writeFile(join(dir, 'metrics.json'), JSON.stringify(data, null, 2)).then(() => {
-    execFileSync(process.execPath, [join(root, 'tests/desktop/compare-report.mjs'), dir], {
-      stdio: 'inherit',
-    })
-  })
+function compare(source, image) {
+  const { changedPixels, absoluteRGB, peakRGB } = differences(source, image)
+  return { changedPixels, absoluteRGB, peakRGB }
 }
 await session(
   context,
@@ -66,7 +48,7 @@ await session(
     const hybrid = await savePng(dir, 'hybrid')
     metrics.hybrid = compare(original, hybrid)
     console.log(metrics)
-    await report(dir, metrics)
+    await writeComparison(dir, metrics)
     await screenshot('hybrid')
     assert.ok(metrics.neural.changedPixels > 0, '模型没有检测到可修补点')
     assert.ok(compare(classic, neural).changedPixels > 0)
@@ -83,7 +65,7 @@ await session(
       ['skin/hybrid', 'hybrid'],
     ])
       await copyFile(join(work, source + '.png'), join(mark, target + '.png'))
-    await report(mark, {
+    await writeComparison(mark, {
       classic: { label: '经典算法' },
       neural: { label: '混合 · 保护关' },
       hybrid: { label: '混合 · 保护开' },
@@ -116,7 +98,7 @@ await session(
         compare(even, natural).changedPixels &&
         compare(strong, natural).changedPixels,
     )
-    await report(tone, comparison)
+    await writeComparison(tone, comparison)
     console.log('complexion', comparison)
     await btn('重置效果').click()
     const frequency = join(work, 'frequency')
@@ -144,7 +126,7 @@ await session(
       if (key === 'hybrid') await screenshot('texture')
       await btn('重置效果').click()
     }
-    await report(frequency, {
+    await writeComparison(frequency, {
       ...changes,
       focus: { x: 0.64, y: 0.57 },
       note: '三种本地频率处理。左侧中性灰 75，中间高低频磨皮 75，右侧另加低频平整 35、高频增强 45。未启用 AI 匀肤和祛瑕。',
@@ -171,7 +153,7 @@ await session(
     await numeric('去除杂色', 75)
     await numeric('边缘羽化', 12)
     results.hybrid = compare(original, await savePng(bg, 'hybrid'))
-    await report(bg, {
+    await writeComparison(bg, {
       ...results,
       focus: { x: 0.76, y: 0.14 },
       classic: { ...results.classic, label: '快速分区' },

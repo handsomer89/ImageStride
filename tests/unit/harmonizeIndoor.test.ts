@@ -6,18 +6,9 @@ import { propose, defaults } from '../../src/engine/harmonize/index.ts'
 import { meter } from '../../src/engine/harmonize/meter.ts'
 import { preserveTexture } from '../../src/engine/harmonize/protection.ts'
 import { planBatch, type Reading } from '../../src/engine/harmonize/batch.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Frame {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(width: number, height: number) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(width * height * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Frame })
+installImageData()
 
 function frame(color: (x: number, y: number) => number[]) {
   const image = new ImageData(320, 180)

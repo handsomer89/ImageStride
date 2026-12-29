@@ -4,17 +4,9 @@ import { performance } from 'node:perf_hooks'
 import { blotchRadius, reduceBlotches } from '../../src/engine/develop/chroma.ts'
 import { adjustMicro, developCpu, reduceNoise } from '../../src/engine/develop/noise.ts'
 import { developDefaults, developPad, noiseParams } from '../../src/engine/develop/settings.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-globalThis.ImageData = class {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(w: number, h: number) {
-    this.width = w
-    this.height = h
-    this.data = new Uint8ClampedArray(w * h * 4)
-  }
-} as typeof ImageData
+installImageData()
 
 const report = process.env.IMAGESTRIDE_CHROMA_BENCH === '1'
 const hair = [26, 22, 27]

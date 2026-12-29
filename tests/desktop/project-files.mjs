@@ -47,7 +47,7 @@ await session(ctx, async ({ app, page, btn, choose, screenshot, numeric, digest 
     await send('dragEnter', 420)
     await send('dragOver', 421)
     // React mounts the full-window drop target after the first dragover.
-    await expect(page.locator('.studio > .blocker')).toBeVisible({ timeout: 5000 })
+    await expect(page.locator('.studio > .blocker')).toBeVisible()
     await send('dragOver', 425)
     await send('dragOver', 430)
     await send('drop', 430)
@@ -62,7 +62,7 @@ await session(ctx, async ({ app, page, btn, choose, screenshot, numeric, digest 
   }
   async function proposal(files, name, directory) {
     await drop(files)
-    await expect(title).toHaveValue(name, { timeout: 8000 })
+    await expect(title).toHaveValue(name)
     await expect(folder).toHaveText(directory)
   }
   const saved = () => expect(page.locator('.head-right .local')).toHaveText('已保存到本机')
@@ -88,7 +88,7 @@ await session(ctx, async ({ app, page, btn, choose, screenshot, numeric, digest 
   await saved()
   reference = await digest()
   await drop([b])
-  await expect(page.locator('.fs-photo')).toHaveCount(3, { timeout: 8000 })
+  await expect(page.locator('.fs-photo')).toHaveCount(3)
   await expect(create).toHaveCount(0)
   await saved()
   assert.equal(count(initial), 3)
@@ -134,7 +134,7 @@ await session(ctx, async ({ app, page, btn, choose, screenshot, numeric, digest 
   await choose([moved])
   await home.locator('article').filter({ hasText: 'Coast' }).getByTitle('项目文件操作').click()
   await btn('定位项目文件', home).click()
-  await expect(home).toBeHidden({ timeout: 8000 })
+  await expect(home).toBeHidden()
   await btn('Coast.png', page.locator('.fs-root')).click()
   await expect.poll(digest).toBe(reference)
   await expect(page.getByRole('slider', { name: '曝光', exact: true })).toHaveValue('0.35')

@@ -3,18 +3,10 @@ import test from 'node:test'
 import { portraitDefaults, type Point } from '../../src/engine/portrait/types.ts'
 import { pack } from '../../src/engine/masks/raster.ts'
 import { guardDefaults, reshape } from '../../src/engine/guard/index.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Pixels {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(w: number, h: number) {
-    this.width = w
-    this.height = h
-    this.data = new Uint8ClampedArray(w * h * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Pixels })
+installImageData()
+
 // Generate a wall and an opaque person independently. The complete, unoccluded
 // grid is kept only for the oracle. reshape() receives a flattened photo.
 function scene() {

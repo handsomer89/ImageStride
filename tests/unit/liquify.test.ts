@@ -1,18 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { liquify, type Warp } from '../../src/engine/liquify.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class TestImage {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(width: number, height: number) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(width * height * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: TestImage })
+installImageData()
 
 function grid() {
   const image = new ImageData(128, 64)

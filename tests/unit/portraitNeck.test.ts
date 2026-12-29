@@ -7,18 +7,9 @@ import { blank, scaledPreset } from '../../src/core/model.ts'
 import { capturePreset } from '../../src/core/presets/capture.ts'
 import { portraitPresetGroups } from '../../src/core/presets/sections.ts'
 import { parsePresetFile, serializePreset } from '../../src/core/presetFiles.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Pixels {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(width: number, height: number) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(width * height * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Pixels })
+installImageData()
 
 // Synthetic, normalized mesh. Each cheek-to-cheek span is exactly one unit.
 function mesh(input: ImageData, s: number, cx: number, cy: number) {

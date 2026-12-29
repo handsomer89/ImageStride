@@ -3,18 +3,9 @@ import test from 'node:test'
 import { finishCube } from '../../src/engine/finishing/cube.ts'
 import { defaultFinish, applyFinish } from '../../src/engine/finishing/index.ts'
 import { applyLut, parseCube, maxCubeBytes } from '../../src/engine/lut.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Frame {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(w: number, h: number) {
-    this.width = w
-    this.height = h
-    this.data = new Uint8ClampedArray(w * h * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Frame })
+installImageData()
 
 function fixture() {
   const strip = new ImageData(257, 31)

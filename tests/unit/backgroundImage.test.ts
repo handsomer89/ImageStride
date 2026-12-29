@@ -11,18 +11,9 @@ import {
 import { imageDefaults, packImage } from '../../src/engine/masks/backgroundImage.ts'
 import { pack, unpack } from '../../src/engine/masks/raster.ts'
 import { parsePresetFile, serializePreset } from '../../src/core/presetFiles.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Pixels {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(width: number, height: number) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(width * height * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Pixels })
+installImageData()
 
 function image(w: number, h: number, color: (x: number, y: number) => number[] = () => [240, 30, 80, 255]) {
   const img = new ImageData(w, h)

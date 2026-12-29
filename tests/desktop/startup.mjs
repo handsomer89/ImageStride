@@ -1,4 +1,5 @@
 // Exercise the real startup/exit race without opening a native error dialog on failure.
+import { editorArgs } from './accept-agreement.mjs'
 import { _electron } from '@playwright/test'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, realpath } from 'node:fs/promises'
@@ -9,12 +10,12 @@ const root = fileURLToPath(new URL('../../', import.meta.url))
 const local = join(root, '.local')
 await mkdir(local, { recursive: true })
 assert.equal(relative(await realpath(root), await realpath(local)), '.local')
-const executablePath = process.argv[2] ? resolve(process.argv[2]) : undefined
+const executablePath = process.argv[2] && process.argv[2] !== '-' ? resolve(process.argv[2]) : undefined
 const profile = await mkdtemp(join(local, 'fast-close-'))
 const instance = await _electron.launch({
   cwd: root,
   executablePath,
-  args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + profile],
+  args: editorArgs(profile, executablePath),
 })
 const child = instance.process()
 const exited = new Promise((resolve) => child.once('exit', resolve))

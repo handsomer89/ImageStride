@@ -1,89 +1,67 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { PNG } from 'pngjs'
-import { build } from 'vite'
+import { buildReactFixture, type ReactFixture } from './react-fixture'
 
 // Use a single shared canvas as both frames. Rendering the visible text layer
 // into the editor buffer by mistake would also change the "before" thumbnail.
+let bundle: ReactFixture
+test.beforeAll(async () => {
+  bundle = await buildReactFixture('preview-fixture', 'PreviewFixture', `
+    import { createRoot } from 'react-dom/client'
+    import { useState } from 'react'
+    import '/src/app/studio.css'
+    import '/src/features/editor/viewer.css'
+    import '/src/features/editor/canvas/crop.css'
+    import '/src/features/presets/lookBook.css'
+    import LookRows from '/src/features/presets/LookRows'
+    import PreviewExport from '/src/features/presets/PreviewExport'
+    const image = document.createElement('canvas')
+    image.width = 900
+    image.height = 600
+    const ctx = image.getContext('2d')
+    const gradient = ctx.createLinearGradient(0, 0, 900, 600)
+    gradient.addColorStop(0, '#217776')
+    gradient.addColorStop(1, '#c79981')
+    ctx.fillStyle = gradient
+    ctx.fillRect(0, 0, 900, 600)
+    const photo = { name: 'PRIVATE_SAMPLE.png', edit: { crop: null, layers: [{
+      kind: 'text', visible: true, text: 'Layer', opacity: 1, font: 'Arial', color: '#fff',
+      blend: 'source-over', x: 0.5, y: 0.5, rotation: 0, size: 0.15
+    }] } }
+    const original = image.toDataURL()
+    const initial = Object.freeze({name: '试色', values:{temp: 12}})
+    function App(){
+      const [preset, update] = useState(initial)
+      const [open, show] = useState(false)
+      const [change, apply] = useState(false)
+      const [requests, remove] = useState([])
+      const entries = [
+        {id:'test', kind:'color', preset},
+        {id:'mine', index:0, kind:'color', preset:{...preset, name:'我的长名称预设人像提亮与肤色修正'}}
+      ]
+      return <div className="lb-book" style={{width:224}}>
+        <div className="lb-scroll">
+          <LookRows entries={entries} group="测试" count={1} favorites={['mine']}
+            choose={() => apply(true)} remove={(item) => remove([...requests, item.id])} />
+        </div>
+        <span id="requests" hidden>{requests.join(',')}</span>
+        <button onClick={() => show(true)}>打开导出</button>
+        <button onClick={() => show('pack')}>设置包内预览</button>
+        <output hidden>{JSON.stringify({preset, change, original: image.toDataURL() === original})}</output>
+        {open && <PreviewExport preset={preset} frames={{before:image, after:image}}
+          photo={open === 'pack' ? {...photo, edit:{...photo.edit,crop:{x:0.2,y:0.25,w:0.6,h:0.5}}} : photo}
+          confirmLabel={open === 'pack' ? '完成' : undefined}
+          save={(next) => {update(Object.freeze(next)); show(false)}} close={() => show(false)} />}
+      </div>
+    }
+    createRoot(document.body).render(<App />)
+  `)
+})
+
 async function mount(page: Page) {
-  const file = process.cwd().replaceAll('\\', '/') + '/src/preview-fixture.tsx'
-  const built = await build({
-    configFile: false,
-    logLevel: 'error',
-    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
-    esbuild: { jsx: 'automatic' },
-    build: {
-      write: false,
-      target: 'es2022',
-      lib: { entry: 'preview-fixture', formats: ['iife'], name: 'PreviewFixture' },
-    },
-    plugins: [
-      {
-        name: 'preview-fixture',
-        resolveId(id) {
-          if (id.endsWith('preview-fixture')) return file
-        },
-        load(id) {
-          if (id !== file) return
-          return `
-            import { createRoot } from 'react-dom/client'
-            import { useState } from 'react'
-            import '/src/app/studio.css'
-            import '/src/features/editor/viewer.css'
-            import '/src/features/editor/canvas/crop.css'
-            import '/src/features/presets/lookBook.css'
-            import LookRows from '/src/features/presets/LookRows'
-            import PreviewExport from '/src/features/presets/PreviewExport'
-            const image = document.createElement('canvas')
-            image.width = 900
-            image.height = 600
-            const ctx = image.getContext('2d')
-            const gradient = ctx.createLinearGradient(0, 0, 900, 600)
-            gradient.addColorStop(0, '#217776')
-            gradient.addColorStop(1, '#c79981')
-            ctx.fillStyle = gradient
-            ctx.fillRect(0, 0, 900, 600)
-            const photo = { name: 'PRIVATE_SAMPLE.png', edit: { crop: null, layers: [{
-              kind: 'text', visible: true, text: 'Layer', opacity: 1, font: 'Arial', color: '#fff',
-              blend: 'source-over', x: 0.5, y: 0.5, rotation: 0, size: 0.15
-            }] } }
-            const original = image.toDataURL()
-            const initial = Object.freeze({name: '试色', values:{temp: 12}})
-            function App(){
-              const [preset, update] = useState(initial)
-              const [open, show] = useState(false)
-              const [change, apply] = useState(false)
-              const [requests, remove] = useState([])
-              const entries = [
-                {id:'test', kind:'color', preset},
-                {id:'mine', index:0, kind:'color', preset:{...preset, name:'我的长名称预设人像提亮与肤色修正'}}
-              ]
-              return <div className="lb-book" style={{width:224}}>
-                <div className="lb-scroll">
-                  <LookRows entries={entries} group="测试" count={1} favorites={['mine']}
-                    choose={() => apply(true)} remove={(item) => remove([...requests, item.id])} />
-                </div>
-                <span id="requests" hidden>{requests.join(',')}</span>
-                <button onClick={() => show(true)}>打开导出</button>
-                <button onClick={() => show('pack')}>设置包内预览</button>
-                <output hidden>{JSON.stringify({preset, change, original: image.toDataURL() === original})}</output>
-                {open && <PreviewExport preset={preset} frames={{before:image, after:image}}
-                  photo={open === 'pack' ? {...photo, edit:{...photo.edit,crop:{x:0.2,y:0.25,w:0.6,h:0.5}}} : photo}
-                  confirmLabel={open === 'pack' ? '完成' : undefined}
-                  save={(next) => {update(Object.freeze(next)); show(false)}} close={() => show(false)} />}
-              </div>
-            }
-            createRoot(document.body).render(<App />)
-          `
-        },
-      },
-    ],
-  })
-  if (!Array.isArray(built)) throw Error('未能构建预设预览')
   await page.setContent('<!doctype html><html lang="zh-CN"><body></body></html>')
-  for (const part of built[0].output)
-    if (part.type === 'asset' && part.fileName.endsWith('.css'))
-      await page.addStyleTag({ content: String(part.source) })
-  await page.addScriptTag({ content: built[0].output.find((p) => p.type === 'chunk')!.code })
+  await page.addStyleTag({ content: bundle.style })
+  await page.addScriptTag({ content: bundle.script })
 }
 
 async function drag(page: Page, target: Locator, dx: number, dy: number) {

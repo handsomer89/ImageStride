@@ -3,18 +3,10 @@ import test from 'node:test'
 import { applyHealing, type HealingStroke } from '../../src/engine/healing/index.ts'
 import { createHealingPreview, type HealingFrame } from '../../src/engine/healing/preview.ts'
 import { stopAtEdge } from '../../src/features/healing/viewport.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Pixels {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(w: number, h: number) {
-    this.width = w
-    this.height = h
-    this.data = new Uint8ClampedArray(w * h * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Pixels })
+installImageData()
+
 function pattern() {
   const src = new ImageData(131, 83)
   for (let y = 0; y < src.height; y++)

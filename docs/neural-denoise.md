@@ -1,6 +1,6 @@
 # 本地 AI 降噪
 
-[项目首页](../README.md) · [降噪引擎](../desktop/ai/denoise/) · [强度与方式](../src/features/develop/NoiseControls.tsx) · [基准测试](../tests/unit/denoiseNetworkCompare.test.ts)
+[项目首页](../README.md) · [降噪引擎](../desktop/ai/denoise/) · [强度与方式](../src/features/develop/NoiseControls.tsx) · [基准测试](../tests/manual/denoiseNetworkCompare.test.ts)
 
 ## 选哪一个
 
@@ -166,14 +166,14 @@ node --experimental-strip-types --test --test-concurrency=1 tests/unit/denoiseSt
 Remove-Item Env:IMAGESTRIDE_DENOISE_STREAM_TEST
 ```
 
-在仓库根目录用 PowerShell 运行。未指定本机模型时只执行纯算法测试。提供本机模型后，还会用横跨两个分区的合成图，逐字节对照流式输出和整帧输出。设定 `IMAGESTRIDE_DENOISE_TEST_DML` 为 `0` 可验证 CPU。额外的 `IMAGESTRIDE_COMPARE_DENOISE` 变量控制全尺寸合成对照，耗时较长。
+在仓库根目录用 PowerShell 运行。未指定本机模型时只执行纯算法测试。提供本机模型后，还会用横跨两个分区的合成图，逐字节对照流式输出和整帧输出。设定 `IMAGESTRIDE_DENOISE_TEST_DML` 为 `0` 可验证 CPU。最后一条命令单独执行全尺寸合成对照，耗时较长，需要两份本地权重。
 
 ```powershell
 $env:IMAGESTRIDE_NAFNET_TEST_MODEL = (Resolve-Path '.local/models/nafnet-sidd-w32-fp16.onnx').Path
 $env:IMAGESTRIDE_DRUNET_TEST_MODEL = (Resolve-Path '.local/models/drunet_color.onnx').Path
 $env:IMAGESTRIDE_DENOISE_TEST_DML = '1'
-$env:IMAGESTRIDE_COMPARE_DENOISE = '1'
 node --experimental-strip-types --test --test-concurrency=1 tests/unit/denoise*.test.ts
+npm run benchmark:denoise
 ```
 
 

@@ -17,18 +17,9 @@ import {
 import { estimateNoise, measuredNoise } from '../../src/engine/develop/meter.ts'
 import { developCpu } from '../../src/engine/develop/noise.ts'
 import { developDefaults, validDevelop, type DevelopSettings } from '../../src/engine/develop/settings.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Frame {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(width: number, height: number) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(width * height * 4)
-  }
-}
-globalThis.ImageData = Frame as typeof ImageData
+installImageData()
 
 test('legacy neural edits keep the original model during review, adjustments and save', () => {
   const previous = { ...developDefaults, neural: 55, radius: 1.8 }
@@ -157,7 +148,7 @@ function fakeCanvas() {
       assert.ok(atlas.width * atlas.height <= 9 * 96 * 96)
       return {
         drawImage(
-          source: Frame,
+          source: ImageData,
           x: number,
           y: number,
           w: number,

@@ -2,18 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { enhanceSkin } from '../../src/engine/portrait/skin.ts'
 import type { Point, Skin } from '../../src/engine/portrait/types.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class TestImage {
-  data: Uint8ClampedArray
-  width: number
-  height: number
-  constructor(width: number, height: number) {
-    this.width = width
-    this.height = height
-    this.data = new Uint8ClampedArray(width * height * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: TestImage })
+installImageData()
 
 // 不用真人照片。以 256×256 的坐标定义带眼睛、眉毛、唇缘和鼻孔的测试网格。
 function mesh(): Point[] {

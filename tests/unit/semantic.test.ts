@@ -12,18 +12,9 @@ import {
 import { paintMatte, backdropConfig, transformBackdrop } from '../../src/engine/masks/background.ts'
 import { backgroundDefaults } from '../../src/engine/masks/backdrop.ts'
 import { paint } from '../../src/engine/masks/brush.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Pixels {
-  width: number
-  height: number
-  data: Uint8ClampedArray
-  constructor(w: number, h: number) {
-    this.width = w
-    this.height = h
-    this.data = new Uint8ClampedArray(w * h * 4)
-  }
-}
-Object.assign(globalThis, { ImageData: Pixels })
+installImageData()
 
 test('compact multi-channel rasters round trip, rotate and flip in pixel space', () => {
   const bytes = Uint8Array.from({ length: 3 * 5 * 6 }, (_, i) => i)

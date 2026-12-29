@@ -3,6 +3,7 @@ import test from 'node:test'
 import { skinSubject, skinTrial } from '../../src/features/models/skinRecipe.ts'
 import { valuesFor } from '../../src/engine/portrait/settings.ts'
 import { processImage } from '../../src/engine/imaging.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
 const size = { width: 512, height: 256 }
 function face(x: number, radius: number) {
@@ -79,17 +80,7 @@ test('同强度磨皮和匀肤各自独立，经典均匀肤色和质感磨皮�
     assert.deepEqual(edit.portrait!.people, { 1: { [key]: 60 } })
     assert.deepEqual(edit.individuals, [])
   }
-  class Frame {
-    width: number
-    height: number
-    data: Uint8ClampedArray
-    constructor(width: number, height: number) {
-      this.width = width
-      this.height = height
-      this.data = new Uint8ClampedArray(width * height * 4)
-    }
-  }
-  Object.assign(globalThis, { ImageData: Frame })
+  installImageData()
   const raw = new ImageData(size.width, size.height)
   for (let i = 0; i < raw.data.length; i += 4) raw.data.set([182 + (i % 8) * 3, 137, 101, 255], i)
   const before = raw.data.slice()

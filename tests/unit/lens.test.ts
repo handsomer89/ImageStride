@@ -14,18 +14,9 @@ import {
 } from '../../src/engine/depth/lens.ts'
 import { blurLens, showFocus } from '../../src/engine/depth/bokeh.ts'
 import { pack, unpack } from '../../src/engine/masks/raster.ts'
+import { installImageData } from '../fixtures/imageData.ts'
 
-class Frame {
-  data: Uint8ClampedArray
-  width: number
-  height: number
-  constructor(w: number, h: number) {
-    this.width = w
-    this.height = h
-    this.data = new Uint8ClampedArray(4 * w * h)
-  }
-}
-Object.assign(globalThis, { ImageData: Frame })
+installImageData()
 
 const map = (w: number, h: number, f: (x: number, y: number) => number) =>
   pack(

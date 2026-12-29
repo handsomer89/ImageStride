@@ -12,19 +12,14 @@ import { developCpu } from '../../src/engine/develop/noise.ts'
 import { autoNoise, classicNoise, estimateNoise, sampleBalance } from '../../src/engine/develop/meter.ts'
 import { depthSize } from '../../src/engine/depth/size.ts'
 import { cubicRows } from '../../src/engine/bicubic.ts'
+import { installImageData } from '../fixtures/imageData.ts'
+
 const require = createRequire(import.meta.url)
 const { depthInput, normalizeDepth, estimate } = require('../../desktop/ai/depth.cjs')
 const { upscale } = require('../../desktop/ai/detail/index.cjs')
-globalThis.ImageData = class {
-  data: Uint8ClampedArray
-  width: number
-  height: number
-  constructor(w: number, h: number) {
-    this.width = w
-    this.height = h
-    this.data = new Uint8ClampedArray(w * h * 4)
-  }
-} as typeof ImageData
+
+installImageData()
+
 function pattern(w = 96, h = 46) {
   const image = new ImageData(w, h)
   let s = 894
