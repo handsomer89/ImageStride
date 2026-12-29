@@ -122,15 +122,17 @@ export function reviewSession(photo: Photo) {
     const frame = await entry.ready.catch(() => undefined)
     frame?.close()
   }
-  async function get(v: DevelopSettings, signal: AbortSignal) {
+  async function get(v: DevelopSettings, signal: AbortSignal, active?: DevelopSettings) {
     signal.throwIfAborted()
     const level = photo.raw ? decodeVariant(v) : 0
     const saved = frames.get(level)
     if (saved) return saved.ready
-    // FBDD off with the same recovery flag provides the before comparison.
-    // Cancel superseded decodes, but share pending reads across slider edits.
+    // Keep the active worker (and its prepared AI result) while switching
+    // the spare slot between a matched baseline and the untouched original.
+    const keep = active && decodeVariant(active)
     for (const key of frames.keys()) {
-      if (Math.floor(key / 3) === Math.floor(level / 3) && (!v.fbdd || key % 3 === 0)) continue
+      if (keep !== undefined ? key === keep :
+        Math.floor(key / 3) === Math.floor(level / 3) && (!v.fbdd || key % 3 === 0)) continue
       await release(key)
       signal.throwIfAborted()
     }

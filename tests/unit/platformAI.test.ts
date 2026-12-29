@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { mkdtemp, readdir, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -20,7 +20,7 @@ const { asset, install, verify } = require('../../desktop/ai/cuda/install.cjs')
 const { safeFields } = require('../../desktop/diagnostics/schema.cjs')
 
 async function temporary(t: TestContext) {
-  const dir = await mkdtemp(join(tmpdir(), 'imagestride-ort-'))
+  const dir = await mkdtemp(join(await realpath(tmpdir()), 'imagestride-ort-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   return dir
 }
@@ -138,7 +138,7 @@ test('只读取固定压缩流并核验整包和每个库的 SHA 与长度，损
 test('无设备、未确认与取消均不启用 CUDA，安装过程阻止更新，成功后重新探测', { skip: !asset }, async (t) => {
   const profile = await temporary(t)
   let found = false, confirmed = false, downloads = 0
-  const started = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<true>()
   const manager = createCudaManager({
     profile, supported: () => true,
     inspect: async () => found ? [nvidia] : [],
@@ -149,7 +149,7 @@ test('无设备、未确认与取消均不启用 CUDA，安装过程阻止更新
     } },
     download: async (dir: string, { signal }: { signal: AbortSignal }) => {
       if (++downloads === 1) {
-        started.resolve()
+        started.resolve(true)
         await new Promise((_, reject) => signal.addEventListener('abort', reject))
       } else await mkdir(dir)
     },
@@ -161,7 +161,7 @@ test('无设备、未确认与取消均不启用 CUDA，安装过程阻止更新
   assert.equal(downloads, 0)
   confirmed = true
   const pending = manager.action('install')
-  await started.promise
+  assert.equal(await Promise.race([started.promise, pending]), true, 'CUDA 安装在开始下载前已结束')
   assert.equal(manager.busy, true)
   assert.equal((await manager.action('install')).state, 'downloading')
   await manager.action('cancel')
