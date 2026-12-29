@@ -301,9 +301,36 @@ test('视觉模型确认移除时保留被替换的成品和新出现的断点�
   await file(next)
   assert.equal((await local.list())[0].broken, true)
   assert.equal((await local.importFile(a.id, join(next, a.file))).state, 'ready')
+  assert.deepEqual(store.data.publishing, [])
+  assert.deepEqual(await readFile(dest), data(a.id))
   await local.remove(a.id, () => true)
   assert.equal((await lstat(part)).isDirectory(), true)
   await assert.rejects(lstat(dest), { code: 'ENOENT' })
+  await local.close()
+})
+
+test('修复后同名成品被换成相同内容的另一份文件，也不授予托管凭据', async t => {
+  const { dir, store, file, next, move } = await fixture(t)
+  await move(dir, false)
+  const dest = join(dir, a.file)
+  await file(dir, a, Buffer.from('damaged'))
+  await file(next)
+  const policy = store.policy('models')
+  policy.record(dest, await lstat(dest, { bigint: true }))
+  const local = createModelStore({ dir, policy, manifest: rows })
+  const replace = fs.rename
+  const swap = t.mock.method(fs, 'rename', async (from: string, to: string) => {
+    await replace(from, to)
+    if (to === dest) {
+      await replace(dest, dest + '.saved')
+      await writeFile(dest, data(a.id))
+    }
+  })
+  await assert.rejects(local.importFile(a.id, join(next, a.file)), /同名/)
+  swap.mock.restore()
+  assert.equal(policy.owns(await inspectFile(dest, true)), false)
+  assert.equal((await local.list())[0].readOnly, true)
+  assert.deepEqual(await readFile(dest), data(a.id))
   await local.close()
 })
 

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { once } from 'node:events'
 import { zipSync } from 'fflate'
 import { digest } from '../../desktop/update-manifest.cjs'
-import { preparePortable, handOff } from '../../desktop/update-portable.cjs'
+import { organizePortable, preparePortable, handOff } from '../../desktop/update-portable.cjs'
 import {
   disk,
   describe,
@@ -19,6 +19,11 @@ import {
 const { copyFile, link, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } = disk.promises
 const current = '1.1.0'
 const version = '1.2.0'
+
+test('显式指定资料目录时免安装版不搬动程序，也不丢失隔离参数重启', async () => {
+  const app = { commandLine: { hasSwitch: (key: string) => key === 'user-data-dir' } }
+  assert.equal(await organizePortable(app, []), false)
+})
 
 async function fixture(t: TestContext) {
   const dir = await mkdtemp(join(await disk.promises.realpath(tmpdir()), 'ImageStride-portable-test-'))

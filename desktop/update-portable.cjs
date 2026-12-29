@@ -166,6 +166,9 @@ async function handOff(plan, dir, runtime = join(dir, 'ImageStride.exe')) {
 }
 
 async function organizePortable(app, files) {
+  // The layout helper relaunches with document paths only. An explicitly
+  // isolated instance must never restart against the default user profile.
+  if (app.commandLine.hasSwitch('user-data-dir')) return false
   const root = dirname(process.resourcesPath)
   if (process.argv.includes('--keep-flat') || require('node:path').basename(root).toLowerCase() === 'app' ||
       !disk.existsSync(join(root, inventory)) || require('./updates.cjs').packageKind(process.resourcesPath) !== 'portable')

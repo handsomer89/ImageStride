@@ -246,8 +246,9 @@ function createModelStore({ dir, manifest, onEvent = () => {}, transport, policy
     if (current && policy && (!previous || stamp(current) !== stamp(previous))) throw new StorageError(conflict)
     if (!cache.owned(m.file, current)) throw new StorageError(denied)
     policy?.reserve(m.file, file, staged)
+    const rename = !!current || !policy
     let copied = false
-    if (current || !policy) {
+    if (rename) {
       await fs.rename(file, m.file)
     } else {
       // Exclusive creation prevents overwriting a new file in a shared folder.
@@ -263,11 +264,22 @@ function createModelStore({ dir, manifest, onEvent = () => {}, transport, policy
         throw new StorageError(conflict)
       await fs.unlink(file)
     }
-    // Rename and hard-link keep the verified inode. Only a physical copy
-    // needs another content pass.
     const installed = await cache.stat(m.file)
-    if (!installed || (copied ? !await matches(m, m.file, installed) : stable(stamp(installed)) !== stable(stamp(staged))))
+    if (!installed) throw new StorageError(conflict)
+    // NTFS can give a renamed file the creation time of a recently vacated
+    // name. Recheck the bytes only for that case or a physical copy. A
+    // different file ID must never acquire our ownership receipt.
+    const tunneled = rename && process.platform === 'win32' && staged.ino !== 0n &&
+      installed.dev === staged.dev && installed.ino === staged.ino &&
+      installed.birthtimeNs !== staged.birthtimeNs &&
+      installed.mtimeNs === staged.mtimeNs && installed.size === staged.size
+    if (copied || tunneled) {
+      // Publication has committed. A late cancellation must not strand an
+      // unrecorded file in a shared directory.
+      if (!await matches(m, m.file, installed)) throw new StorageError(conflict)
+    } else if (stable(stamp(installed)) !== stable(stamp(staged))) {
       throw new StorageError(conflict)
+    }
     policy?.complete(m.file, installed)
     verified.set(m.file, { stamp: stamp(installed), valid: true })
     readOnly.delete(m.id)
