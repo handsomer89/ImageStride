@@ -521,6 +521,7 @@ export function usePhoto(
       processed: frame?.processed ?? null,
       precisionStatus: linear.status, precisionWarning: linear.warning,
       precisionPending: linear.waiting,
+      onFit: !draft && !linear.waiting && !linear.noiseFailure ? linear.onFit : undefined,
       precisionFailed: false,
       prepareFrame,
       previewSource: (target: Edit) => frame && target.rotation === edit.rotation &&

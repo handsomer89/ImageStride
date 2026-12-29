@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Edit, Photo } from '../core/model'
 import { decodeVariant, denoiseKey } from '../engine/develop/settings'
 import { noiseMode, reportBlocked, reportPrecision } from '../engine/precision/diagnostics'
@@ -34,6 +34,9 @@ export function usePrecisionPhoto(
     ? noiseError.message : undefined
   useEffect(() => setNoiseError(undefined), [key, pass, missingModel])
   const session = useRef<PrecisionWorkspace | null>(null)
+  const onFit = useCallback((edge: number, controller: AbortController) => {
+    session.current?.fit(edge, controller)
+  }, [key])
   const [result, setResult] = useState<{ key: string; frame: Preview }>()
   const frame = active && result?.key === key && result.frame.edit.rotation === edit.rotation &&
     result.frame.edit.mirror === edit.mirror ? result.frame : undefined
@@ -147,7 +150,7 @@ export function usePrecisionPhoto(
       : 'AI 降噪失败，预览仅显示其他调整'
     : noiseFailure
   return {
-    active, status, frame, noiseFailure: notice, restoring,
+    active, status, frame, noiseFailure: notice, restoring, onFit,
     reading: opening?.key === key && opening.reading,
     retryNoise: noiseFailure ? () => setNoiseError(undefined) : undefined,
     warning: !!blocked,

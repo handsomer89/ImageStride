@@ -6,8 +6,20 @@ import { compileFunction } from 'node:vm'
 import ts from 'typescript'
 import { blank, type Edit, type Photo } from '../../src/core/model.ts'
 import { effectBudget } from '../../src/engine/previewMemory.ts'
+import { displayDemand, workingEdge } from '../../src/engine/displayDemand.ts'
 import { sameEdit } from '../../src/core/equality.ts'
 import { denoiseKey, developDefaults } from '../../src/engine/develop/settings.ts'
+
+function loadWorkspace(inputs: object) {
+  const source = new URL('../../src/engine/precision/workspace.ts', import.meta.url)
+  const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  })
+  const api = {} as typeof import('../../src/engine/precision/workspace.ts')
+  const globals = { window: globalThis, document: { createElement: () => ({ getContext: () => ({ drawImage() {} }) }) } }
+  compileFunction(outputText, ['require', 'exports'], { contextExtensions: [globals] })(() => inputs, api)
+  return api
+}
 
 // Exercise the real workspace scheduler. Hold each worker reply until after
 // a new history selection, without loading a model or an actual camera file.
@@ -46,13 +58,7 @@ test('高精度降噪撤回时取消过期任务，超时后同一工作区可�
       link: {}, failure: '推理超时', close: () => { closed++ },
     } : undefined,
   }
-  const source = new URL('../../src/engine/precision/workspace.ts', import.meta.url)
-  const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  })
-  const api = {} as typeof import('../../src/engine/precision/workspace.ts')
-  const globals = { window: globalThis, document: { createElement: () => ({ getContext: () => ({ drawImage() {} }) }) } }
-  compileFunction(outputText, ['require', 'exports'], { contextExtensions: [globals] })(() => inputs, api)
+  const api = loadWorkspace(inputs)
   const original = blank()
   const neural = { ...blank(), develop: { ...developDefaults, neural: 65 } }
   const history = new api.WorkspaceHistory()
@@ -118,4 +124,79 @@ test('高精度降噪撤回时取消过期任务，超时后同一工作区可�
   } finally {
     background.dispose()
   }
+})
+
+// No large fixture: the mock transfers only an identity token, the workspace
+// still performs revision checks, admission, candidate adoption and rendering.
+test('适屏扩容只借驻留原片，过期请求归还后不替换工作图', async () => {
+  let reads = 0, returns = 0, revision = 'r1', available = true
+  const edges: number[] = [], frames: number[] = []
+  let release!: () => void
+  const sensor = { data: new ArrayBuffer(6) }
+  class Worker {
+    edge = 0
+    onmessage!: (event: object) => void
+    postMessage(job: { edge?: number; edit?: Edit; source?: object; effects?: number }) {
+      if (job.effects !== undefined) return
+      const reply = (data: object) => this.onmessage({ data })
+      if (job.edit) {
+        const bitmap = { width: this.edge, height: 1, close() {} }
+        return reply({ original: bitmap, edited: bitmap })
+      }
+      this.edge = job.edge!
+      edges.push(this.edge)
+      if (edges.length === 1) return reply({ original: sensor })
+      assert.equal(job.source, sensor)
+      release = () => reply({ original: sensor })
+    }
+    terminate() {}
+  }
+  const api = loadWorkspace({
+    default: Worker, sameEdit, denoiseKey, workingEdge, windowDemand: () => 0, effectBudget,
+    RecentRaw: class { take() {} resize() {} }, recentRawBudget: () => 0,
+    sourceKey: () => 'raw', revisionOf: async () => revision, connectNoise: () => undefined,
+    fullSize: { reserve: () => true, run: (_: unknown, task: () => unknown) => task() },
+    rasters: { retain: () => () => {} },
+    withPrecisionBudget: async (_: unknown, _signal: unknown, task: (options: object) => unknown) =>
+      task({ cache: available, memory: { ramGiB: 16, availableGiB: 14 }, edge: 2048, draft: 512 }),
+    openInput: async () => { reads++; return { source: sensor, revision } },
+    hasResident: () => true,
+    rememberRaw: () => ({ release() {}, borrow: () => ({
+      source: sensor, restore(frame: unknown) { assert.equal(frame, sensor); returns++ },
+    }) }),
+  })
+  const edit = blank()
+  const photo = { width: 8256, height: 5504, raw: true, edit } as Photo
+  const ws = new api.PrecisionWorkspace(photo, new api.WorkspaceHistory(), f => frames.push(f.processed.width), assert.fail)
+  const target = displayDemand(2476.5, 1651)
+  try {
+    ws.render(edit, false, false)
+    await setImmediate()
+    revision = 'r2'
+    ws.fit(target, new AbortController())
+    await setImmediate()
+    revision = 'r1'
+    available = false
+    ws.fit(target, new AbortController())
+    await setImmediate()
+    assert.deepEqual(edges, [2048])
+    available = true
+    const stop = new AbortController()
+    ws.fit(target, stop)
+    await setImmediate()
+    stop.abort()
+    release()
+    await setImmediate()
+    assert.deepEqual(frames, [2048])
+    ws.fit(target, new AbortController())
+    await setImmediate()
+    release()
+    await setImmediate()
+    ws.fit(target, new AbortController())
+    await setImmediate()
+    assert.deepEqual(edges, [2048, 2496, 2496])
+    assert.deepEqual(frames, [2048, 2496])
+    assert.equal(returns, 2)
+    assert.equal(reads, 1)
+  } finally { ws.dispose() }
 })

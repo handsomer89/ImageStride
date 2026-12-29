@@ -98,7 +98,23 @@ export function rememberRaw(photo: Photo, source: RawLinearFrame | undefined, re
     trim()
     return saved
   }
-  return { trim, release }
+  return { trim, release, borrow: () => borrowSensor(entry, photo.width * photo.height * 6) }
+}
+
+// A fit-size upgrade can only use the current, validated sensor. A miss must
+// never fall through to a fresh RAW decode or an automatic inspection copy.
+function borrowSensor(entry: NonNullable<typeof current>, bytes: number) {
+  const { source, unpin: pin } = entry
+  if (current !== entry || !pin || source?.data.byteLength !== bytes) return
+  entry.source = undefined
+  return { source, restore: (frame?: RawLinearFrame) => {
+    if (entry !== current || entry.unpin !== pin || entry.source) return
+    if (frame?.data.byteLength === bytes) entry.source = frame
+    else {
+      entry.unpin = undefined
+      pin()
+    }
+  } }
 }
 
 type ReadOptions = { reuse?: boolean; area?: Crop; refill?: boolean; noiseKey?: string; output?: boolean }
@@ -145,18 +161,7 @@ export async function openInput(photo: Photo, signal: AbortSignal,
         if (entry !== current || entry.source !== source) throw Error('当前资源不足')
         return { source: copy, denoised: !!noise?.data, saveNoise: noise?.save }
       }
-      const bytes = photo.width * photo.height * 6
-      if (source.data.byteLength !== bytes) return rawSource(photo, signal)
-      const pin = entry.unpin
-      entry.source = undefined
-      return { source, restore: (frame) => {
-        if (entry !== current || !pin || entry.unpin !== pin || entry.source) return
-        if (frame?.data.byteLength === bytes) entry.source = frame
-        else {
-          entry.unpin = undefined
-          pin()
-        }
-      } }
+      return borrowSensor(entry, photo.width * photo.height * 6) ?? rawSource(photo, signal)
     }
     if (entry === current && revision !== entry.revision) {
       entry.noise.dispose()

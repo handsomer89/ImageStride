@@ -398,6 +398,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     precisionStatus,
     precisionWarning,
     precisionPending,
+    onFit,
     precisionFailed,
     healingInput,
   } = usePhoto(
@@ -1684,6 +1685,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     faceBoxes={faceBoxes.layer?.source === original ? faceBoxes.layer : undefined}
                     zoomCommand={zoomCommand}
                     displayEdge={displayEdge}
+                    onFit={onFit}
                     key={current.id}
                     original={before ?? original}
                     edited={processed}

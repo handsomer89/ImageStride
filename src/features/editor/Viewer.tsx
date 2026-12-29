@@ -27,6 +27,7 @@ type ViewerProps = {
   photo?: Photo
   portraitDraft?: Photo['edit']
   displayEdge?: { current: number }
+  onFit?: (edge: number, controller: AbortController) => void
   precisionStatus?: string
   precisionWarning?: boolean
   precisionPending?: boolean
@@ -212,6 +213,17 @@ function Workspace(props: ViewerProps) {
         tile.imageHeight / Math.max(1, Math.round(edited.height * crop.h)),
       )
     : 0
+  // A larger pane or a new DPR can outgrow an already decoded fit image.
+  // Magnification still belongs to pixel inspection, never a zoom-sized proxy.
+  const fitTarget = photo?.raw && ratio > 1 && view.zoom === 1 && !view.physical && !props.portraitDraft &&
+    !originalVisible && !panning ? displayDemand(tile.imageWidth, tile.imageHeight, crop.w, crop.h) : 0
+  useLayoutEffect(() => {
+    const fit = props.onFit
+    if (!fit || !fitTarget) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => fit(fitTarget, controller), 220)
+    return () => { window.clearTimeout(timer); controller.abort() }
+  }, [fitTarget, props.onFit])
   const inspection = usePixelInspection(photo, {
     revision,
     settings: props.renderSettings,

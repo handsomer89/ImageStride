@@ -12,7 +12,7 @@ import type { Edit, Photo } from '../../core/model'
 import type { PrecisionBackend } from './pipeline'
 import type { RawLinearFrame } from './surface'
 import { fullSize } from '../fullSize'
-import { withPrecisionBudget, budgetFor, budgetFromSample, openInput, rememberRaw, revisionOf, sourceKey } from './input'
+import { withPrecisionBudget, budgetFor, budgetFromSample, hasResident, openInput, rememberRaw, revisionOf, sourceKey } from './input'
 import { RecentRaw, recentRawBudget } from './recent'
 import type { Memory } from '../analysisSize'
 import { desktop } from '../../platform/desktop'
@@ -216,8 +216,8 @@ export class PrecisionWorkspace {
     old?.()
   }
 
-  private async request<T>(data: PreviewJob) {
-    if (this.paused) {
+  private async request<T>(data: PreviewJob, candidate?: Worker) {
+    if (!candidate && this.paused) {
       const resume = this.paused
       this.worker = new PreviewWorker()
       const transfer: Transferable[] = [resume.stable.data.buffer]
@@ -227,18 +227,18 @@ export class PrecisionWorkspace {
       this.paused = undefined
       this.worker.postMessage({ effects: this.effects ?? 0 } satisfies PreviewJob)
     }
-    const worker = this.worker!
+    const worker = candidate ?? this.worker!
     let timer = 0
     let noise: ReturnType<typeof connectNoise>
     let receive: Worker['onmessage']
     return new Promise<T>((resolve, reject) => {
-      this.fail = reject
+      if (!candidate) this.fail = reject
       const failed = () => reject(Error('无法读取或处理高精度原片'))
       worker.onerror = worker.onmessageerror = failed
       worker.onmessage = receive = ({ data }) => data.error ? reject(Error(data.error)) : resolve(data)
       const touch = () => {
         window.clearTimeout(timer)
-        timer = window.setTimeout(failed, 300_000)
+        timer = window.setTimeout(failed, candidate ? 15_000 : 300_000)
       }
       if ('edit' in data) {
         noise = connectNoise(data.edit, data.hardware, this.controller.signal, touch, data.adapter)
@@ -250,11 +250,63 @@ export class PrecisionWorkspace {
       worker.postMessage(noise ? { ...data, noise: noise.link } : data, transfer)
     }).finally(() => {
       noise?.close()
-      this.fail = undefined
+      if (!candidate) this.fail = undefined
       window.clearTimeout(timer)
       // dispose() can already have handed this worker to the history cache.
       if (worker.onmessage === receive) worker.onmessage = worker.onmessageerror = worker.onerror = null
     })
+  }
+
+  // Keep the previous worker and its display usable until a larger RGB16
+  // grid is ready. Only the resident sensor moves, never a second full copy.
+  fit(target: number, controller: AbortController) {
+    const { photo, last, resident } = this
+    const { width, height } = photo
+    const { signal } = controller
+    if (!last || !resident || last.draft || this.active || target <= this.edge ||
+        desktop?.limitDetail || (desktop?.compact && desktop.memoryProfile !== 'auto') ||
+        !hasResident(photo) || !fullSize.reserve(controller)) return
+    const stale = () => signal.aborted || this.controller.signal.aborted || this.last !== last || this.active
+    void withPrecisionBudget(photo, signal, async ({ memory, cache, draft }) => {
+      if (!memory || !cache || stale()) return
+      const edge = workingEdge(this.edge, target, width, height, false, memory)
+      if (edge <= this.edge || await revisionOf(photo, signal) !== this.revision || stale()) return
+      const worker = new PreviewWorker()
+      try {
+        const loan = resident.borrow()
+        if (!loan) return
+        let original = loan.source
+        try {
+          const loaded = await this.request<{ original?: RawLinearFrame }>({
+            source: loan.source, width, height, edge, draft, retain: true,
+          }, worker)
+          if (!loaded.original) return
+          original = loaded.original
+        } finally {
+          // A superseded request still returns its loan. A detached buffer
+          // after a worker failure only releases the old reservation.
+          loan.restore(original)
+        }
+        if (stale() || !hasResident(photo)) return
+        worker.postMessage({ effects: this.effects ?? 0 } satisfies PreviewJob)
+        this.worker?.terminate()
+        this.worker = worker
+        this.paused = undefined
+        this.account(0)
+        this.releaseProxy?.()
+        this.releaseNoise?.()
+        this.releaseNoise = undefined
+        this.edge = edge
+        this.draftEdge = draft
+        const scale = Math.min(1, edge / Math.max(width, height))
+        this.proxyBytes = Math.round(width * scale) * Math.round(height * scale) * 6
+        this.releaseProxy = rasters.retain(this.proxyBytes * 2)
+        this.last = undefined
+        this.render(last.edit, false, last.hardware, last.adapter)
+      } finally {
+        if (worker !== this.worker) worker.terminate()
+      }
+    }).catch(() => {}).finally(() => controller.abort())
   }
 
   render(edit: Edit, draft: boolean, hardware: boolean, adapter?: string, display?: number) {
