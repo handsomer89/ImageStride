@@ -211,6 +211,10 @@ function Review({ photo, preview, iso, settings: values, onApply, onClose, contr
     region, values, useClassic, iso, hardwareEnabled(), values.neural ? preferredAdapter() : 'auto', margin,
   )
   const key = right + ';' + left
+  // Recovery changes the RAW decode itself. Read a neutral decode only
+  // when the user asks to see it, and never label a protected proxy as it.
+  const wantOriginal = held && !!values.recover && !!image && 'preview' in image
+  const readingOriginal = wantOriginal && !(tile?.source === sourceKey && tile.original)
   const centerPatch = patch?.key === key && !difference && !moving && stage === 'rendering' ? patch : undefined
   const show = tile?.area === region && stage !== 'error'
   const fresh = tile?.key === key && stage === 'ready' && !moving
@@ -294,8 +298,8 @@ function Review({ photo, preview, iso, settings: values, onApply, onClose, contr
     const left = before.current.getContext('2d')!
     left.clearRect(0, 0, box.w, box.h)
     if (!held && show && tile) left.putImageData(tile.comparison, -tile.offset.x, -tile.offset.y)
-    else drawSource(left, image, box, show ? tile : undefined)
-  }, [image, region, tile, show, held])
+    else if (!readingOriginal) drawSource(left, image, box, show ? tile : undefined)
+  }, [image, region, tile, show, held, readingOriginal])
 
   useLayoutEffect(() => {
     if (!image || !box || !show || !tile || !after.current) return
@@ -317,11 +321,12 @@ function Review({ photo, preview, iso, settings: values, onApply, onClose, contr
     if (!image || !box) return
     setPatch(undefined)
     setError('')
-    if (tile?.key === key) {
+    if (tile?.key === key && !readingOriginal) {
+      linear.current?.settled(values)
       setStage('ready')
       return
     }
-    setStage('queued')
+    setStage(readingOriginal ? 'reading' : 'queued')
     if (moving) return
     const controller = new AbortController()
     const { signal } = controller
@@ -329,7 +334,7 @@ function Review({ photo, preview, iso, settings: values, onApply, onClose, contr
     const timer = window.setTimeout(
       async () => {
         try {
-          setStage('rendering')
+          setStage(readingOriginal ? 'reading' : 'rendering')
           const p = source.current
           const level = decodeVariant(values)
           const rect = withContext(image, box, margin)
@@ -366,7 +371,7 @@ function Review({ photo, preview, iso, settings: values, onApply, onClose, contr
             const before = { ...developDefaults, profile: values.profile, recover: values.recover }
             const classic = { ...values, neural: 0 }
             const baseline = async (settings: DevelopSettings) => {
-              const frame = await session.get(before, signal)
+              const frame = await session.get(settings, signal, values)
               return frame.render(crop, settings, signal)
             }
             comparison ??= useClassic
@@ -374,8 +379,8 @@ function Review({ photo, preview, iso, settings: values, onApply, onClose, contr
               : await baseline(before)
             signal.throwIfAborted()
             const previous = tile?.source === sourceKey ? tile.original : undefined
-            const original = !useClassic && !values.profile?.amount ? comparison
-              : previous ?? await baseline(developDefaults)
+            const original = !useClassic && !values.profile?.amount && !values.recover ? comparison
+              : previous ?? (values.recover && !held ? undefined : await baseline(developDefaults))
             signal.throwIfAborted()
             session.settled(values)
             setPatch(undefined)
@@ -483,7 +488,7 @@ function Review({ photo, preview, iso, settings: values, onApply, onClose, contr
         job.current = null
       }
     }
-  }, [image, key, moving, retry])
+  }, [image, key, moving, retry, wantOriginal])
 
   function recenter() {
     center(null)
@@ -688,7 +693,7 @@ function Review({ photo, preview, iso, settings: values, onApply, onClose, contr
                     hidden={!show || held}
                     style={{ clipPath: side ? undefined : 'inset(0 0 0 ' + split + '%)' }}
                   />
-                  {side && held && <Original image={image} box={box} tile={show ? tile : undefined} />}
+                  {side && held && !readingOriginal && <Original image={image} box={box} tile={show ? tile : undefined} />}
                   {((side && held) || (show && (side || (!held && split < 84)))) && (
                     <span>
                       {held

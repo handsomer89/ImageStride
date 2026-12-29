@@ -11,11 +11,19 @@ import { expect, openSettings, session, workspace } from './session.mjs'
 // Bound the test double to this 80 x 120 synthetic RAW and its disposable
 // Electron process. The decoder, render engine and export pipeline stay real.
 const testBudgets = process.env.IMAGESTRIDE_TEST_PREVIEW_BUDGETS === '1'
-async function previewBudget(app, availableGiB) {
+async function previewBudget(app, page, availableGiB) {
   await app.evaluate(({ ipcMain }, availableGiB) => {
     ipcMain.removeHandler('studio:previewMemory')
     ipcMain.handle('studio:previewMemory', () => ({ ramGiB: 8, availableGiB }))
   }, availableGiB)
+  // A headless runner can leave the editor unfocused while testing it.
+  // This fixture measures foreground reuse. raw-navigation separately
+  // asserts that a real pressure notification evicts the inactive sensor.
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => true })
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+    window.dispatchEvent(new Event('focus'))
+  })
   console.log('Synthetic preview budget', availableGiB, 'GiB available')
 }
 if (testBudgets) {
@@ -24,7 +32,7 @@ if (testBudgets) {
   const bytes = Buffer.from(makeDng(6))
   await writeFile(file, bytes)
   await session(low, async ({ app, page, choose }) => {
-    await previewBudget(app, 1)
+    await previewBudget(app, page, 1)
     await choose([file])
     await page.keyboard.press('ControlOrMeta+o')
     await expect(page.locator('.isv-meta')).toContainText('limited.dng')
@@ -42,7 +50,7 @@ const source = join(ctx.work, 'gradient.dng')
 const original = Buffer.from(makeDng(6))
 await writeFile(source, original)
 await session(ctx, async ({ app, page, btn, choose, openDevelop, numeric }) => {
-  if (testBudgets) await previewBudget(app, 5)
+  if (testBudgets) await previewBudget(app, page, 5)
   const linear = []
   page.on('response', (response) => {
     if (response.ok() && new URL(response.url()).pathname.startsWith('/linear/'))
@@ -55,6 +63,7 @@ await session(ctx, async ({ app, page, btn, choose, openDevelop, numeric }) => {
 
   const workspaceStatus = page.locator('.isv-precision')
   await expect(workspaceStatus).toHaveAttribute('title', /高精度/)
+  await expect(workspaceStatus).toHaveAttribute('aria-busy', 'false')
   assert.equal(linear.length, 1)
   for (const format of ['TIFF', 'PNG', 'JPEG']) {
     if (format === 'PNG') {
@@ -62,6 +71,7 @@ await session(ctx, async ({ app, page, btn, choose, openDevelop, numeric }) => {
       await page.locator('.ac-profile').getByRole('checkbox', { name: /高光保护/ }).check()
       await expect(page.locator('.stage-progress')).toBeHidden()
       await numeric('曝光', -0.3)
+      await expect(workspaceStatus).toHaveAttribute('aria-busy', 'false')
       const settings = await openSettings(page)
       await settings.getByLabel('界面语言').selectOption('en-US')
       await expect(page.locator('html')).toHaveAttribute('lang', 'en-US')
@@ -106,7 +116,7 @@ await session(ctx, async ({ app, page, btn, choose, openDevelop, numeric }) => {
     if (process.env.IMAGESTRIDE_REQUIRE_NATIVE) assert.equal(frame.variant.decoder, 'libraw-native')
     assert.equal(frame.variant.recover, english)
     assert.equal(frame.scale, undefined)
-    console.log(frame.variant.decoder, frame.variant.version, frame.width, frame.height, frame.variant.recover)
+    console.log(frame.variant.decoder, frame.variant.version, frame.width, frame.height, frame.variant.recover, 'linear reads', linear.length)
     console.log(format, await backend.innerText(), await dialog.locator('.ex-proof').innerText())
     await click(english ? 'Zoom in' : '放大检查')
     const inspector = page.locator('.ep-dialog')

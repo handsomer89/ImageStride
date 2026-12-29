@@ -221,6 +221,42 @@ test('低内存释放非活动 RAW，切换解码取消过期读取且同档共�
   assert.equal(pinned, 0)
 })
 
+test('高光保护与 FBDD 并用时，取未处理原片只替换备用解码并保留活动线程', async () => {
+  let pinned = 0, peak = 0
+  const levels: [boolean, number][] = []
+  class MockWorker {
+    onmessage?: (e: object) => void
+    postMessage() { this.onmessage?.({ data: { measurement: { y: 0, color: 0 } } }) }
+    terminate() {}
+  }
+  const session = await mockReview(MockWorker, async (photo: { edit: { develop: DevelopSettings } }) => {
+    const { recover, fbdd } = photo.edit.develop
+    levels.push([!!recover, fbdd])
+    return { source: new Blob() }
+  }, () => {
+    peak = Math.max(peak, ++pinned)
+    return () => { pinned-- }
+  })
+  const signal = new AbortController().signal
+  const before = { ...developDefaults, recover: true } as const
+  const current = { ...before, fbdd: 1, neural: 50 }
+  const active = await session.get(current, signal)
+  await session.get(before, signal, current)
+  const original = await session.get(developDefaults, signal, current)
+  assert.equal(await session.get(developDefaults, signal, current), original)
+  assert.equal(await session.get(current, signal), active)
+  await session.get(before, signal, current)
+  assert.equal(await session.get(current, signal), active)
+  assert.deepEqual(levels, [[true, 1], [true, 0], [false, 0], [true, 0]])
+  assert.equal(peak, 2)
+  session.settled(current)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(pinned, 1)
+  session.close()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(pinned, 0)
+})
+
 for (const end of ['构造失败', '释放超时', '正常归还']) {
   test('降噪窗口借用 RAW 后只归还一次 · ' + end, async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] })

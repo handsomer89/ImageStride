@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -25,7 +25,7 @@ test('原生对话框 · 只翻译模板，保留文件名和插值，未知语�
 })
 
 test('原生对话框 · 已建服务每次弹出时取最新语言，取消仍是默认选择', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'imagestride-language-'))
+  const dir = await mkdtemp(join(await realpath(tmpdir()), 'imagestride-language-'))
   t.after(async () => {
     setLanguage('zh-CN')
     await rm(dir, { recursive: true })

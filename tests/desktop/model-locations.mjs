@@ -1,7 +1,7 @@
 // Exercise the real settings, IPC and directory switch. The test only
 // supplies native dialog responses. All files live in fresh test profiles.
 import assert from 'node:assert/strict'
-import { mkdir, open, readFile, stat, truncate, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { manifest } from '../../desktop/generation/catalog.cjs'
 import { definition } from '../../desktop/models/manifest.cjs'
@@ -153,70 +153,83 @@ async function checkShared() {
 }
 await mkdir(join(linked, standard.folder), { recursive: true })
 await mkdir(replacement)
-await writeFile(shared, sentinel, { flag: 'wx' })
-await truncate(shared, standard.bytes)
-await writeFile(broken, sentinel, { flag: 'wx' })
-await writeFile(settingsFile, JSON.stringify({ external: linked }), { flag: 'wx' })
+// Keep the descriptor of our exclusively created fixture. Even on failure,
+// release the multi-GiB padding without reopening a potentially replaced path.
+const fixture = await open(shared, 'wx')
+try {
+  await fixture.writeFile(sentinel)
+  await fixture.truncate(standard.bytes)
+  await checkLegacyUpgrade()
+} finally {
+  try { await fixture.truncate(Buffer.byteLength(sentinel)) }
+  finally { await fixture.close() }
+}
+assert.equal(await readFile(shared, 'utf8'), sentinel)
 
-await session(legacy, async ({ app, page, btn, screenshot, choose }) => {
-  const settings = await openSettings(page)
-  await btn('常用模型', settings).click()
-  await expect(settings.getByTitle(linked, { exact: true })).toBeVisible()
-  await expect(page.locator('.is-model-migration')).toHaveCount(0)
-  assert.equal((await page.evaluate(() => window.imageStride.modelLocations())).diffusion, linked)
-  await screenshot('qwen-upgraded-settings')
-  await btn('自定义或导入', settings).click()
-  const center = page.locator('.model-center')
-  const row = center.locator('[data-model=face]')
-  const remove = btn('移除' + face.name, row)
-  await expect(row.locator('.mc-state')).toHaveText('已损坏')
-  await expect(remove).toBeVisible()
-  await expect(btn('下载' + face.name, row)).toBeVisible()
-  await expect(btn('导入' + face.name, row)).toBeVisible()
-  await expect(row.locator('.mc-main')).toBeInViewport()
-  await screenshot('vision-damaged')
-  await app.evaluate(({ dialog }) => {
-    globalThis.removals = []
-    dialog.showMessageBox = async (_window, { buttons }) => {
-      globalThis.removals.push(buttons)
-      return { response: globalThis.removals.length === 1 ? 0 : 1 }
-    }
+async function checkLegacyUpgrade() {
+  await writeFile(broken, sentinel, { flag: 'wx' })
+  await writeFile(settingsFile, JSON.stringify({ external: linked }), { flag: 'wx' })
+
+  await session(legacy, async ({ app, page, btn, screenshot, choose }) => {
+    const settings = await openSettings(page)
+    await btn('常用模型', settings).click()
+    await expect(settings.getByTitle(linked, { exact: true })).toBeVisible()
+    await expect(page.locator('.is-model-migration')).toHaveCount(0)
+    assert.equal((await page.evaluate(() => window.imageStride.modelLocations())).diffusion, linked)
+    await screenshot('qwen-upgraded-settings')
+    await btn('自定义或导入', settings).click()
+    const center = page.locator('.model-center')
+    const row = center.locator('[data-model=face]')
+    const remove = btn('移除' + face.name, row)
+    await expect(row.locator('.mc-state')).toHaveText('已损坏')
+    await expect(remove).toBeVisible()
+    await expect(btn('下载' + face.name, row)).toBeVisible()
+    await expect(btn('导入' + face.name, row)).toBeVisible()
+    await expect(row.locator('.mc-main')).toBeInViewport()
+    await screenshot('vision-damaged')
+    await app.evaluate(({ dialog }) => {
+      globalThis.removals = []
+      dialog.showMessageBox = async (_window, { buttons }) => {
+        globalThis.removals.push(buttons)
+        return { response: globalThis.removals.length === 1 ? 0 : 1 }
+      }
+    })
+    await remove.click()
+    await expect.poll(() => app.evaluate(() => globalThis.removals)).toEqual([['取消', '移除']])
+    assert.equal(await readFile(broken, 'utf8'), sentinel)
+    await remove.click()
+    await expect(row.locator('.mc-state')).toHaveText('未安装')
+    await expect(remove).toHaveCount(0)
+    await assert.rejects(readFile(broken), { code: 'ENOENT' })
+    await btn('生成模型', center).click()
+    const generation = center.locator('.qgm')
+    await expect(generation.locator('.qgm-file')).toHaveCount(3)
+    await expect(generation).not.toContainText('旧版关联模型库')
+    await expect(generation).not.toContainText(linked)
+    await expect(btn('取消关联', generation)).toHaveCount(0)
+    await expect(btn('复用已有模型库', generation)).toHaveCount(0)
+    // A matching filename and sparse length identify the folder, never a verified model.
+    await generation.getByRole('button', { name: /标准 · INT8/ }).click()
+    await expect(generation.locator('.qgm-file [data-state=available]')).toHaveCount(1)
+    await expect(generation.locator('.qgm-file .qgm-clean')).toHaveCount(0)
+    await screenshot('qwen-upgraded')
+    await btn('返回设置', center).click()
+    await choose([replacement])
+    await btn('更改千问生成模型存储位置', settings).click()
+    await btn('不迁移').click()
+    await expect(settings.getByTitle(replacement, { exact: true })).toBeVisible()
+    await btn('生成模型', settings).click()
+    await generation.getByRole('button', { name: /标准 · INT8/ }).click()
+    await expect(generation.locator('.qgm-file [data-state=missing]')).toHaveCount(3)
+    await expect(btn('取消关联', generation)).toHaveCount(0)
+    await checkShared()
   })
-  await remove.click()
-  await expect.poll(() => app.evaluate(() => globalThis.removals)).toEqual([['取消', '移除']])
-  assert.equal(await readFile(broken, 'utf8'), sentinel)
-  await remove.click()
-  await expect(row.locator('.mc-state')).toHaveText('未安装')
-  await expect(remove).toHaveCount(0)
-  await assert.rejects(readFile(broken), { code: 'ENOENT' })
-  await btn('生成模型', center).click()
-  const generation = center.locator('.qgm')
-  await expect(generation.locator('.qgm-file')).toHaveCount(3)
-  await expect(generation).not.toContainText('旧版关联模型库')
-  await expect(generation).not.toContainText(linked)
-  await expect(btn('取消关联', generation)).toHaveCount(0)
-  await expect(btn('复用已有模型库', generation)).toHaveCount(0)
-  // A matching filename and sparse length identify the folder, never a verified model.
-  await generation.getByRole('button', { name: /标准 · INT8/ }).click()
-  await expect(generation.locator('.qgm-file [data-state=available]')).toHaveCount(1)
-  await expect(generation.locator('.qgm-file .qgm-clean')).toHaveCount(0)
-  await screenshot('qwen-upgraded')
-  await btn('返回设置', center).click()
-  await choose([replacement])
-  await btn('更改千问生成模型存储位置', settings).click()
-  await btn('不迁移').click()
-  await expect(settings.getByTitle(replacement, { exact: true })).toBeVisible()
-  await btn('生成模型', settings).click()
-  await generation.getByRole('button', { name: /标准 · INT8/ }).click()
-  await expect(generation.locator('.qgm-file [data-state=missing]')).toHaveCount(3)
-  await expect(btn('取消关联', generation)).toHaveCount(0)
-  await checkShared()
-})
-await session(legacy, async ({ page, btn }) => {
-  const settings = await openSettings(page)
-  await btn('常用模型', settings).click()
-  await expect(settings.getByTitle(replacement, { exact: true })).toBeVisible()
-  await expect(settings.getByTitle(linked, { exact: true })).toHaveCount(0)
-  await checkShared()
-})
+  await session(legacy, async ({ page, btn }) => {
+    const settings = await openSettings(page)
+    await btn('常用模型', settings).click()
+    await expect(settings.getByTitle(replacement, { exact: true })).toBeVisible()
+    await expect(settings.getByTitle(linked, { exact: true })).toHaveCount(0)
+    await checkShared()
+  })
+}
 console.log('独立目录、迁移确认、取消、冲突、重启、中英文、原片保护、受损模型移除及旧版千问路径升级通过')
