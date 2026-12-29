@@ -27,7 +27,7 @@
 
 ## 在 GitHub 上构建测试包
 
-打开[桌面构建工作流](https://github.com/handsomer89/ImageStride/actions/workflows/desktop.yml)（联网），选择 **Run workflow**，分支保留 `main`，确认运行。Windows x64、Linux x64 和 macOS arm64 分别在对应的构建机上打包。无需创建分支、标签或 Release。
+打开[桌面构建工作流](https://github.com/handsomer89/ImageStride/actions/workflows/desktop.yml)（联网），选择 **Run workflow**，分支保留 `main`。平台默认选 `win`，只构建并验收 Windows x64。选 `linux` 或 `mac` 可单独验收 Linux x64 或 macOS arm64，选 `all` 才会并行运行三个平台。无需创建分支、标签或 Release。
 
 [日常单测](development.md#如何选择测试)不打包。桌面工作流仅手动启动，每个平台构建一次，核验架构、原生解码器、资源与测试目录排除情况。选定单测覆盖平台、编辑资产、所有 `project*.test.ts`、卸载及签名更新。快速退出、首启、高精度导出和[项目流程](storage.md#回归测试)复用同一份解包程序。Windows 测试保留构建目录布局，避免首次自整理影响后续用例。`test:updates` 复用已构建的桌面前端，以源码 Electron 加载临时密钥、模拟下载和替身启动器。
 
