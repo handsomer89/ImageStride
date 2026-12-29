@@ -429,7 +429,8 @@ window.ImageStrideHelp.push(
       <h3>迁移旧项目</h3>
       <ol>
         <li>升级前正常退出软件，备份完整用户资料、原片和旧版生成图片。降级时请使用这份备份。</li>
-        <li>在主页选好有足够空间的「默认项目目录」，点「迁移旧项目」。软件为每个项目创建一个独立文件，包括回收站中的项目。全部通过校验后才切换。中断后请接好相关磁盘，检查空间和权限，再试一次。</li>
+        <li>从 1.1.0 升级后，首次启动会自动迁移所有项目，包括回收站中的项目。Windows 保存到与 <code>app</code> 同级的 <code>projects</code>。只读安装、Linux 和 macOS 使用文档目录下的 <code>ImageStride/Projects</code>。全部通过校验后进入项目首页。</li>
+        <li>意外退出后重新启动即可续接。若提示迁移失败，仍可打开旧项目。检查目标磁盘的空间、权限和旧版生成图片，必要时在首页更改「默认项目目录」，再点「迁移旧项目」。</li>
         <li>打开新项目检查照片、图层和调整，做好备份。旧库数据会保留到你主动点「释放旧库空间」并确认。释放前请保持迁移的项目都可访问。缺少文件时先用「定位项目文件」恢复关联。完成释放后，才能把迁移的项目移出本机列表。</li>
       </ol>
       <p>Linux 默认资料目录为 <code>~/.config/ImageStride</code>（设置 XDG_CONFIG_HOME 时使用该位置），macOS 使用 <code>~/Library/Application Support/ImageStride</code>。迁移前先退出软件并备份资料和原片。切换系统时请保留文件名大小写。无法核对时请返回原系统检查。用「自定义或导入」复用经校验的模型文件，生成运行库需在新系统重新安装。</p>
@@ -482,7 +483,7 @@ window.ImageStrideHelp.push(
         <p><strong>Project file missing</strong> can mean the drive is offline or the file was moved or deleted. ImageStride keeps the entry without creating a replacement. Reconnect the drive, restore the file from your system trash or locate a writable copy of the backup. Deleting the project leaves ordinary originals and exports intact. The list alone cannot recover edits, layers or embedded images. If the open file is deleted or replaced, ImageStride stops saving to it.</p>
         <p>For a USB drive, keep the project and originals together in the same folder layout. Wait for <strong>Saved locally</strong> and quit before unplugging. Open the project on only one computer at a time. Models, engines and caches stay local.</p>
         <p>ImageStride checks relative paths first, then compatible absolute paths. It checks size and sampled content. For <strong>Original missing</strong>, reconnect the drive and click <strong>Reload</strong>, or choose <strong>Relink</strong> for one file or <strong>Relink folder</strong> for a folder containing that same filename. Confirm the matching files. Thumbnails cannot replace originals for editing or full-size export. Verify older, unsampled photos individually on the original system.</p>
-        <p>Back up your user profile and originals before upgrading. On Home, choose a writable <strong>Default project folder</strong> and select <strong>Migrate projects</strong>. Verification covers every project, including Trash. If interrupted, reconnect the drive and retry. Check and back up the new files before choosing <strong>Free up space</strong> to remove the old library data. Keep all migrated files available for the final check. You can then remove migrated projects from the list.</p>
+        <p>Back up your user profile and originals before upgrading. On the first launch after upgrading from 1.1.0, ImageStride automatically migrates and verifies all projects, including Trash. Windows uses <code>projects</code> beside <code>app</code>. Read-only installations, Linux and macOS use <code>ImageStride/Projects</code> in Documents. Restart to resume after an interruption. If migration fails, the old library stays available. Check disk space, permissions and generated images. On Home, change the <strong>Default project folder</strong> if needed and select <strong>Migrate projects</strong> to retry. Check and back up the new files before choosing <strong>Free up space</strong> to remove the old library data. Keep all migrated files available for the final check. You can then remove migrated projects from the list.</p>
       </div>`,
   },
   {

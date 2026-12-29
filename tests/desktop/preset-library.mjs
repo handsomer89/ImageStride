@@ -205,6 +205,7 @@ await session(ctx, async ({ app, page, panel, btn, work, openDevelop, numeric, d
   const models = page.locator('.model-center')
   await expect(book.locator('.lb-dependency')).toContainText('补装 2 款模型')
   await book.locator('.lb-dependency').click()
+  await btn('自定义或导入', models).click()
   await expect(models.locator('[data-model] input:checked')).toHaveCount(2)
   for (const id of ['face', 'segment'])
     await expect(models.locator('[data-model="' + id + '"] input')).toBeChecked()
@@ -289,7 +290,7 @@ await session(ctx, async ({ app, page, panel, btn, work, openDevelop, numeric, d
     { name: 'two.ispack', mimeType: 'application/octet-stream', buffer: Buffer.from(JSON.stringify(pack)) },
     { name: 'broken.islook', mimeType: 'application/json', buffer: Buffer.from('{') },
     {
-      name: 'color.xmp',
+      name: 'color-check-112.xmp',
       mimeType: 'application/xml',
       buffer: Buffer.from(
         '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:Exposure2012="0.45"/></rdf:RDF>',
@@ -309,7 +310,7 @@ await session(ctx, async ({ app, page, panel, btn, work, openDevelop, numeric, d
   await expect(tile).toHaveCount(12)
   await fromMenu('筛选与排序', '批量移动')
   await dialog.getByLabel('移动到分类').selectOption(folder)
-  await dialog.getByLabel('查找待移动预设').fill('color')
+  await dialog.getByLabel('查找待移动预设').fill('color-check-112')
   await inside('全选结果')
   await inside('移动 1 款')
   await expect(presetRows(book.getByRole('region', { name: folder }))).toHaveCount(3)

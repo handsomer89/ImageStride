@@ -111,28 +111,41 @@ function reserve(file) {
 function lock(file) {
   const info = checkedPath(file)
   const filename = file + '.lock'
-  const prior = fs.lstatSync(filename, { throwIfNoEntry: false })
-  if (prior) {
-    ensure(prior.isFile() && prior.nlink === 1 && prior.size > 0)
-    const check = new DatabaseSync(filename, { readOnly: true })
-    try { ensure(check.prepare('PRAGMA application_id').get().application_id === magic + 1) }
-    finally { check.close() }
-  } else {
-    fs.closeSync(fs.openSync(filename, 'wx', 0o600))
+  const stamp = fs.lstatSync(filename, { bigint: true, throwIfNoEntry: false }) ?? (() => {
+    const fd = fs.openSync(filename, 'wx', 0o600)
+    try { return fs.fstatSync(fd, { bigint: true }) } finally { fs.closeSync(fd) }
+  })()
+  ensure(stamp.isFile() && stamp.nlink === 1n)
+  let initialized
+  function checkLock() {
+    const now = fs.lstatSync(filename, { bigint: true })
+    ensure(now.isFile() && now.nlink === 1n && now.dev === stamp.dev &&
+      now.ino === stamp.ino && now.birthtimeNs === stamp.birthtimeNs)
+    if (initialized) ensure(now.size === initialized.size && now.mtimeNs === initialized.mtimeNs)
+    return now
   }
-  const guard = new DatabaseSync(filename)
+  // A crash can leave the exclusive-create file empty. Let SQLite arbitrate
+  // initialization too, retaining its exclusive lock across the first commit.
+  // Never truncate or unlink an unrecognized non-empty file.
+  if (stamp.size) {
+    const reader = new DatabaseSync(pathToFileURL(filename).href + '?immutable=1', { readOnly: true })
+    try { ensure(reader.prepare('PRAGMA application_id').get().application_id === magic + 1) }
+    finally { reader.close() }
+  }
+  checkLock()
+  const guard = new DatabaseSync(pathToFileURL(filename).href + '?mode=rw')
   try {
-    guard.exec('PRAGMA journal_mode=MEMORY')
-    if (!prior) guard.exec('PRAGMA application_id=' + (magic + 1))
-    guard.exec('BEGIN EXCLUSIVE')
+    guard.exec('PRAGMA trusted_schema=OFF; PRAGMA journal_mode=MEMORY; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE')
+    if (!checkLock().size) {
+      ensure(!stamp.size)
+      guard.exec('PRAGMA application_id=' + (magic + 1) + '; COMMIT; BEGIN EXCLUSIVE')
+    }
+    ensure(guard.prepare('PRAGMA application_id').get().application_id === magic + 1)
+    initialized = checkLock()
+    assertCurrent()
   } catch (error) {
     guard.close()
     throw error
-  }
-  const stamp = fs.lstatSync(filename, { bigint: true })
-  function checkLock() {
-    const current = fs.lstatSync(filename, { bigint: true })
-    ensure(current.dev === stamp.dev && current.ino === stamp.ino && current.birthtimeNs === stamp.birthtimeNs)
   }
   function assertCurrent() {
     const now = checkedPath(file)

@@ -49,6 +49,7 @@ test('项目文件与程序、资料、缓存及引擎隔离，默认目录可�
   await rm(projects, { recursive: true })
   await writeFile(projects, 'user file')
   assert.equal(defaultDirectory(), docs)
+  assert.equal(createDestinations(options).migrationDirectory(), projects)
   assert.equal(await readFile(projects, 'utf8'), 'user file')
   await rm(docs, { recursive: true })
   await writeFile(docs, 'other user file')
@@ -64,6 +65,10 @@ test('目录链接和只读照片目录回退，无效路径不能重定向创�
   assert.throws(() => validate(join(link, 'folder'), true))
   assert.deepEqual(await readdir(options.install), [])
   if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    await chmod(options.root, 0o555)
+    try {
+      assert.equal(createDestinations(options).migrationDirectory(), join(options.documents, 'ImageStride', 'Projects'))
+    } finally { await chmod(options.root, 0o755) }
     await chmod(first, 0o555)
     try {
       assert.equal(suggest([a], a, fallback, []).directory, fallback)

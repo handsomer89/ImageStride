@@ -20,14 +20,14 @@ window.ImageStrideHelp.push(
       <li>「迁移模型」只搬运缺少的托管权重。目标已有匹配文件时直接复用。校验通过并保存新位置后，清理旧位置的托管副本，包括两边相同的文件。跨盘时需留出暂存空间。遇到同名冲突，请核对版本或另选文件夹。</li>
       <li>「取消」保留原位置。中断后请保持两处磁盘连接，重新打开软件。遇到文件占用或校验失败时，先确认可用副本，再自行处理保留的文件。</li>
     </ol>
-    <p>「旧生成引擎」显示原位置和按安装包估算的占用。旧引擎可以继续用。要腾出原盘空间，点「重新安装」，核对新目录与下载量。只下载引擎运行时。新引擎通过文件校验和设备检测后才会清理旧引擎。取消或检测失败时仍可使用旧引擎。</p>
+    <p>「旧生成引擎」显示原位置和按安装包估算的占用。旧引擎可以继续用。要腾出原盘空间，点「重新安装」，核对新目录与下载量。只下载引擎运行时。如果新位置安装不完整，确认后只清理可核实归属的引擎文件。新引擎通过文件校验和设备检测后才会清理旧引擎。取消或检测失败时仍可使用旧引擎。</p>
     <p>「旧缓存 → 清理」只处理原位置的启动缓存、共享库资源、性能记录、日志和临时文件。已加入项目的生成图片保留在项目中。没有对应旧文件时不显示这两项。</p>
     <p>自备文件只读。千问可直接选择权重所在目录、ComfyUI 的 <code>models</code> 或上一级目录，识别平铺文件和标准子目录。升级时，软件会自动使用旧版关联的可读写模型目录，并从原默认目录补齐已有组件。已在设置中选过的位置优先。旧盘离线或只读时，仍可使用本机模型，重启后会重试。另存的 INT4 文件可在<a href="#engine">生成模型</a>中关联。</p>
     <h3 id="model-folders-english" lang="en">Model folders and repair</h3>
     <ul lang="en">
       <li>In Settings → AI models → Storage, check usage and change either model folder. New writable Windows installations use <code>models</code> and <code>diffusion</code> beside <code>app</code>. Linux, macOS and read-only locations use the user data folder. Updates keep your choices.</li>
       <li>Windows Setup updates the shortcuts and replaces the program under <code>app</code>. After the first portable launch, run <code>app/ImageStride.exe</code>. Keep your own files outside the program folder.</li>
-      <li>Previous engine shows the original location and estimated installed size. Choose Reinstall to download only the runtime to <code>engines</code>. ImageStride checks the new installation and device before removing the old engine. Canceling or failing a check keeps the previous engine available.</li>
+      <li>Previous engine shows the original location and estimated installed size. Choose Reinstall to download only the runtime to <code>engines</code>. For a damaged installation at the new location, confirmation clears only recognized engine files. ImageStride checks the new installation and device before removing the old engine. Canceling or failing a check keeps the previous engine available.</li>
       <li>Old cache → Clear removes old startup caches, shared resource caches, performance records, logs and temporary files. Generated images in projects stay in place. These actions appear only when old files are present.</li>
       <li>Select a folder containing Qwen weights, the ComfyUI folder or its <code>models</code> folder. Upgrades use your previously linked folder if it is writable and reuse missing components from the original downloads. A folder chosen in Settings takes priority. If the old drive is offline or read-only, local downloads remain available. ImageStride tries again on launch. Use Link INT4 folder for a separate INT4 model and encoder.</li>
       <li>Don’t move leaves the old files in place. Move models transfers only missing downloads. After verification and a successful switch, it removes managed copies from the old folder, including duplicates. Neither choice starts a download. Your own files stay read-only.</li>

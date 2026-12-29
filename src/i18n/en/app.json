@@ -1,4 +1,5 @@
 {
+  "正在迁移旧项目 · {0} / {1}": "Migrating projects · {0} / {1}",
   "遇到不兼容的效果会改用 8 位导出。": "Unsupported edits switch to 8-bit export.",
   "PNG、TIFF 16 位 · JPEG 8 位": "16-bit PNG and TIFF · 8-bit JPEG",
   "线性 RAW 不自动提亮": "No auto-brightening for linear RAW",
@@ -995,6 +996,7 @@
   "无法使用所选目录，请选择其他位置。": "This folder is unavailable. Choose another location.",
   "无法创建项目，请检查名称、写入权限和磁盘空间。": "Could not create the project. Check its name, folder permissions and free space.",
   "打开项目文件": "Open project file",
+  "旧库项目": "Legacy project",
   "迁移旧项目": "Migrate projects",
   "释放旧库空间": "Free up space",
   "项目文件操作": "Project file actions",

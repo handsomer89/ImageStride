@@ -17,16 +17,20 @@ async function main() {
       ImageStride
     </div>,
   )
+  const stop = desktop?.onMigration?.((done, total) => root.render(
+    <div className="loading" role="status"><LoaderCircle />{tr('正在迁移旧项目 · {0} / {1}', done, total)}</div>,
+  ))
   let initial: Library | undefined,
     persistent = true
   try {
     // Verify the catalog here. Decode artwork only as previews or exports
     // need it, so one unreadable raster cannot block unrelated projects.
+    await desktop?.setLanguage?.(locale())
     initial = await loadLibrary()
   } catch {
     if (desktop) throw new Error('无法读取本地项目。已停止写入，以保留现有数据。')
     persistent = false
-  }
+  } finally { stop?.() }
   setHardware(localStorage.getItem('compute') !== 'cpu')
   if (!initial) {
     if (desktop) throw Error('无法读取本地项目。已停止写入，以保留现有数据。')

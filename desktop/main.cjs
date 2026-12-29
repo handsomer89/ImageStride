@@ -161,14 +161,15 @@ function bridge(setProfile, moveInspector, rawCache, cache) {
       // Consume a shell-open request once, after consent but before choosing
       // the first React screen. Photo arguments still use the import flow.
       if (!ready && view === 'workspace') {
+        await projectFiles.upgrade()
         const key = projectFiles.receive([...new Set(queued)])
         if (key) {
           queued.splice(0)
-          const result = await projectFiles.project('incoming', { value: key })
+          const result = await projectFiles.project('incoming', { value: key, presetRevision: '' })
           if (result?.snapshot) return result.snapshot
         }
       }
-      return catalog.loadTransfer(view)
+      return catalog.loadTransfer(view, view ? '' : undefined)
     },
     storeLayerMaster: (png) => catalog.storeLayerMaster(png, true),
     loadLayerMaster: (id) => catalog.loadLayerMaster(id),
@@ -178,6 +179,7 @@ function bridge(setProfile, moveInspector, rawCache, cache) {
       throw Error(tr('原片无法读取或在导入期间发生了变化'))
     }),
     photoInfo: (id) => catalog.photoInfo(id),
+    savePresets: catalog.savePresets,
     saveDelta: (change) => catalog.saveDelta(change),
     save: (lib) => catalog.saveTransfer(lib),
     pick: async (folder) => {

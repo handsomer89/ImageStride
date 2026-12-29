@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdtemp, mkdir, rm, realpath } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, realpath, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -65,4 +65,81 @@ test('500 张项目只写变化的行，切片不改缩略图，切项目不加�
   const reopened = await ws.open(path)
   assert.equal(reopened.projects[0].photos.filter(p => p.favorite).length, 20)
   assert.equal(reopened.editAssetsV1.length, 1)
+})
+
+test('内联全局预设转换后只传并写变化行，共用素材去重，切换项目不重发，失败可重试', async t => {
+  const base = await realpath(await mkdtemp(join(tmpdir(), 'stride-presets-')))
+  const profile = join(base, 'profile'), file = join(profile, 'library.sqlite3')
+  await mkdir(profile)
+  const options = { profile, root: profile, documents: base, install: join(base, 'app') }
+  const open = () => openWorkspace(options, { rawExtensions: [] })
+  let ws = open()
+  const db = new DatabaseSync(file)
+  t.after(async () => { db.close(); await ws.close(); await rm(base, { recursive: true, force: true }) })
+  ws.suggest(undefined, '第一组')
+  const { active } = await ws.createDraft('第一组', [])
+  const path = ws.find(active).file
+  await ws.close()
+
+  const lut = { data: 'cube1.' + 'L'.repeat(65536), strength: 80 }
+  const preview = { before: 'data:image/jpeg;base64,' + 'A'.repeat(4096),
+    after: 'data:image/jpeg;base64,' + 'B'.repeat(4096) }
+  const presets = Array.from({ length: 24 }, (_, i) => ({
+    name: String(i), values: { exposure: i / 10 }, keywords: ['日光'], lut, preview,
+  }))
+  const before = JSON.stringify({ presets, presetEdition: 2 })
+  const update = db.prepare('UPDATE workspace_v1 SET settings=? WHERE settings<>?')
+  update.run(before, before)
+  const checkpoint = () => db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+  const bytes = async () => (await stat(file + '-wal')).size
+  checkpoint()
+  const prior = JSON.stringify({ presets: presets.with(3, { ...presets[3], name: 'sunrise' }), presetEdition: 2 })
+  update.run(prior, prior)
+  const oldWal = await bytes()
+  update.run(before, before)
+  ws = open()
+  const initial = await ws.open(path, undefined, '')
+  assert.equal(initial.presetAssets.length, 3)
+  assert.equal(initial.editAssetsV1.length, 0)
+  const session = createAssetSession(true)
+  const current = session.restore({ active: '', projects: [], presets: initial.presets, presetEdition: 2,
+    editAssetsV1: initial.presetAssets, revisionV2: initial.presetRevision })
+  assert.deepEqual(current.presets, presets)
+  const changed = { ...current, presets: current.presets.with(3, { ...current.presets[3], name: 'sunrise' }) }
+  db.exec(`
+    CREATE TRIGGER noPayload BEFORE INSERT ON global_assets_v1 BEGIN SELECT RAISE(ABORT,'asset'); END;
+    CREATE TRIGGER oneRow BEFORE UPDATE ON global_presets_v1 WHEN OLD.position!=3 BEGIN SELECT RAISE(ABORT,'row'); END;
+    CREATE TRIGGER stop BEFORE UPDATE ON workspace_v1 BEGIN SELECT RAISE(ABORT,'stop'); END;
+  `)
+  await assert.rejects(session.save(changed, assert.fail, ws.savePresets), /stop/)
+  assert.deepEqual(ws.loadTransfer().presets, presets)
+  db.exec('DROP TRIGGER stop')
+  checkpoint()
+  let sent = 0, revision = ''
+  await session.save(changed, assert.fail, async change => {
+    sent = Buffer.byteLength(JSON.stringify(change))
+    assert.deepEqual(change.presetRows, { length: 24, positions: [3] })
+    assert.deepEqual(change.packet.editAssetsV1, [])
+    return revision = ws.savePresets(change)
+  })
+  const newWal = await bytes()
+  assert.ok(sent < 2048 && newWal < oldWal)
+  assert.deepEqual(ws.loadTransfer().presets, changed.presets)
+  ws.suggest(undefined, '第二组')
+  const other = await ws.createDraft('第二组', [], revision)
+  assert.equal(other.presetRevision, revision)
+  assert.equal(other.presetAssets, undefined)
+  assert.equal(other.presets.length, 0)
+  t.diagnostic(JSON.stringify({ priorJSON: Buffer.byteLength(prior), sent, oldWal, newWal,
+    assetsRewritten: 0, switchPayload: Buffer.byteLength(JSON.stringify(other)) }))
+  db.exec('DROP TRIGGER noPayload; DROP TRIGGER oneRow')
+  const ordered = { ...current, presets: [changed.presets[3], changed.presets[0]] }
+  await session.save(ordered, assert.fail, ws.savePresets)
+  assert.deepEqual(ws.loadTransfer().presets, ordered.presets)
+  await session.save({ ...current, presets: [] }, assert.fail, ws.savePresets)
+  assert.equal(db.prepare('SELECT count(*) n FROM global_assets_v1').get().n, 0)
+  await session.save(ordered, assert.fail, ws.savePresets)
+  await ws.close()
+  ws = open()
+  assert.deepEqual((await ws.open(path)).presets, ordered.presets)
 })

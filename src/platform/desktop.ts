@@ -72,7 +72,7 @@ export type DesktopBridge = ModelBridge & {
   recordExports?: (id: string, ids: string[]) => Promise<void>
   project?: (action: string, args?: {
     id?: string; name?: string; photos?: Library['projects'][number]['photos']; value?: string | boolean
-    summaries?: { id: string; edited: number; exported: number }[]
+    presetRevision?: string
   }) => Promise<{
     snapshot?: Library; info?: Library['projectFiles']; summaries?: Library['projects']
     draft?: { name: string; directory: string }; directory?: string; backedUp?: boolean
@@ -81,6 +81,8 @@ export type DesktopBridge = ModelBridge & {
   load: (view?: 'workspace') => Promise<Library | undefined>
   storeLayerMaster: (png: Uint8Array) => Promise<{ id: string; width: number; height: number }>
   loadLayerMaster: (id: string) => Promise<Uint8Array>
+  onMigration?: (handler: (done: number, total: number) => void) => () => void
+  savePresets?: (change: import('./assets').ChangePacket) => Promise<string>
   saveDelta?: (change: import('./assets').ChangePacket) => Promise<string>
   save: (library: Library) => Promise<void>
   pickSources: (folder: boolean) => Promise<Source[]>

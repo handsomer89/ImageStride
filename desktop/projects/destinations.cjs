@@ -79,6 +79,18 @@ function createDestinations({ profile, install, root, documents, windows }) {
   }
 
   const documentsFolder = path.join(documents, 'ImageStride', 'Projects')
+  function migrationDirectory() {
+    // The cache/engine layout can fall back independently of projects. Only
+    // fall back for an unsuitable or read-only install, never a full target.
+    const parent = require('../storage.cjs').resourceRoot(profile, install, windows)
+    if (!same(parent, profile)) {
+      try { validate(parent) } catch (error) {
+        if (['EROFS', 'EACCES', 'EPERM'].includes(error.code) || error.message === invalid) return documentsFolder
+      }
+      return path.join(parent, 'projects')
+    }
+    return documentsFolder
+  }
   function prepareDefault() {
     if (windows && !same(root, profile)) {
       try { return validate(path.join(root, 'projects'), true) } catch {}
@@ -134,7 +146,7 @@ function createDestinations({ profile, install, root, documents, windows }) {
     }
     return { directory, name: available(directory, name, names) }
   }
-  return { defaultDirectory, validate, suggest, available, filename }
+  return { migrationDirectory, defaultDirectory, validate, suggest, available, filename }
 }
 
 module.exports = { createDestinations }

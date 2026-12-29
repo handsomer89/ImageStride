@@ -67,6 +67,7 @@ module.exports = {
     'src/i18n/en/platform*.json',
     '!desktop/ai/cuda/{*.cpp,build.cjs,CMakeLists.txt,headers.json}',
     'dist/windows/index.html',
+    'dist/windows/modified.cjs',
     '!desktop/installer/**',
     '!**/ImageStride-update-private.pem',
     '!desktop/generation/*.py',

@@ -19,10 +19,9 @@ function projectBridge(catalog, dialog, win, shell) {
       buttons: [tr('取消'), tr(label)], cancelId: 0, defaultId: 0, noLink: true })
     return response === 1
   }
-  async function perform(action, { id, name, photos, summaries, value } = {}) {
+  async function perform(action, { id, name, photos, presetRevision, value } = {}) {
     if (action === 'info') return { info: catalog.info() }
     if (action === 'refresh') return { summaries: catalog.summaries() }
-    if (action === 'stats') return catalog.recordStats(summaries)
     if (action === 'suggest') return { draft: catalog.suggest(id, name) }
     if (action === 'directory' || action === 'browse') {
       const { filePaths, canceled } = await dialog.showOpenDialog(win, {
@@ -36,32 +35,31 @@ function projectBridge(catalog, dialog, win, shell) {
     const row = id && catalog.find(id)
     if (action === 'migrate') {
       if (!await confirm(tr('将旧项目拆分为独立文件？'), tr('项目将保存到 {0}。验证完成后仍保留旧库。', catalog.info().directory), '迁移旧项目')) return
-      return { snapshot: await catalog.split(summaries) }
+      return { snapshot: await catalog.split() }
     }
     if (action === 'legacy') return { snapshot: await catalog.openLegacy(id) }
     if (catalog.info().legacy) ensure(['open', 'incoming', 'switch', 'locate'].includes(action))
-    catalog.recordStats(summaries)
     switch (action) {
       case 'example':
-        return { snapshot: await catalog.example(photos) }
+        return { snapshot: await catalog.example(photos, presetRevision) }
       case 'create':
-        return { snapshot: await catalog.createDraft(name, photos) }
+        return { snapshot: await catalog.createDraft(name, photos, presetRevision) }
       case 'incoming': {
         ensure(incoming && incoming.key === value)
         const { file } = incoming
         incoming = undefined
-        return { snapshot: await catalog.open(file) }
+        return { snapshot: await catalog.open(file, undefined, presetRevision) }
       }
       case 'open':
       case 'locate':
       case 'switch': {
         if (action !== 'open') ensure(row)
         if (action === 'switch' && fs.existsSync(row.file))
-          return { snapshot: await catalog.open(row.file, row) }
+          return { snapshot: await catalog.open(row.file, row, presetRevision) }
         const result = await dialog.showOpenDialog(win, { title: tr(row ? '定位项目文件' : '打开项目文件'),
           properties: ['openFile'], filters, defaultPath: catalog.info().directory })
         if (result.canceled) return
-        return { snapshot: await catalog.open(result.filePaths[0], row) }
+        return { snapshot: await catalog.open(result.filePaths[0], row, presetRevision) }
       }
       case 'reveal':
         ensure(row && fs.existsSync(row.file))
@@ -88,6 +86,20 @@ function projectBridge(catalog, dialog, win, shell) {
     }
     return { info: catalog.info(), summaries: catalog.summaries() }
   }
+  async function upgrade() {
+    try {
+      await catalog.upgrade((done, total) => {
+        if (!win.isDestroyed()) win.webContents.send('studio:migration', done, total)
+      })
+    } catch (error) {
+      if (win.isDestroyed()) return
+      const reason = error.code === 'ENOSPC' || error.errcode === 13 ? '磁盘空间不足，请清理空间后重试。'
+        : ['EACCES', 'EPERM', 'EROFS'].includes(error.code) || error.message === '项目目录无效'
+          ? '项目目录不可写，请选择其他目录。' : '请检查旧库和生成图片是否完整、可读。'
+      await dialog.showMessageBox(win, { type: 'warning', message: tr('迁移未完成，旧库已保留。'),
+        detail: [catalog.info().directory, tr(reason), tr('可在项目首页更改默认项目目录，再点“迁移旧项目”。')].join('\n') })
+    }
+  }
   let busy = false
   async function project(action, args) {
     if (busy) throw Error(tr('请先完成当前操作'))
@@ -104,6 +116,6 @@ function projectBridge(catalog, dialog, win, shell) {
       await dialog.showMessageBox(win, { type: 'error', message: tr('项目操作失败'), detail: tr(reason) })
     } finally { busy = false }
   }
-  return { receive, project }
+  return { receive, project, upgrade }
 }
 module.exports = { projectBridge }

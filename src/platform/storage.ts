@@ -34,6 +34,9 @@ const assets = createAssetSession()
 // The transport session owns just the active document. Global presets may
 // share a LUT with a photo, but cannot lend it a project-local asset ID.
 const none: Library['presets'] = []
+const globals = createAssetSession(true)
+let presetRevision = ''
+export const knownPresets = () => presetRevision
 let savedPresets: Library['presets'] | undefined
 let savedProject: Library['projects'][number] | undefined
 function documentOf(library: Library) {
@@ -47,13 +50,15 @@ async function persist(library: Library) {
   if (!library.projectFiles || library.projectFiles.legacy || !desktop.saveDelta)
     return assets.save(library, desktop.save, desktop.saveDelta)
   const current = documentOf(library)
-  const globals = savedPresets !== library.presets
-    ? { presets: library.presets, presetEdition: library.presetEdition } : undefined
-  if (current.projects[0] === savedProject && !globals) return
-  const send = desktop.saveDelta
-  await assets.save(current, desktop.save, change => send({ ...change, globals }))
+  if (savedPresets !== library.presets && desktop.savePresets) {
+    const save = desktop.savePresets
+    await globals.save({ active: '', projects: [], presets: library.presets, presetEdition: library.presetEdition },
+      desktop.save, async change => (presetRevision = await save(change)))
+    savedPresets = library.presets
+  }
+  if (current.projects[0] === savedProject) return
+  await assets.save(current, desktop.save, desktop.saveDelta)
   savedProject = current.projects[0]
-  savedPresets = library.presets
 }
 
 const queue = createSaveQueue(
@@ -79,7 +84,10 @@ export function seedPresets(initial: Library) {
   return initial
 }
 
-export function restoreLibrary(snapshot: Library & { revisionV2?: string; editAssetsV1?: [string, string][] }) {
+export function restoreLibrary(snapshot: Library & {
+  revisionV2?: string; editAssetsV1?: [string, string][]
+  presetRevision?: string; presetAssets?: [string, string][]
+}) {
   if (snapshot.projectFiles?.standby && snapshot.active === '' &&
       snapshot.projects.every(p => p.summary && p.photos.length === 0)) return queue.restored(snapshot)
   if (
@@ -90,13 +98,17 @@ export function restoreLibrary(snapshot: Library & { revisionV2?: string; editAs
   )
     throw Error('项目目录无效')
   if (snapshot.projectFiles && !snapshot.projectFiles.legacy) {
-    const { revisionV2, editAssetsV1, ...library } = snapshot
+    const { revisionV2, editAssetsV1, presetRevision: incoming, presetAssets, ...library } = snapshot
     const active = assets.restore({ ...documentOf(snapshot), revisionV2, editAssetsV1 }).projects[0]
     savedProject = active
-    savedPresets = library.presets
-    return seedPresets(queue.restored(validatePreviews({
-      ...library, projects: library.projects.map(p => p.id === active.id ? active : p),
-    })))
+    if (!savedPresets || !incoming || incoming !== presetRevision) {
+      savedPresets = globals.restore({ active: '', projects: [], presets: library.presets,
+        revisionV2: incoming, editAssetsV1: presetAssets }).presets
+      presetRevision = incoming ?? ''
+    }
+    return seedPresets(queue.restored({
+      ...library, presets: savedPresets, projects: library.projects.map(p => p.id === active.id ? active : p),
+    }))
   }
   return seedPresets(queue.restored(desktop ? assets.restore(snapshot) : validatePreviews(snapshot)))
 }

@@ -92,7 +92,7 @@ import { recipeSummary } from '../features/presets/feedback'
 import { detailSource } from '../features/export/DetailPanel'
 import { outputFor, read, resize, samples, setHardware } from '../engine/render'
 import { exposureRepair } from '../engine/develop/exposureRepair'
-import { flush, loadFile, keepFile, restoreLibrary } from '../platform/storage'
+import { flush, loadFile, keepFile, knownPresets, restoreLibrary } from '../platform/storage'
 import { desktop, type Source, type MemoryProfile } from '../platform/desktop'
 import { gpuInfo } from '../engine/gpu'
 import { exportStats } from '../engine/workerClient'
@@ -117,7 +117,6 @@ import { generationActions } from '../features/generation/shortcuts'
 import Culling from '../features/library/CullingDialog.tsx'
 
 import { NewProject } from '../features/library/NewProject'
-import { projectRow } from '../features/library/homeProjects'
 import { ProjectHome, SearchTools, projectTitle } from '../features/library/ProjectHome'
 import { MissingOriginal } from '../features/library/MissingOriginal'
 import './windows.css'
@@ -613,7 +612,6 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       }
       try {
         await flush()
-        if (separate && library.active) await desktop?.project?.('stats', { summaries: stats() })
         desktop!.finishClose(true)
       } catch {
         desktop!.finishClose(confirm(tr('本次项目改动未保存成功。仍要退出吗？')))
@@ -663,12 +661,6 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     setTool('hand')
     setZen(false)
   }
-  function stats() {
-    return library.projects.filter(p => !p.summary).map(p => {
-      const { edited, exported } = projectRow(p)
-      return { id: p.id, edited, exported }
-    })
-  }
   const exportId = separate && exportTask && exportTask.kind !== 'done' ? exportTask.projectId : undefined
   useEffect(() => {
     if (!separate || !desktop?.exportOwner) return
@@ -688,7 +680,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       // Allow recovery from an unwritable initial directory.
       if (action !== 'directory') await flush()
       const photos = action === 'example' ? await samples() : undefined
-      const response = await desktop.project(action, { id, value, photos, summaries: stats() })
+      const response = await desktop.project(action, { id, value, photos, presetRevision: knownPresets() })
       if (response?.snapshot) {
         s.replaceLibrary(restoreLibrary(response.snapshot))
         if (action !== 'migrate') enterProject()
@@ -1862,7 +1854,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           cancel={() => { creation.finish(); setCreation(undefined) }}
           browse={async () => (await desktop?.project?.('browse'))?.directory}
           create={async name => {
-            const result = await desktop?.project?.('create', { name, photos: creation.photos, summaries: stats() })
+            const result = await desktop?.project?.('create', { name, photos: creation.photos, presetRevision: knownPresets() })
             if (!result?.snapshot) return false
             creation.finish(restoreLibrary(result.snapshot))
             setCreation(undefined)

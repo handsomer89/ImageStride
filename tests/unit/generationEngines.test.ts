@@ -312,3 +312,69 @@ test('旧引擎维持可用直到新目录安装后通过设备测试，取消�
   await assert.rejects(fs.stat(first.python), { code: 'ENOENT' })
   await manager.close()
 })
+
+for (const interrupted of [false, true])
+test((interrupted ? '清理中断' : '安装损坏') + '后只修复有收据的新位置，设备测试通过前保留旧引擎', async t => {
+  const { activate, receipt, retired } = await import('../../desktop/generation/runtime.cjs')
+  const { layout } = await import('../../desktop/uninstall/engine.cjs')
+  const { base, home } = await setup(t)
+  const root = join(base, 'new'), next = join(root, 'engines'), pack = rows[0]
+  await fs.mkdir(home)
+  await fs.mkdir(next, { recursive: true })
+  const install = (dir: string) => activate(dir, pack, new AbortController().signal, writeRuntime)
+  const first = await install(home)
+  const broken = await install(next)
+  const target = installation(next, pack)
+  await fs.unlink(broken.python)
+  const extra = 'ComfyUI/models/weights.bin'
+  await fs.mkdir(dirname(join(target, extra)), { recursive: true })
+  await fs.writeFile(join(target, extra), 'user model')
+  await fs.writeFile(join(first.root, 'personal.py'), 'user code')
+  let downloads = 0
+  const manager = createEngines({ base: root, previous: base, rows: [pack], extract, layout: layout(packs[0]),
+    notify() {}, transport() {
+      ++downloads
+      return { status: 200, body: Readable.from([source(pack.id)]) }
+    } })
+  t.after(() => manager.close())
+  const reinstall = (confirm, probe = assert.fail) => manager.reinstall(pack.id, pack.id, confirm, probe)
+  await reinstall((_, folder, bytes, repair) => {
+    assert.equal(folder, target)
+    assert.ok(repair)
+    assert.equal(bytes, pack.bytes)
+    return false
+  })
+  assert.ok(await fs.stat(join(target, receipt)))
+  await assert.rejects(manager.remove(pack.id, undefined, false, assert.fail, assert.fail), /存储管理/)
+  await fs.rename(join(target, receipt), join(target, 'private'))
+  await assert.rejects(reinstall(assert.fail), /目录发生变化/)
+  assert.equal(await fs.readFile(join(target, extra), 'utf8'), 'user model')
+  await fs.rename(join(target, 'private'), join(target, receipt))
+  await assert.rejects(reinstall(async () => {
+    await fs.rename(target, target + '.away')
+    await fs.mkdir(target)
+    return true
+  }), /目录发生变化/)
+  await fs.rmdir(target)
+  await fs.rename(target + '.away', target)
+  assert.equal(manager.resolve(pack.id).python, first.python)
+  assert.equal(downloads, 0)
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    await fs.chmod(target, 0o555)
+    try { await assert.rejects(reinstall(() => true), /权限/) }
+    finally { await fs.chmod(target, 0o755) }
+    assert.equal(manager.resolve(pack.id).python, first.python)
+  }
+  // Simulate interrupted cleanup between receipt retirement and payload removal.
+  if (interrupted) await fs.rename(join(target, receipt), join(target, retired))
+  await assert.rejects(reinstall(() => true, () => { throw Error('probe') }), /probe/)
+  assert.equal(manager.resolve(pack.id).python, first.python)
+  assert.equal(await fs.readFile(first.python, 'utf8'), 'inert')
+  const leftovers = (await fs.readdir(next)).find(name => name.includes('.preserved-'))
+  assert.equal(await fs.readFile(join(next, leftovers!, extra), 'utf8'), 'user model')
+  await reinstall((_, folder, bytes) => folder === target && bytes === 0, runtime => runtime.python === broken.python)
+  assert.equal(downloads, 1)
+  assert.equal(manager.resolve(pack.id).python, broken.python)
+  assert.deepEqual(await manager.previous(), [])
+  assert.equal(await fs.readFile(join(first.root, 'personal.py'), 'utf8'), 'user code')
+})

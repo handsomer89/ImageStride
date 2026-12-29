@@ -26,13 +26,16 @@ function settings(db, library) {
   const assets = new Map()
   const body = { ...personal, projects: [] }
   mapAssets(body, key => {
-    if (isAssetId(key)) {
-      const value = lookup.get(key)?.payload
-      ensure(assetId(digest(value)) === key)
-      assets.set(key, value)
-    }
+    if (isAssetId(key)) assets.set(key, null)
     return key
   })
+  // Validate outside the optional-preview visitor: an archive migration
+  // cannot silently drop an unreadable preview that is still referenced.
+  for (const key of assets.keys()) {
+    const value = lookup.get(key)?.payload
+    ensure(assetId(digest(value)) === key)
+    assets.set(key, value)
+  }
   const { projects: ignored, ...result } = expandTransfer({ ...body, editAssetsV1: [...assets] })
   return result
 }
@@ -119,11 +122,16 @@ function copyRows(source, target, project, profile) {
   })
 }
 
-async function migrate({ source, index, folder, destinations, summaries, commit }) {
+async function migrate({ source, index, folder, destinations, progress, commit }) {
   const profile = path.dirname(index.location())
   const header = index.prepare('SELECT content FROM catalog WHERE id=1')
   const before = header.get().content
   const headerDigest = digest(before)
+  const total = index.prepare("SELECT json_array_length(content,'$.projects') n FROM catalog WHERE id=1").get().n
+  ensure(Number.isInteger(total))
+  if (total) progress?.(0, total)
+  const changes = index.prepare('PRAGMA data_version')
+  const version = changes.get().data_version
   const { library } = readCatalog(source.db)
   const globals = settings(source.db, library)
   const projects = []
@@ -164,16 +172,20 @@ async function migrate({ source, index, folder, destinations, summaries, commit 
         throw error
       }
     }
-    const { edited, exported } = summaries.find(s => s.id === project.id) ?? {}
-    projects.push({ ...plan, expected, edited, exported, id: project.id,
+    const { edited, exported } = require('./stats.cjs').count(project.photos)
+    const stamp = fs.lstatSync(plan.file, { bigint: true })
+    projects.push({ ...plan, stamp, expected, edited, exported, id: project.id,
       name: project.name, count: project.photos.length, trashed: !!project.trashed })
+    progress?.(projects.length, total)
     await new Promise(resolve => setImmediate(resolve))
   }
   transaction(index, () => {
-    ensure(before === header.get().content)
+    ensure(before === header.get().content && changes.get().data_version === version)
     const save = index.prepare('UPDATE migration_v1 SET expected=? WHERE id=?')
     for (const row of projects) {
-      ensure(fs.existsSync(row.file))
+      const now = fs.lstatSync(row.file, { bigint: true })
+      ensure(now.isFile() && now.nlink === 1n && ['dev', 'ino', 'birthtimeNs', 'size', 'mtimeNs']
+        .every(key => now[key] === row.stamp[key]))
       save.run(JSON.stringify({ ...row.expected, header: headerDigest }), row.id)
     }
     commit(projects, globals, library.active)

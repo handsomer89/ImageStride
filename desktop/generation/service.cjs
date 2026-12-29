@@ -484,11 +484,12 @@ function createGeneration({
       const target = device() === 'cpu' ? 'cpu' : edition
       const blocked = unavailable(hardware, target)
       if (blocked) throw Error(blocked)
-      await engines.reinstall(target, edition, async (pack, folder, bytes) => {
+      await engines.reinstall(target, edition, async (pack, folder, bytes, repair) => {
         const answer = await dialog.showMessageBox(win, {
           type: 'question', title: tr('存储管理'),
           message: tr('重装生成引擎并在验证后清理旧引擎？'),
-          detail: [pack.name, folder, tr('仅下载引擎 · {0} MiB', Math.ceil(bytes / 2 ** 20))].join('\n'),
+          detail: [pack.name, folder, repair && tr('将先清理新位置中已确认的损坏引擎文件。'),
+            tr('仅下载引擎 · {0} MiB', Math.ceil(bytes / 2 ** 20))].filter(Boolean).join('\n'),
           buttons: [tr('取消'), tr('重新安装')], defaultId: 0, cancelId: 0, noLink: true,
         })
         if (answer.response !== 1 || closed) return false

@@ -1,6 +1,8 @@
 {
   "存储管理": "Storage",
   "清理": "Clear",
+  "将先清理新位置中已确认的损坏引擎文件。": "Only recognized files from the damaged installation at the new location will be cleared first.",
+  "请在存储管理中重新安装并验证新引擎，旧引擎仍可使用。": "Reinstall and verify the new engine in Storage. The old engine is still available.",
   "重新安装": "Reinstall",
   "旧生成引擎": "Previous engine",
   "旧缓存": "Old cache",

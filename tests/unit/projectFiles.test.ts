@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process'
+import { lock } from '../../desktop/projects/format.cjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
@@ -496,4 +498,167 @@ test('尚未迁移旧库时直接打开外部项目，后续拆分仍保留两�
   assert.equal(again.find(active).file, path)
   const result = await again.open(path)
   assert.deepEqual(result.presets, [added, ...presets])
+})
+
+test('升级只运行一次，自动迁移到可写安装根 projects，直接显示回收站及修图和导出统计', async t => {
+  const { base, seed, profile, file, index } = await fixture(t)
+  const root = join(base, 'ImageStride')
+  const install = join(root, 'app')
+  await mkdir(install, { recursive: true })
+  await seed()
+  await rename(file, file + '.offline')
+  const options = { root, install, windows: true, profile, documents: base }
+  const ws = openWorkspace(options, raw)
+  const progress = []
+  try {
+    await ws.upgrade((done, total) => progress.push([done, total]))
+    assert.deepEqual(progress, [[0, 2], [1, 2], [2, 2]])
+    assert.equal(ws.find('a').file, join(root, 'projects', '相册.isproject'))
+    assert.equal(ws.find('b').trashed, 1)
+    const snapshot = ws.loadTransfer('workspace')
+    assert.equal(snapshot.active, '')
+    assert.deepEqual(snapshot.projects.map(p => [p.summary.count, p.summary.edited, p.summary.exported]),
+      [[2, 2, 1], [1, 1, 0]])
+    assert.deepEqual(snapshot.presets, [])
+    assert.equal(query(index, 'SELECT * FROM photos').length, 3)
+  } finally { await ws.close() }
+  const next = openWorkspace(options, raw)
+  try {
+    await next.upgrade(assert.fail)
+    assert.equal((await readdir(join(root, 'projects'))).length, 2)
+  } finally { await next.close() }
+})
+
+test('新目标被占用时不静默改盘、不循环报错，旧库可打开，自选目录后手动重试', async t => {
+  const { base, seed, profile, folder, index } = await fixture(t)
+  const root = join(base, 'ImageStride'), install = join(root, 'app')
+  await mkdir(install, { recursive: true })
+  await writeFile(join(root, 'projects'), 'user file')
+  await seed()
+  const options = { root, install, windows: true, profile, documents: base }
+  const ws = openWorkspace(options, raw)
+  try {
+    await assert.rejects(ws.upgrade())
+    assert.equal(ws.info().directory, join(root, 'projects'))
+    assert.equal(query(index, 'SELECT * FROM project_index_v1').length, 0)
+    assert.equal((await ws.openLegacy('a')).active, 'a')
+  } finally { await ws.close() }
+  const next = openWorkspace(options, raw)
+  try {
+    await next.upgrade(assert.fail)
+    assert.ok(next.info().legacy)
+    next.directory(folder)
+    await next.split()
+    assert.equal(next.find('a').file, join(folder, '相册.isproject'))
+    assert.equal(await readFile(join(root, 'projects'), 'utf8'), 'user file')
+  } finally { await next.close() }
+})
+
+test('旧库任一预设素材损坏或提交前项目被替换都不发布半套索引', async t => {
+  const { seed, index, open, close } = await fixture(t)
+  await seed()
+  const db = new DatabaseSync(index)
+  const damage = db.prepare('UPDATE edit_assets SET payload=? WHERE payload=?')
+  assert.equal(damage.run('bad', 'private-LUT').changes, 1)
+  const ws = open()
+  await assert.rejects(ws.upgrade())
+  assert.equal(query(index, 'SELECT * FROM project_index_v1').length, 0)
+  damage.run('private-LUT', 'bad')
+  db.close()
+  await assert.rejects(ws.split(done => {
+    if (done === 2) {
+      const path = query(index, "SELECT file FROM migration_v1 WHERE id='a'")[0].file
+      const changed = new DatabaseSync(path)
+      changed.exec('DELETE FROM catalog')
+      changed.close()
+    }
+  }))
+  assert.equal(query(index, 'SELECT * FROM project_index_v1').length, 0)
+  assert.equal(query(index, 'SELECT * FROM photos').length, 3)
+  await close(ws)
+  const retry = open()
+  await retry.split()
+  assert.equal(retry.find('a').edited, 2)
+})
+
+test('空锁可恢复，活锁跨进程互斥，异常退出可重开，未知和被替换的锁不删除', async t => {
+  const { base } = await fixture(t)
+  const file = join(base, '锁.isproject'), marker = file + '.lock'
+  await writeFile(file, 'project')
+  await writeFile(marker, '')
+  const child = () => spawnSync(process.execPath, ['-e',
+    "require('./desktop/projects/format.cjs').lock(process.argv[1]);process.exit(0)", file], { timeout: 5000 })
+  const guard = lock(file)
+  assert.throws(() => lock(file))
+  assert.match(child().stderr.toString(), /locked/)
+  guard.release()
+  assert.equal(child().status, 0)
+  const recovered = lock(file)
+  if (process.platform !== 'win32') {
+    await rename(marker, marker + '.away')
+    await writeFile(marker, 'unrelated')
+    assert.throws(recovered.assertCurrent)
+  }
+  recovered.release()
+  if (process.platform === 'win32') await writeFile(marker, 'unrelated')
+  assert.throws(() => lock(file))
+  assert.equal(await readFile(marker, 'utf8'), 'unrelated')
+  assert.equal(await readFile(file, 'utf8'), 'project')
+})
+
+test('修改、导出、删除后按已保存记录更新摘要，索引写入中断后只恢复待提交项', async t => {
+  const { open, close, index } = await fixture(t)
+  const ws = open()
+  ws.suggest(undefined, '统计')
+  const originals = [0, 1].map(n => ({ id: 'summer-' + n, name: n + '.png', thumb, edit: {}, exported: false }))
+  const { active } = await ws.createDraft('统计', originals)
+  const current = ws.loadTransfer()
+  const [a,b] = current.projects[0].photos
+  const photos = [{ ...a, edit: { values: { contrast: 3 } }, exported: true }, b]
+  const db = new DatabaseSync(index)
+  db.exec("CREATE TRIGGER stop BEFORE UPDATE ON project_index_v1 BEGIN SELECT RAISE(ABORT,'stop'); END;")
+  await ws.saveDelta({ deltaV2: true, full: false, revision: current.revisionV2,
+    packet: { active, projects: [{ ...current.projects[0], photos: [photos[0]] }] } })
+  assert.equal(ws.find(active).edited, 0)
+  db.exec('DROP TRIGGER stop')
+  db.close()
+  await close(ws)
+  const next = open()
+  const summary = () => {
+    const { count, edited, exported } = next.find(active)
+    return [count, edited, exported]
+  }
+  assert.deepEqual(summary(), [2, 1, 1])
+  assert.equal(query(index, 'SELECT * FROM pending_stats_v1').length, 0)
+  await next.open(next.find(active).file)
+  const packet = next.loadTransfer()
+  packet.projects[0].photos.shift()
+  packet.projects[0].current = b.id
+  await next.saveTransfer(packet)
+  assert.deepEqual(summary(), [1, 0, 0])
+  await next.exportOwner(active, [b.id])
+  next.suggest(undefined, '另一个')
+  await next.createDraft('另一个', [])
+  next.recordExports(active, [b.id, b.id])
+  assert.deepEqual(summary(), [1, 0, 1])
+})
+
+test('进程在首个项目验证后退出，重启复用已验证文件且只发布一次索引', async t => {
+  const { seed, index, open, profile, base } = await fixture(t)
+  await seed()
+  const options = { profile, root: profile, documents: join(base, '文档'), install: join(base, 'app') }
+  const child = spawnSync(process.execPath, ['-e', `
+    const ws = require('./desktop/projects/workspace.cjs').openWorkspace(JSON.parse(process.argv[1]), { rawExtensions: [] })
+    ws.upgrade(done => { if (done === 1) process.exit(42) })
+  `, JSON.stringify(options)], { timeout: 15000 })
+  assert.equal(child.status, 42, child.stderr.toString())
+  assert.equal(query(index, 'SELECT * FROM project_index_v1').length, 0)
+  const [{ file, token }] = query(index, 'SELECT * FROM migration_v1')
+  const before = digest(await readFile(file))
+  const again = open()
+  await again.upgrade()
+  assert.equal(again.find('a').token, token)
+  assert.equal(digest(await readFile(file)), before)
+  assert.equal(again.loadTransfer().projects.length, 2)
+  assert.equal(query(index, 'SELECT * FROM photos').length, 3)
 })

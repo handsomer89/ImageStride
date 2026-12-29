@@ -1,4 +1,5 @@
 import { writeFile } from 'node:fs/promises'
+import { build } from 'esbuild'
 import { join } from 'node:path'
 import { defineConfig } from 'vite'
 import { viteSingleFile } from 'vite-plugin-singlefile'
@@ -9,6 +10,17 @@ export default defineConfig({
   base: './',
   plugins: [
     viteSingleFile(),
+    {
+      name: 'imagestride-project-stats',
+      apply: (_, env) => env.mode === 'desktop',
+      async writeBundle({ dir }) {
+        // Bundle just the editor's actual edit predicate for Electron's main process.
+        await build({
+          stdin: { contents: "export { blank, modified } from './src/core/model.ts'", resolveDir: process.cwd() },
+          outfile: join(dir!, 'modified.cjs'), platform: 'node', bundle: true, minify: true,
+        })
+      },
+    },
     {
       name: 'imagestride-help-version',
       configureServer(server) {

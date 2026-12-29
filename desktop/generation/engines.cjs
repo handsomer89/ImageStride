@@ -14,7 +14,7 @@ const reserve = 512 * 1024 ** 2
 
 // Only the main process supplies dependencies. Unit fixtures use tiny archives
 // and a local extractor. Each authorized byte count covers a fixed set of files.
-function createEngines({ base, previous = base, resources, notify, rows = packs, transport, extract }) {
+function createEngines({ base, previous = base, resources, notify, rows = packs, transport, extract, layout }) {
   const home = path.join(localPath(base), 'engines')
   const legacy = previous !== base && path.join(localPath(previous), 'engines')
   const downloads = path.join(home, 'downloads')
@@ -204,7 +204,10 @@ function createEngines({ base, previous = base, resources, notify, rows = packs,
   }
   async function remove(device, preferred, archiveOnly, confirm, release) {
     const current = slot(device, preferred)
-    const { pack, files, owner } = current
+    const { pack, files, owner, destination } = current
+    if (!archiveOnly && current.old?.runtime &&
+        (destination.blocked || destination.damaged || destination.retired || destination.runtime))
+      throw Error('请在存储管理中重新安装并验证新引擎，旧引擎仍可使用。')
     if (archiveOnly ? !files.some(({ archive }) => archive.file || archive.partial) : !owner) throw Error('没有可清理的专用文件。')
     return task(device, current, 'removing', async (signal) => {
       const base = current.old?.runtime ? legacy : home
@@ -245,10 +248,25 @@ function createEngines({ base, previous = base, resources, notify, rows = packs,
       await scan()
       if (!legacy || !rows.some(row => row.id === edition)) throw Error('请选择有效的生成设备。')
       const { old, pack, destination, received, bundled } = slot(device, edition)
-      if (!old?.runtime || pack.id !== edition || destination.damaged || destination.blocked)
+      if (!old?.runtime || pack.id !== edition || destination.blocked)
         throw Error('引擎目录发生变化，请重新检查。')
       const bytes = destination.runtime || bundled ? 0 : pack.bytes - received
-      if (!(await confirm(pack, home, bytes)) || closed) return
+      const repair = destination.damaged || !!destination.retired
+      if (!(await confirm(pack, installation(home, pack), bytes, repair)) || closed) return
+      const { removeEngine } = require('../uninstall/engine.cjs')
+      if (repair) {
+        // Only a matching receipt and the pinned package inventory authorize
+        // cleanup. Retirement is resumable, and activate preserves leftovers.
+        await task(device, slot(device, edition), 'removing', async () => {
+          const fresh = await inventory(home, pack)
+          const owner = destination.owner ?? destination.retired
+          if (fresh.runtime || (fresh.owner ?? fresh.retired) !== owner ||
+              (await inventory(legacy, pack)).runtime?.seal !== old.runtime.seal)
+            throw Error('引擎目录发生变化，请重新检查。')
+          await removeEngine(home, pack, layout, owner)
+        })
+        if (closed) return
+      }
       const runtime = await install(device, edition, { approved: { edition, bytes }, replacing: old.owner })
       if (!runtime || closed) return
       const result = await task(device, slot(device, edition), 'probing', signal => validate(runtime, signal))
@@ -256,7 +274,7 @@ function createEngines({ base, previous = base, resources, notify, rows = packs,
       const refreshed = slot(device, edition)
       if (refreshed.destination.runtime?.seal !== runtime.seal) throw Error('引擎目录发生变化，请重新检查。')
       await task(device, refreshed, 'removing', () =>
-        require('../uninstall/engine.cjs').removeEngine(legacy, pack, undefined, old.owner))
+        removeEngine(legacy, pack, layout, old.owner))
       return runtime
     },
     resolve,

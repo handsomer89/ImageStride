@@ -1,4 +1,4 @@
-// Exercise the editor's real legacy catalog path, including both confirmations.
+// Exercise the editor's real legacy catalog path, including automatic migration and confirmed archive release.
 // All files are test-owned and only native pickers/confirmation responses are stubbed.
 import assert from 'node:assert/strict'
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
@@ -10,8 +10,7 @@ import { blank } from '../../src/core/model.ts'
 import { expect, session, workspace } from './session.mjs'
 
 const ctx = await workspace('migration')
-const directory = join(ctx.work, 'Projects')
-await mkdir(directory)
+let directory, files
 await mkdir(ctx.profile, { recursive: true })
 const index = join(ctx.profile, 'library.sqlite3')
 const legacy = openLibrary(index, { rawExtensions: [] })
@@ -32,7 +31,7 @@ try {
     const edit = blank()
     edit.values.exposure = 0.25 + i
     const photo = { ...imported, thumb: 'data:image/png;base64,' + data.toString('base64'),
-      width: png.width, height: png.height, edit, favorite: true, exported: false }
+      width: png.width, height: png.height, edit, favorite: true, exported: i === 1 }
     projects.push({ id: 'project-' + i, name, current: photo.id, photos: [photo] })
   }
   await legacy.saveDelta({ deltaV2: true, full: true, packet: {
@@ -47,24 +46,32 @@ function remaining() {
 }
 
 let expected
-await session({ ...ctx, startAtHome: true }, async ({ app, page, btn, choose, screenshot, digest, openDevelop }) => {
+await session({ ...ctx, startAtHome: true }, async ({ app, page, btn, screenshot, digest, openDevelop }) => {
   const home = page.locator('.project-home')
-  await expect(home.locator('article')).toHaveCount(2)
-  await choose([directory])
-  await btn('默认项目目录', home).click()
-  await expect(btn('默认项目目录', home)).toHaveAttribute('title', directory)
+  await expect(home.locator('article').filter({ hasText: /海岸|晨光/ })).toHaveCount(2)
+  await expect(btn('迁移旧项目', home)).toHaveCount(0)
+  const snapshot = await page.evaluate(() => window.imageStride.load('workspace'))
+  assert.equal(snapshot.active, '')
+  assert.ok(snapshot.projectFiles.standby && snapshot.projectFiles.archive)
+  assert.deepEqual(snapshot.projects.map(p => [p.summary.count, p.summary.edited, p.summary.exported]),
+    [[1, 1, 0], [1, 1, 1]])
+  assert.ok(snapshot.projects.every(p => !p.photos.length))
+  assert.ok(await page.evaluate(() => !performance.getEntriesByType('resource').some(r => r.name.includes('/photo/'))))
+  directory = snapshot.projectFiles.directory
+  const db = new DatabaseSync(index, { readOnly: true })
+  try { files = db.prepare('SELECT file FROM project_index_v1 ORDER BY rowid').all().map(row => row.file) }
+  finally { db.close() }
+  assert.equal(files.length, 2)
+  assert.ok(files.every(file => file.startsWith(directory) && file.endsWith('.isproject')))
+  await expect(home.locator('article').filter({ hasText: '已修 1 张' })).toHaveCount(2)
   await screenshot('migration')
   await app.evaluate(({ dialog }) => {
-    const responses = [0, 1, 0, 1]
+    const responses = [0, 1]
     dialog.showMessageBox = async (_win, options) => {
       if (options.defaultId !== 0 || options.cancelId !== 0) throw Error(options.detail)
       return { response: responses.shift() }
     }
   })
-  await btn('迁移旧项目', home).click()
-  await expect(btn('迁移旧项目', home)).toBeVisible()
-  assert.deepEqual(await readdir(directory), [])
-  await btn('迁移旧项目', home).click()
   await expect(btn('释放旧库空间', home)).toBeVisible()
   await screenshot('release-archive')
   assert.equal(remaining(), 2)
@@ -83,15 +90,16 @@ await session({ ...ctx, startAtHome: true }, async ({ app, page, btn, choose, sc
   await btn('释放旧库空间').click()
   await expect(btn('释放旧库空间')).toHaveCount(0)
   assert.equal(remaining(), 0)
-  assert.equal((await readdir(directory)).filter(name => name.endsWith('.isproject')).length, 2)
+  assert.ok((await readdir(directory)).filter(name => name.endsWith('.isproject')).length >= 2)
 })
 await session(ctx, async ({ page, digest }) => {
   await expect(page.locator('.isv-meta')).toContainText('晨光.png')
   await expect.poll(digest).toBe(expected)
   assert.equal(await page.evaluate(async () => (await window.imageStride.load()).presets[0].name), '午后')
 })
-const moved = directory + '-moved'
-await rename(directory, moved)
+const moved = join(ctx.work, 'moved')
+await mkdir(moved)
+for (const [i, file] of files.entries()) await rename(file, join(moved, names[i] + '.isproject'))
 await session({ ...ctx, startAtHome: true }, async ({ page, digest, choose, btn, screenshot }) => {
   const home = page.locator('.project-home')
   await expect(home.getByText('项目文件缺失', { exact: true })).toHaveCount(2)
@@ -105,4 +113,4 @@ await session({ ...ctx, startAtHome: true }, async ({ page, digest, choose, btn,
   await expect.poll(digest).toBe(expected)
 })
 for (const [i, name] of names.entries()) assert.deepEqual(await readFile(join(ctx.work, name + '.png')), originals[i])
-console.log('旧库迁移、确认与取消、释放空间、项目切换、重开像素和个人预设通过')
+console.log('旧库自动迁移、首页修图和导出统计、确认与取消、释放空间、项目切换、重开像素和个人预设通过')

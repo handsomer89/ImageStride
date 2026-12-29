@@ -49,8 +49,10 @@ ImageStride 由 Electron 管理本机文件、窗口和计算进程，React 工�
 ## 文件和项目
 
 - [桌面工作区](../desktop/projects/workspace.cjs)用 `library.sqlite3` 管理本机索引、回收站与个人预设。每份 [`.isproject`](../desktop/projects/format.cjs) 保存一个项目的照片索引、修图参数、缩略图、素材及图层母版。
+- 首页统计复用编辑器的 `modified` 判断，后续只比较变动的照片。跨库写入被中断时，由待提交记录和项目头版本恢复摘要。
+- [全局预设](../desktop/projects/presets.cjs)按顺序分行存储，LUT 和成对预览按摘要去重。传输版本与项目独立，切换项目时复用已确认的预设。
 - 普通启动进入[项目主页](../src/features/library/ProjectHome.tsx)，只展示索引摘要并按需读取可见封面，不恢复上次项目会话，也不解码原片。用户选择示例后才创建练习项目。打开或切换项目时核对目标身份，读取所选项目并释放旧会话。项目文件离线或损坏时保留索引供定位。
-- [旧库迁移](../desktop/projects/migration.cjs)逐项目复制，核对清单、原片记录、缩略图和素材摘要，全部成功后事务提交新索引。保留旧表供恢复，显式确认后才复核并释放。备份使用 SQLite 快照，普通编辑沿用按照片增量写入。
+- 首次升级时自动执行[旧库迁移](../desktop/projects/migration.cjs)，逐项目复制，核对清单、原片记录、缩略图和素材摘要，全部成功后事务提交新索引。保留旧表供恢复，显式确认后才复核并释放。备份使用 SQLite 快照，普通编辑沿用按照片增量写入。
 - 首页导入在找到有效照片后显示[新建项目](../src/features/library/NewProject.tsx)。[主进程](../desktop/projects/destinations.cjs)按原生来源推导建议位置和名称，确认后独占创建文件。RAW 先尝试低分辨率解码用于识别，精修和成片使用完整解码结果。普通追加从提交时的最新项目读取目标列表，避免覆盖同时完成的导出标记。设置中的主题色只传给工作区与辅助图形，成片计算不依赖主题。
 - [照片信息](../desktop/photo-info.cjs)响应用户主动查看，按已授权的照片 ID 读取文件大小与有限 JPEG EXIF 字段。RAW 复用现有解码元数据。镜头、日期等补充信息不写入项目，不提取 GPS、作者或机身序列号。
 - [图库缩略图](../desktop/thumbnails.cjs)在桌面端按需读取。项目打开时只传递当前会话的 `stride://editor/thumbnail/` 地址。照片进入可视区后，[缩略图组件](../src/features/library/Thumbnail.tsx)才请求图像。主进程按照片 ID 读取 SQLite，最近访问的压缩数据最多保留 64 张或 4 MiB。虚拟副本可复用地址，移除最后一份引用后使地址失效。

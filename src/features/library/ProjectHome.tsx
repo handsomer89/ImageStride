@@ -463,6 +463,7 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onSe
                       <small>
                         {p.summary?.missing
                           ? tr('项目文件缺失')
+                          : p.summary?.legacy ? tr('旧库项目')
                           : !count
                             ? tr('空项目')
                             : !edited && !exported

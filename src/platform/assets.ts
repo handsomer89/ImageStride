@@ -26,7 +26,7 @@ export type ChangePacket = {
   deltaV2: true
   revision?: string
   full: boolean
-  globals?: Pick<Library, 'presets' | 'presetEdition'>
+  presetRows?: { positions: number[]; length: number }
   packet: AssetTransfer
 }
 
@@ -35,6 +35,17 @@ export type ChangePacket = {
 // Membership/order changes require a complete set for thumbnail ownership,
 // orphan collection, redo links and trash. Common edits send only dirty rows.
 function changes(previous: Library, next: Library) {
+  if (!previous.projects.length && !next.projects.length) {
+    const positions: number[] = []
+    const removed = previous.presets.filter((preset, i) => preset !== next.presets[i])
+    const presets = next.presets.filter((preset, i) => {
+      if (preset === previous.presets[i]) return false
+      positions.push(i)
+      return true
+    })
+    return { packet: { ...next, presets }, removed: { ...previous, presets: removed },
+      presetRows: { positions, length: next.presets.length } }
+  }
   if (previous.presets !== next.presets || previous.projects.length !== next.projects.length) return
   const removed: Photo[] = []
   const projects = []
@@ -53,7 +64,8 @@ function changes(previous: Library, next: Library) {
     }
     projects.push({ ...project, photos })
   }
-  return { packet: { ...next, projects, presets: [] }, removed }
+  return { packet: { ...next, projects, presets: [] },
+    removed: { ...previous, projects: [{ ...previous.projects[0], photos: removed }], presets: [] } }
 }
 
 function countAssets(library: Library, counts: Map<string, number>, amount: number) {
@@ -65,7 +77,7 @@ function countAssets(library: Library, counts: Map<string, number>, amount: numb
 
 // Contents are immutable strings already held by the live editor. Keep a map
 // only for the last acknowledged snapshot, never for the entire undo history.
-export function createAssetSession() {
+export function createAssetSession(lazyPreviews = false) {
   let committed = new Map<string, string>()
   let savedPhotos = new Set<string>()
   let previous: Library | undefined
@@ -83,7 +95,9 @@ export function createAssetSession() {
   function restore({ revisionV2, ...packet }: AssetTransfer & { revisionV2?: string }) {
     revision = revisionV2
     const live = new Map<string, string>()
-    const library = validatePreviews(expandTransfer(packet, live))
+    const library = expandTransfer(packet, live)
+    // The preset shelf validates preview pairs when displayed or exported.
+    if (!lazyPreviews) validatePreviews(library)
     remember(library, live)
     return library
   }
@@ -121,11 +135,11 @@ export function createAssetSession() {
     const manifest = missing.size ? mapAssets(compact, (v) => live.get(v) ?? v) : compact
     const packet = { ...manifest, editAssetsV1 }
     const diff = new Map<string, number>()
-    if (patch && (committed.size || live.size) && patch.removed.length) {
-      countAssets({ ...patch.packet, projects: [{ ...patch.packet.projects[0], photos: patch.removed }] }, diff, -1)
+    if (patch && (committed.size || live.size)) {
+      countAssets(patch.removed, diff, -1)
       countAssets(patch.packet, diff, 1)
     }
-    if (sendDelta) revision = await sendDelta({ deltaV2: true, revision, full: !patch, packet })
+    if (sendDelta) revision = await sendDelta({ deltaV2: true, revision, full: !patch, packet, presetRows: patch?.presetRows })
     else {
       await send(packet)
       revision = undefined
