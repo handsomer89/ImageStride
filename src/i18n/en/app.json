@@ -302,8 +302,6 @@
   "共享预览图格式不正确。": "Invalid shared preview format.",
   "请在预设共享库中选择预设。": "Choose a preset in the preset Hub.",
   "预设名称与共享库索引不一致。": "Preset name differs from the Hub index.",
-  "请在工作流共享库中选择工作流。": "Choose a workflow in the workflow Hub.",
-  "工作流名称与共享库索引不一致。": "Workflow name differs from the Hub index.",
   "请在 ImageStride 桌面版中管理共享库。": "Manage the Hub in ImageStride for desktop.",
   "请在 ImageStride 桌面版中使用排行榜。": "View rankings in ImageStride for desktop.",
   "色温": "Temperature",

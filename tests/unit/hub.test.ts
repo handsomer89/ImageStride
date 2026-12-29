@@ -27,7 +27,6 @@ const req = { kind: 'preset', id: row.id, version: row.version, digest: row.sha2
 test('共享口令仅指向明确的资源类型、条目和版本，拒绝旧口令和外部链接', () => {
   for (const [prefix, kind] of [
     ['P', 'preset'],
-    ['W', 'workflow'],
     ['M', 'model'],
   ] as const) {
     const code = 'IS2.' + prefix + '.light-01.2'
@@ -37,11 +36,11 @@ test('共享口令仅指向明确的资源类型、条目和版本，拒绝旧�
   }
   for (const code of [
     'IS1.P.a.1',
-    'IS2.W.a.0',
+    'IS2.P.a.0',
     'IS2.M.a.0001',
-    'IS2.W.https://example.org.1',
-    'IS2.W../x.2',
-    'IS2.X.a.1',
+    'IS2.P.https://example.org.1',
+    'IS2.P../x.2',
+    'IS2.W.a.1',
     'IS2.P.a.1?x',
     'IS2.P.a.1000000',
   ])
@@ -61,7 +60,7 @@ test('共享索引按版本区分，忽略远端 URL 和可执行字段，拒绝
   assert(!('command' in item))
   assert(!('url' in item))
   assert.throws(() => parseHubIndex(index([row, row]), 'preset'))
-  assert.throws(() => parseHubIndex(index(), 'workflow'))
+  assert.throws(() => parseHubIndex(index(), 'model'))
   for (const changes of [
     { id: '../name' },
     { version: '1' },
@@ -116,8 +115,6 @@ test('固定 GitHub 地址、同次请求合并、索引失效保留缓存、离
   reply = payload + '\n'
   await assert.rejects(service.read(req), /校验/)
   reply = payload
-  await service.read({ ...req, kind: 'workflow' })
-  assert(requests.at(-1)?.endsWith('/workflows/light-01/2.isflow'))
   await service.read({ ...req, preview: true })
   assert(requests.at(-1)?.endsWith('/presets/light-01/2.preview.json'))
 })
@@ -140,7 +137,8 @@ test('桥接拒绝任意路径、模型二进制和超限的响应流', async (t
     { ...req, id: '../bad' },
     { ...req, kind: 'model' },
     { ...req, url: 'https://other.example/' },
-    { kind: 'workflow', refresh: 1 },
+    { ...req, kind: 'workflow' },
+    { kind: 'preset', refresh: 1 },
   ])
     await assert.rejects(service.read(bad))
   assert.equal(requests, 0)
@@ -183,7 +181,7 @@ test('多仓库独立索引，口令带已保存的来源，恢复默认不会�
   assert.equal(custom.length, 1)
 })
 
-test('未配置服务时只写本地，按来源、库、版本隔离，下载去重且点赞评分可修改、可撤销', async (t) => {
+test('未配置服务时只写本地，按来源、版本隔离，下载去重且点赞评分可修改、可撤销', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'imagestride-rank-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   let calls = 0
@@ -221,7 +219,6 @@ test('未配置服务时只写本地，按来源、库、版本隔离，下载�
     liked: true,
     myRating: 5,
   })
-  assert.deepEqual((await hub.stats({ ...list, kind: 'workflow' })).rows, {})
   await hub.configure({ action: 'save', kind: 'preset', name: '另一个', url: 'https://example.com/two' })
   assert.deepEqual((await hub.stats(list)).rows, {})
   await hub.configure({ action: 'reset', kind: 'preset' })
@@ -323,15 +320,15 @@ test('社区数据和本机数据分开，标识仅用于指定服务，正文�
   )
   const { id, name, url } = (await hub.configure()).sources.find((s) => s.id === 'cloudflare')
   const configure = (stats: string) =>
-    hub.configure({ action: 'save', kind: 'workflow', name, id, url, stats })
+    hub.configure({ action: 'save', kind: 'preset', name, id, url, stats })
   await configure('https://stats.example.com')
-  const list = { action: 'list', kind: 'workflow', source: id, keys: ['sky.1'] }
+  const list = { action: 'list', kind: 'preset', source: id, keys: ['sky.1'] }
   const scores = await hub.stats(list)
   assert.equal(scores.mode, 'community')
   assert.deepEqual(scores.rows['sky.1'], remote)
   const command = { action: 'rate', id: 'sky', version: 1, value: 4 }
-  await hub.stats({ kind: 'workflow', source: id, ...command })
-  assert.equal(sends[0].url, 'https://stats.example.com/v2/workflow?items=sky.1')
+  await hub.stats({ kind: 'preset', source: id, ...command })
+  assert.equal(sends[0].url, 'https://stats.example.com/v2/preset?items=sky.1')
   assert.equal(sends[0].body, undefined)
   assert.deepEqual(JSON.parse(sends[1].body!), command)
   assert.match(sends[0].token, /^[a-f0-9]{64}$/)

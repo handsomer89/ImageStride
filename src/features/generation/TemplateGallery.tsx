@@ -1,8 +1,6 @@
 import { locale, tr } from '../../i18n/index'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
-import { Check, FileText, Heart, KeyRound, Search, Trash2, X } from 'lucide-react'
-import { parseHubCode } from '../../core/hub'
-import { ShareCode } from '../hub/HubDialog'
+import { Check, FileText, Heart, Search, Trash2, X } from 'lucide-react'
 import { PreviewPair } from '../presets/PreviewPair'
 import ToolExample from './ToolExample'
 import { examples } from './examples'
@@ -68,7 +66,7 @@ type Props = {
   favorite: (entry: Entry) => void
   select: (entry: Entry) => void
   remove: (entry: Entry) => void
-  hub: (initialCode?: string) => void
+  importFile: () => void
   close: () => void
 }
 
@@ -82,15 +80,12 @@ export default function TemplateGallery({
   favorite,
   select,
   remove,
-  hub,
+  importFile,
   close,
 }: Props) {
   const [tab, setTab] = useState<Tab>('所有')
   const [query, search] = useState('')
   const [highlight, preview] = useState(current?.key)
-  // Pin the source explicitly. Hovering another card on the way to the
-  // copy button must never change the code the user is about to share.
-  const [shared, pin] = useState(current?.key)
   const results = useRef<HTMLDivElement>(null)
   const [near, setNear] = useState<Set<string>>(() => new Set())
   const input = useRef<HTMLInputElement>(null)
@@ -98,10 +93,8 @@ export default function TemplateGallery({
   const [pending, ask] = useState<Entry>()
   const [error, warn] = useState('')
   const rows = useMemo(() => filterEntries(entries, prefs, tab, query), [entries, prefs, tab, query])
-  const code = parseHubCode(query.trim())?.kind === 'workflow' ? query.trim() : undefined
   const active = rows.find((row) => row.key === highlight) ?? rows[0]
   const pair = usePair(previews, active)
-  const source = rows.find((row) => row.key === shared && row.code)
   const enabled = (row: Entry) => !noSource || row.workflow.mode === 'draw'
   useLayoutEffect(() => {
     results.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
@@ -139,7 +132,6 @@ export default function TemplateGallery({
     if (!pending) return
     try {
       remove(pending)
-      if (shared === pending.key) pin(undefined)
       cancelRemoval()
       input.current?.focus()
     } catch (e) {
@@ -165,10 +157,7 @@ export default function TemplateGallery({
     }
     const buttons = [...results.current!.querySelectorAll<HTMLButtonElement>('.gw-gallery-item:enabled')]
     if (target === input.current) {
-      if (key === 'Enter' && code) {
-        event.preventDefault()
-        hub(code)
-      } else if (key === 'Enter' && query.trim() && rows.length === 1 && enabled(rows[0])) {
+      if (key === 'Enter' && query.trim() && rows.length === 1 && enabled(rows[0])) {
         event.preventDefault()
         select(rows[0])
       } else if (key === 'ArrowDown') {
@@ -226,7 +215,7 @@ export default function TemplateGallery({
             <input
               type="search"
               aria-label={tr('搜索工作流')}
-              placeholder={tr('搜索工作流或粘贴口令')}
+              placeholder={tr('搜索工作流')}
               autoFocus
               value={query}
               ref={input}
@@ -286,17 +275,6 @@ export default function TemplateGallery({
                         </small>
                       </span>
                     </button>
-                    {row.code && (
-                      <button
-                        aria-label={tr('查看「{0}」共享口令', name)}
-                        title={tr('查看并复制共享口令')}
-                        aria-pressed={source === row}
-                        className="gw-gallery-code"
-                        onClick={() => pin(source === row ? undefined : row.key)}
-                      >
-                        <KeyRound size={13} />
-                      </button>
-                    )}
                     <div className="gw-gallery-actions">
                       <button
                         aria-label={tr('收藏工作流「{0}」', name)}
@@ -324,18 +302,16 @@ export default function TemplateGallery({
             ) : (
               <div className="gw-gallery-empty">
                 <p role="status">
-                  {code
-                    ? tr('已识别工作流口令')
-                    : query
-                      ? tr('未找到相关工作流')
-                      : tab === '所有'
-                        ? tr('还没有工作流。可以保存当前设置，也可以导入工作流。')
-                        : tab === '收藏'
-                          ? tr('点工作流旁的爱心即可收藏')
-                          : tr('还没有使用过的工作流')}
+                  {query
+                    ? tr('未找到相关工作流')
+                    : tab === '所有'
+                      ? tr('还没有工作流。可以保存当前设置，也可以导入工作流。')
+                      : tab === '收藏'
+                        ? tr('点工作流旁的爱心即可收藏')
+                        : tr('还没有使用过的工作流')}
                 </p>
-                <button onClick={() => hub(query.trim())}>{code ? tr('预览工作流') : tr('导入工作流')}</button>
-                {!code && tab !== '所有' && <button onClick={() => reset('所有')}>{tr('查看所有')}</button>}
+                <button onClick={importFile}>{tr('导入工作流')}</button>
+                {tab !== '所有' && <button onClick={() => reset('所有')}>{tr('查看所有')}</button>}
               </div>
             )}
           </div>
@@ -367,12 +343,6 @@ export default function TemplateGallery({
             </div>
           )}
         </div>
-        {source?.code && (
-          <div className="gw-source-code">
-            <span title={displayName(source)}>{displayName(source)} {tr('· 原版口令')}</span>
-            <ShareCode key={source.code} code={source.code} />
-          </div>
-        )}
         {pending && (
           <dialog
             ref={confirmation}

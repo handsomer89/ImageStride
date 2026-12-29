@@ -20,12 +20,12 @@ export function catalog(items: SavedWorkflow[]): Entry[] {
     const info = item.starter ? details[item.starter] : undefined
     const description = info?.description ?? ''
     const hint = mode === 'fill' ? regionActions[regionTaskOf(item.workflow)] : modes[mode]
-    // Index built-in labels in both languages. Keep imported names, prompts
-    // and codes literal, even when they happen to match a built-in string.
+    // Index built-in labels in both languages. Keep imported names and
+    // prompts literal, even when they happen to match a built-in string.
     const labels: string[] = [hint, modes[mode], regions[region]]
     if (info) labels.push(name, prompt, info.keywords, description)
     const search = normalize(
-      [name, prompt, item.code, ...labels, ...labels.map((text) => translate('en-US', text))].join(' '),
+      [name, prompt, ...labels, ...labels.map((text) => translate('en-US', text))].join(' '),
     )
     return { ...item, key: name, description, example: info?.example, hint, search }
   })

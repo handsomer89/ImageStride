@@ -33,7 +33,7 @@ declare global {
 const transport = `
   const probe = window.hubProbe = {
     calls: [], fail: false, imports: [], reads: [], updates: [], statsCalls: [], parts: [], batches: [], rankings: [],
-    active: {preset:'cloudflare', workflow:'cloudflare', model:'official'},
+    active: {preset:'cloudflare', model:'official'},
   }
   const custom = '0123456789abcdef'
   const sources = [
@@ -65,7 +65,6 @@ const transport = `
     {...base, id:'studio', title:'棚拍柔光', category:'灯光', tags:['暖调','电影胶片']},
     {...base, id:'night', title:'夜景', category:'风光', author:'River',
       description:'<b>暗部</b>', tags:['星空'], previewSha256:undefined},
-    {...base, kind:'workflow', id:'studio', title:'工作室换景'},
     {...base, kind:'model', id:'matte', title:'精细抠图', modelId:'matte', previewSha256:undefined},
     {...base, kind:'model', id:'unknown', title:'未收录模型', modelId:'unknown', previewSha256:undefined},
   ]
@@ -79,7 +78,6 @@ const transport = `
     }))
     Object.assign(rows[0],{beforeSha256:'a'.repeat(64), afterSha256:'b'.repeat(64)})
     rows[2999].previewSha256 = undefined
-    if (kind === 'workflow') rows[2999].id = 'studio'
     rows.push({...rows[2999],version:1,title:'早期版本'})
     catalogs.set(kind,rows)
     return rows
@@ -198,7 +196,6 @@ const transport = `
         return {text:JSON.stringify({before:jpeg, after:jpeg})}
       }
       if (kind === 'preset' && probe.fail) throw Error('内容校验失败')
-      if (kind === 'workflow' && probe.fail) await new Promise(resolve => { probe.release = resolve })
       return {text:probe[kind](entry.title)}
     },
   }
@@ -208,29 +205,24 @@ const fixture = `
   import { createRoot } from 'react-dom/client'
   import '/src/app/studio.css'
   import { serializePreset } from '/src/core/presetFiles'
-  import { saveWorkflow, defaults } from '/src/engine/generation/workflow'
   import { LocalPresetImport } from '/src/features/editor/PresetFiles'
   import HubDialog from '/src/features/hub/HubDialog'
   window.hubProbe.preset = name => serializePreset({name, values:{exposure:0.3}})
-  window.hubProbe.workflow = name => saveWorkflow({...defaults, name})
   function Host() {
     const [kind, show] = useState()
     const outer = useRef(null)
     useLayoutEffect(() => { outer.current.showModal() }, [])
     const add = (...values) => window.hubProbe.imports.push(values.join('|'))
     return <dialog ref={outer} aria-label="外层" onCancel={() => add('cancel')} onKeyDown={() => add('key')}>
-      {['preset','workflow','model'].map(k => <button key={k} onClick={() => show(k)}>{k}</button>)}
+      {['preset','model'].map(k => <button key={k} onClick={() => show(k)}>{k}</button>)}
       {kind && <HubDialog kind={kind} close={() => show(undefined)}
-        localImport={kind === 'preset' ? <LocalPresetImport
+        localImport={kind === 'preset' && <LocalPresetImport
           add={rows => rows.map(row => row.preset)}
-          done={text => { add('local', text); show(undefined) }} /> :
-          kind === 'workflow' && <button onClick={() => add('local')}>从文件导入</button>}
-        initialCode={kind === 'workflow' ? 'IS2.W.studio.1' : undefined}
+          done={text => { add('local', text); show(undefined) }} />}
         onPreset={(preset,code,folder) => {
           if (window.hubProbe.rejectSave) throw Error('本机保存失败')
           add(preset.name, code, folder, !!preset.preview)
         }}
-        onWorkflow={(flow,code,preview) => add(flow.name, code, !!preview)}
         onModel={add} />}
     </dialog>
   }
@@ -264,8 +256,8 @@ test('共享库 · 普通搜索仅列最新版，指定口令锁定类型、编�
   await expect(selected).toHaveText('夜景')
   await expect(page.locator('.hub-detail p')).toHaveText('<b>暗部</b>')
   await expect(page.locator('.hub-detail b')).toHaveCount(0)
-  await search.fill('IS2.W.studio.1')
-  await expect(page.getByText(/这是工作流口令/)).toBeVisible()
+  await search.fill('IS2.M.matte.1')
+  await expect(page.getByText(/这是模型口令/)).toBeVisible()
   await search.fill('IS2.P.natural-skin.3')
   await expect(page.getByText(/没有口令指定的版本/)).toBeVisible()
   await search.fill('IS2.P.natural-skin.01')
@@ -385,51 +377,35 @@ test('导入预设 · 离线且没有缓存也可读取本地文件并修正错�
 })
 
 test('共享库 · 搜索框保留原生粘贴，带口令按 Esc 只关闭当前窗口', async ({ page }) => {
-  await page.getByText('workflow', { exact: true }).click()
+  await page.getByText('preset', { exact: true }).click()
   const search = page.getByLabel('搜索共享库')
   await expect(search).toBeFocused()
-  await expect(search).toHaveValue('IS2.W.studio.1')
+  await search.fill('IS2.P.natural-skin.1')
   const nativePaste = await search.evaluate((input) => {
     const clipboardData = new DataTransfer()
-    clipboardData.setData('text/plain', 'IS2.W.another.1')
+    clipboardData.setData('text/plain', 'IS2.P.night.1')
     return input.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }))
   })
   expect(nativePaste).toBe(true)
   await search.press('Escape')
-  await expect(page.getByRole('dialog', { name: '导入工作流' })).toHaveCount(0)
+  await expect(page.getByRole('dialog', { name: '导入预设' })).toHaveCount(0)
   await expect(page.getByRole('dialog', { name: '外层' })).toBeVisible()
   expect(await page.evaluate(() => window.hubProbe.imports)).toEqual([])
 })
 
-test('共享库 · 关闭后忽略工作流下载，明确导入后回传预览，模型只打开管理入口', async ({ page }) => {
-  const open = page.getByText('workflow', { exact: true })
-  await open.click()
-  const dialog = page.getByRole('dialog', { name: '导入工作流' })
-  await expect(dialog.getByText('工作流共享库')).toBeVisible()
-  await expect(dialog.getByRole('button', { name: '从文件导入' })).toBeVisible()
-  await expect(page.getByLabel('搜索共享库')).toHaveValue('IS2.W.studio.1')
-  await page.evaluate(() => { window.hubProbe.fail = true })
-  await dialog.getByText('下载到本地').click()
-  await expect.poll(() => page.evaluate(() => window.hubProbe.calls)).toContain('workflow:studio')
-  await page.getByLabel('关闭共享库').click()
-  await page.evaluate(() => {
-    window.hubProbe.fail = false
-    window.hubProbe.release()
-  })
-  await open.click()
-  await dialog.getByText('下载到本地').click()
+test('共享库 · 模型只打开管理入口', async ({ page }) => {
   await page.getByText('model', { exact: true }).click()
   await expect(page.locator('.hub-list button')).toHaveCount(1)
   await expect(page.getByLabel('共享库来源')).toHaveCount(0)
   await expect(page.getByLabel('共享库排序')).toHaveCount(0)
   await expect(page.locator('.hub-feedback')).toHaveCount(0)
   await page.getByText('前往模型管理').click()
-  expect(await page.evaluate(() => window.hubProbe.imports)).toEqual(['工作室换景|IS2.W.studio.1|true', 'matte'])
-  expect(await page.evaluate(() => window.hubProbe.updates)).toEqual(['workflow/cloudflare/studio.1/download/true'])
+  expect(await page.evaluate(() => window.hubProbe.imports)).toEqual(['matte'])
+  expect(await page.evaluate(() => window.hubProbe.statsCalls)).toEqual([])
 })
 
 const groupSource = '0123456789abcdef'
-test('共享库 · 两个官方镜像可独立切换，官方口令沿用当前镜像且保留指定版本', async ({ page }) => {
+test('共享库 · 两个官方镜像可切换，官方口令沿用当前镜像且保留指定版本', async ({ page }) => {
   await page.setViewportSize({ width: 820, height: 490 })
   await page.evaluate(() => {
     window.hubProbe.officialOnly = true
@@ -462,49 +438,31 @@ test('共享库 · 两个官方镜像可独立切换，官方口令沿用当前�
   await page.getByRole('button', { name: '下载到本地' }).click()
   expect(await page.evaluate(() => window.hubProbe.updates)).toEqual(['preset/cloudflare/natural-skin.1/download/true'])
   expect(await page.evaluate(() => window.hubProbe.imports)).toEqual(['原版肤色|IS2.P.natural-skin.1|人像|true'])
-  await page.getByText('workflow', { exact: true }).click()
-  await expect(code).toHaveValue('IS2.W.studio.1')
-  await expect(source).toHaveValue('cloudflare')
-  await expect(page.getByRole('slider', { name: '前后对比' })).toBeVisible()
-  expect(await page.evaluate(() => window.hubProbe.reads.filter((s) => s.startsWith('workflow/')))).toEqual([
-    'workflow/cloudflare/index', 'workflow/cloudflare/studio',
-  ])
-  await source.selectOption('official')
-  await expect(source).toHaveValue('official')
-  await expect(code).toHaveValue('IS2.W.studio.1')
-  expect(await page.evaluate(() => window.hubProbe.active)).toEqual({
-    preset: 'cloudflare', workflow: 'official', model: 'official',
-  })
 })
 
-test('共享库 · 已选 GitHub 时预设和工作流只请求该源的目录、预览和文件', async ({ page }) => {
+test('共享库 · 已选 GitHub 时预设只请求该源的目录、预览和文件', async ({ page }) => {
   await page.evaluate(() => {
     window.hubProbe.active.preset = 'official'
-    window.hubProbe.active.workflow = 'official'
     window.hubProbe.hold = 'sources'
   })
   const source = page.getByLabel('共享库来源')
   const code = page.getByLabel('共享口令')
-  for (const kind of ['preset', 'workflow']) {
-    await page.getByText(kind, { exact: true }).click()
-    if (kind === 'preset') {
-      await expect.poll(() => page.evaluate(() => typeof window.hubProbe.resume)).toBe('function')
-      expect(await page.evaluate(() => window.hubProbe.reads)).toEqual([])
-      await page.evaluate(() => window.hubProbe.resume())
-      await page.getByLabel('搜索共享库').fill('IS2.P.natural-skin.1')
-    }
-    await expect(source).toHaveValue('official')
-    await expect(code).toHaveValue(kind === 'preset' ? 'IS2.P.natural-skin.1' : 'IS2.W.studio.1')
-    await page.getByRole('button', { name: '刷新' }).click()
-    await expect(page.getByRole('slider', { name: '前后对比' })).toBeVisible()
-    await expect(page.getByLabel('共享库排序')).toHaveCount(0)
-    await expect(page.locator('.hub-feedback, .hub-metric, .hub-feedback-note')).toHaveCount(0)
-    await page.getByRole('button', { name: '下载到本地' }).click()
-    await expect(page.locator('.hub-dialog')).toHaveCount(0)
-  }
+  await page.getByText('preset', { exact: true }).click()
+  await expect.poll(() => page.evaluate(() => typeof window.hubProbe.resume)).toBe('function')
+  expect(await page.evaluate(() => window.hubProbe.reads)).toEqual([])
+  await page.evaluate(() => window.hubProbe.resume())
+  await page.getByLabel('搜索共享库').fill('IS2.P.natural-skin.1')
+  await expect(source).toHaveValue('official')
+  await expect(code).toHaveValue('IS2.P.natural-skin.1')
+  await page.getByRole('button', { name: '刷新' }).click()
+  await expect(page.getByRole('slider', { name: '前后对比' })).toBeVisible()
+  await expect(page.getByLabel('共享库排序')).toHaveCount(0)
+  await expect(page.locator('.hub-feedback, .hub-metric, .hub-feedback-note')).toHaveCount(0)
+  await page.getByRole('button', { name: '下载到本地' }).click()
+  await expect(page.locator('.hub-dialog')).toHaveCount(0)
   const state = await page.evaluate(() => window.hubProbe)
   expect(state.reads.every((id) => id.includes('/official/'))).toBe(true)
-  expect(state.imports).toEqual(['原版肤色|IS2.P.natural-skin.1|人像|true', '工作室换景|IS2.W.studio.1|true'])
+  expect(state.imports).toEqual(['原版肤色|IS2.P.natural-skin.1|人像|true'])
   expect(state.statsCalls).toEqual([])
 })
 
@@ -583,7 +541,7 @@ test('共享库 · 口令绑定来源，临时定位不改默认，不使用同�
   await search.clear()
   await expect(title).toHaveText('小组自然肤色')
   expect(await page.evaluate(() => window.hubProbe.active)).toEqual({
-    preset: groupSource, workflow: 'cloudflare', model: 'official',
+    preset: groupSource, model: 'official',
   })
   await page.getByRole('button', { name: '恢复默认' }).click()
   await expect(title).toHaveText('自然肤色')
@@ -951,34 +909,6 @@ test('共享库分页 · 快速搜索丢弃迟到详情，预览超时仍只下�
   expect(state.calls).toEqual(['preview:item-2', 'preset:item-2'])
   expect(state.imports).toEqual(['样例2|IS2.P.item-2.2|人像|false'])
   expect(state.parts.filter((s) => s.endsWith('/search'))).toHaveLength(1)
-})
-
-test('共享库分页 · 工作流关闭后中止详情后续读取，快速下载复用未完成的预览', async ({ page }) => {
-  await page.evaluate(() => {
-    window.hubProbe.paged = true
-    window.hubProbe.hold = 'page'
-  })
-  const open = page.getByText('workflow', { exact: true })
-  await open.click()
-  const download = page.getByText('下载到本地')
-  await download.click()
-  await expect.poll(() => page.evaluate(() => window.hubProbe.parts)).toContain('cloudflare/page125')
-  await page.getByLabel('关闭共享库').click()
-  await page.evaluate(() => {
-    window.hubProbe.resume()
-    window.hubProbe.hold = 'preview'
-  })
-  await open.click()
-  await page.getByLabel('搜索共享库').fill('IS2.W.item-2999.2')
-  await expect(page.getByLabel('共享口令')).toHaveValue('IS2.W.item-2999.2')
-  await download.click()
-  await expect.poll(() => page.evaluate(() => window.hubProbe.calls)).toContain('preview:item-2999')
-  await page.evaluate(() => window.hubProbe.resume())
-  await expect(page.locator('.hub-dialog')).toHaveCount(0)
-  const state = await page.evaluate(() => window.hubProbe)
-  expect(state.calls.sort()).toEqual(['preview:item-2999', 'workflow:item-2999'])
-  expect(state.imports).toEqual(['样例2999|IS2.W.item-2999.2|true'])
-  expect(state.updates).toEqual(['workflow/cloudflare/item-2999.2/download/true'])
 })
 
 test('共享库分页 · 自建源新版使用社区分页排行，旧版普通统计按 24 条取数', async ({ page }) => {

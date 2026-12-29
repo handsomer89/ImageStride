@@ -50,7 +50,7 @@ function publicLookup(name, options, callback) {
 // The desktop constructs these parameters. A custom endpoint may have a
 // directory prefix but cannot add query fields or forward the bearer token.
 function pagedStats(endpoint) {
-  if (!/\/v2\/(?:preset|workflow)$/.test(endpoint.pathname)) return false
+  if (!endpoint.pathname.endsWith('/v2/preset')) return false
   const query = endpoint.search
   if (query.startsWith('?items=')) {
     const keys = query.slice(7).split(',')

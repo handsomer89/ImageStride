@@ -32,9 +32,8 @@ test('所有、收藏、最近共用本地列表，六个初始工作流都有�
   }
 })
 
-test('统一搜索同名导入、别名、多词和口令，文件不误用初始工作流的示例', () => {
-  const code = 'IS2.W.window-light.1'
-  const item = importedWorkflow(initial, { ...workflows[0], prompt: '自定义 50mm' }, code)
+test('统一搜索同名导入、别名和多词，文件不误用初始工作流的示例', () => {
+  const item = importedWorkflow(initial, { ...workflows[0], prompt: '自定义 50mm' })
   const entries = catalog([item, ...initial])
   const prefs = preferences(null, entries)
   const search = (query: string) => filterEntries(entries, prefs, '所有', query)
@@ -46,7 +45,6 @@ test('统一搜索同名导入、别名、多词和口令，文件不误用初�
   const mine = search('自然光 ５０ＭＭ')
   assert.equal(mine.length, 1)
   assert.equal(mine[0].example, undefined)
-  assert.deepEqual(search(code), mine)
   assert.equal(JSON.stringify(remember(prefs, mine[0].key)).includes('50mm'), false)
 })
 
@@ -71,7 +69,7 @@ test('收藏和最近只保留库中有效条目，去重并保持最近十二�
 })
 
 test('删除任意本地工作流仅清理对应记录，保留同名副本和编辑中的对象，支持清空后重开', () => {
-  const copy = importedWorkflow(initial, workflows[0], 'IS2.W.window-light.1')
+  const copy = importedWorkflow(initial, workflows[0])
   const items = [...initial, copy]
   const entries = catalog(items)
   const before = structuredClone(items)
@@ -91,10 +89,9 @@ test('删除任意本地工作流仅清理对应记录，保留同名副本和�
   assert.deepEqual(readLibrary(writeLibrary(current.items)), [])
   for (const row of starters) {
     assert.deepEqual(startWorkflow({ mode: row.workflow.mode, initialTemplate: row.key }), row.workflow)
-    const restored = importedWorkflow([], row.workflow, 'IS2.W.photo-edit.1')
+    const restored = importedWorkflow([], row.workflow)
     const result = catalog(readLibrary(writeLibrary([restored])))
     assert.equal(result[0].key, row.key)
-    assert.equal(result[0].code, 'IS2.W.photo-edit.1')
     assert.equal(result[0].starter, undefined)
   }
 })

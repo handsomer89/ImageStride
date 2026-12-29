@@ -1,5 +1,5 @@
 // Shared by Electron before caching and the renderer before displaying any library entry.
-const prefix = { preset: 'P', workflow: 'W', model: 'M' }
+const prefix = { preset: 'P', model: 'M' }
 const idPattern = /^[a-z][a-z0-9-]{0,47}$/
 const digestPattern = /^[a-f0-9]{64}$/
 export function hubCode({ kind, id, version, source }) {
@@ -40,6 +40,7 @@ export function parseHubIndex(text, kind) {
   if (text.length > 16 * 1024 * 1024) throw Error('共享索引过大。')
   const root = JSON.parse(text)
   if (
+    !Object.hasOwn(prefix, kind) ||
     !root ||
     root.format !== 'ImageStrideHub' ||
     root.version !== 1 ||
@@ -101,7 +102,7 @@ function parseRows(rows, kind, mode = 'legacy') {
 export function parseHubPart(root, kind, part) {
   const format = { start: 'ImageStrideDirectory', page: 'ImageStridePage', search: 'ImageStrideSearch' }
   if (
-    (kind !== 'preset' && kind !== 'workflow') ||
+    kind !== 'preset' ||
     !Object.hasOwn(format, part) ||
     !root ||
     root.kind !== kind ||

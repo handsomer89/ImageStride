@@ -128,7 +128,7 @@
 Windows 新导入的图层超过长边 2048 或 256 万像素时，工程使用小预览，原尺寸 PNG 保存在同一数据库的 `layer_masters_v1` 表。自定义背景照片长边超过 1600 像素也保存原尺寸副本。PNG 不带原素材的元数据。最高 6400 万像素且长边不超过 16384。低分辨率素材无法自动恢复丢失的细节，建议直接导入高清原图。
 
 [存储线程](../desktop/layer-masters.cjs)按内容去重，载入和保存时校验数据，保留隐藏图层和停用的背景。为了支持撤销，运行期间不会回收刚删除的层。关闭项目时按已保存内容检查引用并回收，SQLite 可复用空闲页，数据库文件大小不一定立即变化。
-- [本机工作流库](../src/features/generation/workflowLibrary.ts)最多保存 64 个工作流，包含尚未删除的 6 个基础款。完整清单和来源口令以一条 `localStorage` 记录写入。[工作流预览](../src/features/generation/workflowPreviews.ts)另存在 IndexedDB 的 `ImageStride-workflow-previews` 中，同一版本口令共用一对图。删除最后一份对应工作流后清理这项预览。缓存受限时保留已保存的配方和口令，新导入的预览仍可在当前窗口查看。导出的 `.isflow` 包含提示词、模型方案、采样和选区类型等参数，不携带预览图、原片、参考图、定位坐标、手绘蒙版、本机路径或权重。分享前请检查提示词。
+- [本机工作流库](../src/features/generation/workflowLibrary.ts)最多保存 64 个工作流，包含尚未删除的 6 个基础款。清单写入一条 `localStorage` 记录，保留旧条目的本地标识与内嵌图片。[工作流预览](../src/features/generation/workflowPreviews.ts)可按旧标识从 IndexedDB 的 `ImageStride-workflow-previews` 读取，同一标识共用一对图。导出的 `.isflow` 包含提示词、模型方案、采样和选区类型等参数，不携带预览图、原片、参考图、定位坐标、手绘蒙版、本机路径或权重。分享前请检查提示词。
 
 ## 项目以外的本机数据
 

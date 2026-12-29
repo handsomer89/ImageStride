@@ -4,7 +4,6 @@ import examples from '../../src/assets/presetPreviews.json' with { type: 'json' 
 import {
   importedWorkflow,
   readLibrary,
-  workflowCode,
   workflowLimit,
   writeLibrary,
 } from '../../src/features/generation/workflowLibrary.ts'
@@ -15,32 +14,15 @@ const workflow = startWorkflow({ mode: 'background' })
 const code = 'IS2.W.scene-studio.1'
 const preview = { before: examples.before, after: Object.values(examples.after)[0] }
 
-test('六个初始条目导出时对应共享库原版，本机硬件档位不改变口令，编辑指令或参数则隐藏', () => {
-  const local = readLibrary(writeLibrary(readLibrary(null)))
-  const ids = ['natural-light', 'replace', 'flowers', 'studio', 'extend', 'background']
-  for (const [i, item] of local.entries()) {
-    const draft = { ...item.workflow, variant: 'turbo4' as const, resolution: 768 as const }
-    assert.equal(workflowCode(item, draft), 'IS2.W.' + ids[i] + '.1')
-    assert.equal(workflowCode(item, { ...draft, prompt: '场景改成草地。' }), undefined)
-    assert.equal(workflowCode(item, { ...draft, negative: '新限制' }), undefined)
-    assert.equal(workflowCode(item, { ...draft, blend: 67 }), undefined)
-    assert.equal(workflowCode({ workflow: item.workflow }, item.workflow), undefined)
-  }
-  const imported = importedWorkflow(local, workflow, code, preview)
-  assert.equal(workflowCode(imported, imported.workflow), code)
-  assert.equal(workflowCode(imported, { ...imported.workflow, prompt: '自定义内容' }), undefined)
-  assert.equal(workflowCode(imported, { ...imported.workflow, resolution: 512 }), undefined)
-  assert.equal(workflowCode(undefined, workflow), undefined)
-})
-
-test('共享库工作流重开按口令取图，文件仍为纯参数版本 1，普通文件没有口令或示例', async () => {
-  const shared = importedWorkflow([], workflow, code, preview)
+test('旧记录保留本机预览键和内嵌图，导出的版本 1 文件与新导入项只含参数', async () => {
+  const legacy = { file: saveWorkflow(workflow), code, preview }
+  const [shared] = readLibrary(JSON.stringify({ items: [legacy] }))
+  assert.deepEqual(shared, { workflow, code, preview })
   const personal = importedWorkflow([shared], workflow)
   const saved = writeLibrary([shared, personal])
-  assert.doesNotMatch(saved, /data:image|preview/)
   const reopened = readLibrary(saved)
   assert.deepEqual(reopened, [
-    { workflow, code },
+    shared,
     { workflow: { ...workflow, name: '影棚布景 (2)' } },
   ])
   const reader = createPreviewReader(async (codes) => new Map(codes.map((key) => [key, preview])))
@@ -52,19 +34,18 @@ test('共享库工作流重开按口令取图，文件仍为纯参数版本 1，
   await Promise.resolve()
   assert.equal(reader.get(code), undefined)
   const [stored, file] = JSON.parse(saved).items
-  assert.equal(stored.file, saveWorkflow(workflow))
+  assert.deepEqual(stored, legacy)
   assert.equal(JSON.parse(stored.file).version, 1)
   assert.doesNotMatch(stored.file + file, /data:image|IS2\.|preview/)
   assert.deepEqual(readWorkflow(file), personal.workflow)
   assert.throws(() => writeLibrary([{ workflow: { ...workflow, preview } as typeof workflow }]))
 })
 
-test('不接受旧口令、其他类别、外部图片地址和损坏记录，保留仍可读取的工作流', () => {
+test('预览键或图片受损时仍可读取有效的工作流参数', () => {
   const file = saveWorkflow(workflow)
   const external = { before: 'file:///private.jpg', after: 'https://example.invalid/preview.jpg' }
   for (const bad of ['IS1.legacy', 'IS2.P.summer.1', 'IS2.W.scene-studio.0', 'https://example.invalid']) {
-    assert.deepEqual(importedWorkflow([], workflow, bad, preview), { workflow })
-    assert.equal(writeLibrary([{ workflow, code: bad, preview }]), JSON.stringify({ items: [file] }))
+    assert.deepEqual(readLibrary(JSON.stringify({ items: [{ file, code: bad, preview }] })), [{ workflow }])
   }
   const items = [null, 1, 'bad file', { file: '{' }, { file, code, preview: external }, file, { starter: '__proto__' }]
   const safe = readLibrary(JSON.stringify({ items }))
@@ -74,17 +55,16 @@ test('不接受旧口令、其他类别、外部图片地址和损坏记录，�
   assert.throws(() => writeLibrary(Array(65).fill({ workflow })), /64/)
 })
 
-test('64 条工作流清单可同时容纳初始六条、共享库 21 条和 37 条本地记录，不受预览容量影响', () => {
+test('64 条本机记录兼容初始工作流、旧预览键和长指令', () => {
   const initial = readLibrary(null)
-  const shared = Array.from({ length: 21 }, (_, i) => ({
-    workflow: { ...workflow, name: '共享场景 ' + i },
-    code: 'IS2.W.scene-' + i + '.1',
-    preview,
+  const cached = Array.from({ length: 21 }, (_, i) => ({
+    workflow: { ...workflow, name: '旧场景 ' + i },
+    code: 'IS2.W.scene-' + i + '.1.0123456789abcdef',
   }))
   const local = Array.from({ length: 37 }, (_, i) => ({
     workflow: { ...workflow, name: '本地场景 ' + i, prompt: '光'.repeat(1800), negative: '暗'.repeat(700) },
   }))
-  const rows = [...initial, ...shared, ...local]
+  const rows = [...initial, ...cached, ...local]
   assert.equal(rows.length, workflowLimit)
   const encoded = writeLibrary(rows)
   assert.ok(encoded.length * 2 < 300 * 1024)
@@ -92,13 +72,13 @@ test('64 条工作流清单可同时容纳初始六条、共享库 21 条和 37 
   const stored = readLibrary(encoded)
   assert.equal(stored.length, 64)
   assert.deepEqual(stored.at(-1), local.at(-1))
-  assert.equal(stored.filter((row) => row.code).length, shared.length)
+  assert.equal(stored.filter((row) => row.code).length, cached.length)
   assert.ok(!stored.some((row) => row.preview))
-  const deleted = stored.filter((row) => row.code !== shared[0].code)
+  const deleted = stored.filter((row) => row.code !== cached[0].code)
   assert.equal(readLibrary(writeLibrary(deleted)).length, 63)
 })
 
-test('滚动会跳过过期的预览请求，晚到的结果不能覆盖同口令重新载入的图片', async () => {
+test('滚动会跳过过期的预览请求，晚到的结果不能覆盖同一键重新载入的图片', async () => {
   const started = Promise.withResolvers<void>()
   const blocked = Promise.withResolvers<void>()
   const latest = Promise.withResolvers<void>()

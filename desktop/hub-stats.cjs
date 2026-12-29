@@ -104,8 +104,7 @@ async function identity(folder, source) {
 }
 
 async function validate(input) {
-  if (!input || !['preset', 'workflow'].includes(input.kind) || Array.isArray(input))
-    throw Error('无效的排名请求。')
+  if (!input || input.kind !== 'preset' || Array.isArray(input)) throw Error('无效的排名请求。')
   const { kind, source, id, version, action, value } = input
   if (action === 'rank') {
     const { order, catalog, after, include } = input

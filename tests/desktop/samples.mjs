@@ -173,7 +173,6 @@ await session(ctx, async ({ app, page, btn, panel, openDevelop, digest, screensh
   const gw = page.getByRole('dialog', { name: '生成工作流', exact: true })
   const picker = btn('选择工作流', gw)
   const gallery = gw.locator('.gw-gallery')
-  const flows = page.locator('.hub-dialog[data-kind="workflow"]')
   await picker.click()
   await expect(gallery.locator('.gw-gallery-item')).toHaveCount(6)
   await page.keyboard.press('Escape')
@@ -181,10 +180,7 @@ await session(ctx, async ({ app, page, btn, panel, openDevelop, digest, screensh
   for (const name of ['Light', 'Studio', 'Flower']) {
     const filename = name + '.isflow'
     const { workflow } = JSON.parse(await text(filename))
-    await btn('导入', gw.locator('.gw-shelf')).click()
-    await expect(btn('从文件导入', flows)).toBeEnabled()
-    await flows.getByLabel('工作流文件').setInputFiles(file(filename))
-    await expect(flows).toHaveCount(0)
+    await gw.getByLabel('工作流文件').setInputFiles(file(filename))
     await expect(picker).toHaveText(workflow.name + ' (2)')
     await expect(gw.getByLabel('生成指令')).toHaveValue(workflow.prompt)
     await expect(gw.getByLabel('生成分辨率')).toHaveValue(String(workflow.resolution))

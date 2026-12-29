@@ -4,7 +4,7 @@
 
 A desktop photo editor for photographers who want natural-looking portraits, precise color grading, and efficient batch retouching. Editing and AI processing run locally, and original photos stay untouched.
 
-[Download](https://github.com/handsomer89/ImageStride/releases/latest) · [User guide](public/help/index.html) (Chinese) · [Presets and workflows](https://github.com/handsomer89/ImageStride-Hub)
+[Download](https://github.com/handsomer89/ImageStride/releases/latest) · [User guide](public/help/index.html) (Chinese) · [Preset and model Hub](https://github.com/handsomer89/ImageStride-Hub)
 
 ![ImageStride photo editing workspace](docs/assets/windows/editor.png)
 
@@ -12,7 +12,7 @@ A desktop photo editor for photographers who want natural-looking portraits, pre
 
 - **Photo editing:** RAW and common image formats, exposure, white balance, color mixing, RGB and luminance curves, LUTs, native RAW decoding, and high-precision 16-bit processing with PNG/TIFF export.
 - **Portrait retouching:** AI face and pose detection, skin retouching, face and body reshaping, and individual adjustments in group photos.
-- **Local adjustments:** masking, background replacement, clothing, lighting, depth of field, healing, and AI image generation.
+- **Local adjustments:** masking, background replacement, clothing, lighting, depth of field, healing, and AI image generation. In AI Generation, use Import and Export to exchange local `.isflow` files. Previously downloaded workflows remain available offline.
 - **Batch workflow:** browse and select photos, save presets, synchronize edits across a shoot, and export in batches. The desktop app saves edits incrementally as you work.
 - **Performance:** adaptive high-resolution previews and automatic AI acceleration based on the available hardware and models.
 - **Desktop experience:** Chinese and English interfaces, lightweight or detailed model presets, update checking, and local diagnostics.

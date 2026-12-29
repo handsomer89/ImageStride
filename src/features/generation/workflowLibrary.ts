@@ -1,6 +1,4 @@
 import { tr } from '../../i18n/index.ts'
-import { hubCode, parseHubCode } from '../../core/hub.ts'
-import { sameEdit } from '../../core/equality.ts'
 import { validPreview, type PresetPreview } from '../../core/presets/preview.ts'
 import {
   modes,
@@ -16,38 +14,12 @@ import {
 export type SavedWorkflow = {
   workflow: Workflow
   starter?: FlowMode
+  // Older libraries use this exact value as a local IndexedDB key.
   code?: string
   preview?: PresetPreview
 }
 export const workflowLimit = 64
 const initial = (): SavedWorkflow[] => workflows.map((workflow) => ({ workflow, starter: workflow.mode }))
-const starterIds: Record<FlowMode, string> = {
-  edit: 'natural-light',
-  fill: 'replace',
-  insert: 'flowers',
-  background: 'studio',
-  extend: 'extend',
-  draw: 'background',
-}
-
-// A starter adopts the local hardware profile on load. Its public code
-// always refers to the original version. Never infer a code from a name.
-export function workflowCode(item: SavedWorkflow | undefined, draft: Workflow) {
-  if (!item) return
-  if (!item.starter) return sameEdit(item.workflow, draft) ? item.code : undefined
-  const original = templateFor(item.starter)
-  const local = { ...original, resolution: draft.resolution, variant: draft.variant }
-  if (sameEdit(local, draft)) return hubCode({ kind: 'workflow', id: starterIds[item.starter], version: 1 })
-}
-
-// Keep public artwork and the source code outside the portable .isflow file.
-// A missing or damaged preview must not prevent opening the recipe offline.
-function fromHub(workflow: Workflow, raw: unknown, preview: unknown): SavedWorkflow {
-  const address = typeof raw === 'string' && parseHubCode(raw)
-  if (!address || address.kind !== 'workflow') return { workflow }
-  const code = hubCode(address)
-  return validPreview(preview) ? { workflow, code, preview } : { workflow, code }
-}
 
 function decode(item: unknown): SavedWorkflow | undefined {
   if (typeof item === 'string') return { workflow: readWorkflow(item) }
@@ -57,7 +29,11 @@ function decode(item: unknown): SavedWorkflow | undefined {
     const mode = starter as FlowMode
     return { starter: mode, workflow: templateFor(mode) }
   }
-  if (typeof file === 'string') return fromHub(readWorkflow(file), code, preview)
+  if (typeof file !== 'string') return
+  const workflow = readWorkflow(file)
+  if (typeof code !== 'string' || !/^IS2\.W\.[a-z][a-z0-9-]{0,47}\.[1-9]\d{0,5}(?:\.[a-f0-9]{16})?$/.test(code))
+    return { workflow }
+  return validPreview(preview) ? { workflow, code, preview } : { workflow, code }
 }
 
 export function readLibrary(data: string | null): SavedWorkflow[] {
@@ -88,23 +64,16 @@ export function readLibrary(data: string | null): SavedWorkflow[] {
 
 export function writeLibrary(rows: SavedWorkflow[]) {
   if (rows.length > workflowLimit) throw Error(tr('本机最多保存 {0} 个工作流，请先导出并整理。', workflowLimit))
-  // This small, synchronous snapshot is authoritative, including deletions.
-  // Artwork uses a separate cache so a quota failure cannot roll back a recipe.
+  // Preserve older inline illustrations in place. New imports contain only the recipe.
   const items = rows.map((item) => {
     if (item.starter && item.workflow === templateFor(item.starter)) return { starter: item.starter }
     const file = saveWorkflow(item.workflow)
-    const { code } = fromHub(item.workflow, item.code, undefined)
-    return code ? { file, code } : file
+    return item.code ? { file, code: item.code, preview: item.preview } : file
   })
   return JSON.stringify({ items })
 }
 
-export function importedWorkflow(
-  rows: SavedWorkflow[],
-  workflow: Workflow,
-  code?: string,
-  preview?: PresetPreview,
-): SavedWorkflow {
+export function importedWorkflow(rows: SavedWorkflow[], workflow: Workflow): SavedWorkflow {
   const used = new Set(rows.map((row) => row.workflow.name.trim().toLowerCase()))
   const base = workflow.name.trim()
   let name = base
@@ -115,5 +84,5 @@ export function importedWorkflow(
   }
   const row = { ...workflow, name }
   if (row.mode === 'fill' && name !== workflow.name) row.regionTask = regionTaskOf(workflow)
-  return fromHub(row, code, preview)
+  return { workflow: row }
 }

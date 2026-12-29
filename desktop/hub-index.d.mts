@@ -4,7 +4,7 @@ export function parseHubIndex(text: string, kind: HubKind): HubEntry[]
 export const pageSize: 24
 export function parseHubPart(
   data: unknown,
-  kind: HubKind,
+  kind: 'preset',
   part: 'start',
 ): {
   total: number
@@ -14,4 +14,4 @@ export function parseHubPart(
   more: string[]
   search: string
 }
-export function parseHubPart(data: unknown, kind: HubKind, part: 'page' | 'search'): HubEntry[]
+export function parseHubPart(data: unknown, kind: 'preset', part: 'page' | 'search'): HubEntry[]

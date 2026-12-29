@@ -3,20 +3,18 @@ import assert from 'node:assert/strict'
 import previews from '../../src/assets/presetPreviews.json' with { type: 'json' }
 import { saveWorkflow, startWorkflow } from '../../src/engine/generation/workflow.ts'
 import { readLibrary, writeLibrary } from '../../src/features/generation/workflowLibrary.ts'
-import { offlineHub, session, workspace, expect } from './session.mjs'
+import { session, workspace, expect } from './session.mjs'
 
 const ctx = await workspace('ai-gallery')
-await session(ctx, async ({ app, page, btn, digest, screenshot }) => {
-  await offlineHub(app)
+await session(ctx, async ({ page, btn, digest, screenshot }) => {
   const before = await digest()
   const code = 'IS2.W.sky-test.2'
   const sky = startWorkflow({ mode: 'edit', initialTemplate: '晚霞天空' })
   const file = saveWorkflow(sky)
   const preview = { before: previews.before, after: Object.values(previews.after)[0] }
-  // Seed a pre-existing inline preview. The next local mutation moves
-  // artwork into the separate cache and leaves the recipe list compact.
-  const saved = JSON.parse(writeLibrary([...readLibrary(null), { workflow: sky, code }]))
-  saved.items.at(-1).preview = preview
+  // Seed an older download with a local illustration.
+  const saved = JSON.parse(writeLibrary(readLibrary(null)))
+  saved.items.push({ file, code, preview })
   await page.evaluate((data) => {
     localStorage.setItem('imagestride-workflow-1', data)
     localStorage.setItem(
@@ -94,29 +92,17 @@ await session(ctx, async ({ app, page, btn, digest, screenshot }) => {
   await expect(picker).toHaveText('自然光调整')
   await expect(btn('指令修图', flow)).toHaveAttribute('aria-pressed', 'true')
   await expect(flow.getByLabel('生成指令')).toHaveValue(/窗边/)
-  const share = flow.getByRole('dialog', { name: '导出工作流', exact: true })
-  await btn('导出', flow).click()
-  await expect(share.getByLabel('共享口令')).toHaveValue('IS2.W.natural-light.1')
-  await expect(btn('复制口令', share)).toBeVisible()
-  await page.keyboard.press('Escape')
-  await flow.getByLabel('生成指令').fill('我调整过的光线指令')
-  await btn('导出', flow).click()
-  await expect(share.getByLabel('共享口令')).toHaveCount(0)
-  await expect(share).toContainText('已修改')
-  await expect(btn('导出工作流文件', share)).toBeEnabled()
-  await btn('关闭', share).click()
   await picker.click()
-  await btn('查看「晚霞天空」共享口令', gallery).click()
-  await expect(gallery.getByLabel('共享口令', { exact: true })).toHaveValue(code)
-  await expect(btn('复制口令', gallery)).toBeVisible()
+  await btn('晚霞天空', gallery).hover()
   await expect(gallery.locator('.gw-gallery-detail .lb-preview-pair img')).toHaveCount(2)
   await expect(cards.locator('.gw-preview img')).toHaveCount(2)
-  const importer = page.getByRole('dialog', { name: '导入工作流', exact: true })
-  await query.fill('IS2.W.other-test.1')
-  await btn('预览工作流', gallery).click()
-  await expect(importer.getByLabel('搜索共享库')).toHaveValue('IS2.W.other-test.1')
-  await page.keyboard.press('Escape')
-  await expect(importer).toHaveCount(0)
+  await btn('晚霞天空', gallery).click()
+  await expect(flow.getByLabel('生成指令')).toHaveValue(sky.prompt)
+  await flow.getByLabel('生成指令').fill('修改已保存的晚霞')
+  await btn('保存', flow).click()
+  page.once('dialog', (d) => d.accept())
+  await btn('保存工作流', flow).click()
+  await expect(picker.locator('.gw-preview img')).toHaveCount(2)
   await page.setViewportSize({ width: 1024, height: 650 })
   await fit()
   await screenshot('ai-compact')
@@ -125,7 +111,7 @@ await session(ctx, async ({ app, page, btn, digest, screenshot }) => {
   await query.fill('素材')
   await expect(btn('添加花饰', gallery)).toBeVisible()
   await screenshot('ai-compact-gallery')
-  await query.fill('无法匹配的工作流')
+  await query.fill(code)
   await expect(gallery.getByText('未找到相关工作流')).toBeVisible()
   await query.press('Escape')
   await expect(query).toHaveValue('')
@@ -134,25 +120,20 @@ await session(ctx, async ({ app, page, btn, digest, screenshot }) => {
   await page.keyboard.press('Escape')
   await expect(gallery).toHaveCount(0)
   await expect(picker).toBeFocused()
-  await expect(picker).toHaveText('自然光调整')
+  await expect(picker).toHaveText('晚霞天空')
+  const chooser = page.waitForEvent('filechooser')
   await btn('导入', flow).click()
-  await expect(importer.getByText('工作流共享库', { exact: true })).toBeVisible()
-  await expect(btn('从文件导入', importer)).toBeVisible()
-  await importer.getByLabel('工作流文件').setInputFiles({
+  await (await chooser).setFiles({
     name: 'sky.isflow',
     mimeType: 'application/octet-stream',
     buffer: Buffer.from(file),
   })
-  await expect(importer).toHaveCount(0)
   await expect(picker).toHaveText('晚霞天空 (2)')
   await expect(flow.locator('.gw-import-notice')).toContainText('同名')
   await flow.getByLabel('生成指令').fill('保留我修改过的天空指令')
   await picker.click()
   await expect(cards).toHaveCount(8)
   await expect(btn('晚霞天空 (2)', gallery)).toContainText('无预览图')
-  await btn('查看「晚霞天空」共享口令', gallery).click()
-  await btn('晚霞天空 (2)', gallery).hover()
-  await expect(gallery.getByLabel('共享口令', { exact: true })).toHaveValue(code)
   await fit()
   const confirm = gallery.getByRole('dialog', { name: '删除工作流', exact: true })
   await btn('删除工作流「晚霞天空」', gallery).click()
@@ -198,7 +179,8 @@ await session(ctx, async ({ page, btn }) => {
   await expect(btn('晚霞天空 (2)', gallery)).toHaveCount(0)
   await expect(btn('晚霞天空', gallery)).toBeVisible()
   await expect(btn('晚霞天空', gallery).locator('.gw-preview img')).toHaveCount(2)
-  await btn('收起工作流库', gallery).click()
+  await btn('晚霞天空', gallery).click()
+  await expect(flow.getByLabel('生成指令')).toHaveValue('修改已保存的晚霞')
   await btn('关闭工作流', flow).click()
-  console.log('工作流列表、共享口令、离线导入、同名副本、删除和重启通过')
+  console.log('工作流列表、旧记录编辑与预览、离线导入、同名副本、删除和重启通过')
 })

@@ -54,10 +54,10 @@
   margin-right: auto;
   flex: none;
 }
-.hub-dialog:not([data-kind='model']) header {
+.hub-dialog[data-kind='preset'] header {
   border-bottom: 1px solid var(--line);
 }
-.hub-dialog:not([data-kind='model']) {
+.hub-dialog[data-kind='preset'] {
   height: min(714px, 100dvh - var(--hub-safe-top) - 16px);
 }
 .hub-local {
@@ -285,7 +285,7 @@
   padding: var(--hub-pad) calc(var(--hub-pad) - 5px) var(--hub-pad) var(--hub-pad);
   overflow-wrap: anywhere;
 }
-.hub-dialog:not([data-kind='model']) .hub-detail {
+.hub-dialog[data-kind='preset'] .hub-detail {
   --hub-offset: 67px;
 }
 .hub-title strong {
@@ -518,7 +518,7 @@
   .hub-feedback {
     gap: 4px;
   }
-  .hub-dialog:not([data-kind='model']) .hub-detail {
+  .hub-dialog[data-kind='preset'] .hub-detail {
     --hub-offset: 100px;
   }
   .hub-tools {

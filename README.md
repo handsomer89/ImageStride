@@ -4,7 +4,7 @@
 
 一款面向摄影师的本地照片编辑软件，集人像 AI 精修、RAW 调色和批量修图于一体。照片和 AI 运算都在本机处理，原片不会被修改。
 
-[下载软件](https://github.com/handsomer89/ImageStride/releases/latest) · [帮助手册](public/help/index.html) · [预设与工作流](https://github.com/handsomer89/ImageStride-Hub)
+[下载软件](https://github.com/handsomer89/ImageStride/releases/latest) · [帮助手册](public/help/index.html) · [预设与模型共享库](https://github.com/handsomer89/ImageStride-Hub)
 
 ![ImageStride 修图工作界面](docs/assets/windows/editor.png)
 
@@ -12,7 +12,7 @@
 
 - **照片调色：** 支持 RAW 和常见照片格式，曝光、白平衡、混色、RGB 与明度曲线、LUT、原生 RAW 解码，以及 16 位高精度处理和 PNG/TIFF 导出。
 - **人像精修：** AI 人脸与姿态识别、美肤、脸部与身形调整、合照逐人精修。
-- **局部修图：** 蒙版、背景替换、衣物精修、光影、景深、修补和 AI 生图。
+- **局部修图：** 蒙版、背景替换、衣物精修、光影、景深、修补和 AI 生图。在「AI 生成」里点「导入」或「导出」，用本地 `.isflow` 文件交换[工作流](docs/workflows.md)。
 - **批量修图：** 选片、保存预设、批量同步调整和批量导出。桌面版自动增量保存项目。
 - **性能优化：** 动态高清预览、按设备和模型自动选择 AI 加速方式。
 - **使用体验：** 中英文界面、一键选择轻量或精细模型、在线检查更新和本地故障诊断。

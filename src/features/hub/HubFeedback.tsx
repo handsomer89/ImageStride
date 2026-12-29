@@ -1,7 +1,7 @@
 import { tr } from '../../i18n/index'
 import { useEffect, useRef, useState } from 'react'
 import { Download, Heart, Star, X } from 'lucide-react'
-import type { HubEntry, HubKind } from '../../core/hub'
+import type { HubEntry } from '../../core/hub'
 import { hubStats, type HubRating, type HubStats } from '../../core/hubSources'
 
 export type Order = 'default' | 'downloads' | 'likes' | 'rating'
@@ -41,7 +41,7 @@ export function RowMetric({ entry, order, stats }: { entry: HubEntry; order: Ord
 
 // Stats are optional. Never let a delayed response from one source affect
 // the next source, or replace an acknowledged vote with an older snapshot.
-export function useHubFeedback(kind: HubKind, source?: string, keys?: string[], ranking?: Ranking) {
+export function useHubFeedback(source?: string, keys?: string[], ranking?: Ranking) {
   const [snapshot, save] = useState<Snapshot>()
   const [revision, retry] = useState(0)
   const request = useRef(0)
@@ -55,7 +55,7 @@ export function useHubFeedback(kind: HubKind, source?: string, keys?: string[], 
       : undefined
   const stats = ranking?.stats ?? current?.stats
   useEffect(() => {
-    if (!source || kind === 'model' || applyVote) {
+    if (!source || applyVote) {
       save(undefined)
       return () => {
         request.current++
@@ -68,7 +68,7 @@ export function useHubFeedback(kind: HubKind, source?: string, keys?: string[], 
         try {
           const stats = await hubStats({
             action: 'list',
-            kind,
+            kind: 'preset',
             source,
             ...(page ? { keys: page.split(',') } : {}),
           })
@@ -83,14 +83,14 @@ export function useHubFeedback(kind: HubKind, source?: string, keys?: string[], 
       window.clearTimeout(timer)
       request.current++
     }
-  }, [source, kind, revision, page, applyVote])
+  }, [source, revision, page, applyVote])
 
   async function vote(entry: HubEntry, change: Vote) {
-    if (!source || kind === 'model' || current?.pending || !stats) return
+    if (!source || current?.pending || !stats) return
     const id = ++request.current
     save({ source, page, applyVote, stats, pending: true })
     try {
-      const result = await hubStats({ kind, source, id: entry.id, version: entry.version, ...change })
+      const result = await hubStats({ kind: 'preset', source, id: entry.id, version: entry.version, ...change })
       if (request.current !== id) return
       if (applyVote) {
         applyVote(result)

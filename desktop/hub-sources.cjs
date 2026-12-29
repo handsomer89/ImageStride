@@ -20,7 +20,6 @@ const mirror = Object.freeze({
   stats: cloudflare,
 })
 const builtins = [github, mirror]
-const kinds = ['preset', 'workflow']
 const maxBytes = 1024 * 1024
 const queues = new Map()
 const forbidden = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/u
@@ -69,7 +68,7 @@ function rootAddress(value, stats = false) {
     )
       invalidAddress()
   }
-  const index = !stats && parts.at(-1) === 'index.json' && ['presets', 'workflows'].includes(parts.at(-2))
+  const index = !stats && parts.at(-1) === 'index.json' && parts.at(-2) === 'presets'
   if (index) parts.splice(-2)
   if (/\.(?:json|isflow|islook|html?|php|exe|js|zip)$/i.test(parts.at(-1))) invalidAddress()
   let host = url.hostname
@@ -149,11 +148,8 @@ function restore(data) {
       } catch {} // One broken saved entry cannot authorize a request or disable other sources.
     }
   }
-  const active = { preset: mirror.id, workflow: mirror.id, model: github.id }
-  for (const kind of kinds) {
-    const id = data?.active?.[kind]
-    if (known.has(id)) active[kind] = id
-  }
+  const preset = data?.active?.preset
+  const active = { preset: known.has(preset) ? preset : mirror.id, model: github.id }
   return { sources: [...known.values()], active }
 }
 
@@ -180,16 +176,16 @@ function changeSource(state, change) {
     throw Error('共享源操作无效。')
   if (action === 'save' && id === github.id) throw Error('GitHub 来源固定，不支持统计服务。')
   const statsOnly = action === 'save' && kind === undefined && id === mirror.id
-  if (action !== 'remove' && !statsOnly && !kinds.includes(kind))
-    throw Error('仅预设和工作流可以切换共享源。')
+  if (action !== 'remove' && !statsOnly && kind !== 'preset')
+    throw Error('仅预设可以切换共享源。')
   if (action === 'reset') {
-    state.active[kind] = mirror.id
+    state.active.preset = mirror.id
   } else if (action === 'activate') {
-    state.active[kind] = lookup(state, id).id
+    state.active.preset = lookup(state, id).id
   } else if (action === 'remove') {
     if (lookup(state, id).official) throw Error('不能移除官方共享库。')
     state.sources = state.sources.filter((item) => item.id !== id)
-    for (const key of kinds) if (state.active[key] === id) state.active[key] = mirror.id
+    if (state.active.preset === id) state.active.preset = mirror.id
   } else {
     const previous = id !== undefined ? lookup(state, id) : undefined
     const next = source(
@@ -209,11 +205,9 @@ function changeSource(state, change) {
     )
       throw Error('共享源地址已存在，请选择对应来源修改。')
     const replace = previous ?? existing
-    if (replace) {
-      state.sources[state.sources.indexOf(replace)] = next
-      for (const key of kinds) if (state.active[key] === replace.id) state.active[key] = next.id
-    } else state.sources.push(next)
-    if (!statsOnly) state.active[kind] = next.id
+    if (replace) state.sources[state.sources.indexOf(replace)] = next
+    else state.sources.push(next)
+    if (!statsOnly) state.active.preset = next.id
   }
 }
 
@@ -364,7 +358,7 @@ function createSources(dir) {
       })
     },
     async resolve(kind, sourceId) {
-      if (kind !== 'model' && !kinds.includes(kind)) throw Error('共享库类型无效。')
+      if (kind !== 'model' && kind !== 'preset') throw Error('共享库类型无效。')
       if (kind === 'model' && sourceId !== undefined && sourceId !== github.id)
         throw Error('模型共享库仅允许 GitHub 官方来源。')
       const state = await readState()

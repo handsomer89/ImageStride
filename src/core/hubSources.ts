@@ -2,15 +2,14 @@ import type { HubEntry, HubKind } from './hub.ts'
 import type { DesktopBridge } from '../platform/desktop.ts'
 import endpoints from '../../desktop/hub-endpoint.json' with { type: 'json' }
 
-export type RankedKind = 'preset' | 'workflow'
 export type HubSource = { id: string; name: string; url: string; stats?: string; official?: boolean }
 export type HubSources = { sources: HubSource[]; active: Record<HubKind, string> }
 export type HubChange =
-  | { action: 'save'; name: string; url: string; kind: RankedKind; id?: string; stats?: string }
+  | { action: 'save'; name: string; url: string; kind: 'preset'; id?: string; stats?: string }
   | { action: 'save'; id: string; stats?: string }
-  | { action: 'activate'; kind: RankedKind; id: string }
+  | { action: 'activate'; kind: 'preset'; id: string }
   | { action: 'remove'; id: string }
-  | { action: 'reset'; kind: RankedKind }
+  | { action: 'reset'; kind: 'preset' }
 export type HubRating = {
   downloads: number
   likes: number
@@ -27,7 +26,7 @@ export type HubStats = {
   next?: string
 }
 export type HubOrder = 'downloads' | 'likes' | 'rating'
-export type HubStatsRequest = { kind: RankedKind; source?: string } & (
+export type HubStatsRequest = { kind: 'preset'; source?: string } & (
   | { action: 'list'; keys?: string[] }
   | { action: 'rank'; order: HubOrder; catalog: string; after?: string; include?: string }
   | { id: string; version: number; action: 'download' | 'like' | 'rate'; value: boolean | number }
@@ -57,7 +56,7 @@ export async function hubSources(change?: HubChange): Promise<HubSources> {
         stats: endpoints.cloudflare,
       },
     ],
-    active: { preset: 'cloudflare', workflow: 'cloudflare', model: 'official' },
+    active: { preset: 'cloudflare', model: 'official' },
   }
 }
 export async function hubStats(request: HubStatsRequest): Promise<HubStats> {

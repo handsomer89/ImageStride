@@ -2,13 +2,12 @@ import type { ModelId } from '../platform/modelTypes.ts'
 import type { DesktopBridge } from '../platform/desktop.ts'
 import { validPreview, type PresetPreview } from './presets/preview.ts'
 import { parsePresetFile } from './presetFiles.ts'
-import { readWorkflow } from '../engine/generation/workflow.ts'
 import { normalizeKeywords } from './presets/keywords.ts'
 import { hubCode, pageSize, parseHubIndex, parseHubPart } from '../../desktop/hub-index.mjs'
 import { hubStats, type HubOrder, type HubStats } from './hubSources.ts'
 import { starterImage } from './presets/catalog.ts'
 
-const kinds = { P: 'preset', W: 'workflow', M: 'model' } as const
+const kinds = { P: 'preset', M: 'model' } as const
 export { hubCode, parseHubIndex }
 export type HubKind = (typeof kinds)[keyof typeof kinds]
 type Address = { kind: HubKind; id: string; version: number; source?: string }
@@ -38,14 +37,15 @@ export function loadHubRank(paging: HubPaging, order: HubOrder, filter?: HubEntr
   return paging.rank(order, filter, after)
 }
 export type HubRequest =
-  | { kind: HubKind; refresh?: boolean; source?: string; part?: 'start' }
-  | { kind: HubKind; source?: string; part: 'page' | 'search' | 'image'; digest: string }
+  | { kind: 'model'; refresh?: boolean; source?: string }
+  | { kind: 'preset'; refresh?: boolean; source?: string; part?: 'start' }
+  | { kind: 'preset'; source?: string; part: 'page' | 'search' | 'image'; digest: string }
   | (Address & { digest: string; preview: boolean })
 export type HubResult = { text: string; cached: boolean; warning?: string; source?: string }
 const digestPattern = /^[a-f0-9]{64}$/
 export function parseHubCode(text: string): Address | undefined {
   if (typeof text !== 'string' || text.length > 128) return
-  const hit = /^IS2\.([PWM])\.([a-z][a-z0-9-]{0,47})\.([1-9]\d{0,5})(?:\.([a-f0-9]{16}))?$/i.exec(text.trim())
+  const hit = /^IS2\.([PM])\.([a-z][a-z0-9-]{0,47})\.([1-9]\d{0,5})(?:\.([a-f0-9]{16}))?$/i.exec(text.trim())
   if (!hit || (hit[4] && hit[1].toUpperCase() === 'M')) return
   return {
     kind: kinds[hit[1].toUpperCase() as keyof typeof kinds],
@@ -65,7 +65,8 @@ function bridge() {
 
 // One immutable snapshot per open directory. Search results contain no asset
 // addresses. Resolve the exact row again from its verified page before use.
-function directory(root: unknown, kind: HubKind, source: string) {
+function directory(root: unknown, source: string) {
+  const kind = 'preset' as const
   const { count, total, first, categories, more, search } = parseHubPart(root, kind, 'start')
   const attach = (entry: HubEntry) => ({ ...entry, source })
   const start = first.map(attach)
@@ -106,7 +107,7 @@ function directory(root: unknown, kind: HubKind, source: string) {
       return exact
     },
     async rank(order, filter, after) {
-      if (source === 'official' || kind === 'model') throw Error('当前来源不支持社区排行。')
+      if (source === 'official') throw Error('当前来源不支持社区排行。')
       // Positions refer to this catalog revision only. Never send the user's
       // search, clipboard, tags, or a list of local filenames to the service.
       let include: string | undefined
@@ -171,7 +172,7 @@ export async function loadHub(
   const origin = resolved ?? source ?? (kind === 'model' ? 'official' : 'cloudflare')
   if (kind !== 'model') {
     const root = JSON.parse(text)
-    if (root?.version === 2) return { ...directory(root, kind, origin), cached, warning }
+    if (root?.version === 2) return { ...directory(root, origin), cached, warning }
   }
   let entries = parseHubIndex(text, kind).map((row) => ({ ...row, source: origin }))
   if (kind === 'model') {
@@ -201,10 +202,10 @@ async function item(entry: HubEntry, preview = false) {
 
 export async function fetchPreview(entry: HubEntry): Promise<PresetPreview | undefined> {
   if (!entry.previewSha256) return
-  if (entry.beforeSha256 && entry.afterSha256) {
+  if (entry.kind === 'preset' && entry.beforeSha256 && entry.afterSha256) {
     const { kind, source } = entry
     const image = async (digest: string) => {
-      const bundled = kind === 'preset' && starterImage(digest)
+      const bundled = starterImage(digest)
       if (bundled) return bundled
       const { text } = await bridge().hubRead({ kind, source, part: 'image', digest })
       return text
@@ -223,12 +224,6 @@ export async function fetchPreset(entry: HubEntry) {
   if (preset.name !== entry.title) throw Error('预设名称与共享库索引不一致。')
   const keywords = normalizeKeywords([...(preset.keywords ?? []), ...entry.tags])
   return { ...preset, ...(keywords.length ? { keywords } : {}), hubCode: hubCode(entry) }
-}
-export async function fetchWorkflow(entry: HubEntry) {
-  if (entry.kind !== 'workflow') throw Error('请在工作流共享库中选择工作流。')
-  const flow = readWorkflow(await item(entry))
-  if (flow.name !== entry.title) throw Error('工作流名称与共享库索引不一致。')
-  return flow
 }
 export function openHub() {
   void bridge().hubPage()

@@ -145,7 +145,6 @@ await session(ctx, async ({ page, app, btn, digest, work, profile, screenshot, c
     session.defaultSession.once('will-download', (_e, item) => item.setSavePath(path))
   }, file)
   await click('导出')
-  await click('导出工作流文件')
   await expect
     .poll(() =>
       readFile(file, 'utf8')

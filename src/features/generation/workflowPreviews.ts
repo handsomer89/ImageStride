@@ -1,5 +1,4 @@
 import { validPreview, type PresetPreview } from '../../core/presets/preview.ts'
-import type { SavedWorkflow } from './workflowLibrary.ts'
 
 const storeName = 'pairs'
 let database: Promise<IDBDatabase> | undefined
@@ -96,28 +95,7 @@ export function createPreviewReader(read = loadPreviews) {
   }
 }
 
-// Never derive the list of workflows from cache keys, even if the app closed
-// before cleanup finished.
-export async function savePreviews(items: SavedWorkflow[]) {
+export async function removePreview(code: string) {
   const db = await open()
-  return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(storeName, 'readwrite')
-    const store = tx.objectStore(storeName)
-    const request = store.getAllKeys()
-    request.onsuccess = () => {
-      const stored = new Set(request.result)
-      const keep = new Set<string>()
-      for (const { code, preview } of items) {
-        if (!code) continue
-        keep.add(code)
-        if (!stored.has(code) && validPreview(preview)) {
-          store.put(preview, code)
-          stored.add(code)
-        }
-      }
-      for (const key of stored) if (typeof key !== 'string' || !keep.has(key)) store.delete(key)
-    }
-    tx.oncomplete = () => resolve()
-    tx.onabort = () => reject(tx.error)
-  })
+  db.transaction(storeName, 'readwrite').objectStore(storeName).delete(code)
 }

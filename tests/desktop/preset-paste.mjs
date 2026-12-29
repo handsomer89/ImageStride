@@ -68,7 +68,7 @@ await session(ctx, async ({ app, page, btn, panel, numeric, canvas, digest }) =>
   await expect(effects).toHaveCount(0)
 
   // A code that is not valid must never reach the regular edit-paste handler.
-  for (const damaged of ['IS1.old', 'IS2.P.not-valid.0', 'IS2.W.studio.1']) {
+  for (const damaged of ['IS1.old', 'IS2.P.not-valid.0', 'IS2.M.example.1']) {
     await quick.focus()
     await paste(damaged)
     await expect(book.getByRole('alert')).toBeVisible()

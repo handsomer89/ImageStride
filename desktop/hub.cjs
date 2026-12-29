@@ -8,7 +8,7 @@ const { createSources } = require('./hub-sources.cjs')
 const { createStats } = require('./hub-stats.cjs')
 const { requestPublic, pagedStats } = require('./hub-transport.cjs')
 const { cloudflare } = require('./hub-endpoint.json')
-const directories = { preset: 'presets', workflow: 'workflows', model: 'models' }
+const directories = { preset: 'presets', model: 'models' }
 const digestPattern = /^[a-f0-9]{64}$/
 const indexTTL = 10 * 60 * 1000
 const MiB = 1024 * 1024
@@ -26,7 +26,7 @@ async function partTarget(request, source, dir) {
   const index = part === 'start'
   const fields = ['kind', 'source', 'part', index ? 'refresh' : 'digest']
   if (
-    kind === 'model' ||
+    kind !== 'preset' ||
     !['start', 'page', 'search', 'image'].includes(part) ||
     Object.keys(request).some((key) => !fields.includes(key)) ||
     (index
@@ -116,13 +116,13 @@ async function target(request, sources) {
     (!preview && kind === 'model')
   )
     throw Error('共享文件请求无效。')
-  const suffix = preview ? '.preview.json' : kind === 'preset' ? '.islook' : '.isflow'
+  const suffix = preview ? '.preview.json' : '.islook'
   return {
     source: source.id,
     key: digest + suffix,
     url: base + dir + '/' + id + '/' + version + suffix,
     index: false,
-    limit: preview ? 260 * 1024 : kind === 'preset' ? MiB : 96 * 1024,
+    limit: preview ? 260 * 1024 : MiB,
     validate(bytes) {
       verifyDigest(bytes, digest)
       const text = decoder.decode(bytes)
@@ -184,11 +184,10 @@ async function cacheFile(dir, file, bytes) {
   }
 }
 
-// Only evict cached public resources. A downloaded local preset or workflow lives
-// in its own library and must never disappear with an offline cache entry.
+// Only evict cached public resources. Imported presets live in their own library.
 async function trimCache(dir) {
   const keys = (await fs.readdir(dir)).filter((k) =>
-    /^[a-f0-9]{64}\.(?:preview\.json|islook|isflow|isidx|webp)$/.test(k),
+    /^[a-f0-9]{64}\.(?:preview\.json|islook|isidx|webp)$/.test(k),
   )
   if (keys.length < 96) return
   let total = 0
@@ -215,7 +214,6 @@ function createHub(profile, getSession, fetchCustom = requestPublic, dir = profi
   const stats = createStats(path.join(profile, 'stats'), sources, (url, options) =>
     url.startsWith(cloudflare) &&
     (url === cloudflare + 'v1/preset' ||
-      url === cloudflare + 'v1/workflow' ||
       (url.startsWith(cloudflare + 'v2/') && pagedStats(new URL(url))))
       ? download(getSession(), { url, ...options })
       : fetchCustom(url, options),

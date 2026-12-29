@@ -625,7 +625,6 @@
   "读取中…": "Reading…",
   "从文件导入": "Import files",
   "新建分类": "New category",
-  "请在「AI 生成 → 导入」粘贴工作流口令。": "Paste the workflow code in AI Generation → Import.",
   "请在「设置 → 高级设置 → 模型与算法 → 模型共享库」粘贴模型口令。": "Paste the model code in Settings → Advanced settings → Models & Algorithms → Model Hub.",
   "请复制预设共享库中以 IS2.P. 开头的完整口令。": "Copy the complete code starting with IS2.P. from the Preset Hub.",
   "本地预设文件": "Local preset files",

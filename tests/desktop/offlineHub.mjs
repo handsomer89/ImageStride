@@ -53,7 +53,7 @@ export async function mockPresetHub(app, entries = starterHubEntries) {
       if (event.senderFrame !== event.sender.mainFrame || event.senderFrame.url !== 'stride://editor/index.html')
         throw Error('测试共享库仅允许编辑器主窗口访问')
       const { kind, id, version, preview, digest } = request
-      if (!Object.hasOwn(request, 'id') && ['preset', 'workflow', 'model'].includes(kind)) {
+      if (!Object.hasOwn(request, 'id') && ['preset', 'model'].includes(kind)) {
         const text = kind === 'preset' ? index : JSON.stringify({ format: 'ImageStrideHub', version: 1, kind, entries: [] })
         return { text, cached: true }
       }

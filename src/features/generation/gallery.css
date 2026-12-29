@@ -71,13 +71,6 @@
   overflow-wrap: anywhere;
   pointer-events: none;
 }
-.gw-shelf .gw-save.gw-export {
-  width: min(356px, 65vw);
-  overflow-wrap: anywhere;
-}
-.gw-export .hub-code button {
-  color: var(--gold);
-}
 /* The library covers only the canvas. Keep the canvas mounted at its exact
    size and intercept clicks on the old settings until a template is chosen. */
 .gw-gallery,
@@ -183,7 +176,6 @@
   scroll-padding: 8px;
 }
 .gw-gallery-card {
-  position: relative;
   container-type: inline-size;
   display: flex;
   align-items: center;
@@ -269,20 +261,6 @@
   color: #ffb3b3;
   background: #d642422b;
 }
-.gw-gallery-card .gw-gallery-code {
-  position: absolute;
-  left: 9px;
-  bottom: 9px;
-  width: 24px;
-  height: 23px;
-  color: white;
-  background: #111318cc;
-}
-.gw-gallery-card .gw-gallery-code:hover,
-.gw-gallery-card .gw-gallery-code[aria-pressed='true'] {
-  color: var(--on-accent);
-  background: var(--accent);
-}
 .gw-gallery-empty {
   grid-column: 1/-1;
   padding: 12% 10px 0;
@@ -347,20 +325,6 @@
   color: #a7a9b3;
   margin-top: 14px;
   font-size: 11px;
-}
-.gw-source-code {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  padding: 10px 14px;
-  border-top: 1px solid var(--edge);
-  color: var(--muted);
-}
-.gw-source-code > span {
-  max-width: 35%;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 .gw-confirm-delete {
   width: min(360px, 88vw);

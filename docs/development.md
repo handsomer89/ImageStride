@@ -13,7 +13,7 @@ Linux 和 Apple Silicon 的前置工具、打包、首启测试与本机签名�
 | [installer](../desktop/installer/) 和 [agreement](../desktop/agreement/) | 安装向导、协议合并与首次启动离线页面。进入项目的条件由 [agreement.cjs](../desktop/agreement.cjs) 核对。 |
 | [models](../desktop/models/) 和 [ai](../desktop/ai/) | 视觉模型清单、直连下载、校验与离线导入，DXGI 设备识别、ONNX Runtime 独立进程、分块推理和计算图模板。 |
 | [desktop/generation](../desktop/generation/) | 自管生成引擎的安装校验、量化兼容性检查、权重目录、请求校验、Python 适配器、复用和结果入库。 |
-| [desktop/hub.cjs](../desktop/hub.cjs) 和 [hub-index.mjs](../desktop/hub-index.mjs) | [共享源管理](../desktop/hub-sources.cjs)、口令与条目校验、网络请求及本机缓存。预设和工作流默认使用 Cloudflare，GitHub 仅提供文件。 |
+| [desktop/hub.cjs](../desktop/hub.cjs) 和 [hub-index.mjs](../desktop/hub-index.mjs) | [共享源管理](../desktop/hub-sources.cjs)、口令与条目校验、网络请求及本机缓存。预设默认使用 Cloudflare，模型目录固定从 GitHub 读取。 |
 | [src/app](../src/app/) 和 [src/platform](../src/platform/) | 工作区与任务编排、预览缓存、桌面接口、编辑素材传输和浏览器存储适配。 |
 | [src/core](../src/core/) | 项目和编辑结构、历史回放、同步与变换。[cropGeometry.ts](../src/core/cropGeometry.ts) 统一手动和预设裁剪的几何计算。[presets/](../src/core/presets/) 管理本地配方、预览图、提取、分类、组合和预设包。[hub.ts](../src/core/hub.ts) 连接共享库和导入器。 |
 | [src/engine](../src/engine/) | 预览与导出共用的计算路径。`develop/`、`finishing/`、`harmonize/` 分别处理原片细节、后调色和多图统一。 |
@@ -34,7 +34,7 @@ Linux 和 Apple Silicon 的前置工具、打包、首启测试与本机签名�
 
 ## 扩展修图预设
 
-[初始目录](../src/core/presets/catalog.ts)包含 [7 款基础预设](looks.md)。[6 个基础生成工作流](workflows.md)使用独立的 `.isflow` v1 格式。新增公共资源放在独立的 [ImageStride-Hub](https://github.com/handsomer89/ImageStride-Hub) 条目中，口令包含资源类型、标识和版本。预设和工作流分别使用 `IS2.P.`、`IS2.W.`。本地导出不发布条目。
+[初始目录](../src/core/presets/catalog.ts)包含 [7 款基础预设](looks.md)。[6 个基础生成工作流](workflows.md)使用独立的 `.isflow` v1 格式。新增公共资源放在独立的 [ImageStride-Hub](https://github.com/handsomer89/ImageStride-Hub) 条目中，口令包含资源类型、标识和版本。预设和模型分别使用 `IS2.P.`、`IS2.M.`。本地导出不发布条目。
 
 1. **声明和读取**　为 [Preset](../src/core/model.ts) 添加可选字段，在 [presetFiles.ts](../src/core/presetFiles.ts) 同时检查读写白名单、数值范围和空配方。ISLOOK 和 ISPACK 使用 v2，接收端忽略无效预览并继续校验参数。`hubCode` 仅在本机保留。无法映射到 XMP 的项目应列在 [xmpExport.ts](../src/core/presets/xmpExport.ts) 的跳过清单。
 2. **提取和选择**　检查 [capture.ts](../src/core/presets/capture.ts) 的参数提取、分组过滤、搜索和排除提示，再对齐 [SyncDialog](../src/features/editor/SyncDialog.tsx) 和 [明细](../src/features/presets/PresetContents.tsx)。单人调整可提取为共用值，智能选区可逐层勾选。裁剪比例单独选择，尽量保留目标照片的构图中心。人脸和姿态坐标、模型修补块、手绘蒙版、冻结区、衣物分界、原片和生成图层留在项目内。

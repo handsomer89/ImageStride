@@ -5,8 +5,6 @@ import { hubSources, type HubChange, type HubSource, type HubSources } from '../
 import { messageOf } from '../generation/GenerationModels'
 import './hubSettings.css'
 
-const kinds = ['preset', 'workflow'] as const
-const names = { preset: '预设', workflow: '工作流' }
 type Editor = { edit?: HubSource } | { remove: HubSource }
 
 export default function HubSettings() {
@@ -57,12 +55,11 @@ export default function HubSettings() {
   const source = editor && 'edit' in editor ? editor.edit : undefined
   const official = !!source?.official
   const defaultStats = sources.find((s) => s.id === 'cloudflare' && s.official)?.url
-  const current = kinds.filter((kind) => active[kind] === source?.id)
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const endpoint = stats.trim() || undefined
     if (source?.official && source.id === 'cloudflare') {
-      // Editing statistics on an inactive mirror must not change either selection.
+      // Editing statistics on an inactive mirror must not switch the source.
       void change({ action: 'save', id: source.id, stats: endpoint })
       return
     }
@@ -70,7 +67,7 @@ export default function HubSettings() {
     const field = (key: string) => String(fields.get(key) ?? '').trim()
     void change({
       action: 'save',
-      kind: field('kind') === 'workflow' ? 'workflow' : 'preset',
+      kind: 'preset',
       id: source?.id,
       name: field('name'),
       url: field('url'),
@@ -81,30 +78,28 @@ export default function HubSettings() {
     <fieldset className="is-hub-settings" aria-label={tr('共享库来源')} disabled={busy}>
       {!editor ? (
         <>
-          {kinds.map((kind) => (
-            <div className="ih-choice" key={kind}>
-              <label>
-                {tr('{0}来源', tr(names[kind]))}
-                <select
-                  value={active[kind]}
-                  onChange={(e) => void change({ action: 'activate', kind, id: e.target.value })}
-                >
-                  {sources.map((s) => (
-                    <option key={s.id} value={s.id} title={s.url}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                aria-label={tr('恢复{0}默认源', tr(names[kind]))}
-                disabled={active[kind] === 'cloudflare'}
-                onClick={() => void change({ action: 'reset', kind })}
+          <div className="ih-choice">
+            <label>
+              {tr('预设来源')}
+              <select
+                value={active.preset}
+                onChange={(e) => void change({ action: 'activate', kind: 'preset', id: e.target.value })}
               >
-                <RotateCcw size={13} /> {tr('恢复默认源')}
-              </button>
-            </div>
-          ))}
+                {sources.map((s) => (
+                  <option key={s.id} value={s.id} title={s.url}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              aria-label={tr('恢复预设默认源')}
+              disabled={active.preset === 'cloudflare'}
+              onClick={() => void change({ action: 'reset', kind: 'preset' })}
+            >
+              <RotateCcw size={13} /> {tr('恢复默认源')}
+            </button>
+          </div>
           <div className="ih-row ih-title">
             <strong>{tr('已保存的来源')}</strong>
             <button onClick={() => show({})}>
@@ -184,22 +179,7 @@ export default function HubSettings() {
               placeholder="https://github.com/owner/repo"
             />
           </label>
-          {!official && (
-            <>
-              <p>{tr('填写 GitHub 或 Gitee 仓库地址，或符合共享库目录规范的 HTTPS 根地址。')}</p>
-              <label>
-                {tr('保存后启用')}
-                <select name="kind" defaultValue={current[0] ?? 'preset'}>
-                  {kinds.map((kind) => (
-                    <option key={kind} value={kind}>
-                      {tr('{0}共享库', tr(names[kind]))}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </>
-          )}
-          {current.length > 1 && <p>{tr('两个共享库都在使用此来源，修改会同时生效。')}</p>}
+          {!official && <p>{tr('填写 GitHub 或 Gitee 仓库地址，或符合共享库目录规范的 HTTPS 根地址。')}</p>}
           <details
             open={official || !!source?.stats}
             onToggle={(event) => {

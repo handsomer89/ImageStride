@@ -16,7 +16,6 @@ import {
 } from 'lucide-react'
 import {
   fetchPreset,
-  fetchWorkflow,
   hubCode,
   openHub,
   parseHubCode,
@@ -25,8 +24,6 @@ import {
 } from '../../core/hub'
 import { hubStats } from '../../core/hubSources'
 import type { Preset } from '../../core/model'
-import type { PresetPreview } from '../../core/presets/preview'
-import type { Workflow } from '../../engine/generation/workflow'
 import type { ModelId } from '../../platform/modelTypes'
 import { PreviewPair } from '../presets/PreviewPair'
 import { HubFeedback, rankEntries, useHubFeedback, type Order } from './HubFeedback'
@@ -41,14 +38,9 @@ type Props = {
   localImport?: ReactNode
   close: () => void
   onPreset?: (preset: Preset, code: string, folder: string) => void
-  onWorkflow?: (workflow: Workflow, code: string, preview?: PresetPreview) => void
   onModel?: (id: ModelId) => void
 }
-const names = { preset: '预设', workflow: '工作流', model: '模型' }
-const hints = {
-  workflow: '导入后可检查提示词和参数，不会自动生成。',
-  model: '在模型管理中核对文件和大小，确认后再下载。',
-}
+const names = { preset: '预设', model: '模型' }
 const message = (e: unknown) => (e instanceof Error ? e.message : '操作失败，请稍后重试。')
 
 function latestVersions(entries: HubEntry[]) {
@@ -102,7 +94,7 @@ export default function HubDialog(props: Props) {
   return <HubBrowser key={props.kind} {...props} />
 }
 
-function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWorkflow, onModel }: Props) {
+function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onModel }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const list = useRef<HubListHandle>(null)
@@ -124,7 +116,7 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
   const { catalog, source, failure, loading } = directory
   // GitHub serves static files only. Detach the previous source's feedback
   // as soon as switching starts, including any pending vote or list request.
-  const ranked = kind !== 'model' && !!source && source !== 'official' && !directory.switching
+  const ranked = kind === 'preset' && !!source && source !== 'official' && !directory.switching
   const busy = saving || directory.switching
 
   useLayoutEffect(() => {
@@ -182,7 +174,7 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
     const start = index - (index % size)
     return matching.slice(start, start + size).map((e) => e.id + '.' + e.version)
   }, [paging, sorting, matching, selected])
-  const feedback = useHubFeedback(kind, ranked && matching.length ? source : undefined, keys, ranking)
+  const feedback = useHubFeedback(ranked && matching.length ? source : undefined, keys, ranking)
   const results = useMemo(
     () => ranking?.rows ?? rankEntries(matching, order, feedback.stats),
     [ranking?.rows, matching, order, feedback.stats],
@@ -243,7 +235,7 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
     if (e.nativeEvent.isComposing) return
     const fromSearch = e.target === search.current
     // A native search field normally consumes Escape to clear its text.
-    // The outer editor and any open template picker must stay in place.
+    // The outer editor must stay in place.
     if (fromSearch && e.key === 'Escape') {
       e.preventDefault()
       if (!e.repeat) close()
@@ -266,10 +258,6 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
         if (!dialog.current?.open) return
         const data = asset.pair && !preset.preview ? { ...preset, preview: asset.pair } : preset
         await onPreset(data, code, item.category)
-      } else if (kind === 'workflow' && onWorkflow) {
-        const [workflow] = await Promise.all([fetchWorkflow(item), asset.downloadPreview(item)])
-        if (!dialog.current?.open) return
-        await onWorkflow(workflow, code, asset.pair)
       } else if (kind === 'model' && onModel && entry.modelId) onModel(entry.modelId)
       else throw Error('当前版本无法导入这项资源。')
       if (ranked) {
@@ -293,8 +281,8 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
   }
 
   const library = tr('{0}共享库', tr(names[kind]))
-  const importing = kind !== 'model'
-  const title = importing ? tr(kind === 'preset' ? '导入预设' : '导入工作流') : library
+  const importing = kind === 'preset'
+  const title = importing ? tr('导入预设') : library
   function emptyState() {
     if (target && target.kind !== kind)
       return tr('这是{0}口令，请在{0}共享库中打开。', tr(names[target.kind]))
@@ -577,7 +565,7 @@ function HubBrowser({ kind, initialCode = '', localImport, close, onPreset, onWo
           )}
           <footer>
             <ShareCode key={code} code={code} />
-            {kind !== 'preset' && <small>{tr(hints[kind])}</small>}
+            {!importing && <small>{tr('在模型管理中核对文件和大小，确认后再下载。')}</small>}
             <button className="primary" disabled={busy || !!loading} onClick={accept}>
               {saving ? tr('正在校验…') : importing ? tr('下载到本地') : tr('前往模型管理')}
             </button>

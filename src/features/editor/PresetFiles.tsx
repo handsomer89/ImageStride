@@ -215,7 +215,6 @@ export default function PresetFiles({
     event.preventDefault()
     const address = parseHubCode(text)
     if (address?.kind === 'preset') browse(text.trim())
-    else if (address?.kind === 'workflow') warn('请在「AI 生成 → 导入」粘贴工作流口令。')
     else if (address?.kind === 'model') warn('请在「设置 → 高级设置 → 模型与算法 → 模型共享库」粘贴模型口令。')
     else if (/^\s*I\s*S\s*\d+/i.test(text) || !onOtherPaste())
       warn('请复制预设共享库中以 IS2.P. 开头的完整口令。')

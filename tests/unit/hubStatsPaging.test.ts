@@ -98,8 +98,8 @@ test('日常和排行都只取当前页，v1 写入更新当前视图并沿用�
   assert.ok(!JSON.stringify(after).includes(requests[0].token))
   reply({ rows: {} })
   const many = Array.from({ length: 24 }, (_, i) => 'row-' + i + '.1')
-  await stats({ ...list, kind: 'workflow', keys: many })
-  assert.equal(requests.at(-1)?.url, root + 'v2/workflow?items=' + many.join(','))
+  await stats({ ...list, keys: many })
+  assert.equal(requests.at(-1)?.url, root + 'v2/preset?items=' + many.join(','))
 })
 
 test('空页不发送请求，拒绝重复、非法与超限条目，GitHub 禁止统计且不创建文件', async (t) => {
@@ -126,7 +126,7 @@ test('空页不发送请求，拒绝重复、非法与超限条目，GitHub 禁�
     await assert.rejects(stats({ ...list, keys }), /排名/)
   await assert.rejects(stats({ ...list, keys: ['sun.1'], url: root }), /字段/)
   await assert.rejects(stats({ ...vote, keys: ['sun.1'] }), /字段/)
-  await assert.rejects(stats({ ...list, kind: 'model' }), /排名/)
+  for (const kind of ['model', 'workflow']) await assert.rejects(stats({ ...list, kind }), /排名/)
   await configure({ action: 'activate', kind: 'preset', id: 'official' })
   for (const request of [
     list,
@@ -140,7 +140,7 @@ test('空页不发送请求，拒绝重复、非法与超限条目，GitHub 禁�
   await assert.rejects(fs.access(folder), { code: 'ENOENT' })
 })
 
-test('第三方也按页查询，统计切换、团队来源和不同库不相互污染', async (t) => {
+test('第三方也按页查询，统计切换和团队来源不相互污染', async (t) => {
   const { stats, requests, reply, configure, open } = await fixture(t)
   const third = 'https://stats.example.org/team/'
   await configure({ action: 'save', id: 'cloudflare', stats: third })
@@ -157,7 +157,6 @@ test('第三方也按页查询，统计切换、团队来源和不同库不相�
   assert.deepEqual(local, { mode: 'local', rows: { 'sun.1': { ...zero, liked: true, likes: 1 } } })
   assert.deepEqual((await stats({ ...list, keys: ['sky.1'] })).rows, {})
   await stats({ ...vote, id: 'sky', action: 'rate', value: 4 })
-  assert.deepEqual((await stats({ ...list, kind: 'workflow' })).rows, {})
   assert.equal(requests.length, 2)
   await configure({
     action: 'save',

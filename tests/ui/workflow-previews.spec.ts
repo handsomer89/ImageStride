@@ -11,7 +11,6 @@ const fixture = `
   import { makePreview } from '/src/core/presets/preview'
   import { defaults } from '/src/engine/generation/workflow'
   import { writeLibrary } from '/src/features/generation/workflowLibrary'
-  import { savePreviews } from '/src/features/generation/workflowPreviews'
   import WorkflowShelf from '/src/features/generation/WorkflowShelf'
 
   function Host() {
@@ -43,10 +42,17 @@ const fixture = `
     const items = Array.from({ length: 64 }, (_, i) => ({
       workflow: { ...defaults, name: '本地工作流 ' + i },
       code: 'IS2.W.flow-' + (i === 1 ? 0 : i) + '.1',
-      preview: i === 31 ? undefined : preview,
     }))
     localStorage.setItem('imagestride-workflow-1', writeLibrary(items))
-    await savePreviews(items)
+    await new Promise((resolve, reject) => {
+      const request = indexedDB.open('ImageStride-workflow-previews', 1)
+      request.onupgradeneeded = () => {
+        const store = request.result.createObjectStore('pairs')
+        items.forEach(({ code }, i) => { if (i !== 31) store.put(preview, code) })
+      }
+      request.onerror = () => reject(request.error)
+      request.onsuccess = () => { request.result.close(); resolve() }
+    })
     const get = IDBObjectStore.prototype.get
     window.previewReads = []
     IDBObjectStore.prototype.get = function (key) {
