@@ -28,8 +28,12 @@ import { reviewSession } from '../../engine/precision/noiseReview'
 import { measuredNoise } from '../../engine/develop/meter'
 import type { NoiseMeasurement } from '../../engine/develop/meter'
 import { classicFor, noiseMeasurement, hasLinearNoise } from '../../engine/develop/reference'
-import { decodeVariant, developDefaults, developKeys, hasNoise, type DevelopSettings } from '../../engine/develop/settings'
-import type { NetworkReview } from '../../engine/develop/neural'
+import { decodeVariant, developDefaults, hasNoise, type DevelopSettings } from '../../engine/develop/settings'
+import { applyNetwork } from '../../engine/develop/neural'
+import { detailPixels, hardwareEnabled } from '../../engine/pipeline'
+import { preferredAdapter } from '../../platform/models'
+import { developMargin } from '../../engine/precision/noise'
+import { ReviewInference, reviewKeys, reviewCenter } from '../../engine/precision/noiseReviewCache'
 import './noise-review.css'
 
 type Props = {
@@ -37,12 +41,6 @@ type Props = {
   preview?: HTMLCanvasElement
   iso?: number
   settings: DevelopSettings
-  render: (
-    input: ImageData,
-    settings: DevelopSettings,
-    signal: AbortSignal,
-    region?: NetworkReview,
-  ) => Promise<ImageData>
   controls: (noise?: NoiseMeasurement) => ReactNode
   onClose: () => void
   onApply: () => void
@@ -51,7 +49,12 @@ type Point = { x: number; y: number }
 type Rect = Point & { w: number; h: number }
 type Viewport = { width: number; height: number; dpr: number }
 type Drag = Point & { id: number; map: boolean; dx: number; dy: number; start: Point }
+type DevelopRegion = (values: DevelopSettings, signal: AbortSignal) => Promise<ImageData>
+type Patch = { key: string; rect: Rect; box: Rect; pixels: ImageData }
 type Tile = {
+  right: string
+  left: string
+  source?: string
   classic: boolean
   comparison: ImageData
   original?: ImageData
@@ -71,7 +74,7 @@ const clamp = (n: number, max: number) => Math.max(0, Math.min(max, n))
 
 // Limit model work to a bounded, unscaled source rectangle. Rendering at a
 // high-DPI 100% uses one display pixel per source pixel, 200% uses two.
-function selection(
+export function selection(
   image: ReviewImage,
   view: Viewport,
   zoom: number,
@@ -93,7 +96,7 @@ function selection(
   }
 }
 
-function withContext(image: ReviewImage, box: Rect): Rect {
+function withContext(image: ReviewImage, box: Rect, halo: number): Rect {
   const x = Math.max(0, box.x - halo),
     y = Math.max(0, box.y - halo)
   return {
@@ -146,7 +149,7 @@ async function recoveredCrop(photo: Photo, box: Rect, png: Promise<Blob>) {
 }
 
 // A display-only diagnostic. Neither output pixels nor raw files are touched.
-export function residual(box: Rect, tile: Tile) {
+export function residual(box: Rect, tile: Omit<Tile, 'left' | 'right'>) {
   const diff = new ImageData(box.w, box.h)
   const src = tile.pixels
   const line = src.width
@@ -160,7 +163,7 @@ export function residual(box: Rect, tile: Tile) {
   return diff
 }
 
-function Review({ photo, preview, iso, settings, render, onApply, onClose, controls }: Props) {
+function Review({ photo, preview, iso, settings: values, onApply, onClose, controls }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const area = useRef<HTMLDivElement>(null)
   const thumb = useRef<HTMLCanvasElement>(null)
@@ -174,10 +177,8 @@ function Review({ photo, preview, iso, settings, render, onApply, onClose, contr
   const recovered = useRef<{ area: string; pixels: Promise<ImageData> } | null>(null)
   const source = useRef(photo)
   const linear = useRef<ReturnType<typeof reviewSession> | null>(null)
-  const process = useRef(render)
-  useLayoutEffect(() => {
-    process.current = render
-  }, [render])
+  const inference = useMemo(() => new ReviewInference<DevelopRegion>(), [])
+  const [patch, setPatch] = useState<Patch>()
   const [image, setImage] = useState<ReviewImage | undefined>(() => {
     if (!preview || !hasLinearNoise(preview)) return
     const turn = photo.edit.rotation % 2
@@ -197,26 +198,19 @@ function Review({ photo, preview, iso, settings, render, onApply, onClose, contr
   const [error, setError] = useState('')
   const [retry, attempt] = useState(0)
   const [againstClassic, compareClassic] = useState(false)
-  const useClassic = againstClassic && !!settings.neural
-  const params = [
-    useClassic,
-    useClassic ? iso : null,
-    settings.model,
-    settings.blotches,
-    settings.brightDetail,
-    settings.profile?.kind,
-    settings.profile?.amount,
-    !!settings.recover,
-    ...developKeys.map((key) => settings[key]),
-  ].join(',')
-  const values = useMemo(() => ({ ...settings }), [params])
+  const useClassic = againstClassic && !!values.neural
   const box = useMemo(
     () =>
       image && viewport.width && viewport.height ? selection(image, viewport, zoom, side, focus) : undefined,
     [image, viewport, zoom, side, focus],
   )
   const region = box ? [box.x, box.y, box.w, box.h].join(',') : ''
-  const key = region + ';' + params
+  const margin = image && 'preview' in image && !values.neural ? developMargin(values) : halo
+  const { inference: modelKey, right, left, original: sourceKey } = reviewKeys(
+    region + ';' + margin, values, useClassic, iso, hardwareEnabled(), values.neural ? preferredAdapter() : 'auto',
+  )
+  const key = right + ';' + left
+  const centerPatch = patch?.key === key && !difference && !moving && stage === 'rendering' ? patch : undefined
   const show = tile?.area === region && stage !== 'error'
   const fresh = tile?.key === key && stage === 'ready' && !moving
   const busy = stage !== 'ready' && stage !== 'error'
@@ -228,6 +222,7 @@ function Review({ photo, preview, iso, settings, render, onApply, onClose, contr
   function leave(apply = false) {
     job.current?.abort()
     job.current = null
+    inference.keep()
     if (apply) onApply()
     else onClose()
   }
@@ -255,6 +250,7 @@ function Review({ photo, preview, iso, settings, render, onApply, onClose, contr
       window.removeEventListener('blur', clear)
       observer.disconnect()
       job.current?.abort()
+      inference.keep()
       linear.current?.close()
       linear.current = null
       node.close()
@@ -305,10 +301,20 @@ function Review({ photo, preview, iso, settings, render, onApply, onClose, contr
     const right = after.current.getContext('2d')!
     if (difference) right.putImageData(residual(box, tile), 0, 0)
     else right.putImageData(tile.pixels, -tile.offset.x, -tile.offset.y)
-  }, [image, region, tile, difference, show])
+    if (centerPatch) {
+      const { rect, box: center, pixels } = centerPatch
+      right.putImageData(pixels, rect.x - box.x, rect.y - box.y,
+        center.x - rect.x, center.y - rect.y, center.w, center.h)
+    }
+  }, [image, region, tile, difference, show, centerPatch])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    inference.keep(modelKey)
+  }, [inference, modelKey])
+
+  useLayoutEffect(() => {
     if (!image || !box) return
+    setPatch(undefined)
     setError('')
     if (tile?.key === key) {
       setStage('ready')
@@ -325,27 +331,54 @@ function Review({ photo, preview, iso, settings, render, onApply, onClose, contr
           setStage('rendering')
           const p = source.current
           const level = decodeVariant(values)
+          const rect = withContext(image, box, margin)
+          const offset = { x: box.x - rect.x, y: box.y - rect.y }
+          let pixels = tile?.right === right ? tile.pixels : undefined
+          let comparison = tile?.left === left ? tile.comparison : undefined
           if ('preview' in image) {
             const session = linear.current ??= reviewSession(p)
-            const rect = withContext(image, box)
             const crop = decodedCrop(p, rect)
             const full = await session.get(values, signal)
             signal.throwIfAborted()
             const noise = full.measurement
             setLevels(previous => previous[level] === noise ? previous : { ...previous, [level]: noise })
-            const pixels = await full.render(crop, values, signal)
+            // A previous edit may still be awaiting this model on the same
+            // single-request worker, even after undoing a downstream slider.
+            if (values.neural && (!pixels || inference.has(modelKey))) {
+              const develop = await inference.run(modelKey, s => full.prepare(crop, values, s))
+              signal.throwIfAborted()
+              pixels ??= await develop(values, signal)
+            }
+            if (!pixels) {
+              // Only overlay a patch on a matching baseline. Never use it for
+              // a difference, a held original, or to enable Apply.
+              const center = comparison && margin && !difference ? reviewCenter(box) : undefined
+              if (center) {
+                const part = withContext(image, center, margin)
+                const sample = await full.render(decodedCrop(p, part), values, signal)
+                signal.throwIfAborted()
+                setPatch({ key, rect: part, box: center, pixels: sample })
+              }
+              pixels = await full.render(crop, values, signal)
+            }
             signal.throwIfAborted()
             const before = { ...developDefaults, profile: values.profile, recover: values.recover }
             const classic = { ...values, neural: 0 }
-            const baseline = await session.get(before, signal)
-            const comparison = useClassic
+            const baseline = async (settings: DevelopSettings) => {
+              const frame = await session.get(before, signal)
+              return frame.render(crop, settings, signal)
+            }
+            comparison ??= useClassic
               ? await full.render(crop, hasNoise(values) || values.blotches ? classic : measuredNoise(noise, classic, iso), signal)
-              : await baseline.render(crop, before, signal)
-            const original = !useClassic && !values.profile?.amount ? comparison
-              : await baseline.render(crop, developDefaults, signal)
+              : await baseline(before)
             signal.throwIfAborted()
-            setTile({ area: region, key, pixels, comparison, original, classic: useClassic,
-              offset: { x: box.x - rect.x, y: box.y - rect.y } })
+            const previous = tile?.source === sourceKey ? tile.original : undefined
+            const original = !useClassic && !values.profile?.amount ? comparison
+              : previous ?? await baseline(developDefaults)
+            signal.throwIfAborted()
+            session.settled(values)
+            setPatch(undefined)
+            setTile({ area: region, key, right, left, source: sourceKey, pixels, comparison, original, classic: useClassic, offset })
             setStage('ready')
             return
           }
@@ -377,21 +410,27 @@ function Review({ photo, preview, iso, settings, render, onApply, onClose, contr
           // setting differs from the main panel's still-uncommitted frame.
           const noise = noiseMeasurement(full)
           setLevels((previous) => (previous[level] === noise ? previous : { ...previous, [level]: noise }))
-          const rect = withContext(full, box)
-          const input = read(full, rect)
-          const pixels = await process.current(input, values, signal, { full, rect })
+          let raw: ImageData | undefined
+          const input = () => raw ??= read(full, rect)
+          if (!pixels && values.neural) {
+            const develop = await inference.run(modelKey, async s => {
+              const cleaned = await applyNetwork(input(), values.neural, s, { full, rect }, undefined, undefined, values.model)
+              return async v => detailPixels(cleaned, v)
+            })
+            signal.throwIfAborted()
+            pixels = await develop(values, signal)
+          }
+          pixels ??= detailPixels(input(), values)
           signal.throwIfAborted()
           if (pixels.width !== rect.w || pixels.height !== rect.h) throw Error('返回的降噪区域尺寸错误。')
-          let comparison: ImageData
-          if (useClassic) {
-            const params = classicFor(full, values, iso)
-            comparison = await process.current(read(full, rect), params, signal, { full, rect })
-            signal.throwIfAborted()
-          } else {
-            let baseline = input
+          if (!comparison && useClassic) {
+            comparison = detailPixels(input(), classicFor(full, values, iso))
+          }
+          if (!comparison) {
+            let baseline = input()
             if (p.raw && values.recover) {
               if (!values.fbdd) {
-                recovered.current = { area: region, pixels: Promise.resolve(input) }
+                recovered.current = { area: region, pixels: Promise.resolve(baseline) }
               } else {
                 if (recovered.current?.area !== region) {
                   // Rapid pans replace the visible rectangle. Do not let
@@ -418,11 +457,11 @@ function Review({ photo, preview, iso, settings, render, onApply, onClose, contr
           }
           setTile({
             area: region,
-            key,
+            key, right, left,
             pixels,
             comparison,
             classic: useClassic,
-            offset: { x: box.x - rect.x, y: box.y - rect.y },
+            offset,
           })
           setStage('ready')
         } catch (error) {
@@ -433,7 +472,7 @@ function Review({ photo, preview, iso, settings, render, onApply, onClose, contr
           if (job.current === controller) job.current = null
         }
       },
-      values.neural ? 280 : 125,
+      tile?.right === right ? 0 : values.neural && !inference.has(modelKey) ? 280 : 60,
     )
     return () => {
       window.clearTimeout(timer)
@@ -653,11 +692,11 @@ function Review({ photo, preview, iso, settings, render, onApply, onClose, contr
                       {held
                         ? tr('原片')
                         : !fresh
-                          ? tr('上次结果')
+                          ? tr(centerPatch ? '局部处理中' : '上次结果')
                           : difference
                             ? tr('差异 ×4')
                             : tile?.classic
-                              ? settings.luminance || settings.colorNoise || settings.blotches
+                              ? values.luminance || values.colorNoise || values.blotches
                                 ? tr('混合降噪')
                                 : tr('AI 降噪')
                               : tr('降噪后')}
@@ -782,7 +821,7 @@ function Review({ photo, preview, iso, settings, render, onApply, onClose, contr
           </div>
         </section>
         <aside className="nr-controls" aria-label={tr('降噪预览参数')}>
-          {settings.neural > 0 && (
+          {values.neural > 0 && (
             <label className="nr-classic">
               <input
                 type="checkbox"
@@ -792,7 +831,7 @@ function Review({ photo, preview, iso, settings, render, onApply, onClose, contr
               {tr('与经典对比')}
             </label>
           )}
-          {controls(levels[decodeVariant(settings)])}
+          {controls(levels[decodeVariant(values)])}
         </aside>
       </div>
       <footer className="nr-foot">

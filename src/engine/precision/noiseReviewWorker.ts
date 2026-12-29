@@ -15,14 +15,24 @@ export type ReviewJob = {
   develop?: DevelopSettings
   rect: PixelRect
   link?: NoiseLink
+  prepared?: number
 }
 
 let source: RawLinearFrame | undefined
 let input: LinearSurface
-self.onmessage = async ({ data }: MessageEvent<Load | ReviewJob | 'release'>) => {
+let latest = 0
+let prepared: { id: number; input: LinearSurface } | undefined
+self.onmessage = async ({ data }: MessageEvent<Load | ReviewJob | { drop: number } | 'release'>) => {
   try {
     if (data === 'release') {
+      latest = 0
+      prepared = undefined
       self.postMessage({ source }, { transfer: source ? [source.data] : [] })
+      return
+    }
+    if ('drop' in data) {
+      if (latest === data.drop) latest = 0
+      if (prepared?.id === data.drop) prepared = undefined
       return
     }
     if ('source' in data) {
@@ -39,8 +49,22 @@ self.onmessage = async ({ data }: MessageEvent<Load | ReviewJob | 'release'>) =>
     const edit = { ...blank(), develop, rotation, mirror }
     // Network coordinates are in source space. Rotation is downstream, just
     // as it is on export. The caller discards the classic filter's margins.
-    const roi = await networkInput(input, edit, link, rect)
-    const result = renderCpu(roi.input, roi.edit, 0)
+    latest = id
+    if (link) {
+      prepared = undefined
+      const roi = await networkInput(input, edit, link, rect)
+      if (latest !== id) return
+      prepared = { id, input: roi.input }
+      self.postMessage({ id })
+      return
+    }
+    let pixels16: LinearSurface
+    if (develop?.neural) {
+      if (!prepared || prepared.id !== data.prepared) throw Error('AI 降噪失败')
+      pixels16 = prepared.input
+      edit.develop = { ...develop, neural: 0 }
+    } else pixels16 = (await networkInput(input, edit, undefined, rect)).input
+    const result = renderCpu(pixels16, edit, 0)
     const pixels = new ImageData(result.width, result.height)
     for (let i = 0, j = 0; i < result.data.length; i += 3) {
       pixels.data[j++] = result.data[i] / 257

@@ -14,8 +14,7 @@ import {
 } from 'lucide-react'
 import { patchValues, setSoftExposure, sizeOf, groups, labels, type Key, type Photo } from '../../core/model'
 import { supportsDetail } from '../../engine/masks/detail'
-import { detailPixels } from '../../engine/pipeline'
-import { applyNetwork, networkCapable } from '../../engine/develop/neural'
+import { networkCapable } from '../../engine/develop/neural'
 import { measuredNoise, type NoiseMeasurement } from '../../engine/develop/meter'
 import { matchesDecode, noiseMeasurement } from '../../engine/develop/reference'
 import {
@@ -526,21 +525,6 @@ export default function DevelopPanel({
           preview={original}
           iso={camera?.iso}
           settings={review}
-          render={async (input, settings, signal, region) => {
-            const cleaned = settings.neural
-              ? await applyNetwork(
-                  input,
-                  settings.neural,
-                  signal,
-                  region,
-                  undefined,
-                  undefined,
-                  settings.model,
-                )
-              : input
-            signal.throwIfAborted()
-            return detailPixels(cleaned, settings)
-          }}
           controls={(noise) => (
             <NoiseControls
               {...controls}

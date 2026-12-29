@@ -84,3 +84,18 @@ test('100% 差异图使用与降噪前相同的影调像素，裁掉外扩后逐
   assert.deepEqual(comparison.data, before)
   assert.equal(raw.data[0], 41)
 })
+
+test('100% 使用设备像素，200% 与并排显示缩小取样范围，中心取样不放大原图', () => {
+  const source = { width: 6400, height: 4500, preview: {} as HTMLCanvasElement }
+  const view = { width: 254, height: 180, dpr: 2 }
+  for (const zoom of [1, 2]) {
+    for (const side of [true, false]) {
+      const rect = review.selection(source, view, zoom, side, null)
+      assert.equal(rect.w * zoom, (side ? 121 : 254) * 2)
+      assert.equal(rect.h * zoom, 360)
+    }
+  }
+  const rect = review.selection(source, { width: 1200, height: 960, dpr: 3 }, 1, false, null)
+  assert.equal(rect.w, 640)
+  assert.equal(rect.h, 512)
+})
