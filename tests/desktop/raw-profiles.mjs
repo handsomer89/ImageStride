@@ -69,9 +69,9 @@ await session(
     await ready()
     await expect.poll(digest).not.toEqual(original)
     const lit = await digest()
-    // The new workspace retains one sensor variant. Restoring normal
-    // development by undo releases the previous protected frame.
-    assert.deepEqual(recovered, precise ? ['0', '0'] : ['0'])
+    // Undo parks the protected frame in the same project's history.
+    // The direct toggle should reuse this small unchanged variant too.
+    assert.deepEqual(recovered, ['0'])
     await profile.selectOption('portrait')
     await expect.poll(digest).not.toEqual(lit)
     await numeric('影调强度', 67)

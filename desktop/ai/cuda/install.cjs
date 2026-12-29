@@ -39,6 +39,10 @@ function verifier({ bytes, sha256 }, progress) {
 const verified = new Map()
 async function verify(directory, spec = asset, signal) {
   signal?.throwIfAborted()
+  // Two same-size writes in one filesystem tick can share all timestamps.
+  // Cache only a digest taken after that tick (up to two seconds on FAT).
+  // Waiting until a later lookup to check the age would reuse a stale hash.
+  const cutoff = BigInt(Date.now() - 2000)
   validate(!path.relative(await fs.promises.realpath(directory), directory))
   validate((await fs.promises.lstat(directory)).isDirectory())
   validate((await fs.promises.readdir(directory)).length === Object.keys(spec.files).length)
@@ -47,12 +51,15 @@ async function verify(directory, spec = asset, signal) {
     const stat = await fs.promises.lstat(full, { bigint: true })
     validate(stat.isFile() && stat.nlink === 1n && stat.size === BigInt(file.bytes))
     const key = token(stat) + '/' + file.sha256
-    if (stat.ino && verified.get(full) === key) continue
+    const cacheable = stat.ino !== 0n && stat.mtimeMs < cutoff && stat.ctimeMs < cutoff
+    if (cacheable && verified.get(full) === key) continue
+    verified.delete(full)
     const hash = createHash('sha256')
     for await (const bytes of fs.createReadStream(full, { signal })) hash.update(bytes)
     validate(hash.digest('hex') === file.sha256)
-    validate(token(await fs.promises.lstat(full, { bigint: true })) === token(stat))
-    verified.set(full, key)
+    const after = await fs.promises.lstat(full, { bigint: true })
+    validate(after.isFile() && after.nlink === 1n && token(after) === token(stat))
+    if (cacheable) verified.set(full, key)
   }
   return path.join(directory, spec.library)
 }

@@ -1,34 +1,34 @@
 name: Desktop builds and tests
-run-name: ImageStride · ${{ github.ref_name }} · ${{ github.event_name }}
+run-name: ImageStride · ${{ github.ref_name }} · ${{ inputs.platform || 'win' }}
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Build and test platform'
+        type: choice
+        required: true
+        default: win
+        options: [win, linux, mac, all]
 permissions:
   contents: read
 jobs:
   desktop:
-    name: ${{ matrix.target }} · ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
+    name: ${{ matrix.target }} · ${{ matrix.target == 'mac' && 'arm64' || 'x64' }}
+    runs-on: ${{ matrix.target == 'mac' && 'macos-26' || matrix.target == 'linux' && 'ubuntu-22.04' || 'windows-2022' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: windows-2022
-            target: win
-            arch: x64
-            binary: win-unpacked/ImageStride.exe
-            display: ''
-          - runner: ubuntu-22.04
-            target: linux
-            arch: x64
-            binary: squashfs-root/AppRun
-            display: xvfb-run -a -s "-screen 0 1920x1080x24"
-          - runner: macos-26
-            target: mac
-            arch: arm64
-            binary: mac-arm64/ImageStride.app/Contents/MacOS/ImageStride
-            display: ''
+        target: >-
+          ${{ fromJSON(inputs.platform == 'all' && '["win","linux","mac"]' ||
+                      inputs.platform == 'linux' && '["linux"]' ||
+                      inputs.platform == 'mac' && '["mac"]' || '["win"]') }}
     env:
+      ARCH: ${{ matrix.target == 'mac' && 'arm64' || 'x64' }}
+      BINARY: >-
+        ${{ matrix.target == 'mac' && 'mac-arm64/ImageStride.app/Contents/MacOS/ImageStride' ||
+            matrix.target == 'linux' && 'squashfs-root/AppRun' || 'win-unpacked/ImageStride.exe' }}
+      DISPLAY_PREFIX: ${{ matrix.target == 'linux' && 'xvfb-run -a -s "-screen 0 1920x1080x24"' || '' }}
       IMAGESTRIDE_REQUIRE_NATIVE: '1'
       ONNXRUNTIME_NODE_INSTALL: skip
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -45,7 +45,7 @@ jobs:
           cache: npm
       - name: Native build prerequisites
         run: |
-          node -e "require('node:assert/strict').equal(process.arch, '${{ matrix.arch }}')"
+          node -e "require('node:assert/strict').equal(process.arch, '${{ env.ARCH }}')"
           if [[ "$RUNNER_OS" == macOS && ! -f "$(brew --prefix)/opt/libomp/lib/libomp.dylib" ]]; then
             brew install libomp
           fi
@@ -94,29 +94,29 @@ jobs:
         env:
           IMAGESTRIDE_TEST_PREVIEW_BUDGETS: '1'
         run: |
-          binary="$BASE/${{ matrix.binary }}"
+          binary="$BASE/$BINARY"
           if [[ "$RUNNER_OS" == Linux ]]; then
             export IMAGESTRIDE_TEST_NO_CUDA=1
           fi
-          ${{ matrix.display }} node tests/desktop/startup.mjs "$binary"
-          ${{ matrix.display }} node tests/desktop/platform.mjs "$binary"
-          ${{ matrix.display }} node tests/desktop/precision-export.mjs "$binary"
+          ${{ env.DISPLAY_PREFIX }} node tests/desktop/startup.mjs "$binary"
+          ${{ env.DISPLAY_PREFIX }} node tests/desktop/platform.mjs "$binary"
+          ${{ env.DISPLAY_PREFIX }} node tests/desktop/precision-export.mjs "$binary"
       - name: Project startup, original files, backup and migration
         if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
         timeout-minutes: 12
-        run: ${{ matrix.display }} npm run test:projects -- "$BASE/${{ matrix.binary }}"
+        run: ${{ env.DISPLAY_PREFIX }} npm run test:projects -- "$BASE/$BINARY"
       - name: Update and restart with local signed fixtures
         if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
         timeout-minutes: 8
-        run: ${{ matrix.display }} npm run test:updates
+        run: ${{ env.DISPLAY_PREFIX }} npm run test:updates
       - name: Check final SHA-256 and select package files
         id: assets
         run: |
-          node scripts/ci-assets.cjs ${{ matrix.target }}-${{ matrix.arch }} >> "$GITHUB_OUTPUT"
+          node scripts/ci-assets.cjs ${{ matrix.target }}-${{ env.ARCH }} >> "$GITHUB_OUTPUT"
       - name: Save tested installers and checksums
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: ImageStride-${{ steps.build.outputs.version }}-${{ matrix.target }}-${{ matrix.arch }}-test-${{ github.run_attempt }}
+          name: ImageStride-${{ steps.build.outputs.version }}-${{ matrix.target }}-${{ env.ARCH }}-test-${{ github.run_attempt }}
           path: ${{ steps.assets.outputs.paths }}
           if-no-files-found: error
           compression-level: 0

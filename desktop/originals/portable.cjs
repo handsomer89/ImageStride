@@ -72,16 +72,23 @@ function originalPaths(db, filename, extensions) {
 
   function verify(file, row) {
     try {
+      // Same-size rewrites can share a filesystem tick (up to two seconds
+      // on FAT). Only reuse samples first taken after that tick elapsed.
+      const cutoff = BigInt(Date.now() - 2000) * 1_000_000n
       const info = fs.lstatSync(file, { bigint: true })
       if (!info.isFile() || info.nlink !== 1n || info.size !== BigInt(row.size)) return
       // Reject links/junctions in ancestor directories too.
       if (path.relative(fs.realpathSync.native(file), file)) return
       const cached = cache.get(file)
-      if (cached && unchanged(cached.info, info)) return cached.digest === row.digest
+      const stable = info.ino !== 0n && info.mtimeNs < cutoff && info.ctimeNs < cutoff
+      if (stable && cached && unchanged(cached.info, info)) return cached.digest === row.digest
+      cache.delete(file)
       const { digest } = sampleFileSync(file, info)
+      if (digest !== row.digest) return false
+      if (!stable) return true
       if (cache.size >= 512) cache.delete(cache.keys().next().value)
       cache.set(file, { info, digest })
-      return digest === row.digest
+      return true
     } catch {
       // Missing drives, unreadable files and stale links must not prevent
       // other photos in this project from opening.
