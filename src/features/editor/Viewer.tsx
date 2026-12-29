@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { monitor } from '../../app/previewMonitor'
 import { displayDemand } from '../../engine/displayDemand'
 import { inspectionLabel } from './toolLabels'
 import { tr } from '../../i18n/index'
@@ -299,6 +300,19 @@ function Workspace(props: ViewerProps) {
       el.removeEventListener('wheel', blockScroll)
     }
   }, [])
+
+  // A display change need not resize the CSS pane. Some Chromium hosts
+  // also skip the media event, so reuse the RAW editor's existing sample.
+  useLayoutEffect(() => {
+    const scale = window.matchMedia(`(resolution: ${area.dpr}dppx)`)
+    const update = () => {
+      const dpr = window.devicePixelRatio || 1
+      if (area.dpr !== dpr) setArea(prev => ({ ...prev, dpr }))
+    }
+    scale.addEventListener('change', update)
+    const stop = props.onFit && monitor?.(update)
+    return () => { stop?.(); scale.removeEventListener('change', update) }
+  }, [area.dpr, props.onFit])
 
   function zoom(factor: number, point: Point = view) {
     const next = limit(view.zoom * factor, Math.min(actual, 1) / 4, Math.max(8 * actual, 2))

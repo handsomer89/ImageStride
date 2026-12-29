@@ -11,6 +11,7 @@ import { fullSize } from '../fullSize'
 import { precisionBudget, precisionEnabled } from './policy'
 import { needsResidentRegion, previewInput } from './previewInput'
 import { DetailNoise, fitsDetailNoise } from './detailNoise'
+import type { Returning } from './recent'
 import type { WorkspaceHistory } from './workspace'
 
 async function rawSource(photo: Photo, signal: AbortSignal, index = false) {
@@ -81,11 +82,14 @@ export async function revisionOf(photo: Photo, signal: AbortSignal) {
 }
 
 // Only return a loan to the workspace and reservation that issued it.
-export function rememberRaw(photo: Photo, source: RawLinearFrame | undefined, revision: string) {
+export function rememberRaw(photo: Photo, source: RawLinearFrame | undefined, revision: string,
+  returning?: Returning<RawLinearFrame>, onReturn?: () => void) {
   current?.noise.dispose()
+  const bytes = photo.width * photo.height * 6
   const entry = { key: sourceKey(photo), source, revision, noise: new DetailNoise(),
-    unpin: source && rasters.retain(source.data.byteLength) }
+    unpin: source || returning ? rasters.retain(bytes) : undefined }
   current = entry
+  if (returning) returning.restore = receive(entry, bytes, onReturn)
   function trim() {
     entry.noise.dispose()
     entry.unpin?.()
@@ -98,23 +102,29 @@ export function rememberRaw(photo: Photo, source: RawLinearFrame | undefined, re
     trim()
     return saved
   }
-  return { trim, release, borrow: () => borrowSensor(entry, photo.width * photo.height * 6) }
+  return { trim, release, borrow: () => borrowSensor(entry, bytes, onReturn) }
 }
 
 // A fit-size upgrade can only use the current, validated sensor. A miss must
 // never fall through to a fresh RAW decode or an automatic inspection copy.
-function borrowSensor(entry: NonNullable<typeof current>, bytes: number) {
-  const { source, unpin: pin } = entry
-  if (current !== entry || !pin || source?.data.byteLength !== bytes) return
+function borrowSensor(entry: NonNullable<typeof current>, bytes: number, onReturn?: () => void) {
+  const { source } = entry
+  if (current !== entry || !entry.unpin || source?.data.byteLength !== bytes) return
   entry.source = undefined
-  return { source, restore: (frame?: RawLinearFrame) => {
+  return { source, bytes, restore: receive(entry, bytes, onReturn) }
+}
+
+function receive(entry: NonNullable<typeof current>, bytes: number, onReturn?: () => void) {
+  const pin = entry.unpin!
+  return (frame?: RawLinearFrame) => {
     if (entry !== current || entry.unpin !== pin || entry.source) return
     if (frame?.data.byteLength === bytes) entry.source = frame
     else {
       entry.unpin = undefined
       pin()
     }
-  } }
+    onReturn?.()
+  }
 }
 
 type ReadOptions = { reuse?: boolean; area?: Crop; refill?: boolean; noiseKey?: string; output?: boolean }
@@ -141,11 +151,12 @@ export async function openInput(photo: Photo, signal: AbortSignal,
     if (entry === current && revision === entry.revision) {
       // A warm display can outlive the sensor. Refill only for an admitted
       // detail job, never on a cache hit at fit size or a speculative read.
-      if (!entry.source && refill && !(area && needsResidentRegion(photo, area.w * area.h))) {
+      // An absent source with a live reservation is on loan, not evicted.
+      if (!entry.source && !entry.unpin && refill && !(area && needsResidentRegion(photo, area.w * area.h))) {
         const loaded = await rawSource(photo, signal)
         signal.throwIfAborted()
         if (current !== entry || loaded.revision !== revision) throw Error('原片已变化')
-        entry.unpin?.()
+        if (entry.unpin) throw Error('当前资源不足')
         entry.source = loaded.source
         entry.unpin = rasters.retain(loaded.source.data.byteLength)
       }

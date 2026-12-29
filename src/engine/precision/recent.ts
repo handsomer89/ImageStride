@@ -23,11 +23,14 @@ export function recentRawBudget(
   }
 }
 
+// A fit worker can still own the sensor as its photo moves into history.
+// Move its return address together with the display, never by photo id alone.
+export type Returning<F> = { bytes: number; restore(frame?: F): void }
 type Entry<T> = { value: T; bytes: number; unpin: () => void; loan?: number }
 
 // Preserve the ready view ahead of its much larger sensor buffer. Taking an
 // entry hands the worker and any retained RAW back to the active workspace.
-export class RecentRaw<T extends { source?: { data: ArrayBuffer } }> {
+export class RecentRaw<T extends { source?: { data: ArrayBuffer }; returning?: Returning<T['source']> }> {
   private entries = new Map<string, Entry<T>>()
   private budget = recentRawBudget(undefined, false, false)
   private release: (value: T) => void
@@ -88,14 +91,29 @@ export class RecentRaw<T extends { source?: { data: ArrayBuffer } }> {
   }
   private drop(key: string) {
     const value = this.take(key)
-    if (value) this.release(value)
+    if (value) {
+      if (value.returning) value.returning.restore = () => {}
+      this.release(value)
+    }
   }
   store(key: string, value: T, display: number) {
     this.drop(key)
-    const bytes = display + (value.source?.data.byteLength ?? 0)
-    if (!Number.isSafeInteger(bytes) || bytes <= 0 || display > this.budget.bytes || !this.budget.count)
+    const pending = value.returning
+    const bytes = display + (value.source?.data.byteLength ?? pending?.bytes ?? 0)
+    if (!Number.isSafeInteger(bytes) || bytes <= 0 || display > this.budget.bytes || !this.budget.count) {
+      if (pending) pending.restore = () => {}
       return this.release(value)
-    this.entries.set(key, { value, bytes, unpin: rasters.retain(bytes) })
+    }
+    const entry = { value, bytes, unpin: rasters.retain(bytes) }
+    this.entries.set(key, entry)
+    // Charge the same sensor once, including during A → B → A. After take()
+    // the new workspace owns value while it validates the saved revision.
+    if (pending) pending.restore = frame => {
+      if (value.returning !== pending) return
+      value.returning = undefined
+      if (frame?.data.byteLength === pending.bytes) value.source = frame
+      else if (this.entries.get(key) === entry) this.adjust(entry, -pending.bytes)
+    }
     this.used += bytes
     this.trim(this.selected)
   }
@@ -103,14 +121,19 @@ export class RecentRaw<T extends { source?: { data: ArrayBuffer } }> {
     const keys = [...this.entries.keys()].filter(key => key !== destination)
     const limit = this.budget.bytes + (destination ? this.entries.get(destination)?.bytes ?? 0 : 0)
     while (keys.length > this.budget.count) this.drop(keys.shift()!)
-    const originals = keys.filter(key => this.entries.get(key)?.value.source)
-    let sensors = originals.reduce((n, key) => n + this.entries.get(key)!.value.source!.data.byteLength, 0)
+    const sizeOf = ({ source, returning }: T) => source?.data.byteLength ?? returning?.bytes ?? 0
+    const originals = keys.filter(key => sizeOf(this.entries.get(key)!.value))
+    let sensors = originals.reduce((n, key) => n + sizeOf(this.entries.get(key)!.value), 0)
     let count = originals.length
     for (const key of originals) {
       if (this.used <= limit && sensors <= this.budget.sensorBytes &&
         count <= this.budget.originals) break
       const entry = this.entries.get(key)!
-      const size = entry.value.source!.data.byteLength
+      const size = sizeOf(entry.value)
+      if (entry.value.returning) {
+        entry.value.returning.restore = () => {}
+        entry.value.returning = undefined
+      }
       entry.value.source = undefined
       sensors -= size
       count--

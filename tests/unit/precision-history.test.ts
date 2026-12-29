@@ -131,6 +131,7 @@ test('高精度降噪撤回时取消过期任务，超时后同一工作区可�
 test('适屏扩容只借驻留原片，过期请求归还后不替换工作图', async () => {
   let reads = 0, returns = 0, revision = 'r1', available = true
   const edges: number[] = [], frames: number[] = []
+  const memory = { ramGiB: 16, availableGiB: 14 }
   let release!: () => void
   const sensor = { data: new ArrayBuffer(6) }
   class Worker {
@@ -160,7 +161,8 @@ test('适屏扩容只借驻留原片，过期请求归还后不替换工作图',
     withPrecisionBudget: async (_: unknown, _signal: unknown, task: (options: object) => unknown) =>
       task({ cache: available, memory: { ramGiB: 16, availableGiB: 14 }, edge: 2048, draft: 512 }),
     openInput: async () => { reads++; return { source: sensor, revision } },
-    hasResident: () => true,
+    hasResident: () => returns === edges.length - 1,
+    budgetFromSample: () => ({ cache: available }),
     rememberRaw: () => ({ release() {}, borrow: () => ({
       source: sensor, restore(frame: unknown) { assert.equal(frame, sensor); returns++ },
     }) }),
@@ -185,18 +187,34 @@ test('适屏扩容只借驻留原片，过期请求归还后不替换工作图',
     ws.fit(target, stop)
     await setImmediate()
     stop.abort()
+    const latest = displayDemand(2731.5, 1821)
+    ws.fit(latest, new AbortController())
     release()
     await setImmediate()
     assert.deepEqual(frames, [2048])
-    ws.fit(target, new AbortController())
+    assert.deepEqual(edges, [2048, 2496, 2752], '原片归还后只补发最新目标')
+    ws.render({ ...edit, values: { ...edit.values, exposure: 0.35 } }, false, false)
     await setImmediate()
     release()
     await setImmediate()
-    ws.fit(target, new AbortController())
+    assert.deepEqual(edges, [2048, 2496, 2752, 2752], '扩容中修改曝光，旧回包不能覆盖新编辑')
+    release()
     await setImmediate()
-    assert.deepEqual(edges, [2048, 2496, 2496])
-    assert.deepEqual(frames, [2048, 2496])
-    assert.equal(returns, 2)
+    assert.deepEqual(frames, [2048, 2048, 2752])
+    available = false
+    ws.fit(2880, new AbortController())
+    await setImmediate()
+    assert.equal(edges.length, 4)
+    available = true
+    ws.pressure(memory, 0, false)
+    await setImmediate()
+    assert.equal(edges[4], 2880)
+    release()
+    await setImmediate()
+    ws.pressure(memory, 0, false)
+    await setImmediate()
+    assert.deepEqual(frames, [2048, 2048, 2752, 2880])
+    assert.equal(returns, 4)
     assert.equal(reads, 1)
   } finally { ws.dispose() }
 })

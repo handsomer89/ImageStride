@@ -13,7 +13,7 @@ import type { PrecisionBackend } from './pipeline'
 import type { RawLinearFrame } from './surface'
 import { fullSize } from '../fullSize'
 import { withPrecisionBudget, budgetFor, budgetFromSample, hasResident, openInput, rememberRaw, revisionOf, sourceKey } from './input'
-import { RecentRaw, recentRawBudget } from './recent'
+import { RecentRaw, recentRawBudget, type Returning } from './recent'
 import type { Memory } from '../analysisSize'
 import { desktop } from '../../platform/desktop'
 
@@ -34,6 +34,7 @@ type OnError = (error: unknown, noiseKey?: string) => void
 type SavedProxy = { ready: Promise<SavedPixels | undefined>; cancel?: () => void }
 type Parked = {
   source?: RawLinearFrame
+  returning?: Returning<RawLinearFrame>
   revision: string
   display?: { proxy: SavedProxy; bytes: number; edge: number; noise: NoiseMeasurement; frame?: Preview }
 }
@@ -124,6 +125,9 @@ export class PrecisionWorkspace {
   private releaseEffects?: () => void
   private releaseNoise?: () => void
   private resident?: ReturnType<typeof rememberRaw>
+  private returning?: Returning<RawLinearFrame>
+  private desired?: { target: number; signal: AbortSignal }
+  private fitting?: AbortController
   private key: string
   private revision?: string
   private edge = 0
@@ -166,7 +170,10 @@ export class PrecisionWorkspace {
       this.paused = pixelsInMemory
       this.last = hit.display.frame
       this.measurement = hit.display.noise
-      if (cache) original = hit.source
+      if (cache) {
+        original = hit.source
+        this.returning = hit.returning
+      }
       revision = hit.revision
     } else {
       this.pending = undefined
@@ -202,7 +209,10 @@ export class PrecisionWorkspace {
     if (pixelsInMemory?.denoised) this.releaseNoise = rasters.retain(pixelsInMemory.denoised.input.data.byteLength)
     if (photo.raw && revision) {
       this.revision = revision
-      this.resident = rememberRaw(photo, original, revision)
+      this.resident = rememberRaw(photo, original, revision, this.returning, () => {
+        this.returning = undefined
+        this.tryFit()
+      })
     }
     this.ready = true
     this.flush()
@@ -260,21 +270,39 @@ export class PrecisionWorkspace {
   // Keep the previous worker and its display usable until a larger RGB16
   // grid is ready. Only the resident sensor moves, never a second full copy.
   fit(target: number, controller: AbortController) {
-    const { photo, last, resident } = this
-    const { width, height } = photo
-    const { signal } = controller
-    if (!last || !resident || last.draft || this.active || target <= this.edge ||
+    this.desired = { target, signal: controller.signal }
+    this.fitting?.abort()
+    this.tryFit()
+  }
+
+  private tryFit() {
+    const { photo, last, resident, desired } = this
+    if (!desired || desired.signal.aborted || this.controller.signal.aborted || this.fitting ||
+        !last || !resident || last.draft || this.active || desired.target <= this.edge ||
         desktop?.limitDetail || (desktop?.compact && desktop.memoryProfile !== 'auto') ||
-        !hasResident(photo) || !fullSize.reserve(controller)) return
-    const stale = () => signal.aborted || this.controller.signal.aborted || this.last !== last || this.active
+        !hasResident(photo)) return
+    const { width, height } = photo
+    const { target } = desired
+    // The view can outlive a speculative reservation. A foreground job can
+    // revoke this attempt without losing the current physical pixel demand.
+    const controller = new AbortController()
+    if (!fullSize.reserve(controller)) return
+    this.fitting = controller
+    const cancel = () => controller.abort()
+    desired.signal.addEventListener('abort', cancel, { once: true })
+    const { signal } = controller
+    const stale = () => signal.aborted || this.last !== last || this.active
+    let admitted = false
     void withPrecisionBudget(photo, signal, async ({ memory, cache, draft }) => {
       if (!memory || !cache || stale()) return
+      admitted = true
       const edge = workingEdge(this.edge, target, width, height, false, memory)
       if (edge <= this.edge || await revisionOf(photo, signal) !== this.revision || stale()) return
       const worker = new PreviewWorker()
       try {
         const loan = resident.borrow()
         if (!loan) return
+        this.returning = loan
         let original = loan.source
         try {
           const loaded = await this.request<{ original?: RawLinearFrame }>({
@@ -296,6 +324,7 @@ export class PrecisionWorkspace {
         this.releaseProxy?.()
         this.releaseNoise?.()
         this.releaseNoise = undefined
+        this.desired = undefined
         this.edge = edge
         this.draftEdge = draft
         const scale = Math.min(1, edge / Math.max(width, height))
@@ -306,7 +335,16 @@ export class PrecisionWorkspace {
       } finally {
         if (worker !== this.worker) worker.terminate()
       }
-    }).catch(() => {}).finally(() => controller.abort())
+    }).catch(() => {}).finally(() => {
+      desired.signal.removeEventListener('abort', cancel)
+      // Recheck only a newer view or edit immediately. A budget denial
+      // waits for the shared monitor, a revision mismatch ends the request.
+      const changed = this.desired !== desired || this.last !== last
+      if (!changed && admitted && !stale()) this.desired = undefined
+      controller.abort()
+      this.fitting = undefined
+      if (changed) this.tryFit()
+    })
   }
 
   render(edit: Edit, draft: boolean, hardware: boolean, adapter?: string, display?: number) {
@@ -344,6 +382,7 @@ export class PrecisionWorkspace {
       (last.edit === job.edit || sameEdit(previewEdit(last.edit), edit))) {
       this.last = { ...last, ...job }
       this.onFrame(this.last)
+      this.tryFit()
       return
     }
     const current: InFlight = { key: denoiseKey(job.edit, job.hardware, job.adapter), draft: job.draft }
@@ -371,6 +410,7 @@ export class PrecisionWorkspace {
       this.last = frame
       this.onFrame(frame)
       this.flush()
+      this.tryFit()
     }).catch((error) => {
       this.active = undefined
       if (this.controller.signal.aborted) return
@@ -399,16 +439,25 @@ export class PrecisionWorkspace {
       if (this.retained > effects) this.account(effects)
     }
     if (!this.resident) return
-    if (!memory || background) return this.resident.trim()
+    if (!memory || background) {
+      this.returning = undefined
+      return this.resident.trim()
+    }
     // A short reservation already has priority over nearby photos. Keep
     // the current sensor available to lend to that job if it still fits.
     const live = { ...memory, availableGiB: memory.availableGiB - working / 1024 ** 3 }
-    if (!budgetFromSample(this.photo, live).cache && (!working || live.availableGiB < 1.75))
+    if (budgetFromSample(this.photo, live).cache) {
+      if (!working) this.tryFit()
+    } else if (!working || live.availableGiB < 1.75) {
+      this.returning = undefined
       this.resident.trim()
+    }
   }
   dispose(recent?: RecentRaw<Parked>) {
     if (this.controller.signal.aborted) return
     this.controller.abort()
+    this.fitting?.abort()
+    this.desired = undefined
     this.fail?.(this.controller.signal.reason)
     const source = this.resident?.release()
     this.resident = undefined
@@ -421,7 +470,7 @@ export class PrecisionWorkspace {
       else this.pending.display?.proxy.cancel?.()
       this.pending = undefined
     } else if (recent && revision) {
-      const entry: Parked = { source, revision }
+      const entry: Parked = { source, revision, returning: this.returning }
       let displayBytes = 0
       if ((this.paused || worker) && measurement && this.ready) {
         const proxy = this.paused ? { ready: Promise.resolve(this.paused) } : park(worker!, !!this.fail)
