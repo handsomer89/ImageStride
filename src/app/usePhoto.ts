@@ -43,7 +43,14 @@ export function usePhoto(
   compare: Comparison = null,
   onCameraReady?: (photo: Photo, info: CameraInfo) => void,
   visible = true,
-  strip?: { displayEdge?: { current: number }; photos: Photo[]; visibleIds: { current: string[] }; project: string; idle: boolean },
+  strip?: {
+    displayEdge?: { current: number }
+    stage?: { current: HTMLElement | null }
+    photos: Photo[]
+    visibleIds: { current: string[] }
+    project: string
+    idle: boolean
+  },
 ) {
   const id = current?.id
   const compact = desktop?.compact ?? true
@@ -71,7 +78,7 @@ export function usePhoto(
   const algorithm = edit.develop?.model ?? 'denoise'
   const prepared = models.state[algorithm]?.state === 'ready'
   const linear = usePrecisionPhoto(current, edit, draft, hardware, reload, visible, !!overlay || !!compare,
-    !!neural && !prepared, strip?.project, strip?.displayEdge)
+    !!neural && !prepared, strip?.project, strip?.displayEdge, strip?.stage)
   // On a hit the first paint already has the correct unedited source.
   // The normal focus effect still adopts it and pins it for this selection.
   const hit = visible && !linear.active && loaded?.key !== key ? cache.peek(key) : undefined

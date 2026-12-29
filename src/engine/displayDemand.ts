@@ -1,4 +1,5 @@
 import type { Memory } from './analysisSize.ts'
+import type { Photo } from '../core/model.ts'
 import { previewHeadroom } from './previewMemory.ts'
 
 // The viewer has already applied pane width, zoom and DPR. Undo its crop to
@@ -13,6 +14,20 @@ export function windowDemand() {
   if (typeof window === 'undefined') return 0
   const scale = window.devicePixelRatio || 1
   return displayDemand(window.innerWidth * scale, window.innerHeight * scale)
+}
+
+// Before the first RAW frame the viewer isn't mounted yet. Its parent is
+// already laid out and bounds the fitted image, even with the rails hidden.
+// Use the full stage as an upper bound, leaving the exact fit and any later
+// change of crop, display or layout to the viewer.
+export function rawFitDemand(
+  photo: Pick<Photo, 'width' | 'height' | 'edit'>, w: number, h: number, dpr: number,
+) {
+  const { width, height, edit: { rotation, crop } } = photo
+  if (!(w > 0 && h > 0 && width > 0 && height > 0 && dpr > 0)) return 0
+  const [x, y] = rotation % 2 ? [height, width] : [width, height]
+  const scale = Math.min(w / (x * (crop?.w ?? 1)), h / (y * (crop?.h ?? 1)))
+  return displayDemand(x * scale * dpr, y * scale * dpr)
 }
 
 // Extra resolution is admitted once per decode. Keep the normal workspace

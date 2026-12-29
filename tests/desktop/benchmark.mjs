@@ -90,6 +90,9 @@ async function measure(page, test, action) {
                 if (!slider || Number(slider.value) !== value) return requestAnimationFrame(tick)
               }
               result.preview = [canvas().width, canvas().height]
+              const box = canvas().getBoundingClientRect()
+              result.physical = [box.width, box.height].map(n => Math.round(n * devicePixelRatio))
+              result.window = [innerWidth, innerHeight].map(n => Math.round(n * devicePixelRatio))
               const dimensions = document.querySelector('.isv-meta span:last-child')?.textContent
               result.full = dimensions
                 ?.match(/(\d+)\s*×\s*(\d+)/)
