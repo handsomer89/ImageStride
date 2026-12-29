@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Edit } from '../core/model'
 import { sameEdit } from '../core/equality'
-import { hasShape, warpBaseKey } from '../engine/portrait/warpBase'
+import { monitor } from './previewMonitor'
+import { effectBudget } from '../engine/previewMemory'
+import { hasShape, portraitBytes, warpBaseKey } from '../engine/portrait/warpBase'
 import DraftWorker from '../engine/exportWorker?worker&inline'
 import { rasters } from '../engine/rasterBudget'
 
@@ -17,13 +19,31 @@ export function draftSession(
   let first = true, busy = false, closed = false
   let queued: Edit | undefined
   let base: ReturnType<typeof warpBaseKey> | undefined
-  let timer: number
+  let timer: number, idle: number
+  let budget = 0
+  let stop: (() => void) | undefined
+  let unpin: (() => void) | undefined
+  let serial = 0, pending = 0
+  function dropBudget() {
+    unpin?.()
+    unpin = undefined
+    pending = 0
+  }
+  function trim() {
+    window.clearTimeout(idle)
+    if (closed || !unpin || pending) return
+    pending = ++serial
+    worker.postMessage({ releasePlate: pending })
+  }
   function close() {
     if (closed) return
     closed = true
     queued = undefined
     window.clearTimeout(timer)
+    window.clearTimeout(idle)
+    stop?.()
     worker.terminate()
+    dropBudget()
     release()
   }
   function fail() {
@@ -42,11 +62,34 @@ export function draftSession(
     try {
       // The worker owns one slot. If upstream parameters change, restore
       // the input once and use normal rendering for the rest of the drag.
-      if (first && hasShape(edit)) base = warpBaseKey(edit)
+      window.clearTimeout(idle)
+      if (first && hasShape(edit)) {
+        base = warpBaseKey(edit)
+        if (hardware && edit.portrait && !edit.warps.length) {
+          const needed = portraitBytes(input)
+          stop = monitor?.((memory, working, background) => {
+            budget = effectBudget(memory, working, background).effects >= needed ? needed : 0
+            if (!budget) trim()
+          })
+        }
+      }
       const reset = !first && base && !sameEdit(base, warpBaseKey(edit))
-      if (reset) base = undefined
+      if (reset) {
+        base = undefined
+        stop?.()
+        stop = undefined
+        budget = 0
+        trim()
+      }
+      // Do not make the first visible result (or a single click) wait
+      // for a cold context, shader compilation and the texture upload.
+      const portraitBudget = first ? 0 : budget
+      if (portraitBudget) {
+        pending = 0
+        unpin ??= rasters.retain(portraitBudget)
+      }
       worker.postMessage({
-        draft: true, hardware, input: first || reset ? input : undefined, shape: !!base,
+        draft: true, hardware, input: first || reset ? input : undefined, shape: !!base, portraitBudget,
         edit: edit.layers?.length ? { ...edit, layers: undefined } : edit,
       })
       first = false
@@ -55,22 +98,33 @@ export function draftSession(
   worker.onerror = event => { event.preventDefault(); fail() }
   worker.onmessageerror = fail
   worker.onmessage = ({ data }) => {
+    if (data.released) {
+      // An older trim may precede a fresh upload and a second trim.
+      if (pending === data.released) dropBudget()
+      return
+    }
     const image: ImageBitmap | undefined = data.image
     try {
       if (closed) return
       if (!image || image.width !== input.width || image.height !== input.height) return fail()
       window.clearTimeout(timer)
       busy = false
+      if (data.portrait === false) dropBudget()
       const canvas = document.createElement('canvas')
       canvas.width = input.width
       canvas.height = input.height
-      canvas.getContext('2d')!.drawImage(image, 0, 0)
+      // Transfer the worker bitmap into the draft canvas without drawing a
+      // full extra copy before the viewer paints its crop and layers.
+      const target = base && canvas.getContext('bitmaprenderer')
+      if (target?.transferFromImageBitmap) target.transferFromImageBitmap(image)
+      else canvas.getContext('2d')!.drawImage(image, 0, 0)
       // Show progress during a sustained drag even if input is faster than
       // rendering. Replies are serial and can only advance this gesture.
       publish(canvas)
       const next = queued
       queued = undefined
       if (next) render(next)
+      else if (unpin && !pending) idle = window.setTimeout(trim, 2000)
     } catch { fail() }
     finally { image?.close() }
   }

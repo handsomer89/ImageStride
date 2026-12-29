@@ -1,6 +1,6 @@
 import type { Edit } from '../core/model'
 import { renderPixels, renderShape, setHardware } from './pipeline'
-import { gpuInfo } from './gpu'
+import { gpuInfo, gpuPortrait, releasePortrait } from './gpu'
 import { decodePixels, regionReader, type EncodedSource, type RegionSource } from './sourcePixels'
 import { withBackgroundMaster } from './masks/backgroundMaster'
 
@@ -16,6 +16,8 @@ self.onmessage = async ({
     input?: ImageData | EncodedSource | RegionSource
     draft?: boolean
     shape?: boolean
+    portraitBudget?: number
+    releasePlate?: number
     edit: Edit
     hardware: boolean
     backgroundPng?: Blob
@@ -24,6 +26,11 @@ self.onmessage = async ({
   }
 }) => {
   try {
+    if (data.releasePlate) {
+      releasePortrait()
+      self.postMessage({ released: data.releasePlate })
+      return
+    }
     setHardware(data.hardware)
     const source = data.input ?? (data.draft ? draft : undefined)
     if (!source) throw Error('未读取图像')
@@ -35,10 +42,13 @@ self.onmessage = async ({
       return
     }
     if (data.draft) draft = input
-    const frames = data.hardware ? gpuInfo().frames : 0
+    const frames = data.hardware ? gpuInfo(false).frames : 0
     const draw = () => {
       if (!data.draft || !data.shape) return renderPixels(input, data.edit)
-      if (!data.input) return renderShape(input, data.edit)
+      if (!data.input) {
+        const frame = data.hardware && data.portraitBudget ? gpuPortrait(input, data.edit, data.portraitBudget) : null
+        return frame ?? renderShape(input, data.edit)
+      }
       // Replace the worker's input with the unwarped result. Never reshape
       // a previous frame or keep a second full-size source between messages.
       return renderPixels(input, data.edit, false, base => { draft = base })
@@ -46,14 +56,18 @@ self.onmessage = async ({
     const image = data.preview || data.draft
       ? draw()
       : await withBackgroundMaster(data.edit.background, data.backgroundPng, draw)
-    const accelerated = data.hardware && gpuInfo().frames > frames
-    if (data.automatic || data.draft) {
+    const device = data.hardware && gpuInfo(false)
+    const accelerated = device && device.frames > frames
+    if ('close' in image) {
+      self.postMessage({ image, accelerated, portrait: true }, { transfer: [image] })
+    } else if (data.automatic || data.draft) {
       // Chromium can still deserialize a whole ImageData on the UI thread
       // even with its buffer in the transfer list. Hand over a drawable.
       const surface = new OffscreenCanvas(image.width, image.height)
       surface.getContext('2d', { willReadFrequently: true })!.putImageData(image, 0, 0)
       const bitmap = surface.transferToImageBitmap()
-      self.postMessage({ image: bitmap, accelerated }, { transfer: [bitmap] })
+      const portrait = data.portraitBudget && !(device && device.portraitResident) ? false : undefined
+      self.postMessage({ image: bitmap, accelerated, portrait }, { transfer: [bitmap] })
     } else self.postMessage({ image, accelerated }, { transfer: [image.data.buffer] })
   } catch (err) {
     self.postMessage({ error: err instanceof Error ? err.message : '导出渲染失败' })

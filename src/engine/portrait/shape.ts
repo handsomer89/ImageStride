@@ -12,6 +12,7 @@ import {
 } from './shapeGeometry.ts'
 
 export type Portrait<T> = { points: Point[]; params: T }
+export type MeshCell<T> = (x: number, y: number, step: number, top: Float32Array, bottom: Float32Array, k: number) => T
 
 // Use the same geometric checks to populate controls and validate batch changes.
 export function supportedFace(points: Point[], width: number, height: number, key: keyof Shape) {
@@ -125,6 +126,7 @@ export function sculptField(
   height: number,
   faces: Portrait<Shape>[],
   bodies: Portrait<Body>[],
+  minimumStep = 1,
 ) {
   const subjects: Subject[] = []
   for (const f of faces) {
@@ -152,6 +154,7 @@ export function sculptField(
   // Stream two rows of the deformation mesh instead of allocating full-size
   // displacement maps. Small eyes/lips need closer samples than a whole torso.
   const step = Math.max(1, Math.min(12, Math.floor(Math.min(...fields.map((f) => Math.min(f.rx, f.ry))) / 8)))
+  if (step < minimumStep) return
   // Centre the mesh on both axes so partially filled edge cells are symmetric.
   const offset = (n: number) => (n - 1 - Math.ceil((n - 1) / step) * step) / 2
   const x0 = offset(width),
@@ -161,7 +164,7 @@ export function sculptField(
   let row = new Float32Array((Math.ceil((width - x0) / step) + 1) * 2)
   let next = new Float32Array(row.length)
   return (start: number, end: number, sample: (pixel: number, x: number, y: number) => void,
-    left = 0, rightEdge = width) => {
+    left = 0, rightEdge = width, cell?: MeshCell<boolean>) => {
     const begin = first + Math.max(0, Math.floor((start - first) / step)) * step
     const stop = Math.min(end, last)
     if (begin >= stop) return
@@ -183,6 +186,8 @@ export function sculptField(
           )
         )
           continue
+        // A consumer may handle the whole cell before these two rows advance.
+        if (cell?.(x, y, step, row, next, k)) continue
         const right = Math.min(x + step, rightEdge),
           bottom = Math.min(y + step, stop)
         for (let py = Math.max(start, Math.ceil(y)); py < bottom; py++) {

@@ -101,8 +101,116 @@ test('拖动合并请求，形变复用输入直到前序变化，切换时关�
   assert.equal(bytes, 0)
 })
 
+test('人像拖动随预算切换，确认释放后归还显存额度，旧确认不会影响新帧', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  type Message = { portraitBudget?: number; releasePlate?: number; input?: ImageData; edit?: Edit; shape?: boolean }
+  const sent: Message[] = []
+  let reply: (data: object) => void
+  let pressure: ((effects: number) => void) | undefined
+  let bytes = 0, frames = 0, stopped = 0
+  const plate = 32, source = input.data.byteLength
+  class Worker {
+    onmessage!: (event: { data: object }) => void
+    constructor() { reply = data => this.onmessage({ data }) }
+    postMessage(data: Message) { sent.push(data) }
+    terminate() { stopped++ }
+  }
+  const imports = {
+    default: Worker, sameEdit, hasShape, warpBaseKey,
+    portraitBytes: () => plate, effectBudget: (effects: number) => ({ effects }),
+    monitor(listener: (effects: number) => void) {
+      pressure = listener
+      listener(plate)
+      return () => { pressure = undefined }
+    },
+    rasters: { retain(size: number) { bytes += size; return () => { bytes -= size } } },
+  }
+  const document = { createElement: () => ({ getContext: () => ({ drawImage() {} }) }) }
+  const hook = load('app/useDraftRender.ts', imports, { document, window: globalThis }) as
+    typeof import('../../src/app/useDraftRender.ts')
+  const gpu = { image: { width: 1, height: 1, close() {} }, portrait: true }
+  const cpu = { ...gpu, portrait: false }
+  function token(index = -1) {
+    const id = sent.at(index)?.releasePlate
+    assert.ok(typeof id === 'number' && id > 0)
+    return id
+  }
+  const drag = hook.draftSession(input, true, () => { frames++ })
+  drag.render(portrait(7))
+  assert.equal(sent[0].portraitBudget, 0)
+  assert.equal(bytes, source)
+  reply!(cpu)
+  drag.render(portrait(8))
+  drag.render(portrait(10))
+  drag.render(portrait(12))
+  assert.equal(sent[1].portraitBudget, plate)
+  pressure!(plate - 1)
+  const first = token()
+  reply!(gpu)
+  assert.equal(sent[3].edit?.portrait?.values.slimFace, 12)
+  assert.equal(sent[3].portraitBudget, 0)
+  assert.equal(sent[3].input, undefined)
+  assert.equal(bytes, source + plate)
+  reply!({ released: first })
+  assert.equal(bytes, source)
+  assert.equal(frames, 2)
+  reply!(cpu)
+
+  pressure!(plate * 2)
+  drag.render(portrait(15))
+  assert.equal(sent.at(-1)?.portraitBudget, plate)
+  reply!(gpu)
+  t.mock.timers.tick(2000)
+  const idle = token()
+  drag.render(portrait(18))
+  pressure!(0)
+  const pending = token()
+  assert.ok(pending > idle)
+  reply!({ released: idle })
+  assert.equal(bytes, source + plate)
+  reply!(gpu)
+  assert.equal(bytes, source + plate)
+  reply!({ released: pending })
+  assert.equal(bytes, source)
+
+  pressure!(plate)
+  drag.render(portrait(19))
+  assert.equal(bytes, source + plate)
+  reply!(cpu)
+  assert.equal(bytes, source)
+  drag.render(portrait(20))
+  const changed = portrait(21)
+  changed.values.exposure = 1
+  drag.render(changed)
+  reply!(gpu)
+  const reset = token(-2)
+  assert.equal(sent.at(-1)?.input, input)
+  assert.equal(sent.at(-1)?.shape, false)
+  assert.equal(sent.at(-1)?.portraitBudget, 0)
+  assert.equal(pressure, undefined)
+  reply!({ released: reset })
+  assert.equal(bytes, source)
+  drag.close()
+  assert.equal(bytes, 0)
+
+  const cancelled = hook.draftSession(input, true, () => { frames++ })
+  cancelled.render(portrait(8))
+  reply!(cpu)
+  cancelled.render(portrait(9))
+  assert.equal(bytes, source + plate)
+  const count = sent.length, before = frames
+  cancelled.close()
+  reply!(gpu)
+  t.mock.timers.tick(5000)
+  assert.equal(pressure, undefined)
+  assert.equal(stopped, 2)
+  assert.equal(sent.length, count)
+  assert.equal(frames, before)
+  assert.equal(bytes, 0)
+})
+
 test('拖动线程复用形变前的底图，普通调色和导出仍独立渲染', async () => {
-  const results: { image?: number | ImageData; error?: string }[] = []
+  const results: { image?: number | ImageData; error?: string; portrait?: boolean }[] = []
   const self = {
     onmessage: undefined as unknown as (event: { data: object }) => Promise<void>,
     postMessage(data: object) { results.push(data) },
@@ -112,7 +220,8 @@ test('拖动线程复用形变前的底图，普通调色和导出仍独立渲�
     getContext() { return { putImageData: (image: ImageData) => { this.value = image.data[0] } } }
     transferToImageBitmap() { return this.value }
   }
-  let upstream = 0
+  let upstream = 0, released = 0
+  const device = { frames: 0, portraitResident: false }
   function renderShape(base: ImageData, target: Edit) {
     const output = structuredClone(base)
     output.data[0] += target.portrait?.values.slimFace ?? 0
@@ -120,6 +229,7 @@ test('拖动线程复用形变前的底图，普通调色和导出仍独立渲�
   }
   const imports = {
     regionReader() {}, setHardware() {}, renderShape,
+    gpuInfo: () => device, gpuPortrait: () => null, releasePortrait() { released++ },
     withBackgroundMaster: (_background: unknown, _png: unknown, draw: () => ImageData) => draw(),
     renderPixels(image: ImageData, target: Edit, _overlay: boolean, keep?: (base: ImageData) => void) {
       upstream++
@@ -143,9 +253,19 @@ test('拖动线程复用形变前的底图，普通调色和导出仍独立渲�
   for (const value of [12, 0, 8]) await self.onmessage({ data: { ...draft, edit: portrait(value) } })
   assert.deepEqual(results.slice(3).map(r => r.image), [20, 24, 12, 20])
   assert.equal(upstream, 1)
+  // CPU fallback can still leave the uploaded texture available for the next edit.
+  for (const resident of [false, true]) {
+    device.portraitResident = resident
+    await self.onmessage({ data: { ...draft, hardware: true, portraitBudget: 32, edit: portrait(8) } })
+    assert.equal(results.at(-1)?.image, 20)
+    assert.equal(results.at(-1)?.portrait, resident ? undefined : false)
+  }
   await self.onmessage({ data: { edit: portrait(8) } })
   assert.equal(results.at(-1)?.error, '未读取图像')
   await self.onmessage({ data: { input, edit: portrait(8) } })
   assert.equal((results.at(-1)?.image as ImageData).data[0], 20)
   assert.equal(upstream, 2)
+  await self.onmessage({ data: { releasePlate: 37 } })
+  assert.equal(released, 1)
+  assert.deepEqual(results.at(-1), { released: 37 })
 })

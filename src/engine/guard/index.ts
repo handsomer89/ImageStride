@@ -25,6 +25,20 @@ const previews = new WeakMap<ImageData, {
   passes: ReturnType<typeof guardPasses<ImageData, Uint8ClampedArray>>
 }>()
 
+function imagePasses(input: ImageData, guard: GuardEdit, combined: boolean, background?: BackgroundEdit, reuse = false) {
+  return guardPasses<ImageData, Uint8ClampedArray>(
+    input, guard, combined, (source, i) => source.data[i], sampleWarp, new Uint8ClampedArray(4), background, reuse,
+  )
+}
+
+export function previewGuard(input: ImageData, guard: GuardEdit, background?: BackgroundEdit) {
+  const prior = previews.get(input)
+  if (prior && sameEdit(guard, prior.guard) && sameEdit(background, prior.background)) return prior
+  const current = { guard, background, passes: imagePasses(input, guard, false, background, true) }
+  previews.set(input, current)
+  return current
+}
+
 /** Preserve the original deformation fields. Separate the movement of the
  * foreground from that of the background at the inverse sampling stage. */
 export function reshape(
@@ -40,15 +54,9 @@ export function reshape(
   if (!guard?.enabled || !(guard.strength > 0) || (!guard.manual && !faces.length && !bodies.length)) {
     return liquify(sculpt(input, faces, bodies), warps)
   }
-  reuse = reuse && !warps.length
-  const prior = reuse && previews.get(input)
-  if (prior && sameEdit(guard, prior.guard) && sameEdit(background, prior.background))
-    return sculpt(input, faces, bodies, prior.passes.portrait)
-  const passes = guardPasses<ImageData, Uint8ClampedArray>(
-    input, guard, !!warps.length && !!(faces.length || bodies.length),
-    (source: ImageData, i) => source.data[i], sampleWarp, new Uint8ClampedArray(4), background, reuse,
-  )
-  if (reuse) previews.set(input, { guard, background, passes })
+  const passes = reuse && !warps.length
+    ? previewGuard(input, guard, background).passes
+    : imagePasses(input, guard, !!warps.length && !!(faces.length || bodies.length), background)
   const shaped = sculpt(input, faces, bodies, passes.portrait)
   return liquify(shaped, warps, passes.manual)
 }

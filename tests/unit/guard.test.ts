@@ -13,7 +13,8 @@ import { contour } from '../../src/engine/guard/mask.ts'
 import { alphaReader, movedContour } from '../../src/engine/guard/coverage.ts'
 import { blank } from '../../src/core/model.ts'
 import { canShapeWindow, windowSampler } from '../../src/engine/portrait/shapeWindow.ts'
-import { sculpt } from '../../src/engine/portrait/shape.ts'
+import { sculpt, sampleWarp } from '../../src/engine/portrait/shape.ts'
+import { previewMesh } from '../../src/engine/portrait/previewMesh.ts'
 import { liquify } from '../../src/engine/liquify.ts'
 import { portraitDefaults, type Point } from '../../src/engine/portrait/types.ts'
 import { applyBackdrop, backgroundDefaults, type BackgroundEdit } from '../../src/engine/masks/backdrop.ts'
@@ -101,6 +102,53 @@ test('原寸人像视口按整图网格采样，跨块边界、保护与冻结�
       assert.deepEqual(dst, crop(full))
       assert.deepEqual(reshape(input, subjects, [], [], lock, undefined, true), full)
     }
+  }
+})
+
+test('拖动网格与完整人像逐通道一致，软边及冻结区域由原保护算法补点', () => {
+  const { guard, input: small } = scene()
+  const input = new ImageData(width * 2, height * 2)
+  for (let i = 0; i < input.data.length; i += 4) {
+    input.data[i] = (i * 37) % 251
+    input.data[i + 1] = (i * 13) % 239
+    input.data[i + 3] = 255
+  }
+  const matte = unpack(guard.matte).slice(), freeze = new Uint8Array(width * height)
+  for (let y = 48; y < 101; y++) {
+    matte[y * width + 72] = 127
+    freeze.fill(255, y * width + 132, y * width + 138)
+  }
+  const lock = { ...guard, matte: pack(width, height, 1, matte), freeze: pack(width, height, 1, freeze) }
+  const values = { slimFace: 100, slimFaceRight: 100, lowerFace: 80 }
+  const portrait = { landmarks: { faces: [face], bodies: [] }, values, manual: [], people: {}, bodies: {} }
+  const frozen = { ...guard, freeze: pack(1, 1, 1, Uint8Array.of(255)) }
+  const unexpected = () => assert.fail('不应发出网格或补点')
+  assert.equal(previewMesh(small, { ...blank(), portrait }, unexpected, unexpected), false)
+  assert.equal(previewMesh(input, { ...blank(), portrait, guard: frozen }, unexpected, unexpected), false)
+  for (const guard of [undefined, lock, { ...lock, strength: 45 }]) {
+    const dst = input.data.slice()
+    const { width: w, height: h } = input
+    let cells = 0, points = 0
+    const ok = previewMesh(input, { ...blank(), portrait, guard }, (x, y, step, a, b, k) => {
+      cells++
+      for (let py = Math.max(0, Math.ceil(y)); py < Math.min(h, y + step); py++) {
+        const t = (py - y) / step
+        const at = (i: number) => a[i] + (b[i] - a[i]) * t
+        for (let px = Math.max(0, Math.ceil(x)); px < Math.min(w, x + step); px++) {
+          const shift = (i: number) => at(i) + (at(i + 2) - at(i)) / step * (px - x)
+          const sx = px - shift(k), sy = py - shift(k + 1)
+          if (guard && Math.abs(px - sx) + Math.abs(py - sy) < 1 / 512) continue
+          sampleWarp(input, dst, 4 * (py * w + px), sx, sy)
+        }
+      }
+    }, (x, y, rgba) => {
+      points++
+      dst.set(rgba, 4 * (y * w + x))
+    })
+    assert.ok(ok && cells > 0)
+    assert.equal(points > 0, !!guard)
+    const full = reshape(input, [{ points: face, params: { ...portraitDefaults, ...values } }], [], [], guard)
+    assert.deepEqual(dst, full.data)
   }
 })
 

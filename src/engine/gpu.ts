@@ -9,6 +9,11 @@ import denoiseShader from './shaders/denoise.frag?raw'
 import chromaRowsShader from './shaders/chromaRows.frag?raw'
 import chromaShader from './shaders/chroma.frag?raw'
 import microShader from './shaders/micro.frag?raw'
+import { portraitPass } from './portrait/gpuWarp'
+import { previewTrace } from './portrait/previewMesh'
+import { portraitBytes } from './portrait/warpBase'
+import warpVertex from './shaders/warp.vert?raw'
+import warpFragment from './shaders/warp.frag?raw'
 import adjustShader from './shaders/adjust.frag?raw'
 import skinShader from './shaders/skin.frag?raw'
 import finishShader from './finishing/final.frag?raw'
@@ -60,15 +65,18 @@ function curves(a: Adjustments, mixer?: Mixer, softExposure?: boolean, graph?: C
   return table
 }
 
-function program(gl: GL, fragment: string) {
+function program(gl: GL, fragment: string, source = vertex) {
   const p = gl.createProgram()
   if (!p) throw new Error('无法创建着色程序')
   for (const [kind, code] of [
-    [gl.VERTEX_SHADER, vertex],
+    [gl.VERTEX_SHADER, source],
     [gl.FRAGMENT_SHADER, fragment],
   ] as const) {
     const shader = gl.createShader(kind)
-    if (!shader) throw new Error('无法创建着色器')
+    if (!shader) {
+      gl.deleteProgram(p)
+      throw new Error('无法创建着色器')
+    }
     gl.shaderSource(shader, code)
     gl.compileShader(shader)
     gl.attachShader(p, shader)
@@ -89,7 +97,7 @@ function program(gl: GL, fragment: string) {
     if (!bindings.has(name)) bindings.set(name, gl.getUniformLocation(p, name))
     return bindings.get(name)!
   }
-  return { uniform, use: () => gl.useProgram(p) }
+  return { uniform, use: () => gl.useProgram(p), dispose: () => gl.deleteProgram(p) }
 }
 
 function check(gl: GL) {
@@ -504,11 +512,17 @@ function disable(error: unknown) {
   status.available = false
   status.reason = error instanceof Error ? error.message : 'GPU 不可用'
   renderer = null
+  context = undefined
 }
 
-function initialize() {
-  if (renderer?.gl.isContextLost()) disable(new Error('显卡上下文已丢失'))
-  if (renderer !== undefined) return renderer
+// A shape-only worker needs the hardware check, but no colour shaders or
+// tile buffers. Share the same context when a colour pass is also needed.
+let context: GL | undefined
+function graphics() {
+  const current = renderer?.gl ?? context
+  if (current?.isContextLost()) disable(new Error('显卡上下文已丢失'))
+  if (renderer === null) return
+  if (current) return current
   try {
     const canvas =
       typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(1, 1) : document.createElement('canvas')
@@ -529,6 +543,17 @@ function initialize() {
     )
       throw new Error('当前为软件渲染，使用 CPU')
     if (gl.getParameter(gl.MAX_TEXTURE_SIZE) < tile + 128) throw new Error('GPU 纹理尺寸不足')
+    context = gl
+    return gl
+  } catch (error) {
+    disable(error)
+  }
+}
+
+function initialize() {
+  const gl = graphics()
+  if (!gl || renderer) return renderer
+  try {
     renderer = createRenderer(gl)
     status.available = true
   } catch (error) {
@@ -590,7 +615,54 @@ export function gpuFinish(input: ImageData, v: FinishSettings): ImageData | null
     return null
   }
 }
-export function gpuInfo(): Info {
-  initialize()
-  return { ...status }
+
+let warp: ReturnType<typeof portraitPass> | undefined
+let warpFailed = false
+
+export function releasePortrait() {
+  warp?.dispose()
+  warp = undefined
+}
+
+// Called only by the private draft worker. The worker owns the immutable
+// plate and replaces it on upstream changes. Never read the texture back.
+export function gpuPortrait(input: ImageData, edit: Edit, budget: number): ImageBitmap | null {
+  const { width, height } = input
+  if (warp && warp.source !== input) releasePortrait()
+  if (!(budget >= portraitBytes(input)) || !edit.portrait || edit.warps.length ||
+    edit.spots.length || edit.healing?.length || edit.finish || edit.background) {
+    releasePortrait()
+    return null
+  }
+  if (warpFailed || typeof OffscreenCanvas === 'undefined') return null
+  try {
+    const trace = previewTrace(input, edit)
+    if (!trace) return null
+    const gl = graphics()
+    if (warp && warp.gl !== gl) releasePortrait()
+    if (!gl || !(gl.canvas instanceof OffscreenCanvas)) return null
+    const canvas = gl.canvas
+    if (!warp) {
+      if (Math.max(width, height) > gl.getParameter(gl.MAX_TEXTURE_SIZE)) return null
+      // The CPU sampler handles premultiplied transparency and cutouts.
+      for (let i = 3; i < input.data.length; i += 4) if (input.data[i] !== 255) return null
+      warp = portraitPass(gl, canvas, input, program(gl, warpFragment, warpVertex))
+    }
+    const drawn = warp.draw(edit, trace)
+    check(gl)
+    if (!drawn) return null
+    const bitmap = canvas.transferToImageBitmap()
+    status.frames++
+    return bitmap
+  } catch {
+    // Isolate a failed shader or allocation from unrelated colour passes.
+    releasePortrait()
+    warpFailed = true
+    return null
+  }
+}
+
+export function gpuInfo(probe = true) {
+  if (probe) initialize()
+  return { ...status, portraitResident: !!warp }
 }

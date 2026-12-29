@@ -4,6 +4,12 @@ import { bodyKeys, shapeKeys, skinKeys, type PortraitEdit } from './types.ts'
 
 const geometry = new Set<string>([...shapeKeys, ...bodyKeys])
 
+// One RGBA8 plate, a drawing buffer and bounded mesh/edge streams.
+// The transferable output takes the place of the normal draft bitmap.
+export function portraitBytes({ width, height }: Pick<ImageData, 'width' | 'height'>) {
+  return width * height * 8 + 1024 ** 2
+}
+
 // A slider returning to zero still belongs to the same gesture.
 export function hasShape(edit: Edit) {
   const p = edit.portrait

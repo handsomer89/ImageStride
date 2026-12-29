@@ -468,7 +468,7 @@ export function usePhoto(
   const offload = !!working && draft && visible && (shaping || (working.width * working.height >= 750_000 &&
     (!hardware || !pointwise({ edit }) || !gpuInfo().available)))
   const processed = useDraftRender(working, !overlay && !compare && !waiting && !linear.active ? clean : null,
-    edit, hardware, offload, draw)
+    edit, hardware && gpuInfo().available, offload, draw)
   const comparisonSource = compare === 'baseline' ? noiseBase : compare === 'noise' ? original : null
   const comparisonInput = useMemo(() => {
     if (!comparisonSource) return working
