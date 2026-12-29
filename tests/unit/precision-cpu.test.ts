@@ -12,6 +12,7 @@ import { pack } from '../../src/engine/masks/raster.ts'
 import { applySemantic, defaultRegion } from '../../src/engine/masks/semantic.ts'
 import { mixColors } from '../../src/engine/mixer.ts'
 import { renderCpu, unsupportedEdit } from '../../src/engine/precision/cpu.ts'
+import { makeProxy } from '../../src/engine/precision/proxy.ts'
 import type { LinearSurface } from '../../src/engine/precision/surface.ts'
 import { installImageData } from '../fixtures/imageData.ts'
 
@@ -25,6 +26,26 @@ const gray = (values: number[]) => srgb(values.length, 1, i => values[Math.floor
 const red = (data: Uint16Array) => [...data.filter((_, i) => i % 3 === 0)]
 const encoded = (x: number) => Math.round(65535 * (x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055))
 const shoulder = (v: number) => v <= 0.48 ? v : 1 - 0.52 * Math.exp((0.48 - v) / 0.52)
+
+test('saturated HSL without Luma keeps dark channels finite before RGB curves and area reduction', () => {
+  const values = [199, 171, 151, 201, 170, 151, 24, 5, 0, 27, 9, 0]
+  const edit = blank()
+  edit.mixer = Array.from({ length: 8 }, (_, i) =>
+    i === 1 ? { hue: 30, sat: 30, lum: 15 } : { hue: 0, sat: 0, lum: 0 })
+  for (const [w, h, edge] of [[2, 2, 1], [7, 5, 4]]) {
+    const input = srgb(w, h, i => values[i % values.length] * 257)
+    for (const curve of [false, true]) {
+      edit.curves = curve ? { rgb: [[0, 18], [128, 140], [255, 255]] } : undefined
+      const full = renderCpu(input, edit, 0)
+      if (curve) assert.ok(full.data[11] >= 17 * 257)
+      const expected = makeProxy({ ...full, scale: 1, transfer: 'srgb' }, edge)
+      const actual = renderCpu(input, edit, edge)
+      assert.equal(actual.data.length, expected.data.length)
+      actual.data.forEach((v, i) => assert.ok(Math.abs(v - expected.data[i]) <= 2,
+        `channel ${i} for ${w}x${h}: expected ${expected.data[i]}, got ${v}`))
+    }
+  }
+})
 
 test('sRGB16 all 65536 neutral codes survive without touching the source', () => {
   const input = srgb(256, 256, i => Math.floor(i / 3))
