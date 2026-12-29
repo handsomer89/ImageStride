@@ -64,16 +64,14 @@ async function inspectFile(file, local) {
 
 // Only a folder explicitly selected for its weights is eligible. Do not
 // search drives, user profiles or adjacent ComfyUI installations.
-async function findLibrary(cache, rows, selected) {
-  if (selected == null) return null
-  const root = localPath(selected)
+async function findLibrary(root, rows) {
   for (const dir of [root, path.join(root, 'models')]) {
-    if (inside(cache, dir) || inside(dir, cache)) continue
     if (!(await directoryAt(dir).catch(() => false))) continue
     for (const row of rows) {
-      const folder = path.join(dir, row.folder)
-      if (!(await directoryAt(folder).catch(() => false))) continue
-      if (await inspectFile(path.join(folder, row.file), false).catch(() => null)) return dir
+      for (const folder of [row.folder, '']) {
+        const entry = await inspectFile(path.join(dir, folder, row.file), false).catch(() => null)
+        if (entry?.bytes === row.bytes) return dir
+      }
     }
   }
   return null
@@ -183,7 +181,7 @@ function libraryFolders(cache, row) {
   return row.folder ? [path.join(cache, row.folder), path.join(models, row.folder), models] : []
 }
 
-async function entries(cache, external, row, int4Folder, policy) {
+async function entries(cache, fallback, row, int4Folder, policy) {
   const extra = await int4Entries(int4Folder, row)
   const choices = extra.choices
   let error = extra.error,
@@ -200,7 +198,6 @@ async function entries(cache, external, row, int4Folder, policy) {
       error = '无法安全读取模型，请检查目录和访问权限'
     }
   }
-  if (external) await add(path.join(external, row.folder))
   // A selected download folder can itself contain a ComfyUI tree. Only
   // exact catalogue entries are read there. Downloads always stay flat.
   for (const folder of libraryFolders(cache, row)) await add(folder)
@@ -216,6 +213,9 @@ async function entries(cache, external, row, int4Folder, policy) {
     if (managed.file.bytes === row.bytes) choices.push(managed.file)
     else error = '模型大小不匹配，请核对文件版本'
   }
+  // Before folder selection, one installation could use a shared library
+  // and its private downloads together. Never manage files via this route.
+  if (fallback) for (const folder of [fallback, ...libraryFolders(fallback, row)]) await add(folder)
   if (managed.partial && managed.partial.bytes <= row.bytes) received = managed.partial.bytes
   return { choices, error, received, managed }
 }

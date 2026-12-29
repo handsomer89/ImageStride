@@ -97,7 +97,6 @@ export type GenerationState = {
     variant?: Variant
   }
   variant: Variant
-  external: string | null
   int4Folder?: string | null
   runtime?: { root: string; version: string; device: EngineDevice; edition: EngineEdition }
   engine: {
@@ -125,7 +124,6 @@ export type GenerationAction =
   | 'download'
   | 'verify'
   | 'cancel'
-  | 'disconnect'
   | 'release'
 export type RemovalAction = 'remove' | 'clearPartial'
 export type Frame = { width: number; height: number; rgba: Uint8Array }

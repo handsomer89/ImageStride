@@ -1,11 +1,12 @@
 // Only opt-in CUDA test profiles enter here. A serial suite borrows a single
 // freshly installed engine, never an installation from the user's computer.
 import assert from 'node:assert/strict'
-import { constants, copyFile, lstat, mkdir, mkdtemp, realpath, rename, writeFile } from 'node:fs/promises'
+import { constants, copyFile, lstat, mkdir, mkdtemp, realpath, rename } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { packs } from '../../desktop/generation/engine-catalog.cjs'
 import { directory, discardInstallation, inventory } from '../../desktop/generation/runtime.cjs'
+import { registry } from '../../desktop/models/locations.cjs'
 
 const local = fileURLToPath(new URL('../../.local', import.meta.url))
 const cuda = packs[0]
@@ -66,9 +67,11 @@ export async function generationFixture(profile, executable, poolName) {
         await copyFile(join(pool, 'initial.json'), settings, constants.COPYFILE_EXCL)
     }
   }
-  // Keep the opt-in fixture strictly read-only, as in an upgraded profile.
-  if (!(await exists(settings)))
-    await writeFile(settings, JSON.stringify({ external: library }), { flag: 'wx', mode: 0o600 })
+  // Only the disposable profile stores a preference. Its existing weights
+  // have no ImageStride ownership receipts and must remain read-only.
+  const locations = registry(profile)
+  if (locations.fresh)
+    locations.save({ paths: { ...locations.paths, diffusion: locations.target('diffusion', library) } })
   return {
     async prepare(page, choose) {
       const manage = (action) =>
@@ -80,7 +83,8 @@ export async function generationFixture(profile, executable, poolName) {
       }
       const engine = status.engine.options.find((item) => item.device === 'nvidia')
       assert.ok(status.runtime?.device === 'nvidia' && engine.checked && engine.int8, engine.reason)
-      assert.ok(status.external)
+      assert.equal((await page.evaluate(() => window.imageStride.modelLocations())).diffusion, library)
+      assert.ok(status.files.some((file) => file.origin === 'external'))
       if (pool && !(await exists(join(pool, 'initial.json'))))
         await copyFile(settings, join(pool, 'initial.json'), constants.COPYFILE_EXCL)
     },

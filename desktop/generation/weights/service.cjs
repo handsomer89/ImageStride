@@ -5,7 +5,6 @@ const { createModelStore } = require('../../models/store.cjs')
 const { required } = require('../catalog.cjs')
 const {
   localPath,
-  findLibrary,
   int4Path,
   findInt4Folder,
   entries,
@@ -20,8 +19,7 @@ const { approval, limitedTransfer } = require('./transfer.cjs')
 // Internal dependency injection is for local fixtures. The public API in
 // assets.cjs always uses the fixed and digest-pinned Qwen catalogue.
 function weightService(options, rows) {
-  const { directory, int4Folder: savedInt4, notify, transport, policy } = options
-  let preferred = options.external ?? null
+  const { directory, fallback, int4Folder: savedInt4, notify, transport, policy } = options
   const cache = localPath(directory)
   const index = new Map(rows.map((row) => [row.id, row]))
   const states = new Map(rows.map((row) => [row.id, { state: 'missing', received: 0 }]))
@@ -35,15 +33,11 @@ function weightService(options, rows) {
       int4Folder = int4Path(cache, savedInt4)
     } catch {} // Invalid saved optional paths must not block the INT8 library.
   }
-  let external = null,
-    discovered = false,
-    closed = false,
-    active
+  let closed = false, active
   let tail = Promise.resolve()
 
   function snapshot() {
     return {
-      external,
       int4Folder,
       busy: !!active,
       canCancel: !!active?.controller && !active.controller.signal.aborted,
@@ -107,7 +101,7 @@ function weightService(options, rows) {
     return entry
   }
   async function scanRow(row) {
-    const data = await entries(cache, external, row, int4Folder, policy)
+    const data = await entries(cache, fallback, row, int4Folder, policy)
     inventory.set(row.id, data.managed)
     // Forget detached paths only. A change to one library should not trigger
     // a fresh multi-GiB read of files still supplied by the other library.
@@ -130,20 +124,7 @@ function weightService(options, rows) {
     states.set(row.id, info)
     return data
   }
-  function selectLibrary(next) {
-    if (external === next) return
-    external = next
-    failures.clear()
-  }
-  async function discover() {
-    if (!discovered) {
-      selectLibrary(await findLibrary(cache, rows, preferred))
-      // A user-selected disk can be reconnected while the editor stays open.
-      discovered = external !== null || preferred === null
-    }
-  }
   async function refresh() {
-    await discover()
     for (const row of rows) await scanRow(row)
     return snapshot()
   }
@@ -178,7 +159,7 @@ function weightService(options, rows) {
     const [event] = await store.install([row.id], { allowProxy })
     signal.throwIfAborted()
     if (event.state !== 'ready') {
-      inventory.set(row.id, (await entries(cache, external, row, int4Folder, policy)).managed)
+      inventory.set(row.id, (await entries(cache, fallback, row, int4Folder, policy)).managed)
       let error = event.error || '下载未完成，可继续下载'
       let received = event.received
       if ((transfer.restart || restart.get(row.id) === received) && received > 0 && received < row.bytes) {
@@ -192,7 +173,7 @@ function weightService(options, rows) {
       set(row.id, 'error', received, { error })
       return false
     }
-    const data = await entries(cache, external, row, int4Folder, policy)
+    const data = await entries(cache, fallback, row, int4Folder, policy)
     inventory.set(row.id, data.managed)
     const local = data.choices.find((item) => item.origin === 'local')
     // Re-check once against the store's verified identity before the
@@ -214,7 +195,6 @@ function weightService(options, rows) {
     const task = serialize(async () => {
       try {
         signal.throwIfAborted()
-        await discover()
         for (const row of rows) if (!ids.includes(row.id)) await scanRow(row)
         const prepared = new Map(),
           missing = []
@@ -335,19 +315,6 @@ function weightService(options, rows) {
       checkOpen()
       if (active) return snapshot()
       return serialize(refresh)
-    },
-    async disconnect(persist) {
-      checkOpen()
-      if (active) throw Error('模型任务进行中，完成后可切换目录')
-      return serialize(async () => {
-        if (persist) await persist()
-        preferred = null
-        selectLibrary(null)
-        discovered = true
-        const result = await refresh()
-        emit()
-        return result
-      })
     },
     async setInt4Folder(dir, persist) {
       checkOpen()

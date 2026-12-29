@@ -46,7 +46,6 @@ await session(ctx, async ({ page, app, btn, digest, work, profile, screenshot, c
   if (!real) {
     const status = await page.evaluate(() => window.imageStride.generation.models('status'))
     assert.equal(status.runtime, undefined)
-    assert.equal(status.external, null)
     for (const option of status.engine.options)
       assert.equal(
         await device.locator('option[value="' + option.device + '"]').isDisabled(),

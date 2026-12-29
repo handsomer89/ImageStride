@@ -323,6 +323,111 @@ test('自选目录写入断点凭据时磁盘已满，不遗留无法续传的�
   await local.close()
 })
 
+async function upgradeFixture(t: TestContext) {
+  const f = await fixture(t)
+  const previous = catalogs.diffusion
+  catalogs.diffusion = rows
+  t.after(() => { catalogs.diffusion = previous })
+  const config = join(f.profile, 'generation.json')
+  const library = join(f.dir, 'models')
+  const preferences = (external: string) => writeFile(config, JSON.stringify({ external, variant: 'standard' }))
+  const start = async () => {
+    const current = registry(f.profile, f.install)
+    await current.upgrade()
+    return current
+  }
+  const open = (current: ReturnType<typeof registry>) => weightService({
+    directory: current.paths.diffusion, fallback: current.fallback, policy: current.policy('diffusion'),
+    transport: () => assert.fail('不可联网'),
+  }, rows)
+  return { ...f, library, start, open, preferences }
+}
+
+test('升级完整旧库时直接使用已有权重，显式切回默认并选择不迁移后不再读取旧配置', async t => {
+  const { library, file, defaults, preferences, start, open, signal } = await upgradeFixture(t)
+  assert.deepEqual((await start()).paths, defaults)
+  await preferences(library)
+  for (const row of rows) await file(join(library, row.folder), row)
+  const current = await start()
+  assert.deepEqual(current.paths, { ...defaults, diffusion: library })
+  assert.deepEqual(current.data.owned, [])
+  const weights = open(current)
+  assert.equal((await weights.resolve()).diffusion, join(library, a.folder, a.file))
+  await assert.rejects(weights.remove(a.id, 'file', assert.fail, assert.fail), /只读/)
+  await weights.close()
+  await relocate(current, 'diffusion', defaults.diffusion, false, signal)
+  const restarted = await start()
+  assert.deepEqual(restarted.paths, defaults)
+  assert.equal(restarted.fallback, undefined)
+  assert.deepEqual(await readdir(defaults.diffusion), [])
+  assert.deepEqual(await readFile(join(library, a.folder, a.file)), data(a.id))
+})
+
+test('升级混合库后保留默认组件，迁移和卸载只清理两处托管文件，重启不覆盖新位置', async t => {
+  const { dir, library, file, defaults, preferences, start, open, next, signal, profile, install } = await upgradeFixture(t)
+  const text = rows.find(row => row.id === 'text')
+  const vae = rows.find(row => row.id === 'vae')
+  await preferences(dir)
+  await file(join(library, a.folder))
+  const shared = join(library, a.folder, a.file)
+  await file(defaults.diffusion, text)
+  await file(defaults.diffusion, vae)
+  const first = await start()
+  assert.equal(first.paths.diffusion, library)
+  assert.deepEqual(await readdir(library), [a.folder])
+  const current = await start()
+  const service = open(current)
+  assert.deepEqual(await service.resolve(), {
+    diffusion: shared, textEncoder: join(defaults.diffusion, text.file), vae: join(defaults.diffusion, vae.file),
+  })
+  await service.close()
+  await file(library, b)
+  const managed = join(library, b.file)
+  current.policy('diffusion').record(managed, await lstat(managed, { bigint: true }))
+  await file(next, vae) // Existing private copy must never acquire an ownership receipt.
+  const locked = join(defaults.diffusion, text.file)
+  const unlink = fs.unlink
+  const busy = t.mock.method(fs, 'unlink', async (name: string) => {
+    if (name === locked) throw Object.assign(Error(), { code: 'EBUSY' })
+    return unlink(name)
+  })
+  assert.equal((await relocate(current, 'diffusion', next, true, signal)).retained, true)
+  busy.mock.restore()
+  const restarted = registry(profile, install)
+  await recover(restarted)
+  await restarted.upgrade()
+  assert.equal(restarted.paths.diffusion, next)
+  assert.equal(restarted.fallback, undefined)
+  assert.deepEqual(await readdir(defaults.diffusion), [])
+  assert.deepEqual((await readdir(next)).sort(), [b.file, text.file, vae.file].sort())
+  await cleanup({ profile, install, choices: { models: true }, confirm: assert.fail })
+  assert.deepEqual(await readdir(next), [vae.file])
+  assert.deepEqual(await readFile(shared), data(a.id))
+})
+
+test('升级时旧盘离线或只读可恢复，危险路径不接管', async t => {
+  const { dir, library, file, defaults, preferences, start, open, next, install } = await upgradeFixture(t)
+  for (const unsafe of [parse(dir).root, install, defaults.models, defaults.diffusion]) {
+    await preferences(unsafe)
+    const current = await start()
+    assert.deepEqual(current.paths, defaults)
+    assert.equal(current.fallback, undefined)
+    assert.equal(current.target('diffusion', next), next)
+  }
+  await preferences(library)
+  const offline = await start()
+  assert.deepEqual(offline.paths, defaults)
+  await file(join(library, a.folder))
+  const access = t.mock.method(fs, 'access', async () => { throw Object.assign(Error(), { code: 'EACCES' }) })
+  const readonly = await start()
+  assert.deepEqual(readonly.paths, defaults)
+  const weights = open(readonly)
+  assert.equal((await weights.scan()).files[0].origin, 'external')
+  await weights.close()
+  access.mock.restore()
+  assert.equal((await start()).paths.diffusion, library)
+})
+
 test('既有 ComfyUI 关联可选作千问主目录，嵌套权重跨中断恢复不归应用所有', async t => {
   const { dir, defaults, store, file, profile, install, signal } = await fixture(t)
   const library = join(dir, 'models')

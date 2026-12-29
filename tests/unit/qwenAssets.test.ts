@@ -36,7 +36,6 @@ type Handler = (url: string, options: Options) => unknown
 type Snapshot = {
   busy: boolean
   canCancel: boolean
-  external: string | null
   int4Folder: string | null
   files: Array<{
     id: string
@@ -90,14 +89,14 @@ async function setup(t: TestContext) {
   }
   function make(
     transport: Handler = noNetwork,
-    dir: string | null = library,
+    fallback: string | null = library,
     notify?: (s: Snapshot) => void,
     int4Folder?: string,
   ) {
     const store = weightService(
       {
         directory: privateDir,
-        external: dir,
+        fallback,
         int4Folder,
         notify: (s: Snapshot) => {
           events.push(s)
@@ -188,17 +187,15 @@ test('千问 2.1 默认 INT8，实验版独立匹配 INT4 编码器，各版固�
   )
 })
 
-test('读取旧版 ComfyUI 关联、只读硬链接、单次验证与再次使用全程不复制', async (t) => {
-  const { addAll, from, work, events, privateDir, library, make } = await setup(t)
+test('只读复用旧版 ComfyUI 权重及硬链接，校验后再次使用无需复制或重新校验', async (t) => {
+  const { addAll, from, work, events, privateDir, make } = await setup(t)
   await addAll()
   const hard = join(work, 'original-encoder')
   await link(from('text'), hard)
   const missing = await make(noNetwork, null).scan()
   assert.ok(missing.files.every((f: { state: string }) => f.state === 'missing'))
-  assert.equal(missing.external, null)
-  const store = make(noNetwork, dirname(library))
+  const store = make()
   const scan = await store.scan()
-  assert.equal(scan.external, library)
   assert.equal(state(scan, 'turbo').state, 'available')
   assert.equal(state(scan, 'text').origin, 'external')
   assert.equal(state(scan, 'standard').state, 'missing')
@@ -223,8 +220,6 @@ test('读取旧版 ComfyUI 关联、只读硬链接、单次验证与再次使�
   )
   await assert.rejects(access(privateDir))
   assert.deepEqual(await readFile(hard), content('text'))
-  assert.equal(state(await store.disconnect(), 'text').state, 'missing')
-  await assert.rejects(store.resolve(), /准备并校验/)
 })
 
 test('从 INT8 切换到实验版只续传两份 INT4 组件，不混用编码器也不重复获取 VAE', async (t) => {
@@ -272,10 +267,9 @@ test('从 INT8 切换到实验版只续传两份 INT4 组件，不混用编码�
 })
 
 test('实验版仅复用匹配的 INT4 权重，校验失败不会用 INT8 代替', async (t) => {
-  const { make, library, external, from } = await setup(t)
+  const { make, external, from } = await setup(t)
   for (const id of required('turbo4')) await external(id)
-  const store = make(noNetwork, library)
-  assert.equal((await store.scan()).external, library)
+  const store = make()
   assert.equal((await store.resolve('turbo4')).textEncoder, from('text4'))
   await assert.rejects(store.resolve('turbo'), /准备并校验/)
   await external('text')
@@ -298,7 +292,6 @@ test('独立扁平目录补齐 INT4，保留主库、VAE 和原有校验结果�
     persisted.push(next)
   }
   const linked = await store.setInt4Folder(flat, save)
-  assert.equal(linked.external, library)
   assert.equal(linked.int4Folder, flat)
   for (const id of required()) assert.equal(state(linked, id).state, 'ready')
   assert.equal(state(linked, 'turbo4').state, 'available')
@@ -313,7 +306,6 @@ test('独立扁平目录补齐 INT4，保留主库、VAE 和原有校验结果�
   const removed = await reopened.setInt4Folder(null, save)
   assert.deepEqual(persisted, [flat, null])
   assert.equal(removed.int4Folder, null)
-  assert.equal(removed.external, library)
   assert.equal(state(removed, 'turbo4').state, 'missing')
   assert.equal(state(removed, 'vae').state, 'ready')
   assert.equal((await reopened.resolve()).vae, from('vae'))
@@ -322,8 +314,8 @@ test('独立扁平目录补齐 INT4，保留主库、VAE 和原有校验结果�
   for (const id of ['turbo4', 'text4']) assert.deepEqual(await readFile(file(id)), content(id))
 })
 
-test('独立 ComfyUI 目录可只补一份组件，主库解绑后不会从补充目录读取 VAE', async (t) => {
-  const { work, library, external, from, make } = await setup(t)
+test('INT4 子目录只能补齐匹配的组件，不会提供 VAE，损坏时仍可使用其他有效来源', async (t) => {
+  const { work, external, from, make } = await setup(t)
   await external('text4')
   await external('vae')
   const extra = join(work, '补充模型库')
@@ -336,23 +328,19 @@ test('独立 ComfyUI 目录可只补一份组件，主库解绑后不会从补�
   await store.setInt4Folder(extra)
   const expected = { diffusion: nested('turbo4'), textEncoder: from('text4'), vae: from('vae') }
   assert.deepEqual(await store.resolve('turbo4'), expected)
-  const detached = await store.disconnect()
-  assert.equal(detached.int4Folder, extra)
-  assert.equal(state(detached, 'turbo4').state, 'ready')
-  assert.equal(state(detached, 'vae').state, 'missing')
-  assert.equal(state(detached, 'text4').state, 'missing')
+  await unlink(from('vae'))
+  assert.equal(state(await store.scan(), 'vae').state, 'missing')
   await assert.rejects(store.resolve('turbo4'), /准备并校验/)
-  const reopened = make(noNetwork, library, undefined, extra)
-  assert.deepEqual(await reopened.resolve('turbo4'), expected)
+  await external('vae')
   await writeFile(nested('turbo4'), Buffer.alloc(row('turbo4').bytes))
-  await assert.rejects(reopened.resolve('turbo4'), /准备并校验/)
-  assert.match(state(reopened.snapshot(), 'turbo4').error!, /SHA-256/)
+  await assert.rejects(store.resolve('turbo4'), /准备并校验/)
+  assert.match(state(store.snapshot(), 'turbo4').error!, /SHA-256/)
   await external('turbo4')
-  assert.equal((await reopened.resolve('turbo4')).diffusion, from('turbo4'))
+  assert.equal((await store.resolve('turbo4')).diffusion, from('turbo4'))
 })
 
-test('无效目录或偏好写入失败不影响既有关联，断盘后重新识别，目录失效不会自动下载', async (t) => {
-  const { work, library, privateDir, make, addAll } = await setup(t)
+test('目录无效或偏好写入失败时保留现有 INT4 路径，断盘重连可恢复且不自动下载', async (t) => {
+  const { work, privateDir, make, addAll } = await setup(t)
   await addAll()
   const flat = join(work, 'int4')
   const other = join(work, 'other')
@@ -383,7 +371,6 @@ test('无效目录或偏好写入失败不影响既有关联，断盘后重新�
   await assert.rejects(store.setInt4Folder(other, fail), /偏好写入失败/)
   await assert.rejects(store.setInt4Folder(null, fail), /偏好写入失败/)
   assert.equal(store.snapshot().int4Folder, flat)
-  assert.equal(store.snapshot().external, library)
   const moved = join(work, 'offline')
   await rename(flat, moved)
   const offline = await store.scan()
@@ -396,36 +383,21 @@ test('无效目录或偏好写入失败不影响既有关联，断盘后重新�
   await assert.rejects(access(privateDir))
 })
 
-test('打开应用后补齐共享库可重新发现，手动停用后不再自动启用', async (t) => {
-  const { addAll, make, library } = await setup(t)
+test('旧目录恢复后按组件补缺，平铺文件和标准子目录均只读，已有本机权重继续使用', async (t) => {
+  const { library, privateDir, make, local, external, from } = await setup(t)
+  await mkdir(privateDir)
+  await writeFile(local('turbo'), content('turbo'))
   const store = make()
-  assert.equal((await store.scan()).external, null)
-  await addAll()
-  assert.equal((await store.scan()).external, library)
-  assert.equal(state(await store.verify(), 'turbo').state, 'ready')
-  await store.disconnect()
-  assert.equal((await store.scan()).external, null)
-  await assert.rejects(store.resolve(), /准备并校验/)
-})
-
-test('未选库时不查找本机环境，旧版关联的共享权重仍可断开', async (t) => {
-  const { work, make, library, external } = await setup(t)
-  const other = join(work, '另一套 ComfyUI')
-  const shared = join(other, 'ComfyUI-Shared', 'models')
-  for (const r of rows.filter((item) => item.id !== 'standard')) {
-    await external(r.id)
-    await mkdir(join(shared, r.folder), { recursive: true })
-    await writeFile(join(shared, r.folder, r.file), content(r.id))
+  assert.equal(state(await store.scan(), 'vae').state, 'missing')
+  await external('text')
+  const vae = join(library, row('vae').file)
+  await writeFile(vae, content('vae'))
+  assert.deepEqual(await store.resolve(), { diffusion: local('turbo'), textEncoder: from('text'), vae })
+  for (const id of ['text', 'vae']) {
+    assert.equal(state(store.snapshot(), id).origin, 'external')
+    assert.equal(state(store.snapshot(), id).localBytes, undefined)
   }
-  const store = make(noNetwork, null)
-  assert.equal((await store.scan()).external, null)
-  await assert.rejects(store.resolve(), /准备并校验/)
-  const linked = make(noNetwork, shared)
-  assert.equal((await linked.scan()).external, shared)
-  assert.equal((await linked.resolve()).vae, join(shared, row('vae').folder, row('vae').file))
-  await linked.disconnect()
-  assert.equal((await linked.scan()).external, null)
-  assert.equal((await make(noNetwork, library).scan()).external, library)
+  assert.deepEqual(await readdir(privateDir), [row('turbo').file])
 })
 
 test('同大小文件校验不符或已有组件消失，需重新确认每项缺口，首次点击不下载', async (t) => {
@@ -712,7 +684,7 @@ test('代理仅显式开启且直连全部失败后才启用，单项错误不�
 })
 
 test('校验中止与下载中止不污染状态，关闭后不接受新请求', async (t) => {
-  const { addAll, make, from } = await setup(t)
+  const { addAll, make, from, library } = await setup(t)
   await addAll()
   let cancelCheck = true
   let begin!: () => void
@@ -724,7 +696,7 @@ test('校验中止与下载中止不污染状态，关闭后不接受新请求',
       begin()
       return new Promise(() => {})
     },
-    dirname(dirname(from('turbo'))),
+    library,
     (s) => {
       if (cancelCheck && s.canCancel && state(s, 'turbo').state === 'checking') {
         cancelCheck = false
@@ -735,11 +707,11 @@ test('校验中止与下载中止不污染状态，关闭后不接受新请求',
   const verified = await store.verify('turbo')
   assert.equal(verified.busy, false)
   assert.equal(state(verified, 'turbo').state, 'available')
-  await store.disconnect()
+  await unlink(from('turbo'))
+  assert.equal(state(await store.scan(), 'turbo').state, 'missing')
   const job = store.install('turbo')
   await pending
   await assert.rejects(store.resolve(), /模型任务/)
-  await assert.rejects(store.disconnect(), /模型任务/)
   await assert.rejects(store.setInt4Folder(null), /模型任务/)
   await assert.rejects(
     store.remove(
@@ -760,18 +732,13 @@ test('校验中止与下载中止不污染状态，关闭后不接受新请求',
 })
 
 test('只接受可信目录和列出的版本，拒绝用目录链接或硬链接作为写入目标', async (t) => {
-  const { work, privateDir, local, make, addAll, from, library } = await setup(t)
+  const { privateDir, local, make, addAll, from, library } = await setup(t)
   await addAll()
-  const service = make()
+  const service = make(noNetwork, null)
   await assert.rejects(service.install('unknown'), /未知/)
-  await assert.rejects(make(noNetwork, '../models').scan(), /本机/)
-  assert.equal('setExternal' in service, false)
-  assert.equal((await make(noNetwork, privateDir).scan()).external, null)
-  if (process.platform === 'win32') await assert.rejects(make(noNetwork, '\\\\server\\share').scan(), /本机/)
-  const linkDir = join(work, 'link')
-  await symlink(library, linkDir, 'junction')
-  assert.equal((await make(noNetwork, linkDir).scan()).external, null)
-  await service.disconnect()
+  await symlink(library, privateDir, 'junction')
+  assert.equal(state(await service.scan(), 'text').state, 'error')
+  await rm(privateDir)
   await mkdir(privateDir)
   await link(from('text'), local('text'))
   const snapshot = await service.scan()
@@ -790,7 +757,6 @@ test('只清理单独选择的本机完整件或断点，相同组件的外部�
   await writeFile(join(privateDir, 'other-file'), 'unrelated')
   const store = make()
   const listed = await store.verify()
-  assert.equal(state(listed, 'text').origin, 'external')
   assert.equal(state(listed, 'text').localBytes, row('text').bytes)
   assert.equal(state(listed, 'text').partialBytes, 6)
   let releases = 0
@@ -993,7 +959,7 @@ if (process.env.IMAGESTRIDE_QWEN_TEST_MODELS) {
     const { privateDir } = await setup(t)
     const service = createAssets({
       directory: privateDir,
-      external: resolve(process.env.IMAGESTRIDE_QWEN_TEST_MODELS!),
+      fallback: resolve(process.env.IMAGESTRIDE_QWEN_TEST_MODELS!),
     })
     try {
       const result = await service.resolve('turbo')

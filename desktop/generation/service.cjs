@@ -26,7 +26,7 @@ const { createWorkerPool, probeRuntime } = require('./worker.cjs')
 const { detectHardware, planFor } = require('../performance.cjs')
 const os = require('node:os')
 const profiles = new Set(['auto', 'economy', 'balanced', 'fast'])
-const settingActions = new Set(['release', 'int4Folder', 'detachInt4', 'disconnect', 'prefer'])
+const settingActions = new Set(['release', 'int4Folder', 'detachInt4', 'prefer'])
 const engineActions = new Set([
   'installEngine',
   'importEngine',
@@ -219,8 +219,6 @@ function createGeneration({
     for (const item of engine.options) Object.assign(item, support(item.device))
     return {
       ...weights,
-      // Keep a legacy link removable even while its disk is offline.
-      external: weights.external ?? prefs.external ?? null,
       busy: weights.busy || engines.busy,
       canCancel: weights.canCancel || engines.canCancel,
       engine,
@@ -255,11 +253,7 @@ function createGeneration({
       if (supported(data?.device, packs)) prefs.device = data.device
       if (packs.some((pack) => pack.id === data?.edition)) prefs.edition = data.edition
       if (data?.checks && typeof data.checks === 'object') prefs.checks = data.checks
-      if (!data?.runtime) {
-        if (data?.int4Folder) prefs.int4Folder = weightFolder(data.int4Folder)
-        if (data?.external) prefs.external = weightFolder(data.external)
-        if (data?.external === null) prefs.external = null
-      }
+      if (!data?.runtime && data?.int4Folder) prefs.int4Folder = weightFolder(data.int4Folder)
     } catch {}
     const [detected] = await Promise.all([detect(), engines.scan()])
     hardware = await portableHardware(targetPlatform, detected)
@@ -270,28 +264,20 @@ function createGeneration({
     await assets?.close()
     const directory = locations?.paths.diffusion ?? path.join(base, 'diffusion')
     const policy = locations?.policy('diffusion')
-    const absorbed = {}
-    if (policy?.custom) {
-      for (const key of ['external', 'int4Folder'])
-        if (absorbs(directory, prefs[key], key)) absorbed[key] = null
-    }
-    const links = { ...prefs, ...absorbed }
+    const merged = policy?.custom && absorbs(directory, prefs.int4Folder)
     assets = createAssets({
       directory,
       policy,
       checked,
-      external: links.external ?? null,
-      int4Folder: links.int4Folder,
+      fallback: locations?.fallback,
+      int4Folder: merged ? null : prefs.int4Folder,
       notify: publish,
     })
     await assets.scan()
-    if (Object.keys(absorbed).length) {
-      try {
-        await save(absorbed)
-      } catch {
-        // The primary folder is already committed. Retry with the next settings write.
-        Object.assign(prefs, absorbed)
-      }
+    if (merged) {
+      prefs.int4Folder = null
+      // The location has committed. A later settings write can retry.
+      await save({}).catch(() => {})
     }
   }
   async function ready() {
@@ -510,9 +496,6 @@ function createGeneration({
     } else if (action === 'detachInt4') {
       await pool.release()
       await assets.setInt4Folder(null, (int4Folder) => save({ int4Folder }))
-    } else if (action === 'disconnect') {
-      await pool.release()
-      await assets.disconnect(() => save({ external: null }))
     } else if (action === 'prefer') {
       required(variant)
       if (!variant) throw Error('请选择模型')

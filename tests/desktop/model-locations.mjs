@@ -1,7 +1,7 @@
 // Exercise the real settings, IPC and directory switch. The test only
 // supplies native dialog responses. All files live in fresh test profiles.
 import assert from 'node:assert/strict'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, stat, truncate, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { manifest } from '../../desktop/generation/catalog.cjs'
 import { definition } from '../../desktop/models/manifest.cjs'
@@ -88,7 +88,8 @@ await session(ctx, async ({ app, page, btn, choose, screenshot, digest }) => {
   await expect(generation.locator('.qgm-file')).toHaveCount(3)
   await expect(btn('复用已有模型库', generation)).toHaveCount(0)
   await expect(btn('取消关联', generation)).toHaveCount(0)
-  await assert.rejects(page.evaluate(() => window.imageStride.generation.models('library')), /未知的生成设置操作/)
+  for (const action of ['library', 'disconnect'])
+    await assert.rejects(page.evaluate((key) => window.imageStride.generation.models(key), action), /未知的生成设置操作/)
   await screenshot('qwen-models')
   await generation.getByRole('button', { name: /Turbo · INT4/ }).click()
   await expect(btn('关联 INT4 文件夹', generation)).toBeVisible()
@@ -125,19 +126,38 @@ for (const path of [...Object.values(defaults), ...Object.values(targets)])
 const legacy = await workspace('legacy')
 const root = join(legacy.work, 'ComfyUI')
 const linked = join(root, 'models')
+const replacement = join(legacy.work, '千问模型')
 const settingsFile = join(legacy.profile, 'generation.json')
 const face = definition('face')
 const broken = join(legacy.profile, 'models', face.file)
 const standard = manifest.find((row) => row.id === 'standard')
 const shared = join(linked, standard.folder, standard.file)
+async function checkShared() {
+  assert.equal((await stat(shared)).size, standard.bytes)
+  const file = await open(shared, 'r')
+  try {
+    const prefix = Buffer.alloc(Buffer.byteLength(sentinel))
+    const { bytesRead } = await file.read(prefix, 0, prefix.length, 0)
+    assert.equal(bytesRead, prefix.length)
+    assert.equal(prefix.toString(), sentinel)
+  } finally {
+    await file.close()
+  }
+}
 await mkdir(join(linked, standard.folder), { recursive: true })
+await mkdir(replacement)
 await writeFile(shared, sentinel, { flag: 'wx' })
+await truncate(shared, standard.bytes)
 await writeFile(broken, sentinel, { flag: 'wx' })
 await writeFile(settingsFile, JSON.stringify({ external: linked }), { flag: 'wx' })
 
 await session(legacy, async ({ app, page, btn, screenshot, choose }) => {
   const settings = await openSettings(page)
   await btn('常用模型', settings).click()
+  await expect(settings.getByTitle(linked, { exact: true })).toBeVisible()
+  await expect(page.locator('.is-model-migration')).toHaveCount(0)
+  assert.equal((await page.evaluate(() => window.imageStride.modelLocations())).diffusion, linked)
+  await screenshot('qwen-upgraded-settings')
   await btn('自定义或导入', settings).click()
   const center = page.locator('.model-center')
   const row = center.locator('[data-model=face]')
@@ -164,19 +184,32 @@ await session(legacy, async ({ app, page, btn, screenshot, choose }) => {
   await assert.rejects(readFile(broken), { code: 'ENOENT' })
   await btn('生成模型', center).click()
   const generation = center.locator('.qgm')
-  await expect(generation.getByTitle(linked)).toContainText('旧版关联模型库 · 只读')
-  await expect(btn('取消关联', generation)).toBeVisible()
+  await expect(generation.locator('.qgm-file')).toHaveCount(3)
+  await expect(generation).not.toContainText('旧版关联模型库')
+  await expect(generation).not.toContainText(linked)
+  await expect(btn('取消关联', generation)).toHaveCount(0)
   await expect(btn('复用已有模型库', generation)).toHaveCount(0)
-  await screenshot('qwen-legacy')
+  // A matching filename and sparse length identify the folder, never a verified model.
+  await generation.getByRole('button', { name: /标准 · INT8/ }).click()
+  await expect(generation.locator('.qgm-file [data-state=available]')).toHaveCount(1)
+  await expect(generation.locator('.qgm-file .qgm-clean')).toHaveCount(0)
+  await screenshot('qwen-upgraded')
   await btn('返回设置', center).click()
-  await choose([root])
+  await choose([replacement])
   await btn('更改千问生成模型存储位置', settings).click()
   await btn('不迁移').click()
-  await expect(settings.getByTitle(root, { exact: true })).toBeVisible()
+  await expect(settings.getByTitle(replacement, { exact: true })).toBeVisible()
   await btn('生成模型', settings).click()
-  await expect(generation.locator('.qgm-file')).toHaveCount(3)
+  await generation.getByRole('button', { name: /标准 · INT8/ }).click()
+  await expect(generation.locator('.qgm-file [data-state=missing]')).toHaveCount(3)
   await expect(btn('取消关联', generation)).toHaveCount(0)
-  assert.equal(JSON.parse(await readFile(settingsFile, 'utf8')).external, null)
-  assert.equal(await readFile(shared, 'utf8'), sentinel)
+  await checkShared()
 })
-console.log('独立目录、迁移确认、取消、冲突、重启、中英文、原片保护、受损模型移除和旧版只读关联通过')
+await session(legacy, async ({ page, btn }) => {
+  const settings = await openSettings(page)
+  await btn('常用模型', settings).click()
+  await expect(settings.getByTitle(replacement, { exact: true })).toBeVisible()
+  await expect(settings.getByTitle(linked, { exact: true })).toHaveCount(0)
+  await checkShared()
+})
+console.log('独立目录、迁移确认、取消、冲突、重启、中英文、原片保护、受损模型移除及旧版千问路径升级通过')

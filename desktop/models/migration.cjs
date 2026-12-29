@@ -24,10 +24,17 @@ function folders(kind, dir, row) {
 
 async function plan(store, kind, dir, migrate, rows, signal, checked) {
   const from = store.paths[kind]
-  const policy = store.policy(kind)
   const moves = []
   const origin = migrate && await directoryAt(from)
-  if (origin) store.target(kind, from)
+  const sources = []
+  if (origin) sources.push({ root: store.target(kind, from), policy: store.policy(kind) })
+  // An upgraded library can still depend on private pre-upgrade downloads.
+  // Only that fixed private path can supply a second source for a move.
+  const home = path.join(store.profile, 'diffusion')
+  if (migrate && kind === 'diffusion' && store.fallback === home && !same(home, dir)) {
+    const privateId = await directoryAt(home)
+    if (privateId) sources.push({ root: home, policy: store.policy(kind, home), privateId })
+  }
   for (const row of rows) {
     signal.throwIfAborted()
     let match
@@ -39,13 +46,19 @@ async function plan(store, kind, dir, migrate, rows, signal, checked) {
       }
       if (entry && migrate && !index) throw Error(conflict)
     }
-    if (!origin) continue
-    const source = await inspectFile(path.join(from, row.file), true)
-    if (source && policy.owns(source) && await verified(source, row, signal))
-      moves.push({ file: row.file, source: source.stamp, ...match })
+    for (const { root, policy, privateId } of sources) {
+      const source = await inspectFile(path.join(root, row.file), true)
+      if (!source || !policy.owns(source) || !await verified(source, row, signal)) continue
+      moves.push({ file: row.file, source: source.stamp, privateId, ...match })
+      break
+    }
   }
   return { moves, origin }
 }
+
+const sourceDir = (store, tx, move) => move.privateId && tx.kind === 'diffusion'
+  ? path.join(store.profile, 'diffusion') : tx.from
+const sameDevice = (move, target) => move.source.split('/')[0] === target.split('/')[0]
 
 async function checkSpace(dir, bytes) {
   const volume = await fs.statfs(dir)
@@ -56,12 +69,12 @@ async function checkSpace(dir, bytes) {
 // until every destination exists and has been checked. A newly created link
 // shares an already verified inode. Other volumes need a second full hash.
 async function transfer(store, tx, move, row, signal) {
-  const { from, to } = tx
-  const src = path.join(from, move.file)
+  const { to } = tx
+  const src = path.join(sourceDir(store, tx, move), move.file)
   const dest = path.join(to, move.file)
   if ((await inspectFile(src, true))?.stamp !== move.source || await directoryAt(to) !== tx.target)
     throw Error(changed)
-  if (tx.sameDevice) {
+  if (sameDevice(move, tx.target)) {
     try {
       await fs.link(src, dest) // exclusive, no rename-over-existing window
       return
@@ -125,8 +138,8 @@ async function transfer(store, tx, move, row, signal) {
   await fs.unlink(temp)
 }
 
-async function pair(tx, move, row) {
-  const source = await inspectFile(path.join(tx.from, row.file), false)
+async function pair(store, tx, move, row) {
+  const source = await inspectFile(path.join(sourceDir(store, tx, move), row.file), false)
   const folder = folders(tx.kind, tx.to, row)[move.reuse ?? 0]
   const dest = await inspectFile(path.join(folder, row.file), false)
   if (move.reuse != null) {
@@ -157,23 +170,24 @@ async function finish(store, tx, rows, recovery = false) {
     let verifiedPair = false
     try {
       const row = rows.find((r) => r.file === move.file)
-      if (!row || await directoryAt(from) !== tx.origin || await directoryAt(to) !== tx.target)
+      const root = sourceDir(store, tx, move)
+      if (!row || await directoryAt(root) !== (move.privateId ?? tx.origin) || await directoryAt(to) !== tx.target)
         throw Error(changed)
       if (!committed && move.temp && /^\.imagestride-[a-f0-9-]{36}\.tmp$/.test(move.temp)) {
         const temp = await inspectFile(path.join(to, move.temp), false)
         if (temp && identity(temp.stamp) === move.copy) await fs.unlink(temp.path)
       }
-      const file = path.join(committed ? from : to, row.file)
+      const file = path.join(committed ? root : to, row.file)
       if (!await inspectFile(file, false)) continue
-      const { source, dest } = await pair(tx, move, row)
-      if (committed && !store.policy(kind, from).owns(source)) throw Error(changed)
+      const { source, dest } = await pair(store, tx, move, row)
+      if (committed && !store.policy(kind, root).owns(source)) throw Error(changed)
       if (recovery && !await verified(dest, row)) throw Error(changed)
       const info = await fs.lstat(file, bigint)
       if (!info.isFile() || info.nlink !== (move.copy || move.reuse != null ? 1n : 2n) ||
         token(info) !== (committed ? source : dest).stamp) throw Error(changed)
       verifiedPair = true
       await fs.unlink(file)
-      if (committed) removed.add(move.file)
+      if (committed) removed.add(file)
     } catch {
       retained = true
       // Keep the journal if a locked file prevented a verified unlink.
@@ -181,7 +195,7 @@ async function finish(store, tx, rows, recovery = false) {
       if (verifiedPair) retry.push(move)
     }
   }
-  const owned = store.data.owned.filter((item) => !same(item.dir, from) || !removed.has(item.file))
+  const owned = store.data.owned.filter((item) => !removed.has(path.join(item.dir, item.file)))
   store.save({ owned, migration: retry.length ? { ...tx, moves: retry } : undefined })
   return retained
 }
@@ -226,11 +240,11 @@ async function relocate(store, kind, dir, migrate, signal, rows = catalogs[kind]
   const { moves, origin } = await plan(store, kind, to, migrate, rows, signal, checked)
   const copies = moves.filter(move => move.reuse == null)
   const byName = new Map(rows.map(row => [row.file, row]))
-  const sameDevice = origin && origin.split('/')[0] === target.split('/')[0]
-  const tx = { kind, from, to, origin, target, sameDevice, moves }
+  const tx = { kind, from, to, origin, target, moves }
   const paths = { ...store.paths, [kind]: to }
-  if (copies.length && !sameDevice)
-    await checkSpace(to, copies.reduce((sum, m) => sum + byName.get(m.file).bytes, 0))
+  const crossVolume = copies.filter(move => !sameDevice(move, target))
+  if (crossVolume.length)
+    await checkSpace(to, crossVolume.reduce((sum, m) => sum + byName.get(m.file).bytes, 0))
   signal.throwIfAborted()
   if (moves.length) store.save({ migration: tx })
   try {
@@ -240,7 +254,7 @@ async function relocate(store, kind, dir, migrate, signal, rows = catalogs[kind]
     }
     let owned = store.data.owned
     for (const move of copies) {
-      const { dest } = await pair(tx, move, byName.get(move.file))
+      const { dest } = await pair(store, tx, move, byName.get(move.file))
       move.destination = dest.stamp
       owned = store.add(owned, kind, to, move.file, dest.stamp)
     }

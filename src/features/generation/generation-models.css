@@ -38,7 +38,6 @@
 .qgm h3,
 .qgm-bottom,
 .qgm-file > span,
-.qgm-path,
 .qgm label,
 .qgm-license,
 .qgm-meter,
@@ -101,8 +100,7 @@
 .qgm-engine details p {
   user-select: text;
 }
-.qgm p,
-.qgm-path {
+.qgm p {
   color: #afb2bd;
   line-height: 1.65;
   margin: 6px 0;
@@ -244,17 +242,6 @@
 .qgm [role='alert'] {
   color: #ff9a86;
   grid-column: 1/-1;
-}
-.qgm-path span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  flex: 1;
-}
-.qgm-path button {
-  color: #bbc0ce;
-  background: transparent;
-  border-color: transparent;
 }
 .qgm-meter {
   grid-column: 1/-1;

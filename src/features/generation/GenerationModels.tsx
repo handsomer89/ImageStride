@@ -473,7 +473,7 @@ export default function GenerationModels({
             <div className="qgm-extra">
               <button
                 disabled={blocked}
-                title={tr('只读复用 INT4 主模型和编码器，保留现有模型库与 VAE')}
+                title={tr('只读复用 INT4 主模型和编码器，不更改千问存储位置')}
                 onClick={() => run('int4Folder')}
               >
                 <FolderOpen size={14} />
@@ -484,28 +484,16 @@ export default function GenerationModels({
                   <span title={s.int4Folder}>{tr('只读')}　{s.int4Folder}</span>
                   <button
                     disabled={blocked}
-                    title={tr('仅解除补充文件夹关联，保留主模型库和所有文件')}
+                    title={tr('解除 INT4 文件夹关联，保留所有文件')}
                     onClick={() => run('detachInt4')}
                   >
                     {tr('解除 INT4 关联')}
                   </button>
                 </>
               ) : (
-                <span>{tr('支持同一文件夹或 ComfyUI 子目录，保留原模型库。')}</span>
+                <span>{tr('支持同一文件夹或 ComfyUI 子目录。')}</span>
               )}
             </div>
-          </div>
-        )}
-        {s.external && (
-          <div className="qgm-path">
-            <span title={s.external}>{tr('旧版关联模型库 · 只读')}　{s.external}</span>
-            <button
-              disabled={blocked}
-              title={tr('解除旧版关联，保留 INT4 补充文件夹和所有文件')}
-              onClick={() => run('disconnect')}
-            >
-              {tr('取消关联')}
-            </button>
           </div>
         )}
         {!!error && <p role="alert">{tr(error)}</p>}

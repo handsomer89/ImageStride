@@ -482,6 +482,7 @@ async function boot() {
   try {
     if (locations.damaged) throw Error()
     await recover(locations)
+    await locations.upgrade()
     if (app.isPackaged && process.platform === 'win32') await applyInstaller(locations, process.resourcesPath)
   } catch {
     dialog.showErrorBox('ImageStride', tr('未能应用安装时选择的模型位置，请在设置中重新选择'))

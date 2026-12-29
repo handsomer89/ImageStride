@@ -6,7 +6,7 @@ const os = require('node:os')
 const { randomUUID } = require('node:crypto')
 const { manifest: models } = require('./manifest.cjs')
 const { manifest: diffusion } = require('../generation/catalog.cjs')
-const { localPath, inside, directoryAt, inspectFile, token } = require('../generation/weights/files.cjs')
+const { localPath, inside, directoryAt, inspectFile, findLibrary, token } = require('../generation/weights/files.cjs')
 const catalogs = { models, diffusion }
 const kinds = Object.keys(catalogs)
 const unsafe = '请为两类模型选择独立的本地文件夹，避开根目录、链接、应用和其他数据目录'
@@ -54,10 +54,13 @@ function write(file, value) {
   }
 }
 
-function externalFolders(profile, target) {
-  const data = read(path.join(profile, 'generation.json'))
-  if (!data) return []
-  const prefs = JSON.parse(data.toString())
+function generationPrefs(profile) {
+  return JSON.parse(read(path.join(profile, 'generation.json')) || '{}')
+}
+
+function externalFolders(profile, target, pending) {
+  const prefs = generationPrefs(profile)
+  if (pending !== undefined) prefs.external = pending
   return ['external', 'int4Folder'].filter(key => prefs[key] && !(target && absorbs(target, prefs[key], key)))
     .map(key => localPath(prefs[key]))
 }
@@ -108,7 +111,7 @@ function registry(profile, install, fallback = false) {
   const defaults = { models: path.join(profile, 'models'), diffusion: path.join(profile, 'diffusion') }
   const file = path.join(profile, 'model-locations.json')
   const initial = { version: 1, paths: defaults, owned: [] }
-  let stored, data = initial, damaged = false
+  let stored, pending, data = initial, damaged = false
   try {
     stored = read(file)
     if (stored) data = JSON.parse(stored.toString())
@@ -125,6 +128,8 @@ function registry(profile, install, fallback = false) {
   }
   function save(patch) {
     const next = { ...data, ...patch }
+    const changedFolder = patch.paths && !same(data.paths.diffusion, patch.paths.diffusion)
+    if (changedFolder && !patch.diffusionFallback) delete next.diffusionFallback
     if (read(file)?.toString() !== last) throw Error(changed)
     if (damaged) {
       if (!stored || !patch.paths) throw Error(changed)
@@ -134,6 +139,7 @@ function registry(profile, install, fallback = false) {
     const text = JSON.stringify(next)
     write(file, text)
     data = next
+    if (changedFolder) pending = null
     last = text
   }
   let last = stored?.toString()
@@ -179,15 +185,42 @@ function registry(profile, install, fallback = false) {
     }
   }
   function target(kind, dir, paths = data.paths) {
-    const external = externalFolders(profile, kind === 'diffusion' && dir)
+    const external = externalFolders(profile, kind === 'diffusion' && dir, pending)
     const root = validate(dir, kind, { profile, install, paths, external })
     if (data.owned.some((item) => overlap(item.dir, root) && (kind !== item.kind || !same(item.dir, root))))
       throw Error(unsafe)
     if (!same(root, paths[kind]) && overlap(root, paths[kind])) throw Error(unsafe)
     return root
   }
+  // The old picker stored ComfyUI separately. Adopt it once, before the
+  // first settings read. A saved choice (including the default) wins.
+  async function upgrade() {
+    pending = null
+    if (damaged || data.migration || data.publishing?.length || !same(data.paths.diffusion, defaults.diffusion)) return
+    try {
+      let legacy = data.diffusionFallback
+      if (!last) {
+        const prefs = generationPrefs(profile)
+        if (!prefs?.runtime) legacy = prefs?.external
+      }
+      if (!legacy || same(legacy, defaults.diffusion)) return
+      pending = target('diffusion', legacy)
+      const dir = await findLibrary(pending, catalogs.diffusion)
+      if (dir && await fs.promises.access(dir, fs.constants.W_OK).then(() => true, () => false)) {
+        const diffusion = target('diffusion', dir)
+        save({ paths: { ...data.paths, diffusion }, diffusionFallback: defaults.diffusion })
+      } else if (!data.diffusionFallback) {
+        // Retry adoption on next launch, even if generation.json is rewritten.
+        save({ diffusionFallback: pending })
+      }
+    } catch {} // Never interrupt startup for an unavailable old preference.
+  }
   return {
-    profile, install, policy, target, save, add,
+    profile, install, policy, target, save, add, upgrade,
+    get fallback() {
+      if (same(data.paths.diffusion, defaults.diffusion)) return pending ?? undefined
+      if (data.diffusionFallback === defaults.diffusion) return defaults.diffusion
+    },
     get data() { return data },
     get paths() { return { ...data.paths } },
     get fresh() { return !last && !damaged },
@@ -221,7 +254,7 @@ async function applyInstaller(store, resources) {
 // download has no complete digest, so it always needs its creation receipt.
 async function ownedWeights(profile, install) {
   const store = registry(profile, install)
-  const external = externalFolders(profile)
+  const external = externalFolders(profile, store.paths.diffusion)
   const candidates = []
   for (const kind of kinds) {
     const catalog = new Map(catalogs[kind].map(row => [row.file, row]))

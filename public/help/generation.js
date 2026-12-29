@@ -20,11 +20,11 @@ window.ImageStrideHelp.push(
       <li>「迁移模型」只搬运缺少的托管权重。目标已有匹配文件时直接复用。校验通过并保存新位置后，清理旧位置的托管副本，包括两边相同的文件。跨盘时需留出暂存空间。遇到同名冲突，请核对版本或另选文件夹。</li>
       <li>「取消」保留原位置。中断后请保持两处磁盘连接，重新打开软件。遇到文件占用或校验失败时，先确认可用副本，再自行处理保留的文件。</li>
     </ol>
-    <p>自备文件只读。千问可直接选择权重所在目录、ComfyUI 的 <code>models</code> 或上一级目录，识别平铺文件和标准子目录。旧版关联继续有效，改选同一模型库时无需先解除关联。另存的 INT4 文件可在<a href="#engine">生成模型</a>中关联。</p>
+    <p>自备文件只读。千问可直接选择权重所在目录、ComfyUI 的 <code>models</code> 或上一级目录，识别平铺文件和标准子目录。升级时，软件会自动使用旧版关联的可读写模型目录，并从原默认目录补齐已有组件。已在设置中选过的位置优先。旧盘离线或只读时，仍可使用本机模型，重启后会重试。另存的 INT4 文件可在<a href="#engine">生成模型</a>中关联。</p>
     <h3 id="model-folders-english" lang="en">Model folders and repair</h3>
     <ul lang="en">
       <li>In Settings → AI models → Model storage, choose separate folders for Vision models and Qwen image models. Defaults are <code>models</code> and <code>diffusion</code> in your user data folder. Upgrades keep your choices. The generation engine stays in place.</li>
-      <li>Select a folder containing Qwen weights, the ComfyUI folder or its <code>models</code> folder. Existing links still work. You can switch directly to a linked folder. Use Link INT4 folder for a separate INT4 model and encoder.</li>
+      <li>Select a folder containing Qwen weights, the ComfyUI folder or its <code>models</code> folder. Upgrades use your previously linked folder if it is writable and reuse missing components from the original downloads. A folder chosen in Settings takes priority. If the old drive is offline or read-only, local downloads remain available. ImageStride tries again on launch. Use Link INT4 folder for a separate INT4 model and encoder.</li>
       <li>Don’t move leaves the old files in place. Move models transfers only missing downloads. After verification and a successful switch, it removes managed copies from the old folder, including duplicates. Neither choice starts a download. Your own files stay read-only.</li>
       <li>For a damaged vision model, retry the download, import a verified copy or remove the file. For Qwen, expand the component to remove a damaged download. If your own file conflicts, check the version or choose another folder.</li>
       <li>Windows uninstall clears only recognized temporary files, caches and logs by default. Select models and runtimes to also remove verified downloads and checkpoints. Deleting projects, including AI images in them, requires separate confirmation. Originals and exported photos are kept.</li>
@@ -131,7 +131,7 @@ window.ImageStrideHelp.push(
     <h3>复用已有模型或只下载缺少的文件</h3>
     <ol>
       <li>每套需要扩散主模型、同精度的 Qwen3-VL 8B 编码器和共用 BF16 VAE。在「设置 → 常用模型 → 模型存储位置」更改千问目录。可平铺权重，也可将主模型放在 diffusion_models、编码器放在 text_encoders、VAE 放在 vae。按组件详情核对原文件名。</li>
-      <li>如果 INT4 主模型与编码器在另一目录，点「关联 INT4 文件夹」，可将这两份放同一层或对应子目录，VAE 仍从主库或本机缓存取得。「更换 INT4 文件夹」「解除 INT4 关联」只改补充目录，旧版模型库旁的「取消关联」只解除旧关联。外部文件只读。</li>
+      <li>如果 INT4 主模型与编码器在另一目录，点「关联 INT4 文件夹」，可将这两份放同一层或对应子目录，VAE 仍从主库或本机缓存取得。「更换 INT4 文件夹」「解除 INT4 关联」只改补充目录，不会删除文件。</li>
       <li>对显示可校验的文件先点「校验已有文件」或「校验并完成安装」，会在本机读完整文件核对 SHA-256。通过后再看「下载缺少的」体积。需要增加下载量时会暂停要求再次确认。三份均就绪且设备通过检查，才可使用此方案。</li>
       <li>「取消任务」停止当前操作，有效断点可续传。清理未完成下载会丢弃对应断点。「移除本机组件」可删除损坏的托管权重，留意共用编码器和 VAE。「清理引擎下载」清下载缓存，「移除引擎」移除专用运行目录。不要把照片、项目或外部权重放进引擎目录。</li>
     </ol>
