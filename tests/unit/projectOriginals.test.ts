@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { mkdtemp, mkdir, realpath, writeFile, readFile, rename, cp, rm, symlink } from 'node:fs/promises'
+import { mkdtemp, mkdir, realpath, writeFile, readFile, rename, cp, rm, symlink, link, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
@@ -45,6 +45,72 @@ async function fixture(t: TestContext, assertCurrent?: () => void) {
   }
   return { root, first, moved, archive, file, library, add, reopen }
 }
+
+test('独立项目在导入时跳过硬链接和目录联接，普通原片仍可重试，旧库行为不变', async t => {
+  const { first, archive, library, add } = await fixture(t)
+  const photo = await add('原片.jpg', false)
+  const file = join(first, photo.name), alias = join(archive, photo.name)
+  await link(file, alias)
+  await assert.rejects(library.read(photo.id), /普通照片文件/)
+  const [fromFolder] = await library.scan([archive])
+  await assert.rejects(library.read(fromFolder.id), /普通照片文件/)
+  const legacy = openLibrary(':memory:', { rawExtensions: [] })
+  try {
+    const [item] = await legacy.scan([file])
+    assert.deepEqual(await legacy.read(item.id), bytes)
+  } finally { await legacy.close() }
+  await unlink(alias)
+  const folderLink = join(archive, '链接')
+  await symlink(first, folderLink, process.platform === 'win32' ? 'junction' : 'dir')
+  const [linked] = await library.scan([join(folderLink, photo.name)])
+  await assert.rejects(library.read(linked.id), /普通照片文件/)
+  assert.deepEqual(await library.read(photo.id), bytes)
+  const copy = { ...photo, id: library.copy(photo.id), copyOf: photo.id }
+  library.save(content([photo, copy]))
+  assert.deepEqual(await library.read(copy.id), bytes)
+  assert.deepEqual(await readFile(file), bytes)
+})
+
+test('独立项目的硬链接 RAW 在索引、完整解码和线性导入之前即被拒绝', async t => {
+  const { first, archive } = await fixture(t)
+  const photo = join(first, '相机.nef')
+  await writeFile(photo, Buffer.alloc(512 * 1024))
+  await link(photo, join(archive, '链接.nef'))
+  const unexpected = () => assert.fail('不应解码链接指向的照片')
+  const lib = openLibrary(':memory:', {
+    rawExtensions: ['nef'], indexRaw: unexpected, decodeRaw: unexpected, decodeRawLinear: unexpected,
+  }, false, undefined, { project: true })
+  try {
+    const [item] = await lib.scan([photo])
+    await assert.rejects(lib.rawIndex(item.id), /普通照片文件/)
+    await assert.rejects(lib.read(item.id), /普通照片文件/)
+    await assert.rejects(lib.readRawLinear(item.id, {}), /普通照片文件/)
+    await assert.rejects(lib.captureLinearImport(item.id), /普通照片文件/)
+  } finally { await lib.close() }
+})
+
+test('RAW 生成索引期间新增硬链接时不入库，解除后可重新导入', async t => {
+  const { first, archive } = await fixture(t)
+  const file = join(first, '导入.nef'), alias = join(archive, '导入.nef')
+  await writeFile(file, Buffer.alloc(512 * 1024))
+  let firstRead = true
+  const lib = openLibrary(':memory:', {
+    rawExtensions: ['nef'],
+    async indexRaw() {
+      if (firstRead) await link(file, alias)
+      firstRead = false
+      return { width: 1, height: 1 }
+    },
+  }, false, undefined, { project: true })
+  try {
+    const [photo] = await lib.scan([file])
+    await assert.rejects(lib.rawIndex(photo.id), /导入期间发生了变化/)
+    await unlink(alias)
+    assert.equal((await lib.rawIndex(photo.id)).width, 1)
+    lib.save(content([{ ...photo, thumb }]))
+    assert.equal(lib.original(photo.id), file)
+  } finally { await lib.close() }
+})
 
 test('跨盘优先相对原片，虚拟副本继承；同名错片回退，缓存失效后拒绝错片', async (t) => {
   const { first, moved, library, add, reopen } = await fixture(t)
@@ -124,6 +190,44 @@ test('备份记录已移动的原片候选，不改源文件，完整性校验�
   const candidate = join(moved, photo.name)
   assert.equal(copy.original(photo.id), candidate)
   await writeFile(candidate, wrong)
+  assert.equal(copy.originalAvailable(photo.id), false)
+})
+
+test('再次备份时保留首份备份的原片位置，虚拟副本仍可读且拒绝同名错片', async (t) => {
+  const { root, first, moved, archive, file, library, add, reopen } = await fixture(t)
+  const photo = await add('雪.jpg')
+  const alias = { ...photo, id: library.copy(photo.id), name: '副本.jpg', copyOf: photo.id }
+  library.save(content([photo, alias]))
+  await library.close()
+  await rename(first, moved)
+  await cp(file(moved), file(archive))
+  const backup = reopen(archive)
+  buildOriginalPaths(backup.db, file(archive), file(moved))
+  await backup.close()
+  const next = join(root, '第二份备份')
+  await mkdir(next)
+  await cp(file(archive), file(next))
+  const copy = reopen(next)
+  buildOriginalPaths(copy.db, file(next), file(archive))
+  const candidate = join(moved, photo.name)
+  assert.equal(copy.original(photo.id), candidate)
+  assert.equal(copy.original(alias.id), candidate)
+  await writeFile(candidate, wrong)
+  assert.equal(copy.originalAvailable(photo.id), false)
+  assert.equal(copy.originalAvailable(alias.id), false)
+  // The original may also have travelled with the first backup.
+  const relocated = join(archive, photo.name)
+  await writeFile(relocated, bytes)
+  assert.equal(copy.original(photo.id), relocated)
+  assert.equal(copy.original(alias.id), relocated)
+  const change = copy.db.prepare('UPDATE original_paths_v1 SET fallback=?,platform=? WHERE id=?')
+  const other = join(archive, '别名.jpg')
+  await writeFile(other, bytes)
+  for (const input of ['[', [other, null], Array(100).fill(relocated)]) {
+    change.run(typeof input === 'string' ? input : JSON.stringify(input), process.platform, photo.id)
+    assert.equal(copy.originalAvailable(photo.id), false)
+  }
+  change.run(JSON.stringify([relocated]), process.platform === 'win32' ? 'linux' : 'win32', photo.id)
   assert.equal(copy.originalAvailable(photo.id), false)
 })
 

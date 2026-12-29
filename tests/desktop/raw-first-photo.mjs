@@ -22,8 +22,14 @@ await session(ctx, async ({ page, btn, choose, canvas, digest }) => {
   await useOrdinaryRaw(page)
   await choose([file])
   await btn('返回主页').click()
-  const start = performance.now()
   await page.keyboard.press('Control+o')
+  const create = page.getByRole('dialog', { name: '新建项目' })
+  await expect(create).toBeVisible()
+  await choose([ctx.work])
+  await btn('保存位置', create).click()
+  await expect(btn('保存位置', create)).toHaveText(ctx.work)
+  const start = performance.now()
+  await btn('创建项目', create).click()
   const shown = await page.waitForFunction((name) => {
     if (document.querySelector('dialog.blocker')) return
     const image = document.querySelector('.raw-placeholder img')

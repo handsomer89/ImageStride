@@ -19,6 +19,9 @@ await session(ctx, async ({ page, btn, choose, digest, canvas }) => {
   await choose([unsupported, ...files])
   await btn('返回主页').click()
   await page.keyboard.press('Control+o')
+  const create = page.getByRole('dialog', { name: '新建项目' })
+  await expect(btn('保存位置', create)).toHaveText(ctx.work)
+  await btn('创建项目', create).click()
   const stop = btn('停止后续导入')
   await expect(stop).toBeVisible()
   await expect(page.locator('dialog.blocker')).toHaveCount(0)
@@ -39,8 +42,9 @@ await session(ctx, async ({ page, btn, choose, digest, canvas }) => {
   first = await digest()
 })
 await assert.rejects(stat(cache), { code: 'ENOENT' })
-// A previous release's PNG is not permission to create new full-size files.
-await writeFile(cache, 'old cache')
+// Older releases wrote to the profile, before asset-cache was introduced.
+const legacy = join(ctx.profile, 'last-raw-v1.cache')
+await writeFile(legacy, 'old cache')
 await session(ctx, async ({ page, btn, digest }) => {
   assert.equal(await digest(), first)
   const settings = await openSettings(page)
@@ -48,9 +52,10 @@ await session(ctx, async ({ page, btn, digest }) => {
   const toggle = settings.getByLabel('RAW 启动缓存')
   await expect(toggle).toBeEnabled()
   await expect(toggle).not.toBeChecked()
-  assert.equal(await readFile(cache, 'utf8'), 'old cache')
+  assert.equal(await readFile(legacy, 'utf8'), 'old cache')
   await btn('清除本机保留的旧 RAW 缓存', settings).click()
   await expect(toggle).toBeEnabled()
+  await assert.rejects(stat(legacy), { code: 'ENOENT' })
   await assert.rejects(stat(cache), { code: 'ENOENT' })
   await toggle.check()
   await expect(toggle).toBeEnabled()

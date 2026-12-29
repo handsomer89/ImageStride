@@ -83,7 +83,8 @@ async function measure(page, test, action) {
                 result.thumbnailsMs = ms
               }
               const meta = document.querySelector('.isv-meta')?.textContent
-              if (!meta?.includes(name) || !canvas()?.width) return requestAnimationFrame(tick)
+              if (!meta?.includes(name) || !canvas()?.width ||
+                  document.querySelector('.isv-precision[aria-busy=true]')) return requestAnimationFrame(tick)
               if (kind === 'adjust') {
                 const slider = document.querySelector('input[type=range][aria-label="' + label + '"]')
                 if (!slider || Number(slider.value) !== value) return requestAnimationFrame(tick)
@@ -95,7 +96,6 @@ async function measure(page, test, action) {
                 ?.slice(1)
                 .map(Number)
             }
-            result.eventMs = performance.now() - start
             // Wait one more animation frame before sampling the committed canvas.
             requestAnimationFrame(() => {
               if (before) {
@@ -110,9 +110,11 @@ async function measure(page, test, action) {
                   sum += d
                   if (d >= 3) changed++
                 }
+                if (!changed) return requestAnimationFrame(tick)
                 result.meanDelta = sum / (64 * 64 * 3)
                 result.changedPercent = (changed * 100) / (64 * 64)
               }
+              result.eventMs = performance.now() - start
               resolve(result)
             })
           }
@@ -149,8 +151,8 @@ async function measure(page, test, action) {
 async function device(page, stage) {
   const { info, backend } = await openHardware(page)
   const lines = await info.locator('p').allTextContents()
-  const count = lines.join(' ').match(/(\d+)\s*次\s*GPU/)
-  const exportCount = lines.join(' ').match(/导出使用\s*GPU\s*(\d+)\s*\/\s*(\d+)/)
+  const count = lines.join(' ').match(/GPU 预览\s*(\d+)\s*次/)
+  const exportCount = lines.join(' ').match(/GPU 导出\s*(\d+)\s*\/\s*(\d+)/)
   assert.ok(count, '未找到 GPU 处理计数')
   report.devices[stage] = {
     backend,

@@ -71,6 +71,45 @@ test('人脸局部修饰、笔触和手动液化的像素变化及撤销', async
   expect(await sample()).toBe(source)
 })
 
+test('小图液化拖动时直方图可读取未缩放的工作线程预览', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 320
+    canvas.height = 240
+    const ctx = canvas.getContext('2d')!
+    ctx.fillRect(0, 0, 320, 240)
+    ctx.fillStyle = 'white'
+    ctx.fillRect(160, 0, 160, 240)
+    return canvas.toDataURL().split(',')[1]
+  })
+  await page.locator('input[type=file][accept*="image/avif"]').first().setInputFiles({
+    name: 'small.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64'),
+  })
+  const preview = page.locator('.isv-photo canvas')
+  await expect(preview).toHaveJSProperty('width', 320)
+  await page.getByText('液化', { exact: true }).click()
+  const sample = () => preview.evaluate((canvas: HTMLCanvasElement) =>
+    canvas.getContext('2d')!.getImageData(162, 120, 1, 1).data[0])
+  expect(await sample()).toBe(255)
+  const rect = (await preview.boundingBox())!
+  const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  try {
+    await page.mouse.move(x + 26, y)
+    // Wait for the draft itself. Releasing first would use the 2D commit canvas.
+    await expect.poll(sample).toBe(0)
+    await expect(page.locator('.histogram')).toBeVisible()
+  } finally {
+    await page.mouse.up()
+  }
+  await page.keyboard.press('Control+z')
+  await expect.poll(sample).toBe(255)
+  expect(errors).toEqual([])
+})
+
 test('划动与数值输入、保存 HSL 预设、刷新复用、移出副本', async ({ page }) => {
   const whiteBalance = page.getByRole('button', { name: '白平衡', exact: true })
   await expect(whiteBalance).toHaveAttribute('aria-expanded', 'false')

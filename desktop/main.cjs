@@ -212,7 +212,7 @@ function bridge(setProfile, moveInspector, rawCache, cache) {
     show: (id) => shell.showItemInFolder(catalog.reveal(id)),
     copy: (id) => catalog.copy(id),
     discard: (ids) => catalog.discard(ids),
-    originalAvailable: (id) => catalog.originalAvailable(id),
+    originalAvailable: (id, exportOnly) => catalog.originalAvailable(id, exportOnly === true),
     locate: (id, folder) => catalog.relocate(id, dialog, win, filters(), folder === true),
     output: () => exporter.pickExportFolder(),
     writePart: (part) => exporter.writePart(part),

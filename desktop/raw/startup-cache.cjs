@@ -61,6 +61,11 @@ async function digest(key, file, bytes) {
 function createRawCache(directory, compact, profile = directory) {
   const path = join(directory, 'last-raw-v1.cache')
   const staging = path + '.part'
+  // Before the cache directory was split out, the full PNG lived beside
+  // the preference. Never read it from there, but honour an explicit clear.
+  const legacy = join(profile, 'last-raw-v1.cache')
+  const files = [...new Set([path, legacy])]
+  const partials = files.map(file => file + '.part')
   const disabled = join(profile, 'last-raw-v1.cache.off')
   const optedIn = join(profile, 'last-raw-v1.cache.on')
   const limitMiB = compact ? 96 : 128
@@ -69,10 +74,10 @@ function createRawCache(directory, compact, profile = directory) {
   let hit
   async function clear() {
     hit = undefined
-    await Promise.all([path, staging].map((entry) => fs.rm(entry, { force: true })))
+    await Promise.all([...files, ...partials].map((entry) => fs.rm(entry, { force: true })))
   }
   let pending = (async () => {
-    await fs.rm(staging, { force: true })
+    await Promise.all(partials.map(entry => fs.rm(entry, { force: true })))
     // Old versions only recorded an explicit opt-out. Neither a missing .off
     // nor a previous PNG proves consent to store another full photo.
     if (await inspect(disabled)) return clear()
@@ -98,7 +103,9 @@ function createRawCache(directory, compact, profile = directory) {
           await fs.rm(disabled, { force: true })
           enabled = true
         } else if (value !== undefined) throw Error('无效的 RAW 缓存设置')
-        if (!enabled && await inspect(path)) return { enabled, limitMiB, retained: true }
+        if (!enabled) {
+          for (const file of files) if (await inspect(file)) return { enabled, limitMiB, retained: true }
+        }
         return { enabled, limitMiB }
       })
     },

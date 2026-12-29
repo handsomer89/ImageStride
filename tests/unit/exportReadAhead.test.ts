@@ -99,6 +99,26 @@ test('预读期间撤销副本后，保留的重做引用不能授权导出', as
   await assert.rejects(output(copy), /未找到原片/)
 })
 
+test('试算和线性 RAW 导出不能使用已撤销的副本，重做落盘前仍可预览', async t => {
+  const { lib, id, raw, copy, save, output } = await fixture(t)
+  const camera = lib.copy(raw)
+  assert.equal(lib.originalAvailable(camera, true), true)
+  save([id, raw, copy, camera])
+  const sources = [copy, camera].map(key => lib.original(key))
+  save([id, raw])
+  for (const [i, key] of [copy, camera].entries()) {
+    // Redo can display the same file before SQLite records the restored row.
+    // A matching file and revision alone must not authorize a cached export.
+    assert.equal(lib.original(key), sources[i])
+    assert.equal(lib.originalAvailable(key), true)
+    assert.equal(lib.originalAvailable(key, true), false)
+    await assert.rejects(output(key), /未找到原片/)
+  }
+  save([id, raw, copy, camera])
+  for (const key of [copy, camera]) assert.equal(lib.originalAvailable(key, true), true)
+  assert.equal(String(await output(copy)), 'old')
+})
+
 test('预读拒绝超出预算的原片、RAW、已删除的副本和未知 ID', async t => {
   const { lib, id, raw, copy, save, calls, opened, output, closed } = await fixture(t)
   save([id, raw])

@@ -20,20 +20,21 @@ type Init = {
   retain: boolean
 }
 export type SavedPixels = { stable: LinearSurface; denoised?: CachedNoise }
-export type PreviewJob = Init | { effects: number } | { park: true } | { resume: SavedPixels; draft: number; edge: number } |
+export type PreviewJob = Init | { effects: number | undefined } | { park: true } | { resume: SavedPixels; draft: number; edge: number } |
   { edit: Edit; display?: number; draft: boolean; hardware: boolean; adapter?: string; base: boolean; noise?: NoiseLink }
 
 let prepareNoise = previewNoise()
 let skin: SkinCache[] = [{}, {}]
-let effects = 0
+let effects: number | undefined
 let rendering = false
 const MiB = 1024 ** 2
 function trimEffects() {
-  if (effects < 80 * MiB) skin[1] = {}
-  if (effects < 40 * MiB) skin[0] = {}
+  const budget = effects ?? 0
+  if (budget < 80 * MiB) skin[1] = {}
+  if (budget < 40 * MiB) skin[0] = {}
   const used = skin.reduce((n, item) => n + (item.last?.result.data.byteLength ?? 0), 0)
-  prepareNoise.resize(Math.max(0, effects - used))
-  if (!effects && !rendering) {
+  prepareNoise.resize(Math.max(0, budget - used))
+  if (effects === 0 && !rendering) {
     session?.dispose()
     session = undefined
   }
@@ -110,7 +111,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     const ready = await prepareNoise(input, edit, hardware, draft, data.noise)
     const { image, backend } = await renderPrecision(
       ready.input, { ...ready.edit, crop: null, layers: undefined }, 0, hardware && input === stable,
-      session, effects >= (slot ? 80 : 40) * MiB ? skin[slot] : undefined,
+      session, (effects ?? 0) >= (slot ? 80 : 40) * MiB ? skin[slot] : undefined,
     )
     const edited = displayCanvas(image).transferToImageBitmap()
     interactive.record(draft, input, backend.kind === 'webgpu', performance.now() - start)

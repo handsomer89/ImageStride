@@ -151,6 +151,49 @@ test('旧版内联目录的字段顺序不影响项目迁移', async t => {
   assert.deepEqual(expandTransfer(ws.loadTransfer()).projects[0], old.projects[0])
 })
 
+test('普通目录中的同名生成图按外部原片迁移，不读取或嵌入私人目录中的另一张图片', async t => {
+  const { folder, profile, index, open } = await fixture(t)
+  const external = join(folder, 'generated')
+  await mkdir(external)
+  const old = openLibrary(index, raw)
+  const art = await adopt(profile, generated, old)
+  const source = join(external, art.name)
+  await writeFile(source, original)
+  const [photo] = await old.scan([source])
+  await old.read(art.id)
+  await old.read(photo.id)
+  await old.saveDelta({ deltaV2: true, full: true, packet: { active: 'a', presets: [], projects: [
+    { id: 'a', name: '相册', current: photo.id, photos: [{ ...photo, thumb }, { ...art, thumb }] },
+  ] } })
+  await old.close()
+  await rename(source, source + '.offline')
+  const ws = open()
+  await ws.upgrade()
+  const file = ws.find('a').file
+  assert.deepEqual(query(file, 'SELECT id FROM project_generated_v1').map(row => row.id), [art.id])
+  await ws.open(file)
+  assert.equal(ws.originalAvailable(photo.id), false)
+  assert.deepEqual(await ws.read(art.id), generated)
+  await rename(source + '.offline', source)
+  assert.deepEqual(await ws.read(photo.id), original)
+})
+
+test('迁移自另一台电脑的 ImageStride 资料库仍需匹配的私人生成图', async t => {
+  const { seed, open, index } = await fixture(t)
+  const { b, png } = await seed()
+  const db = new DatabaseSync(index)
+  try {
+    db.prepare('UPDATE photos SET original=? WHERE id=?').run('/old/ImageStride/generated/' + b.name, b.id)
+  } finally { db.close() }
+  await rename(png, png + '.offline')
+  const ws = open()
+  await assert.rejects(ws.upgrade())
+  assert.ok(ws.info().legacy)
+  await rename(png + '.offline', png)
+  await ws.split()
+  assert.equal(query(ws.find('b').file, 'SELECT digest FROM project_generated_v1')[0].digest, digest(generated))
+})
+
 test('第二个项目生成原片校验失败时保留旧库，重开后沿用首个已验证文件并避开用户同名文件', async t => {
   const { seed, open, close, index } = await fixture(t)
   const { png, old } = await seed()

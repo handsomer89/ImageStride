@@ -21,6 +21,54 @@ function loadWorkspace(inputs: object) {
   return api
 }
 
+test('浏览器没有内存采样时复用高精度设备探测，桌面明确收紧预算后再释放', async t => {
+  const { WorkspaceHistory } = loadWorkspace({ RecentRaw: class {}, effectBudget })
+  const history = new WorkspaceHistory()
+  const replies: { error?: string; retained?: number }[] = []
+  const worker = {
+    onmessage: async (_: { data: unknown }) => {},
+    postMessage: (data: typeof replies[number]) => replies.push(data),
+  }
+  function replace(target: object, key: string, value: unknown) {
+    const old = Object.getOwnPropertyDescriptor(target, key)
+    Object.defineProperty(target, key, { configurable: true, value })
+    t.after(() => {
+      if (old) Object.defineProperty(target, key, old)
+      else Reflect.deleteProperty(target, key)
+    })
+  }
+  let attempts = 0
+  replace(navigator, 'gpu', { requestAdapter: async () => { attempts++; return null } })
+  replace(globalThis, 'self', worker)
+  replace(globalThis, 'OffscreenCanvas', class {
+    getContext() {
+      return {
+        createImageData: (w: number, h: number) => ({ height: h, data: new Uint8ClampedArray(w * h * 4) }),
+        putImageData() {},
+      }
+    }
+    transferToImageBitmap() { return {} }
+  })
+  await import('../../src/engine/precision/previewWorker.ts')
+  const send = (data: unknown) => worker.onmessage({ data })
+  const stable = { width: 3, height: 2, scale: 1, data: new Uint16Array(18) }
+  await send({ resume: { stable }, edge: 2048, draft: 512 })
+  await send({ effects: history.initialEffects() })
+  const render = async (draft: boolean) => {
+    const edit = { ...blank(), develop: { ...developDefaults, luminance: 5 } }
+    await send({ edit, draft, hardware: true, base: false })
+    const result = replies.pop()!
+    assert.equal(result.error, undefined)
+    return result.retained
+  }
+  for (const draft of [false, true, false]) assert.equal(await render(draft), 0)
+  assert.equal(attempts, 1)
+  await send({ effects: 0 })
+  await send({ effects: history.initialEffects({ ramGiB: 16, availableGiB: 12 }) })
+  assert.equal(await render(false), stable.data.byteLength)
+  assert.equal(attempts, 2)
+})
+
 // Exercise the real workspace scheduler. Hold each worker reply until after
 // a new history selection, without loading a model or an actual camera file.
 test('高精度降噪撤回时取消过期任务，超时后同一工作区可重试且不重复解码', async () => {

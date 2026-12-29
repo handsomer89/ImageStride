@@ -76,8 +76,11 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     while (copies.has(id) && (pending.has(id) || (redo && !existing.get(id)))) id = copies.get(id)
     return pending.has(id) ? localFile(pending.get(id)) : savedFile(id)
   }
-  function originalAvailable(id) {
+  function originalAvailable(id, exportOnly = false) {
     if (typeof id !== 'string') return false
+    // A redo can preview its source before the restored row is saved.
+    // Proofs and linear RAW may skip read(), so enforce its export check here too.
+    if (exportOnly && copies.has(id) && !livePhoto(id)) return false
     if (embedded && (pending.get(id)?.png || embedded.get(id) || (copies.has(id) && embedded.get(copies.get(id))))) return true
     return !!currentFile(id, true)
   }
@@ -350,6 +353,15 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     if (!file) throw new Error('未找到原片')
     return file
   }
+  // New standalone photos must meet the same path rules as saved originals.
+  // Check on demand before decoding, not while listing an entire directory.
+  async function sourceStat(id, file) {
+    if (!links || !pending.has(id) || copies.has(id)) return fs.stat(file)
+    const stat = await fs.lstat(file)
+    if (!stat.isFile() || stat.nlink !== 1 || path.relative(file, await fs.realpath(file)))
+      throw Error('请选择本机磁盘上的普通照片文件')
+    return stat
+  }
   const rawKey = (file, stat) => [file, stat.dev, stat.ino, stat.ctimeMs, stat.mtimeMs, stat.size].join(':')
   async function photoInfo(id) {
     if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id)) return {}
@@ -423,7 +435,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     }
     if (typeof recover !== 'boolean') throw new TypeError('高光设置无效')
     const file = original(id)
-    const stat = await fs.stat(file).catch((error) => {
+    const stat = await sourceStat(id, file).catch((error) => {
       if (!cacheOnly && focused?.id === id) void startup.discard()
       throw error
     })
@@ -457,8 +469,9 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     // happens to be at a legacy catalog path when an old project is opened.
     if (pending.get(id)?.original === file && !copies.has(id) && !samples.has(id)) {
       const sample = bytes ? sampleBytes(bytes) : await sampleFile(file)
-      const after = await fs.stat(file)
+      const after = links ? await fs.lstat(file) : await fs.stat(file)
       if (
+        (links && (!after.isFile() || after.nlink !== 1)) ||
         sample.size !== stat.size ||
         stat.dev !== after.dev ||
         stat.ino !== after.ino ||
@@ -476,7 +489,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
   async function captureLinearImport(id, camera) {
     const file = localFile(pending.get(id))
     if (!file || copies.has(id) || !raw.has(suffix(file))) throw Error('未找到原片')
-    const stat = await fs.stat(file)
+    const stat = await sourceStat(id, file)
     await captureImport(id, file, stat)
     if (pending.get(id)?.original !== file) throw Error('原片在导入期间发生了变化，请重新导入')
     const source = rawKey(file, stat)
@@ -487,7 +500,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     if (typeof id !== 'string' || !pending.has(id) || copies.has(id)) return
     const file = localFile(pending.get(id))
     if (!file || !indexRaw || !raw.has(suffix(file))) return
-    const stat = await fs.stat(file)
+    const stat = await sourceStat(id, file)
     // The optional second worker has a bounded input and pixel count. Tiny
     // fixtures and oversized frames go straight through the full decoder.
     if (!stat.isFile() || stat.size < 512 * 1024 || stat.size > 128 * 1024 * 1024) return
@@ -507,7 +520,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
   async function readRawLinear(id, options) {
     const file = original(id)
     if (!decodeRawLinear || !raw.has(suffix(file))) throw Error('RAW 输出像素格式不支持')
-    const before = await fs.stat(file)
+    const before = await sourceStat(id, file)
     if (!before.isFile() || before.size > 512 * 1024 * 1024) throw Error('照片过大或不可读')
     const { camera, ...frame } = await decodeRawLinear(file, options)
     if (original(id) !== file || rawKey(file, before) !== rawKey(file, await fs.stat(file)))

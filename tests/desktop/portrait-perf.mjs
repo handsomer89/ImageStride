@@ -324,7 +324,7 @@ for (const compact of [false, true]) {
     await button('完成', dialog).click()
     await openHardware(page)
     report.hardware = await page.locator('.device-info').innerText()
-    if (/NVIDIA/.test(report.device)) assert.match(report.hardware, /GPU 1 \/ 1/)
+    if (/NVIDIA/.test(report.device)) assert.match(report.hardware, /GPU 导出 1 \/ 1 张/)
     report.passed = true
   } finally {
     clearInterval(timer)

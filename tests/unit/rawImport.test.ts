@@ -223,6 +223,28 @@ test('旧版未记录同意时不读写留存的 PNG，用户可清除或恢复�
   await assert.rejects(stat(name), { code: 'ENOENT' })
 })
 
+test('升级分离缓存目录后，未授权的旧 PNG 仍可见，停用时清除新旧两处文件', async (t) => {
+  const profile = await folder(t)
+  const directory = await folder(t)
+  const old = join(profile, 'last-raw-v1.cache')
+  const current = join(directory, 'last-raw-v1.cache')
+  await writeFile(old, 'private')
+  await writeFile(old + '.part', 'unfinished')
+  const open = () => createRawCache(directory, false, profile)
+  const cache = open()
+  assert.deepEqual(await cache.configure(), { enabled: false, limitMiB: 128, retained: true })
+  await assert.rejects(stat(old + '.part'), { code: 'ENOENT' })
+  await cache.discard()
+  assert.equal(await readFile(old, 'utf8'), 'private')
+  await cache.configure(true)
+  await writeFile(current, 'another')
+  assert.deepEqual(await cache.configure(false), { enabled: false, limitMiB: 128 })
+  for (const file of [old, current]) await assert.rejects(stat(file), { code: 'ENOENT' })
+  await writeFile(old, 'interrupted shutdown')
+  assert.deepEqual(await open().configure(), { enabled: false, limitMiB: 128 })
+  await assert.rejects(stat(old), { code: 'ENOENT' })
+})
+
 test('启动缓存绑定实际 PNG 解码器及版本，原生恢复或升级后不命中旧的回退帧', async (t) => {
   const dir = await folder(t)
   const file = join(dir, 'test.dng')

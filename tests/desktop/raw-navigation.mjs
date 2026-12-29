@@ -131,9 +131,10 @@ await session(ctx, async ({ app, page, choose, btn, numeric, digest }) => {
   assert.equal(reads.linear, initial + 1)
   // Replace the synthetic second file's sensor rows in place. The size,
   // path and photo ID stay the same, but the parked revision is obsolete.
+  // Stay outside the project's identity samples (first/middle/last 16 KiB).
   const handle = await open(files[1], 'r+')
   try {
-    await handle.write(Buffer.alloc(4000 * 100 * 2, 8), 0, 4000 * 100 * 2, 512)
+    await handle.write(Buffer.alloc(4000 * 100 * 2, 8), 0, 4000 * 100 * 2, 64 * 1024)
   } finally {
     await handle.close()
   }
@@ -192,4 +193,19 @@ await session(ctx, async ({ app, page, choose, btn, numeric, digest }) => {
   await expect(quality).toHaveCount(0)
   await expect(tile).toHaveCount(0)
   console.log('32 GiB / 可用 3.1 GiB 时回收旧预览，暂停自动高清', reads)
+  // A different identity must not fall back to the parked RAW or be
+  // silently accepted as the same original when navigating back.
+  const changed = await open(files[0], 'r+')
+  try {
+    await changed.write(Buffer.alloc(4096, 8), 0, 4096, 512)
+  } finally {
+    await changed.close()
+  }
+  await btn(names[0]).click()
+  await expect(btn('重新定位')).toBeVisible()
+  assert.equal(await page.evaluate(async () => {
+    const library = await window.imageStride.load()
+    const project = library.projects.find(p => p.id === library.active)
+    return window.imageStride.originalAvailable(project.photos.find(p => p.name === 'first.dng').id)
+  }), false)
 })

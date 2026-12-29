@@ -36,6 +36,20 @@ function resolveLink(filename, original, relative) {
   return localPath(file) ? file : undefined
 }
 
+// Most backups have a single plain path. A backup of a backup can also
+// retain its earlier candidates. Keep disk probes bounded for offline files.
+const backupLimit = 8
+function localFallbacks({ fallback, fallbackPlatform, original }, style) {
+  if (fallbackPlatform !== process.platform || typeof fallback !== 'string' || !style) return []
+  let paths = [fallback]
+  if (fallback.startsWith('[')) {
+    try { paths = JSON.parse(fallback) } catch { return [] }
+    if (!Array.isArray(paths) || paths.length > backupLimit) return []
+  }
+  const name = style.basename(original)
+  return paths.filter(file => localPath(file) && path.basename(file) === name)
+}
+
 function originalPaths(db, filename, extensions) {
   db.exec(`CREATE TABLE IF NOT EXISTS original_paths_v1(
     id TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
@@ -83,9 +97,8 @@ function originalPaths(db, filename, extensions) {
     if (!style || !extensions.includes(style.extname(row.original).slice(1).toLowerCase())) return
     const names = new Set([resolveLink(filename, row.original, row.relative)])
     if (localPath(row.original, row.platform)) names.add(row.original)
-    if (localPath(row.fallback, row.fallbackPlatform) && row.fallbackPlatform === process.platform &&
-        path.basename(row.fallback) === style.basename(row.original)) names.add(row.fallback)
     for (const file of names) if (file && verify(file, row)) return file
+    for (const file of localFallbacks(row, style)) if (!names.has(file) && verify(file, row)) return file
   }
   return { register, resolve, set }
 }
@@ -95,16 +108,22 @@ function originalPaths(db, filename, extensions) {
 // originals have already moved since import. Do not probe the originals.
 function buildOriginalPaths(db, filename, sourceFilename) {
   const { set } = originalPaths(db, filename)
-  const rows = db.prepare(`SELECT p.id,p.original,o.platform,r.relative
+  const rows = db.prepare(`SELECT p.id,p.original,o.platform,r.relative,r.fallback,r.platform AS fallbackPlatform
     FROM photos p JOIN original_samples_v1 s USING(id)
     LEFT JOIN original_platform_v1 o USING(id) LEFT JOIN original_paths_v1 r USING(id)`).all()
   const standalone = !db.isTransaction
   if (standalone) db.exec('BEGIN IMMEDIATE')
   try {
-    for (const { id, original, platform, relative } of rows) {
+    for (const row of rows) {
+      const { id, original, platform, relative } = row
       const fallback = sourceFilename && resolveLink(sourceFilename, original, relative)
-      if (fallback && fallback !== original) set.run(id, relative, fallback, process.platform)
-      else if (!sourceFilename || !relative) {
+      if (fallback && fallback !== original) {
+        // The first location may still hold all originals. Keep it first,
+        // then the latest source directories in case the photos moved again.
+        const [first, ...older] = localFallbacks(row, pathStyle(original))
+        const paths = [...new Set([first ?? fallback, fallback, ...older])].slice(0, backupLimit)
+        set.run(id, relative, paths.length === 1 ? fallback : JSON.stringify(paths), process.platform)
+      } else if (!sourceFilename || !relative) {
         const link = relativePath(filename, original, platform)
         if (link) set.run(id, link, null, null)
       }

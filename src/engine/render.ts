@@ -25,7 +25,14 @@ export function canvas(w: number, h: number) {
   return result
 }
 export function read(c: HTMLCanvasElement) {
-  return c.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, c.width, c.height)
+  let ctx = c.getContext('2d', { willReadFrequently: true })
+  // A draft may own a bitmaprenderer context. Small previews can reach
+  // the histogram without a resize, so copy only when 2D is unavailable.
+  if (!ctx) {
+    ctx = canvas(c.width, c.height).getContext('2d', { willReadFrequently: true })!
+    ctx.drawImage(c, 0, 0)
+  }
+  return ctx.getImageData(0, 0, c.width, c.height)
 }
 
 export function pixelsCanvas(data: ImageData) {

@@ -20,6 +20,10 @@ function check(bytes, id) {
 // project-supplied arbitrary path during migration or remove the old original.
 function legacyPNG(profile, original, sample) {
   if (!original || !/[\\/]generated[\\/]ImageStride-\d{4}-\d\d-\d\d-[a-f0-9]{8}-[a-f0-9]{3}\.png$/i.test(original)) return
+  // An exported copy can have the same name in another "generated" folder.
+  // A relocated profile keeps its ImageStride directory name across systems.
+  const source = path.win32.dirname(path.win32.dirname(original))
+  if (path.relative(profile, source) && path.win32.basename(source).toLowerCase() !== 'imagestride') return
   const folder = path.join(profile, 'generated')
   const file = path.join(folder, path.win32.basename(original))
   if (!fs.lstatSync(folder).isDirectory()) throw Error('生成图片目录不可用')

@@ -86,6 +86,9 @@ export class WorkspaceHistory extends RecentRaw<Parked> {
     this.sample(memory)
   }
   initialEffects(memory?: Memory) {
+    // Browsers have no desktop pressure monitor. Disable optional caches
+    // there without asking the worker to tear down its GPU every frame.
+    if (!memory && !desktop?.previewMemory) return
     return effectBudget(memory, this.working, this.background).effects
   }
   sample(memory?: Memory) {
@@ -235,7 +238,7 @@ export class PrecisionWorkspace {
       this.worker.postMessage({ resume, edge: this.edge, draft: this.draftEdge } satisfies PreviewJob,
         transfer)
       this.paused = undefined
-      this.worker.postMessage({ effects: this.effects ?? 0 } satisfies PreviewJob)
+      this.worker.postMessage({ effects: this.effects } satisfies PreviewJob)
     }
     const worker = candidate ?? this.worker!
     let timer = 0
@@ -316,7 +319,7 @@ export class PrecisionWorkspace {
           loan.restore(original)
         }
         if (stale() || !hasResident(photo)) return
-        worker.postMessage({ effects: this.effects ?? 0 } satisfies PreviewJob)
+        worker.postMessage({ effects: this.effects } satisfies PreviewJob)
         this.worker?.terminate()
         this.worker = worker
         this.paused = undefined
