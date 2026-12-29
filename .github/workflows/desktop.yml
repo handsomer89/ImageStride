@@ -9,12 +9,20 @@ on:
         required: true
         default: win
         options: [win, linux, mac, all]
+      publish_tag:
+        description: 'Windows release tag (e.g. v1.1.1). Leave empty for test builds.'
+        type: string
+      release_notes:
+        description: 'Release notes (required only when publishing)'
+        type: string
 permissions:
   contents: read
 jobs:
   desktop:
     name: ${{ matrix.target }} · ${{ matrix.target == 'mac' && 'arm64' || 'x64' }}
     runs-on: ${{ matrix.target == 'mac' && 'macos-26' || matrix.target == 'linux' && 'ubuntu-22.04' || 'windows-2022' }}
+    outputs:
+      version: ${{ steps.build.outputs.version }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -121,3 +129,51 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+
+  publish:
+    name: Publish verified Windows x64 release
+    needs: desktop
+    if: >-
+      ${{ success() && inputs.platform == 'win' && inputs.publish_tag != '' &&
+          github.ref == 'refs/heads/main' && github.repository == 'handsomer89/ImageStride' &&
+          github.actor == 'handsomer89' && github.triggering_actor == 'handsomer89' }}
+    runs-on: windows-2022
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    concurrency: windows-release
+    steps:
+      # Do not check out or execute repository code with a write token.
+      - name: Verify the tested artifact, draft, check uploaded digests and publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.desktop.outputs.version }}
+          TAG: ${{ inputs.publish_tag }}
+          NOTES: ${{ inputs.release_notes }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$TAG" == "v$VERSION" && "$NOTES" =~ [^[:space:]] ]]
+          repo="repos/$GH_REPO"
+          [[ "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          [[ "$(gh api "$repo/actions/workflows/unit.yml/runs?event=push&head_sha=$GITHUB_SHA" --jq '.workflow_runs[0].conclusion')" == success ]]
+          [[ "$(gh api "$repo/git/matching-refs/tags/$TAG" --jq 'length')" == 0 ]]
+          gh api "$repo/releases" --paginate --jq '.[].tag_name' > tags.txt
+          if grep -Fxq "$TAG" tags.txt; then exit 1; fi
+          base="ImageStride-$VERSION-win-x64"
+          gh run download "$GITHUB_RUN_ID" --name "$base-test-$GITHUB_RUN_ATTEMPT" --dir verified
+          cd verified
+          files=("$base-setup.exe" "$base-portable.zip" SHA256SUMS.txt)
+          sha256sum -- "${files[@]:0:2}" | diff -u SHA256SUMS.txt -
+          sha256sum -- "${files[@]}" | tee ../hashes.txt
+          printf '%s\n' "$NOTES" > ../notes.md
+          gh release create "$TAG" "${files[@]}" --draft --target "$GITHUB_SHA" \
+            --title "ImageStride $VERSION · Windows x64 正式版" --notes-file ../notes.md
+          id=$(gh api "$repo/releases" --jq '.[] | select(.tag_name == env.TAG and .draft and .target_commitish == env.GITHUB_SHA) | .id')
+          [[ "$id" =~ ^[0-9]+$ ]]
+          gh api "$repo/releases/$id" --jq '.assets[] | (.digest | ltrimstr("sha256:")) + "  " + .name' | tr -d '\r' | sort > ../uploaded.txt
+          sort ../hashes.txt | diff -u ../uploaded.txt -
+          [[ "$(gh api "$repo/git/matching-refs/tags/$TAG" --jq 'length')" == 0 ]]
+          gh api --method PATCH "$repo/releases/$id" -F draft=false -f make_latest=true --jq .html_url
