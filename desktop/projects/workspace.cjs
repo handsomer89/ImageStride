@@ -465,6 +465,9 @@ function workspace(db, filename, layout, raw, compact, startup) {
 
   const api = {
     exportOwner, recordExports,
+    cachedExportRaws(requests) {
+      return (exporting?.owner ?? current).cachedExportRaws(requests, exporting?.photos)
+    },
     get proposedDirectory() { return draft?.directory },
     find, info, summaries, scan, suggest, directory, createDraft, example, open, openLegacy, update, backup, split, upgrade,
     copies: () => db.prepare('SELECT token,file FROM migration_copies_v1 ORDER BY rowid').all(),

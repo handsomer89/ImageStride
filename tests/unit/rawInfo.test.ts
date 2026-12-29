@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { openLibrary } from '../../desktop/library.cjs'
 import { cameraSummary, checkFbdd } from '../../desktop/raw/camera.cjs'
 import { decodeRaw, rawExtensions } from '../../desktop/raw.cjs'
+import { pngVariant } from '../../desktop/raw/variant.cjs'
 import { makeDng } from '../fixtures/dng.mjs'
 import { chooseOriginal } from '../fixtures/relocation.ts'
 
@@ -173,6 +174,101 @@ test('自动高清只借用原文件同一档位已完成的 RAW 解码，不排
   } finally {
     resume.resolve()
     lib.close()
+  }
+})
+
+test('批量导出只借原件、档位和解码器都匹配的完成帧，冷读不挤占编辑缓存', async t => {
+  const dir = await folder(t)
+  const files = ['a.nef', 'b.nef', 'c.nef'].map(name => join(dir, name))
+  for (const file of files) await writeFile(file, 'raw')
+  let version = 'v1', probes = 0, decodes = 0
+  const lib = openLibrary(':memory:', {
+    rawExtensions,
+    async expectedRawVariant(level: number, recover: boolean) {
+      probes++
+      return pngVariant('libraw-native', version, level, recover)
+    },
+    async decodeRaw(file: string, level: number, _notify: unknown, recover: boolean, { onVariant }) {
+      decodes++
+      onVariant(pngVariant('libraw-wasm', 'fallback', level, recover, true))
+      return readFile(file)
+    },
+  }, true)
+  try {
+    const [a, b, c] = await lib.scan(files)
+    const copy = lib.copy(a.id)
+    const request = (id: string, fbdd = 1, recover = true) => ({ id, fbdd, recover })
+    const output = (id: string) => lib.read(id, 1, true, false, undefined, true)
+    const first = await lib.read(a.id, 1, true)
+    await lib.read(b.id, 1, true)
+    const before = probes
+    assert.deepEqual(await lib.cachedExportRaws([
+      request(c.id), request(a.id, 0), request(a.id, 1, false), request(copy),
+    ]), [copy])
+    assert.equal(probes, before + 1)
+    assert.equal(await output(a.id), first)
+    assert.equal(decodes, 2)
+    await output(c.id)
+    await assert.rejects(lib.read(c.id, 1, true, true), /缓存/)
+    const all = [a, b, c].map(({ id }) => request(id))
+    assert.deepEqual(await lib.cachedExportRaws(all), [a.id, b.id])
+    version = 'v2'
+    assert.deepEqual(await lib.cachedExportRaws(all), [])
+    version = 'v1'
+    await lib.read(c.id, 1, true)
+    assert.deepEqual(await lib.cachedExportRaws(all), [b.id, c.id])
+    await writeFile(files[1], 'changed')
+    await rename(files[2], files[2] + '.moved')
+    assert.deepEqual(await lib.cachedExportRaws(all), [])
+    assert.equal(String(await output(b.id)), 'changed')
+    assert.equal(decodes, 5)
+  } finally { await lib.close() }
+})
+
+test('取消独占导出放弃解码，并发编辑接管的帧留在内存', async t => {
+  const file = join(await folder(t), 'shared.nef')
+  await writeFile(file, 'raw')
+  let decodes = 0
+  const started = Promise.withResolvers<void>()
+  const retry = Promise.withResolvers<void>()
+  const editing = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  const lib = openLibrary(':memory:', {
+    rawExtensions,
+    async expectedRawVariant() { if (decodes === 2) editing.resolve() },
+    async decodeRaw(_file: string, _level: number, _notify: unknown, _recover: boolean, { signal }) {
+      if (++decodes === 1) return new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason))
+        started.resolve()
+      })
+      retry.resolve()
+      await resume.promise
+      return Buffer.from('shared')
+    },
+  })
+  try {
+    const [{ id }] = await lib.scan([file])
+    const controller = new AbortController()
+    const cancelled = lib.read(id, 0, false, false, controller.signal, true)
+    await started.promise
+    controller.abort()
+    await assert.rejects(cancelled, { name: 'AbortError' })
+    await assert.rejects(lib.read(id, 0, false, true), /缓存/)
+    const exporting = lib.read(id, 0, false, false, undefined, true)
+    await retry.promise
+    const editor = lib.read(id)
+    await editing.promise
+    const request = [{ id, fbdd: 0, recover: false }]
+    assert.deepEqual(await lib.cachedExportRaws(request), [])
+    resume.resolve()
+    const result = await editor
+    assert.equal(await exporting, result)
+    assert.equal(await lib.read(id, 0, false, true), result)
+    assert.deepEqual(await lib.cachedExportRaws(request), [id])
+    assert.equal(decodes, 2)
+  } finally {
+    resume.resolve()
+    await lib.close()
   }
 })
 

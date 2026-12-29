@@ -23,10 +23,12 @@ export function recentRawBudget(
   }
 }
 
+type Entry<T> = { value: T; bytes: number; unpin: () => void; loan?: number }
+
 // Preserve the ready view ahead of its much larger sensor buffer. Taking an
 // entry hands the worker and any retained RAW back to the active workspace.
 export class RecentRaw<T extends { source?: { data: ArrayBuffer } }> {
-  private entries = new Map<string, { value: T; bytes: number; unpin: () => void }>()
+  private entries = new Map<string, Entry<T>>()
   private budget = recentRawBudget(undefined, false, false)
   private release: (value: T) => void
   private selected?: string
@@ -44,6 +46,37 @@ export class RecentRaw<T extends { source?: { data: ArrayBuffer } }> {
   resize(budget: ReturnType<typeof recentRawBudget>) {
     this.budget = budget
     this.trim()
+  }
+  peek(key: string) {
+    return this.selected === key ? undefined : this.entries.get(key)?.value
+  }
+  private adjust(entry: Entry<T>, delta: number) {
+    entry.bytes += delta
+    this.used += delta
+    const release = entry.unpin
+    entry.unpin = rasters.retain(entry.bytes)
+    release()
+  }
+
+  // Only the display stays parked while the output worker owns the sensor.
+  // A switch, replacement or pressure trim permanently cancels its return.
+  borrow(key: string) {
+    const entry = this.entries.get(key)
+    if (!entry || this.selected === key || !entry.value.source?.data.byteLength) return
+    const source = entry.value.source as NonNullable<T['source']>
+    const bytes = source.data.byteLength
+    entry.value.source = undefined
+    entry.loan = bytes
+    this.adjust(entry, -bytes)
+    return { source, restore: (frame?: T['source']) => {
+      if (this.entries.get(key) !== entry || !entry.loan) return
+      entry.loan = undefined
+      if (frame?.data.byteLength === bytes && this.selected !== key) {
+        entry.value.source = frame
+        this.adjust(entry, bytes)
+        this.trim(this.selected)
+      } else if (!entry.bytes) this.drop(key)
+    } }
   }
   take(key: string) {
     const entry = this.entries.get(key)
@@ -72,20 +105,25 @@ export class RecentRaw<T extends { source?: { data: ArrayBuffer } }> {
     while (keys.length > this.budget.count) this.drop(keys.shift()!)
     const originals = keys.filter(key => this.entries.get(key)?.value.source)
     let sensors = originals.reduce((n, key) => n + this.entries.get(key)!.value.source!.data.byteLength, 0)
-    for (const [index, key] of originals.entries()) {
+    let count = originals.length
+    for (const key of originals) {
       if (this.used <= limit && sensors <= this.budget.sensorBytes &&
-        originals.length - index <= this.budget.originals) break
+        count <= this.budget.originals) break
       const entry = this.entries.get(key)!
       const size = entry.value.source!.data.byteLength
       entry.value.source = undefined
       sensors -= size
-      entry.bytes -= size
-      this.used -= size
-      entry.unpin()
-      entry.unpin = rasters.retain(entry.bytes)
+      count--
+      this.adjust(entry, -size)
       if (!entry.bytes) this.drop(key)
     }
-    for (const key of keys) if (this.used > limit) this.drop(key)
+    for (const key of keys) {
+      const entry = this.entries.get(key)
+      if (!entry) continue
+      if (entry.loan && (this.used + entry.loan > limit || sensors + entry.loan > this.budget.sensorBytes ||
+        count >= this.budget.originals)) entry.loan = undefined
+      if (this.used > limit || (!entry.bytes && !entry.loan)) this.drop(key)
+    }
   }
   clear() {
     for (const key of this.entries.keys()) this.drop(key)

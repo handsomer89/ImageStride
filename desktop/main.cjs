@@ -159,6 +159,7 @@ function bridge(setProfile, moveInspector, rawCache, cache) {
     hubStats: (request) => hub.stats(request),
     project: projectFiles.project,
     exportOwner: catalog.exportOwner,
+    cachedExportRaws: catalog.cachedExportRaws,
     recordExports: catalog.recordExports,
     load: async (view) => {
       // Consume a shell-open request once, after consent but before choosing
@@ -370,18 +371,20 @@ async function boot() {
       }
     }
     if (request.url.startsWith(site + 'photo/')) {
-      const route = /^([0-9a-f-]{36})(?:\?fbdd=([012])(&recover=1)?(&cacheOnly=1)?)?$/i.exec(
+      const route = /^([0-9a-f-]{36})(?:\?fbdd=([012])(&recover=1)?(?:&(cacheOnly|export)=1)?)?$/i.exec(
         request.url.slice((site + 'photo/').length),
       )
       if (route && !updates?.locked && !quitting) {
+        const mode = route[4]?.toLowerCase()
         pending++
         try {
-          const bytes = await catalog.read(route[1], Number(route[2] ?? 0), !!route[3], !!route[4], request.signal)
+          const bytes = await catalog.read(route[1], Number(route[2] ?? 0), !!route[3], mode === 'cacheonly',
+            request.signal, mode === 'export')
           return new Response(bytes, {
             headers: { 'Cache-Control': 'no-store', 'Content-Type': 'application/octet-stream' },
           })
         } catch (error) {
-          if (!route[4] && !request.signal.aborted)
+          if (mode !== 'cacheonly' && !request.signal.aborted)
             diagnostics.record('photo.failed', { code: diagnostics.errorCode(error) })
           return new Response(null, { status: 422 })
         } finally {

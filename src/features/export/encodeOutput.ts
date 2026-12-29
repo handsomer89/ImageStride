@@ -51,6 +51,13 @@ type Frame = {
 type PrepareDepth = (...args: Parameters<typeof preparePrecision>) => Promise<Omit<PrecisionFrame, 'display'>>
 type Progress = (stage: string, ratio: number) => void
 type Cached<T> = { photo: Photo; key: string; value: T }
+type Revision = (photo: Photo, signal: AbortSignal) => Promise<string>
+
+// Only frames returned by the output renderer belong to this encoder.
+function releaseFrame({ raster }: Frame) {
+  if ('release' in raster) raster.release()
+  else raster.width = raster.height = 0
+}
 
 // A dialog holds a fixed snapshot of each source. Path and naming affect only
 // delivery. A crop, enhancement, format, quality or byte change invalidates proof.
@@ -62,6 +69,11 @@ function routeFor(request: OutputRequest) {
 function fallbackReason(photo: Photo, error?: unknown) {
   if (!photo.edit.detail) return precisionFallbackReason(photo, error)
   return precisionFallbackReason({ ...photo, edit: { ...photo.edit, detail: undefined } }, error)
+}
+
+export function usesLinearInput(request: OutputRequest) {
+  const route = routeFor(request)
+  return route === 'required' || (route === 'auto' && !request.detail && !fallbackReason(request.photo))
 }
 
 function rasterKey(request: OutputRequest) {
@@ -163,13 +175,28 @@ export class OutputEncoder {
 
   private readonly highDepth?: PrepareDepth
 
-  constructor(highDepth?: PrepareDepth) {
+  private readonly revisionOf?: Revision
+  private revision?: string
+
+  constructor(highDepth?: PrepareDepth, revisionOf?: Revision) {
     this.highDepth = highDepth
+    this.revisionOf = revisionOf
+  }
+
+  // The immutable edit snapshot cannot tell us if a file was replaced in place.
+  // A missing revision disallows reuse, not a fresh render (e.g. embedded photos).
+  async checkRevision(photo: Photo, signal: AbortSignal) {
+    if (!this.revisionOf || photo.sample !== undefined) return true
+    const next = await this.revisionOf(photo, signal).catch(() => undefined)
+    signal.throwIfAborted()
+    const matches = !!next && next === this.revision
+    if (!matches) this.clear()
+    this.revision = next
+    return matches
   }
 
   private dropFrame() {
-    const raster = this.frame?.value.raster
-    if (raster && 'release' in raster) raster.release()
+    if (this.frame) releaseFrame(this.frame.value)
     this.frame = undefined
   }
 
@@ -178,11 +205,15 @@ export class OutputEncoder {
     this.proof = undefined
   }
 
-  beginBatch(requests: OutputRequest[]) {
+  beginBatch<T extends OutputRequest>(requests: T[]) {
     const pending = requests.find((item) => item.photo === this.frame?.photo)
-    if (!pending) this.clear()
-    else if (this.proof?.key === outputKey(pending)) this.dropFrame()
-    else if (this.frame?.key !== rasterKey(pending)) this.clear()
+    if (!pending || this.frame?.key !== rasterKey(pending)) {
+      this.clear()
+      return
+    }
+    const exact = this.proof?.key === outputKey(pending)
+    if (exact) this.dropFrame()
+    return { pending, failed: exact && this.proof?.value instanceof JpegSizeError }
   }
 
   async prepare(
@@ -198,6 +229,10 @@ export class OutputEncoder {
     const route = routeFor(request)
     if (route === 'required' && request.detail)
       throw Error('高精度处理仅支持原尺寸和限制长边，请切换输出尺寸')
+    if (trial || this.proof?.photo === photo || this.frame?.photo === photo) {
+      await this.checkRevision(photo, signal)
+      signal.throwIfAborted()
+    }
     const key = outputKey(request)
     const frameKey = rasterKey(request)
     const cached = this.proof?.photo === photo && this.proof.key === key ? this.proof.value : undefined
@@ -225,7 +260,7 @@ export class OutputEncoder {
         }
         throw error
       } finally {
-        if ('release' in frame.raster && this.frame?.value !== frame) frame.raster.release()
+        if (this.frame?.value !== frame) releaseFrame(frame)
       }
     }
     if (retained && !('encode' in retained.raster)) return finish(retained)
@@ -235,6 +270,7 @@ export class OutputEncoder {
     const resolved: PreparedPhoto = retained?.prepared ?? (request.look
       ? await request.look.prepare(photo, signal, stage => report(stage, 0))
       : { photo })
+    if (signal.aborted && resolved.decoded) resolved.decoded.width = resolved.decoded.height = 0
     signal.throwIfAborted()
     const prepared = { photo: resolved.photo, warnings: resolved.warnings }
     let { decoded } = resolved

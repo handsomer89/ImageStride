@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import type { Photo } from '../../src/core/model'
+import { blank, type Photo } from '../../src/core/model.ts'
+import { exportQueue } from '../../src/features/export/exportQueue.ts'
 import {
   fitJpeg,
   JpegSizeError,
@@ -118,8 +119,8 @@ test('编码器异常、过小目标、损坏数据不会被当作成功', async
   )
 })
 
-function setup() {
-  const codec = new OutputEncoder()
+function setup(revision?: () => Promise<string>) {
+  const codec = new OutputEncoder(undefined, revision)
   const attempts: number[] = []
   const renders: string[] = []
   const request: OutputRequest = {
@@ -145,6 +146,76 @@ function setup() {
   const run = (spec: OutputRequest, trial = true) => codec.prepare(spec, render, signal, noop, trial)
   return { request, codec, run, render, attempts, renders }
 }
+
+test('导出优先复用同一修订的试算，改尺寸、换编辑或临写前替换原片都不能复用旧图', async () => {
+  let version = 'v1'
+  const { codec, request, run, renders } = setup(async () => version)
+  const a = { ...request, name: 'IMG_001.jpg' }
+  const b = { ...request, photo: { ...request.photo, id: 'b' }, name: 'IMG_002.jpg' }
+  const batch = [a, b]
+  const proof = await run(b)
+  assert.deepEqual(await exportQueue(batch, codec, signal), [b, a])
+  assert.deepEqual(batch, [a, b])
+  version = 'v2'
+  assert.notEqual((await run(b, false)).blob, proof.blob)
+  assert.deepEqual(renders, ['b', 'b'])
+  for (const changed of [{ ...b, maxEdge: 240 }, { ...b, photo: { ...b.photo, edit: blank() } }]) {
+    await run(b)
+    assert.deepEqual(await exportQueue([a, changed], codec, signal), [a, changed])
+  }
+  await run(b)
+  version = 'v3'
+  assert.deepEqual(await exportQueue(batch, codec, signal), batch)
+})
+
+test('混排 RAW 只按可用输入稳定提前，保留同名追加编号的写入顺序', async () => {
+  const { codec, request } = setup()
+  const item = (id: string, route: 'auto' | 'off' = 'off') => ({
+    ...request, name: id + '.jpg', route,
+    photo: { ...request.photo, id, raw: true, width: 32, height: 24, edit: blank() },
+  })
+  const a = item('A'), b = item('B', 'auto'), c = item('C'), d = item('D', 'auto')
+  const raw = {
+    cachedExportRaws: async (requests: { id: string }[]) => {
+      assert.deepEqual(requests, ['A', 'C'].map(id => ({ id, fbdd: 0, recover: false })))
+      return ['C']
+    },
+    resident: () => 'v1',
+    revision: async (photo: Photo) => photo.id === 'D' ? 'v1' : 'v2',
+  }
+  const order = (x: typeof a, y: typeof a) => exportQueue([x, b, y, d], codec, signal, raw)
+  assert.deepEqual(await order(a, c), [c, d, a, b])
+  const child = { ...c, name: 'a_2.jpg' }
+  assert.deepEqual(await order(a, child), [d, a, b, child])
+  const parent = { ...a, name: 'c_10.jpg' }
+  assert.deepEqual(await order(parent, c), [d, parent, b, c])
+})
+
+test('已知超限的试算不会因另有 RAW 缓存而抢先报错', async () => {
+  const { request, codec, run } = setup()
+  const a = { ...request, name: 'A.jpg' }
+  const b = { ...request, name: 'B.jpg', jpegLimit: bytes(1), photo: { ...request.photo, id: 'b', raw: true } }
+  await assert.rejects(run(b), JpegSizeError)
+  const batch = [a, b]
+  const queue = await exportQueue(batch, codec, signal, {
+    resident: () => undefined, revision: async () => 'v1', cachedExportRaws: async () => ['b'],
+  })
+  assert.deepEqual(queue, batch)
+  await assert.rejects(run(b, false), JpegSizeError)
+})
+
+test('导出画布只保留到试算被使用，失败也立即释放', async () => {
+  const { codec, request, render } = setup()
+  const canvas = await render(request.photo, 0)
+  await codec.prepare(request, async () => canvas, signal, noop, true)
+  assert.equal(canvas.width, 400)
+  codec.beginBatch([request])
+  assert.equal(canvas.width, 0)
+  const failed = await render(request.photo, 0)
+  failed.toBlob = callback => callback(null)
+  await assert.rejects(codec.prepare({ ...request, quality: 50 }, async () => failed, signal, noop), /编码失败/)
+  assert.equal(failed.width, 0)
+})
 
 test('试算、调大小与调质量复用同一张渲染，调尺寸和超清触发新渲染', async () => {
   const { request, run, attempts, renders } = setup()

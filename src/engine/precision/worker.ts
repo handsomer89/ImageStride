@@ -60,6 +60,7 @@ async function compress({ format, quality }: Compression) {
 }
 
 self.onmessage = async ({ data }: { data: Job | LayerPatch | Compression | { display: true } }) => {
+  const original = 'source' in data && data.returnInput && !(data.source instanceof Blob) ? data.source : undefined
   try {
     if ('patch' in data) {
       if (!output || jpeg) throw Error('高精度像素格式无效')
@@ -71,7 +72,6 @@ self.onmessage = async ({ data }: { data: Job | LayerPatch | Compression | { dis
       self.postMessage({ result }, { transfer: [result] })
     } else if ('source' in data) {
       const { result, denoised } = await prepare(data)
-      const original = data.returnInput && !(data.source instanceof Blob) ? data.source : undefined
       const transfer: Transferable[] = original ? [original.data] : []
       if (denoised) transfer.push(denoised.buffer)
       self.postMessage({ result, original, denoised }, { transfer })
@@ -79,6 +79,7 @@ self.onmessage = async ({ data }: { data: Job | LayerPatch | Compression | { dis
   } catch (error) {
     // Do not leak backend messages, paths or untranslated browser diagnostics.
     const message = error instanceof Error ? error.message : ''
-    self.postMessage({ error: /[\u4e00-\u9fff]/.test(message) ? message : '高精度处理失败，请检查原片或使用普通导出' })
+    const failure = /[\u4e00-\u9fff]/.test(message) ? message : '高精度处理失败，请检查原片或使用普通导出'
+    self.postMessage({ error: failure, original }, { transfer: original ? [original.data] : [] })
   }
 }

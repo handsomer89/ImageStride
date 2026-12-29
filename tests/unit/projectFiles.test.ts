@@ -38,8 +38,8 @@ async function fixture(t: TestContext) {
   await writeFile(file, original)
   const index = join(profile, 'library.sqlite3')
   const active = new Set<ReturnType<typeof openWorkspace>>()
-  function open(user = profile) {
-    const ws = openWorkspace({ profile: user, install: join(base, 'app'), root: user, documents: docs, windows: false }, raw)
+  function open(user = profile, decoder = raw) {
+    const ws = openWorkspace({ profile: user, install: join(base, 'app'), root: user, documents: docs, windows: false }, decoder)
     active.add(ws)
     return ws
   }
@@ -607,6 +607,27 @@ test('空锁可恢复，活锁跨进程互斥，异常退出可重开，未知�
   assert.throws(() => lock(file))
   assert.equal(await readFile(marker, 'utf8'), 'unrelated')
   assert.equal(await readFile(file, 'utf8'), 'project')
+})
+
+test('切换项目后批量导出只查询原项目授权的 RAW 缓存', async t => {
+  const { profile, folder, open } = await fixture(t)
+  const ws = open(profile, { rawExtensions: ['nef'], decodeRaw: async () => original })
+  const files = ['one.nef', 'two.nef'].map(name => join(folder, name))
+  for (const file of files) await writeFile(file, original)
+  const photos = await ws.scan(files)
+  const requests = photos.map(({ id }) => ({ id, fbdd: 0, recover: false }))
+  for (const photo of photos) await ws.read(photo.id)
+  ws.suggest(photos[0].id)
+  const { active } = await ws.createDraft('导出', photos.map(photo => ({ ...photo, thumb })))
+  for (const photo of photos) await ws.read(photo.id)
+  assert.deepEqual(await ws.cachedExportRaws(requests), photos.map(photo => photo.id))
+  await ws.exportOwner(active, [photos[0].id])
+  ws.suggest(undefined, '另一个')
+  await ws.createDraft('另一个', [])
+  assert.deepEqual(await ws.cachedExportRaws(requests), [photos[0].id])
+  assert.equal(await ws.read(photos[0].id, 0, false, false, undefined, true), original)
+  await ws.exportOwner()
+  assert.deepEqual(await ws.cachedExportRaws(requests), [])
 })
 
 test('修改、导出、删除后按已保存记录更新摘要，索引写入中断后只恢复待提交项', async t => {

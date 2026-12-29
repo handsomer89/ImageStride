@@ -11,6 +11,8 @@ import { rasters } from '../../src/engine/rasterBudget.ts'
 import { DetailNoise, fitsDetailNoise } from '../../src/engine/precision/detailNoise.ts'
 import { precisionBudget } from '../../src/engine/precision/policy.ts'
 import { previewInput } from '../../src/engine/precision/previewInput.ts'
+import { RecentRaw } from '../../src/engine/precision/recent.ts'
+import type { RawLinearFrame } from '../../src/engine/precision/surface.ts'
 
 test('自动高清仅记账一份完整 RGB16，压力、取消和失效后到达的像素不能再驻留', t => {
   let retained = 0
@@ -101,29 +103,7 @@ test('自动高清改对比度复用未调色 AI 像素。模型、强度、设�
     }
     terminate() {}
   }
-  const deps = {
-    default: Worker, fullSize, rasters, DetailNoise, fitsDetailNoise, precisionBudget,
-    previewInput, denoiseKey, decodeVariant, preferredAdapter: () => adapter, hardwareEnabled: () => hardware,
-    desktop: { compact: false, previewMemory: async () => ({ ramGiB: 32, availableGiB: 12 }) },
-    checkDimensions() {}, checkNoiseModel() {}, unsupportedEdit() {}, paintLayers() {},
-    loadBackgroundMaster() {}, connectNoise() {}, usesByteAssets() { return false },
-  }
-  function load<T>(name: string) {
-    const api = {} as T
-    const path = new URL('../../src/engine/precision/' + name + '.ts', import.meta.url)
-    const { outputText } = ts.transpileModule(readFileSync(path, 'utf8'), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-    })
-    const fetch = async (url: string) => {
-      assert.equal(url, '/linear-revision/test')
-      return new Response(revision)
-    }
-    compileFunction(outputText, ['require', 'exports', 'window', 'fetch'])(() => deps, api, globalThis, fetch)
-    return api
-  }
-  const input = load<typeof import('../../src/engine/precision/input.ts')>('input')
-  Object.assign(deps, input)
-  const client = load<typeof import('../../src/engine/precision/client.ts')>('client')
+  const { input, client } = loadClient(Worker, () => revision, () => hardware, () => adapter)
   const resident = input.rememberRaw(photo, { width: 16, height: 8, stride: 96, data: data.buffer } as any, revision)
   const run = async (automatic = true) => {
     const controller = new AbortController()
@@ -161,5 +141,83 @@ test('自动高清改对比度复用未调色 AI 像素。模型、强度、设�
     assert.equal(data[0], 123)
   } finally {
     resident.release()
+  }
+})
+
+function loadClient(Worker: object, revision: () => string, hardwareEnabled = () => false, preferredAdapter = () => 'auto') {
+  const deps = {
+    default: Worker, fullSize, rasters, DetailNoise, fitsDetailNoise, precisionBudget,
+    previewInput, denoiseKey, decodeVariant, preferredAdapter, hardwareEnabled,
+    desktop: { compact: false, previewMemory: async () => ({ ramGiB: 32, availableGiB: 12 }) },
+    checkDimensions() {}, checkNoiseModel() {}, unsupportedEdit() {}, paintLayers() {}, reportOutputError() {},
+    loadBackgroundMaster() {}, connectNoise() {}, usesByteAssets() { return false },
+  }
+  function load<T>(name: string) {
+    const api = {} as T
+    const path = new URL('../../src/engine/precision/' + name + '.ts', import.meta.url)
+    const { outputText } = ts.transpileModule(readFileSync(path, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    })
+    const fetch = async (url: string) => {
+      assert.equal(url, '/linear-revision/test')
+      return new Response(revision())
+    }
+    compileFunction(outputText, ['require', 'exports', 'window', 'fetch'])(() => deps, api, globalThis, fetch)
+    return api
+  }
+  const input = load<typeof import('../../src/engine/precision/input.ts')>('input')
+  Object.assign(deps, input)
+  const client = load<typeof import('../../src/engine/precision/client.ts')>('client')
+  return { input, client }
+}
+
+test('前台导出抢占高清，取消和渲染失败后归还转移的 RAW，不重读原片', async () => {
+  const photo = { id: 'test', width: 16, height: 8, raw: true, edit: blank() } as Photo
+  const raw = { width: 16, height: 8, stride: 96, data: new ArrayBuffer(768) } as RawLinearFrame
+  const pending = Promise.withResolvers<() => void>()
+  let terminated = 0
+  class Worker {
+    onmessage!: (event: object) => void
+    postMessage(job: { source: RawLinearFrame; returnInput: boolean }, transfer: ArrayBuffer[]) {
+      assert.ok(job.returnInput)
+      const original = structuredClone(job.source, { transfer })
+      const reply = () => this.onmessage({ data: structuredClone({ original, error: '渲染失败' },
+        { transfer: [original.data] }) })
+      if (terminated) reply()
+      else pending.resolve(reply)
+    }
+    terminate() { terminated++ }
+  }
+  const { input, client } = loadClient(Worker, () => 'rev')
+  const active = input.rememberRaw(photo, raw, 'rev')
+  const history = new RecentRaw<{ revision: string; source?: RawLinearFrame }>(() => {})
+  const unbind = input.bindExportHistory(history)
+  const preview = new AbortController()
+  const controller = new AbortController()
+  try {
+    assert.ok(fullSize.reserve(preview))
+    assert.equal(input.exportResidentRevision(photo), 'rev')
+    const result = client.prepareOutput(photo, 0, controller.signal)
+    const reply = await pending.promise
+    assert.ok(preview.signal.aborted)
+    assert.equal(raw.data.byteLength, 0)
+    assert.equal(input.exportResidentRevision(photo), undefined)
+    controller.abort()
+    await assert.rejects(result, { name: 'AbortError' })
+    assert.equal(terminated, 0)
+    reply()
+    assert.equal(terminated, 1)
+    assert.ok(input.hasResident(photo))
+    history.resize({ bytes: 1024, count: 1, originals: 1, sensorBytes: 768 })
+    history.store(input.sourceKey(photo), { revision: 'rev', source: active.release() }, 20)
+    await assert.rejects(client.prepareOutput(photo, 0, new AbortController().signal), /渲染失败/)
+    assert.equal(input.exportResidentRevision(photo), 'rev')
+    assert.equal(history.bytes, 788)
+    assert.equal(terminated, 2)
+  } finally {
+    preview.abort()
+    active.release()
+    unbind()
+    history.clear()
   }
 })

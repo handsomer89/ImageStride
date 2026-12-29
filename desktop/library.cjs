@@ -347,7 +347,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
       return {} // Missing files and stale entries never leak paths to the UI.
     }
   }
-  async function read(id, fbdd = 0, recover = false, cacheOnly = false, signal) {
+  async function read(id, fbdd = 0, recover = false, cacheOnly = false, signal, exportOnly = false) {
     signal?.throwIfAborted()
     checkFbdd(fbdd)
     if (generated && !cacheOnly) {
@@ -375,9 +375,9 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     }
     if (!camera && fbdd) throw Error('Bayer 去噪仅适用于 RAW 原片')
     if (!camera && recover) throw Error('高光保护仅适用于 RAW 原片')
-    const bytes = camera ? await readRaw(id, file, stat, fbdd, recover, signal) : await fs.readFile(file, { signal })
+    const bytes = camera ? await readRaw(id, file, stat, fbdd, recover, signal, exportOnly) : await fs.readFile(file, { signal })
     signal?.throwIfAborted()
-    if (original(id) !== file || (links && rawKey(file, stat) !== rawKey(file, await fs.stat(file))))
+    if (original(id) !== file || ((links || exportOnly) && rawKey(file, stat) !== rawKey(file, await fs.stat(file))))
       throw Error('未找到原片')
     await captureImport(id, file, stat, camera ? undefined : bytes)
     return bytes
@@ -471,13 +471,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
       else signal?.addEventListener('abort', stop, { once: true })
     })
   }
-  async function readRaw(id, file, stat, fbdd, recover, signal) {
-    const source = rawKey(file, stat)
-    const mode = variant(fbdd, recover)
-    const expected = expectedRawVariant && await expectedRawVariant(fbdd, recover)
-    signal?.throwIfAborted()
-    if (original(id) !== file) throw Error('原片在导入期间发生了变化，请重新导入')
-    attach(id, source)
+  function rawRequest(source, mode, expected) {
     const key = source + mode + ':' + pngKey(expected)
     let current = raws.get(key)
     if (!current && (!expected || expected.decoder === 'libraw-native')) {
@@ -486,16 +480,52 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
       const previous = rendered(source, mode)
       if (previous?.request === key && (!expected || previous.variant?.fallback)) current = previous
     }
+    return { key, current }
+  }
+  // A scheduling hint only. Cold photos never touch the filesystem. A real
+  // read still checks the authorized original, revision and decoder again.
+  async function cachedExportRaws(requests, allowed) {
+    const hits = []
+    if (!raws.size || !Array.isArray(requests)) return hits
+    for (const request of requests) {
+      const id = request?.id
+      if (allowed && !allowed.has(id)) continue
+      const source = rawLinks.get(id) ?? rawLinks.get(copies.get(id))
+      if (!source || typeof request.recover !== 'boolean') continue
+      try {
+        const { fbdd, recover } = request
+        checkFbdd(fbdd)
+        const mode = variant(fbdd, recover)
+        if (!rendered(source, mode)) continue
+        const file = original(id)
+        const expected = expectedRawVariant && await expectedRawVariant(fbdd, recover)
+        if (rawKey(file, await fs.stat(file)) === source && original(id) === file &&
+            rawRequest(source, mode, expected).current?.bytes) hits.push(id)
+      } catch { /* Offline or changed originals are handled by the normal per-photo read. */ }
+    }
+    return hits
+  }
+  async function readRaw(id, file, stat, fbdd, recover, signal, exportOnly) {
+    const source = rawKey(file, stat)
+    const mode = variant(fbdd, recover)
+    const expected = expectedRawVariant && await expectedRawVariant(fbdd, recover)
+    signal?.throwIfAborted()
+    if (original(id) !== file) throw Error('原片在导入期间发生了变化，请重新导入')
+    if (!exportOnly) attach(id, source)
+    const { key, current } = rawRequest(source, mode, expected)
     if (current) {
-      raws.delete(current.key)
-      raws.set(current.key, current)
+      if (!exportOnly) {
+        current.exportOnly = false
+        raws.delete(current.key)
+        raws.set(current.key, current)
+      }
       return borrow(current, signal)
     }
-    const entry = { bytes: 0, source, mode, request: key, key, controller: new AbortController(), users: 0 }
+    const entry = { bytes: 0, source, mode, request: key, key, controller: new AbortController(), users: 0, exportOnly }
     // Never label the worker's fallback with the anticipated native backend.
     const onVariant = (actual) => { entry.variant = actual }
     const notify = (camera) => {
-      if (raws.get(key) === entry) captures.get(source).camera = camera
+      if (!entry.exportOnly && raws.get(key) === entry) captures.get(source).camera = camera
     }
     entry.result = Promise.resolve().then(async () => {
       const active = focused
@@ -512,6 +542,12 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     }).then(bytes => {
       entry.controller.signal.throwIfAborted()
       if (raws.get(key) === entry) {
+        // Share an in-flight export with the editor, but never admit an
+        // export-only result to the editing LRU or startup cache.
+        if (entry.exportOnly) {
+          raws.delete(key)
+          return bytes
+        }
         const actual = source + mode + ':' + pngKey(entry.variant)
         // Keep one completed result for this source/mode. A changed helper
         // or a native failure may have made the pending key obsolete.
@@ -525,9 +561,14 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
         }
         entry.bytes = bytes.length
         cachedBytes += entry.bytes
+        let slots = raws.size
+        for (const item of raws.values()) if (item.exportOnly) slots--
         for (const [key, item] of raws) {
-          if (cachedBytes <= (compact ? 96 : 256) * 1024 * 1024 && raws.size <= (compact ? 2 : 5)) break
-          if (item.bytes) retire(key)
+          if (cachedBytes <= (compact ? 96 : 256) * 1024 * 1024 && slots <= (compact ? 2 : 5)) break
+          if (item.bytes) {
+            retire(key)
+            slots--
+          }
         }
       }
       return bytes
@@ -590,6 +631,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     original,
     reveal: id => embedded && (pending.get(id)?.png || embedded.get(id)) ? filename : original(id),
     originalAvailable,
+    cachedExportRaws,
     copy,
     read,
     rawIndex,

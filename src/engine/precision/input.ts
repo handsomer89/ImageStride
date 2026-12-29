@@ -11,6 +11,7 @@ import { fullSize } from '../fullSize'
 import { precisionBudget, precisionEnabled } from './policy'
 import { needsResidentRegion, previewInput } from './previewInput'
 import { DetailNoise, fitsDetailNoise } from './detailNoise'
+import type { WorkspaceHistory } from './workspace'
 
 async function rawSource(photo: Photo, signal: AbortSignal, index = false) {
   const { fbdd = 0, recover = false } = photo.edit.develop ?? {}
@@ -58,14 +59,28 @@ type Source = Blob | RawLinearFrame
 type Resident = { key: string; revision: string; source?: RawLinearFrame }
 let current: (Resident & { unpin?: () => void; noise: DetailNoise }) | undefined
 
+let recent: Pick<WorkspaceHistory, 'peek' | 'borrow'> | undefined
+export function bindExportHistory(history: NonNullable<typeof recent>) {
+  recent = history
+  return () => { if (recent === history) recent = undefined }
+}
+
+// A scheduling hint only. The actual loan rechecks identity and revision
+// after foreground admission, which can itself evict parked originals.
+export function exportResidentRevision(photo: Photo): string | undefined {
+  if (!photo.raw) return
+  const key = sourceKey(photo)
+  const entry = current?.key === key ? current : recent?.peek(key)
+  return entry?.source?.data.byteLength === photo.width * photo.height * 6 ? entry.revision : undefined
+}
+
 export async function revisionOf(photo: Photo, signal: AbortSignal) {
   const response = await fetch('/linear-revision/' + encodeURIComponent(photo.id), { signal, cache: 'no-store' })
   if (!response.ok) throw Error('无法读取或处理高精度原片')
   return response.text()
 }
 
-// Only the selected workspace may lend its sensor to a full-size job.
-// A parked workspace can reclaim only a complete, returned buffer.
+// Only return a loan to the workspace and reservation that issued it.
 export function rememberRaw(photo: Photo, source: RawLinearFrame | undefined, revision: string) {
   current?.noise.dispose()
   const entry = { key: sourceKey(photo), source, revision, noise: new DetailNoise(),
@@ -86,12 +101,12 @@ export function rememberRaw(photo: Photo, source: RawLinearFrame | undefined, re
   return { trim, release }
 }
 
-type ReadOptions = { reuse?: boolean; area?: Crop; refill?: boolean; noiseKey?: string }
+type ReadOptions = { reuse?: boolean; area?: Crop; refill?: boolean; noiseKey?: string; output?: boolean }
 export async function openInput(photo: Photo, signal: AbortSignal,
-  { reuse = true, area, refill, noiseKey }: ReadOptions = {}): Promise<{
+  { reuse = true, area, refill, noiseKey, output }: ReadOptions = {}): Promise<{
   source: Source
   revision?: string
-  restore?: (source: RawLinearFrame) => void
+  restore?: (source?: RawLinearFrame) => void
   denoised?: boolean
   saveNoise?: (pixels: Uint16Array) => void
 }> {
@@ -130,9 +145,17 @@ export async function openInput(photo: Photo, signal: AbortSignal,
         if (entry !== current || entry.source !== source) throw Error('当前资源不足')
         return { source: copy, denoised: !!noise?.data, saveNoise: noise?.save }
       }
+      const bytes = photo.width * photo.height * 6
+      if (source.data.byteLength !== bytes) return rawSource(photo, signal)
+      const pin = entry.unpin
       entry.source = undefined
       return { source, restore: (frame) => {
-        if (entry === current && entry.unpin && !entry.source) entry.source = frame
+        if (entry !== current || !pin || entry.unpin !== pin || entry.source) return
+        if (frame?.data.byteLength === bytes) entry.source = frame
+        else {
+          entry.unpin = undefined
+          pin()
+        }
       } }
     }
     if (entry === current && revision !== entry.revision) {
@@ -143,6 +166,18 @@ export async function openInput(photo: Photo, signal: AbortSignal,
     }
   }
   if (fullSize.automatic(signal)) throw Error('当前资源不足')
+  if (output && reuse && recent) {
+    const history = recent
+    const parked = history.peek(key)
+    if (parked?.source?.data.byteLength === photo.width * photo.height * 6) {
+      const revision = await revisionOf(photo, signal)
+      signal.throwIfAborted()
+      if (history === recent && history.peek(key) === parked && parked.revision === revision) {
+        const loan = history.borrow(key)
+        if (loan) return loan
+      }
+    }
+  }
   return rawSource(photo, signal)
 }
 
@@ -163,8 +198,8 @@ export function originalLoan() {
     clear()
     const eligible = cache && photo.raw && photo.width * photo.height <= 25_000_000
     if (!eligible) return openInput(photo, signal)
-    const hold = (revision: string) => (source: RawLinearFrame) => {
-      if (signal.aborted) return
+    const hold = (revision: string) => (source?: RawLinearFrame) => {
+      if (!source || signal.aborted) return
       clear()
       saved = { source, revision, key }
       unpin = rasters.retain(source.data.byteLength)

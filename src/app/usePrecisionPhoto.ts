@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import type { Edit, Photo } from '../core/model'
 import { decodeVariant, denoiseKey } from '../engine/develop/settings'
 import { noiseMode, reportBlocked, reportPrecision } from '../engine/precision/diagnostics'
-import { sourceKey } from '../engine/precision/input'
+import { bindExportHistory, sourceKey } from '../engine/precision/input'
 import { usesByteAssets, observePrecision, precisionEnabled, precisionFallbackReason, precisionRoute } from '../engine/precision/policy'
 import { PrecisionWorkspace, WorkspaceHistory, type Preview } from '../engine/precision/workspace'
 import { monitor } from './previewMonitor'
@@ -52,7 +52,10 @@ export function usePrecisionPhoto(
       session.current = null
     }
   }, [key, recent])
-  useEffect(() => () => recent.clear(), [recent, project, reload, enabled])
+  useEffect(() => {
+    const unbind = bindExportHistory(recent)
+    return () => { unbind(); recent.clear() }
+  }, [recent, project, reload, enabled])
   useEffect(() => monitor?.((memory, working, background) => {
     recent.pressure(working, background, memory)
     session.current?.pressure(memory, working, background)

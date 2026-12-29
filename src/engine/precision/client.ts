@@ -13,7 +13,7 @@ import type { Job, Compression } from './worker'
 import type { Crop, Photo } from '../../core/model'
 import { pointwise } from '../pointwise'
 import type { PrecisionBackend } from './pipeline'
-import { checkDimensions } from './surface'
+import { checkDimensions, type RawLinearFrame } from './surface'
 import { unsupportedEdit } from './cpu'
 import { fullSize } from '../fullSize'
 import { hardwareEnabled } from '../pipeline'
@@ -30,9 +30,25 @@ export type PrecisionFrame = {
   release: () => void
 }
 
+// Cancellation is immediate for the caller. Give a worker holding the only
+// sensor a short chance to return it, without retaining its rendered output.
+function reclaim(worker: Worker, restore: (frame?: RawLinearFrame) => void) {
+  const timer = window.setTimeout(() => finish(), 3000)
+  function finish(frame?: RawLinearFrame) {
+    window.clearTimeout(timer)
+    worker.onmessage = worker.onerror = worker.onmessageerror = null
+    worker.terminate()
+    restore(frame)
+  }
+  worker.onmessage = ({ data }) => finish(data.original)
+  worker.onerror = worker.onmessageerror = () => finish()
+}
+
 export function preparePrecision(
   photo: Photo, maxEdge: number, signal: AbortSignal,
-  { original, area, idle }: { original?: ReturnType<typeof originalLoan>; area?: Crop; idle?: boolean } = {},
+  { original, area, idle, output }: {
+    original?: ReturnType<typeof originalLoan>; area?: Crop; idle?: boolean; output?: boolean
+  } = {},
 ): Promise<PrecisionFrame> {
   return fullSize.run(signal, async () => {
     const { width, height } = photo
@@ -57,12 +73,20 @@ export function preparePrecision(
       const adapter = automatic && !maxEdge && !area && photo.raw && edit.develop?.neural &&
         cache && fitsDetailNoise(memory, width * height * 6) ? preferredAdapter() : undefined
       const pass = adapter && denoiseKey(edit, hardwareEnabled(), adapter)
-      const { source, restore, denoised, saveNoise } = await (original ? original.read(photo, signal, cache) :
-        openInput(photo, signal, { area, refill: automatic && cache && !idle, noiseKey: pass }))
-      signal.throwIfAborted()
+      const input = await (original ? original.read(photo, signal, cache) :
+        openInput(photo, signal, { area, refill: automatic && cache && !idle, noiseKey: pass, output }))
+      const { source, denoised, saveNoise } = input
+      let { restore } = input
       const matches = () => pass === denoiseKey(edit, hardwareEnabled(), preferredAdapter())
-      if (pass && !matches()) throw Error('当前资源不足')
-      const worker = new PrecisionWorker()
+      let worker: Worker
+      try {
+        signal.throwIfAborted()
+        if (pass && !matches()) throw Error('当前资源不足')
+        worker = new PrecisionWorker()
+      } catch (error) {
+        if (!(source instanceof Blob)) restore?.(source)
+        throw error
+      }
       const release = () => worker.terminate()
       function send<T>(data: Job | LayerPatch | Compression | { display: true }, signal: AbortSignal): Promise<T> {
         let teardown: () => void = () => {}
@@ -81,7 +105,8 @@ export function preparePrecision(
           worker.onerror = fail
           worker.onmessageerror = fail
           worker.onmessage = ({ data }) => {
-            if (data.original) restore?.(data.original)
+            restore?.(data.original)
+            restore = undefined
             if (saveNoise && data.denoised && !data.error && matches()) saveNoise(data.denoised)
             if (data.error) reject(Error(data.error))
             else resolve(data.result)
@@ -119,7 +144,12 @@ export function preparePrecision(
           encode: (format, quality, nextSignal) => send<Blob>({ format, quality }, nextSignal),
         }
       } catch (error) {
-        release()
+        if (restore && !(source instanceof Blob) && !source.data.byteLength && signal.aborted) {
+          reclaim(worker, restore)
+        } else {
+          release()
+          restore?.(!(source instanceof Blob) && source.data.byteLength ? source : undefined)
+        }
         throw error
       }
     })
@@ -129,10 +159,10 @@ export function preparePrecision(
 // Only the output encoder takes this path. The same underlying renderer is
 // reused for moving inspection windows, which must never generate log traffic.
 export async function prepareOutput(...args: Parameters<typeof preparePrecision>): Promise<PrecisionFrame> {
-  const [photo, , signal] = args
+  const [photo, maxEdge, signal, options] = args
   const started = performance.now()
   try {
-    const frame = await preparePrecision(...args)
+    const frame = await preparePrecision(photo, maxEdge, signal, { ...options, output: true })
     reportPrecision(photo, frame.backend, performance.now() - started)
     return frame
   } catch (error) {

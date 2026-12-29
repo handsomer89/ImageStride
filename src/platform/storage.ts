@@ -162,15 +162,25 @@ export async function keepFile(id: string, file: File) {
     return false
   }
 }
+// The optional delivery preset shares the same signal as the final render.
+// Do not promote export-only RAW decodes into the editor's working set.
+const exportReads = new WeakSet<AbortSignal>()
+export function exportController() {
+  const controller = new AbortController()
+  exportReads.add(controller.signal)
+  return controller
+}
+
 export async function loadFile(id: string, fbdd = 0, recover = false, signal?: AbortSignal, cacheOnly = false) {
   signal?.throwIfAborted()
   if (desktop) {
+    const exporting = !cacheOnly && signal && exportReads.has(signal)
     const data = await fetch(
       '/photo/' +
         encodeURIComponent(id) +
-        (fbdd || recover || cacheOnly ? '?fbdd=' + fbdd : '') +
+        (fbdd || recover || cacheOnly || exporting ? '?fbdd=' + fbdd : '') +
         (recover ? '&recover=1' : '') +
-        (cacheOnly ? '&cacheOnly=1' : ''),
+        (cacheOnly ? '&cacheOnly=1' : exporting ? '&export=1' : ''),
       { signal },
     )
     if (!data.ok) throw new Error('原片离线、无法解码或已移动')

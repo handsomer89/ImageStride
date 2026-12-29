@@ -14,13 +14,13 @@ import './detail-panel.css'
 
 // The model enhances the cropped photograph. Text and graphic layers are
 // rendered separately at delivery resolution and must never go into the model.
-export function detailSource(photo: Photo, decoded?: HTMLCanvasElement) {
+export function detailSource(photo: Photo, decoded?: HTMLCanvasElement, signal?: AbortSignal) {
   return outputFor(
     { ...photo, edit: { ...photo.edit, layers: undefined } },
     0,
     false,
     undefined,
-    undefined,
+    signal ? { signal } : undefined,
     decoded,
   )
 }

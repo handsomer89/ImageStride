@@ -109,6 +109,30 @@ test('预览优先于线性底片，先回收较早的 RAW，余量恢复时不�
   for (const key of ['D', 'E', 'F']) assert.deepEqual(cache.take(key), frame(key.toLowerCase()))
 })
 
+test('导出借用最近的 RAW 只保留显示图计费，切回或内存收紧后不回填旧底片', () => {
+  const cache = new RecentRaw<ReturnType<typeof frame>>(() => {})
+  const budget = { bytes: 200, count: 2, originals: 1, sensorBytes: 100 }
+  cache.resize(budget)
+  cache.store('A', frame('a', 100), 50)
+  const first = cache.borrow('A')!
+  const moved = structuredClone(first.source, { transfer: [first.source.data] })
+  assert.equal(cache.bytes, 50)
+  assert.equal(cache.borrow('A'), undefined)
+  first.restore(moved)
+  assert.equal(cache.bytes, 150)
+  const second = cache.borrow('A')!
+  assert.deepEqual(cache.take('A'), frame('a'))
+  cache.store('A', frame('new', 100), 50)
+  second.restore(second.source)
+  assert.notEqual(cache.peek('A')?.source, second.source)
+  const last = cache.borrow('A')!
+  cache.resize({ ...budget, sensorBytes: 0 })
+  cache.resize(budget)
+  last.restore(last.source)
+  assert.equal(cache.bytes, 50)
+  assert.deepEqual(cache.take('A'), frame('new'))
+})
+
 test('高清逐像素窗口与完整 RGB16 显影一致，转移与取消不分离驻留底片', async () => {
   const width = 101, height = 73
   const raw: RawLinearFrame = {

@@ -143,10 +143,28 @@ test('离线项目 · 选择性同步、手动保护、整批撤销、重开与�
 
   await selectTargets(page)
   await button(page, '导出 (3)').click()
+  const output = page.getByRole('dialog', { name: '导出照片' })
+  await output.locator('.ex-list button[title^="C.png →"]').click()
+  await output.getByRole('button', { name: '预览本张', exact: true }).click()
+  await expect(output.locator('.ex-proof')).toContainText('预览')
+  const first = await output.evaluateHandle(node => {
+    const log: string[] = []
+    const observer = new MutationObserver(() => {
+      const progress = node.querySelector('.ex-progress > div')?.textContent
+      if (progress?.includes('.jpg')) {
+        log.push(progress)
+        observer.disconnect()
+      }
+    })
+    observer.observe(node, { subtree: true, childList: true, characterData: true })
+    return log
+  })
   const zip = await download(page, 3)
+  expect(await first.jsonValue()).toEqual([expect.stringMatching(/1 \/ 3.*C_精修\.jpg/)])
+  await first.dispose()
   expect(zip.name).toMatch(/\.zip$/)
   const files = unzipSync(zip.bytes)
-  expect(Object.keys(files).sort()).toEqual(['A_精修.jpg', 'B_精修.jpg', 'C_精修.jpg'])
+  expect(Object.keys(files)).toEqual(['A_精修.jpg', 'B_精修.jpg', 'C_精修.jpg'])
   expect(jpeg.bytes.equals(files['A_精修.jpg'])).toBe(true)
   expect(jpeg.bytes.equals(files['C_精修.jpg'])).toBe(true)
   const protectedPhoto = await inspect(page, files['B_精修.jpg'])

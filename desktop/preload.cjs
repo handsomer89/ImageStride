@@ -93,6 +93,7 @@ else if (location.href === 'stride://editor/index.html')
       onProgress: (fn) => listen('studio:generation-progress', fn),
     },
     exportOwner: (id, ids) => call('exportOwner', id, ids),
+    cachedExportRaws: (requests) => call('cachedExportRaws', requests),
     recordExports: (id, ids) => call('recordExports', id, ids),
     onMigration: (fn) => listen('studio:migration', fn),
     savePresets: (change) => call('savePresets', change),

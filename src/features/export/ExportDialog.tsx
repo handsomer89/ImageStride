@@ -1,5 +1,8 @@
 import { slices, writeBlob } from './writeBlob'
 import { prepareOutput } from '../../engine/precision/client'
+import { exportResidentRevision, revisionOf } from '../../engine/precision/input'
+import { exportController } from '../../platform/storage'
+import { exportQueue } from './exportQueue'
 import type { PrecisionBackend } from '../../engine/precision/pipeline'
 import { precisionRoute } from '../../engine/precision/policy'
 import { presetTitle } from '../presets/display'
@@ -72,7 +75,7 @@ type Props = {
   onTask: (task: ExportTask | null) => void
   onMinimize: () => void
   render: RenderPhoto
-  previewSource?: (photo: Photo, decoded?: HTMLCanvasElement) => Promise<HTMLCanvasElement>
+  previewSource?: (photo: Photo, decoded?: HTMLCanvasElement, signal?: AbortSignal) => Promise<HTMLCanvasElement>
   onModels?: (id: ModelId) => void
   onClose: () => void
   onExported: (projectId: string, photos: Photo[]) => void
@@ -215,7 +218,7 @@ export default function ExportDialog({
   const regions = zoned ? areas : undefined
   const [review, setReview] = useState<HTMLCanvasElement>()
   const [loadingReview, setPreparing] = useState(false)
-  const [encoder] = useState(() => new OutputEncoder(prepareOutput))
+  const [encoder] = useState(() => new OutputEncoder(prepareOutput, desktop ? revisionOf : undefined))
   const trial = useRef<AbortController | null>(null)
   const reviewTask = useRef<AbortController | null>(null)
   const [trialStage, setTrialStage] = useState('')
@@ -437,14 +440,16 @@ export default function ExportDialog({
     if (preparing || job.current || !previewSource) return
     setPreparing(true)
     setError('')
-    const controller = new AbortController()
+    const controller = exportController()
     reviewTask.current = controller
     try {
       const prepared = await recipe?.prepare(sample, controller.signal, () => {})
+      if (controller.signal.aborted && prepared?.decoded) prepared.decoded.width = prepared.decoded.height = 0
       controller.signal.throwIfAborted()
-      const image = await previewSource(prepared?.photo ?? sample, prepared?.decoded)
+      const image = await previewSource(prepared?.photo ?? sample, prepared?.decoded, controller.signal)
       if (prepared?.warnings?.length) setError(tr('预设提示 · {0}', recipeWarnings(prepared.warnings)))
       if (dialog.current?.open) setReview(image)
+      else image.width = image.height = 0
     } catch {
       setError(tr('读取预览失败，请检查原片和编辑设置'))
     } finally {
@@ -455,7 +460,7 @@ export default function ExportDialog({
 
   async function previewOutput() {
     if (preparing || trial.current || job.current || !valid || !sample || receipt || done || picking) return
-    const controller = new AbortController()
+    const controller = exportController()
     const { signal } = controller
     trial.current = controller
     const request = requestFor(sample)
@@ -496,17 +501,14 @@ export default function ExportDialog({
     if (!batch.length) return
     const started = performance.now()
     desktop?.diagnosticEvent?.('export.start', { count: batch.length })
-    encoder.beginBatch(batch)
     setProof(undefined)
-    const controller = new AbortController()
+    const controller = exportController()
     const { signal } = controller
     job.current = controller
     setError('')
     setMessage('')
     setPaused(false)
     setAdjusting(false)
-    const success: Photo[] = []
-    const skipped: string[] = []
     const saved = new Map(written)
     let incomplete = [...saved.values()].filter((record) => record.warnings?.length).length
     let fallbacks = [...saved.values()].filter((record) => record.fallback).length
@@ -548,12 +550,24 @@ export default function ExportDialog({
     }
     setIssues(new Map())
     publish('running')
+    if (desktop && batch.length > 1) {
+      networkStage('')
+      setRatio(0)
+      setProgress({ id: '', done: written.size, total: count, name: tr('正在读取原片…') })
+    }
     if (background && desktop) onMinimize()
     try {
       const zip = !desktop && batch.length > 1 ? archive() : null
       let single: Blob | undefined
       if (zip && batch.length >= 65535) throw new Error('照片过多，请分批导出')
-      for (const request of batch) {
+      const queue = await exportQueue(batch, encoder, signal, desktop ? {
+        cachedExportRaws: desktop.cachedExportRaws, resident: exportResidentRevision, revision: revisionOf,
+      } : undefined)
+      // Only one proof can move ahead in the browser. Keep its Blob until
+      // the original ZIP position, streaming all other files as before.
+      const moved = zip ? batch.indexOf(queue[0]) : 0
+      let deferred: Blob | undefined
+      for (const [position, request] of queue.entries()) {
         const { photo: entry, name, detail } = request
         if (signal.aborted) break
         const { id } = entry
@@ -562,14 +576,14 @@ export default function ExportDialog({
         networkStage('')
         setProgress({
           id,
-          done: written.size + success.length + skipped.length,
+          done: saved.size + errors.size,
           total: count,
           name,
           detail: !!detail,
         })
         await new Promise((resolve) => setTimeout(resolve, 0))
         if (signal.aborted) break
-        let blob: Blob
+        let blob: Blob | undefined
         try {
           // A cached size trial can outlive its removable drive. Never export
           // a missing original from a previously encoded preview.
@@ -603,20 +617,23 @@ export default function ExportDialog({
           })
         } catch (err) {
           if (signal.aborted) break
-          skipped.push(id)
+          blob = undefined
           const reason = err instanceof Error ? err.message : '处理失败'
           errors.set(id, reason.replace(/^Error invoking remote method .*?: Error: /, ''))
-          continue
         }
         if (zip) {
           try {
-            await zip.add(name, blob, signal)
+            if (position === 0 && moved) deferred = blob
+            else if (blob) await zip.add(name, blob, signal)
+            if (position === moved && deferred) {
+              await zip.add(queue[0].name, deferred, signal)
+              deferred = undefined
+            }
           } catch (err) {
             if (signal.aborted) break
             throw err
           }
         } else if (!desktop) single = blob
-        success.push(entry)
       }
       if (job.current !== controller) return
       refresh(true)
@@ -624,6 +641,8 @@ export default function ExportDialog({
         setMessage(tr('导出已取消'))
         return
       }
+      const success = batch.filter(({ photo }) => saved.has(photo.id)).map(({ photo }) => photo)
+      const skipped = batch.filter(({ photo }) => errors.has(photo.id)).map(({ photo }) => photo.id)
       if (success.length) {
         if (zip) download(zip.finish(), 'ImageStride_' + success.length + '张.zip')
         else if (single) download(single, batch[0].name)
@@ -676,7 +695,7 @@ export default function ExportDialog({
       }
     } finally {
       desktop?.diagnosticEvent?.(errors.size ? 'export.failed' : 'export.done', {
-        count: success.length, failed: errors.size, cancelled: signal.aborted, ms: performance.now() - started,
+        count: saved.size - written.size, failed: errors.size, cancelled: signal.aborted, ms: performance.now() - started,
         format: format.slice(6), fallback: fallbacks > previousFallbacks,
       })
       if (job.current === controller) {

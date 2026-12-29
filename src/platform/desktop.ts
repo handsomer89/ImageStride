@@ -69,6 +69,7 @@ export type DesktopBridge = ModelBridge & {
   previewMemory: () => Promise<{ ramGiB: number; availableGiB: number }>
   setMemoryProfile: (profile: MemoryProfile) => Promise<MemoryProfile>
   exportOwner?: (id?: string, ids?: string[]) => Promise<void>
+  cachedExportRaws?: (requests: { id: string; fbdd: number; recover: boolean }[]) => Promise<string[]>
   recordExports?: (id: string, ids: string[]) => Promise<void>
   project?: (action: string, args?: {
     id?: string; name?: string; photos?: Library['projects'][number]['photos']; value?: string | boolean
