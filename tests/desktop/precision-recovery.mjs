@@ -106,6 +106,20 @@ await session(ctx, async ({ app, page, btn, panel, numeric, choose, openDevelop,
   await panel('历史')
   const log = page.locator('.log button')
   const ai = log.filter({ hasText: 'AI 降噪' }).first()
+  // A warm history hit must not enter the IPC queue at all.
+  await ai.click()
+  await ready()
+  assert.equal(await digest(), edited)
+  assert.equal(await calls(), 2)
+  await log.filter({ hasText: '经典降噪' }).first().click()
+  await ready()
+  assert.equal(await digest(), classic)
+  // Park the classic frame. Only the selected result survives parking,
+  // so returning to AI now exercises the cancellation path on a real miss.
+  await select(1)
+  await select(0)
+  assert.equal(await digest(), classic)
+  assert.deepEqual(reads, warm)
   await inject('hold')
   await ai.click()
   await expect.poll(calls).toBe(3)
