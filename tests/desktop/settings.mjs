@@ -183,7 +183,8 @@ await session(ctx, async ({ app, page, btn, digest, screenshot }) => {
   await expect(device).toContainText('常规 AI 使用 CPU')
   for (const adapter of adapters) {
     await picker.selectOption(adapter.key)
-    await expect(picker.locator('option:checked')).toHaveText('GPU ' + adapter.deviceId + ' · ' + adapter.gpu)
+    const provider = adapter.provider === 'cuda' ? 'CUDA' : 'DirectML'
+    await expect(picker.locator('option:checked')).toHaveText(provider + ' · GPU ' + adapter.deviceId + ' · ' + adapter.gpu)
   }
   await acceleration.uncheck()
   await expect(picker).toBeDisabled()
