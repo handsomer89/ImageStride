@@ -303,6 +303,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const file = useRef<HTMLInputElement>(null)
   const visibleIds = useRef<string[]>([])
   const filmKeys = useRef<((e: KeyboardEvent) => boolean) | null>(null)
+  const displayEdge = useRef(0)
   const zoomCommand = useRef<((key: ViewCommand) => void) | null>(null)
   // An immutable snapshot within this project, never the OS clipboard.
   const copySource = useRef<Photo | null>(null)
@@ -412,6 +413,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     {
       photos,
       visibleIds,
+      displayEdge,
       project: project.id,
       idle:
         !modal && !s.importing && !s.backgroundImport && exportTask?.kind !== 'running' &&
@@ -1681,6 +1683,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     }
                     faceBoxes={faceBoxes.layer?.source === original ? faceBoxes.layer : undefined}
                     zoomCommand={zoomCommand}
+                    displayEdge={displayEdge}
                     key={current.id}
                     original={before ?? original}
                     edited={processed}

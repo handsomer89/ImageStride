@@ -9,7 +9,7 @@ import { loadFile } from '../../platform/storage'
 import { decodeVariant } from '../develop/settings'
 import { fullSize } from '../fullSize'
 import { precisionBudget, precisionEnabled } from './policy'
-import { previewInput } from './previewInput'
+import { needsResidentRegion, previewInput } from './previewInput'
 import { DetailNoise, fitsDetailNoise } from './detailNoise'
 
 async function rawSource(photo: Photo, signal: AbortSignal, index = false) {
@@ -110,7 +110,7 @@ export async function openInput(photo: Photo, signal: AbortSignal,
     if (entry === current && revision === entry.revision) {
       // A warm display can outlive the sensor. Refill only for an admitted
       // detail job, never on a cache hit at fit size or a speculative read.
-      if (!entry.source && refill) {
+      if (!entry.source && refill && !(area && needsResidentRegion(photo, area.w * area.h))) {
         const loaded = await rawSource(photo, signal)
         signal.throwIfAborted()
         if (current !== entry || loaded.revision !== revision) throw Error('原片已变化')

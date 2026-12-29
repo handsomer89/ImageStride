@@ -12,7 +12,7 @@ import { tr } from '../i18n/index'
 
 export function usePrecisionPhoto(
   current: Photo | undefined, edit: Edit, draft: boolean, hardware: boolean,
-  reload: number, visible: boolean, comparison: boolean, missingModel: boolean, project?: string,
+  reload: number, visible: boolean, comparison: boolean, missingModel: boolean, project?: string, displayEdge?: { current: number },
 ) {
   const enabled = useSyncExternalStore(observePrecision, precisionEnabled)
   const [recent] = useState(() => new WorkspaceHistory())
@@ -96,7 +96,7 @@ export function usePrecisionPhoto(
     try {
       session.current ??= new PrecisionWorkspace(photo, recent, (frame) => setResult({ key, frame }), fail,
         () => setOpening({ key, reading: true }))
-      session.current.render(edit, draft, hardware, adapter)
+      session.current.render(edit, draft, hardware, adapter, displayEdge?.current)
     } catch (error) {
       fail(error)
     }

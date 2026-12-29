@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { blank, type Crop, type Photo } from '../../core/model'
 import { fullSize } from '../../engine/fullSize'
 import { preparePrecision } from '../../engine/precision/client'
+import { needsResidentRegion } from '../../engine/precision/previewInput'
 import { canReadDetail, hasResident, originalLoan, residentRevision } from '../../engine/precision/input'
 import { precisionFallbackReason, precisionRoute } from '../../engine/precision/policy'
 import { windowRenderer } from '../../engine/workerClient'
@@ -33,6 +34,13 @@ function release(frame: Frame) {
 
 function precisionInspection(photo: Photo) {
   return precisionRoute(photo) === 'auto' && !precisionFallbackReason(photo)
+}
+
+function inspectionRegion(photo: Photo, tile: PixelWindow) {
+  const linear = precisionInspection(photo)
+  // PNG has no resident decoded raster. Never reinflate a whole file per pan.
+  if (linear && !photo.raw) return
+  return usefulRegion(photo, tile, linear, linear && hasResident(photo))
 }
 
 async function inspectPrecision(photo: Photo, automatic: boolean, signal: AbortSignal, area?: Crop, idle = false) {
@@ -121,10 +129,7 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
     if (!photo || request || moving || !wanted || dismissed) return
     const timer = window.setTimeout(() => {
       if (!document.hidden && !document.querySelector('dialog[open]')) {
-        // PNG has no resident decoded raster. Never reinflate a whole file per pan.
-        const linear = precisionInspection(photo)
-        const region = !photo.raw && linear ? undefined : usefulRegion(photo, tile, linear)
-        setRequest({ photo, automatic: true, view, region })
+        setRequest({ photo, automatic: true, view, region: inspectionRegion(photo, tile) })
       }
     }, 320)
     return () => window.clearTimeout(timer)
@@ -145,6 +150,12 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
     const recent = new RecentRegions<Frame>((desktop?.compact === false ? 32 : 16) * 1024 ** 2, release)
     let lastArea: Crop | undefined
     const rawRevision = photo.raw && linear ? residentRevision(photo) : undefined
+    const regionOnly = region && needsResidentRegion(photo, region.w * region.h)
+    const planFor = (area?: Crop) => {
+      const resident = linear && hasResident(photo)
+      if (regionOnly && (!area || !resident)) return false
+      return previewPlan(photo, desktop, memory, area && area.w * area.h, resident)
+    }
     let owned: Frame | undefined
     let upgrade = false
     let file: Blob | undefined
@@ -183,7 +194,7 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
         // This check is inside the serial queue. No file, canvas or AI job
         // has been allocated yet, even if a prior inspection finished late.
         if (!fullSize.reserve(controller)) throw Error('当前资源不足')
-        const plan = await previewPlan(photo, desktop, memory, region && region.w * region.h)
+        const plan = await planFor(region)
         if (!plan) throw Error('当前资源不足')
         signal.throwIfAborted()
         report('加载高清…')
@@ -257,7 +268,7 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
       // view before it can be displayed. Otherwise request just the last view.
       setCheck((old) => old && { ...old, redraw: undefined })
       jobs.run(signal, async () => {
-        const plan = await previewPlan(photo, desktop, memory, area && area.w * area.h)
+        const plan = await planFor(area)
         signal.throwIfAborted()
         if (idleView && (latest.current.idle !== idleView || plan !== 'full' || document.hidden ||
           document.querySelector('dialog[open]') || (linear && !hasResident(photo)))) return
@@ -318,7 +329,7 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
     if (!wanted || !result?.redraw || moving || (hit && !result.upgrade)) return
     const timer = window.setTimeout(() => {
       if (hit) result.redraw!(undefined, view)
-      else result.redraw!(usefulRegion(result.request.photo, tile, precisionInspection(result.request.photo)))
+      else result.redraw!(inspectionRegion(result.request.photo, tile))
     }, hit ? 650 : 160)
     return () => window.clearTimeout(timer)
   }, [wanted, result, hit, moving, view])

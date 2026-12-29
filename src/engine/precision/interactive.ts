@@ -9,11 +9,12 @@ export function interactivePreview(stable: LinearSurface, draftEdge: number, edg
   let fast: LinearSurface | undefined
   let accelerated = false
   let slow = 0
-  function select(edit: Edit, hardware: boolean) {
-    if (Math.max(stable.width, stable.height) <= draftEdge) return stable
-    if (fast) return fast
+  function select(edit: Edit, hardware: boolean, display = 0) {
+    const target = Math.max(draftEdge, display)
+    if (Math.max(stable.width, stable.height) <= target) return stable
+    if (fast && Math.max(fast.width, fast.height) >= target) return fast
     if (edge > 2048 && hardware && accelerated && slow < 2 && pointwise({ edit })) return stable
-    return fast = makeProxy(stable, draftEdge)
+    return fast = makeProxy(stable, target)
   }
 
   // Only a completed WebGPU pass qualifies. Two slow frames or a single

@@ -3,7 +3,8 @@ import { useEffect, useLayoutEffect, useState, useMemo, useRef, useCallback } fr
 import { PhotoSources, sourceBytes } from './photoSources'
 import { preloadNeighbors, previewCacheBudget, previewNeighbors, previewPrefix } from './previewNeighbors'
 import { fullSize } from '../engine/fullSize'
-import { previewEdge } from '../engine/analysisSize'
+import { windowDemand, workingEdge } from '../engine/displayDemand'
+import { previewEdge, type Memory } from '../engine/analysisSize'
 import { monitor } from './previewMonitor'
 import { resizeLayerCache } from '../engine/layers'
 import { effectBudget } from '../engine/previewMemory'
@@ -22,6 +23,7 @@ import { classicToneEdit } from '../engine/portrait/toneMode'
 import { classicFor } from '../engine/develop/reference'
 import { decodeVariant, denoiseKey, type CameraInfo } from '../engine/develop/settings'
 import { needsCamera } from './rawMetadata'
+import { useDraftRender } from './useDraftRender'
 import { usePrecisionPhoto } from './usePrecisionPhoto'
 import { precisionFallbackReason } from '../engine/precision/policy'
 export type Comparison = 'repair' | 'tone' | 'noise' | 'baseline' | 'guard' | 'light' | null
@@ -40,7 +42,7 @@ export function usePhoto(
   compare: Comparison = null,
   onCameraReady?: (photo: Photo, info: CameraInfo) => void,
   visible = true,
-  strip?: { photos: Photo[]; visibleIds: { current: string[] }; project: string; idle: boolean },
+  strip?: { displayEdge?: { current: number }; photos: Photo[]; visibleIds: { current: string[] }; project: string; idle: boolean },
 ) {
   const id = current?.id
   const compact = desktop?.compact ?? true
@@ -53,7 +55,13 @@ export function usePhoto(
     return new PhotoSources<HTMLCanvasElement>(desktop ? bytes : 0, limit)
   })
   const variant = current?.raw ? decodeVariant(edit.develop) : 0
-  const prefix = previewPrefix(current, reload, compact, undefined, strip?.project)
+  const latestMemory = useRef<Memory | undefined>(undefined)
+  // Reuse the same size for speculative neighbors and the selection they
+  // become. A memory sample must not cause a second decode of a live image.
+  const edgeFor = (photo?: Photo) => workingEdge(previewEdge(compact), windowDemand(),
+    photo?.width ?? 0, photo?.height ?? 0, !!desktop && economy, latestMemory.current)
+  const edge = useMemo(() => edgeFor(current), [compact, economy, reload, strip?.project, id, current?.width, current?.height])
+  const prefix = previewPrefix(current, reload, compact, undefined, strip?.project, edge)
   const key = prefix + variant
   const [base, setBase] = useState<{ prefix: string; c?: HTMLCanvasElement }>()
   const [recovered, setRecovered] = useState<{ prefix: string; c?: HTMLCanvasElement }>()
@@ -62,7 +70,7 @@ export function usePhoto(
   const algorithm = edit.develop?.model ?? 'denoise'
   const prepared = models.state[algorithm]?.state === 'ready'
   const linear = usePrecisionPhoto(current, edit, draft, hardware, reload, visible, !!overlay || !!compare,
-    !!neural && !prepared, strip?.project)
+    !!neural && !prepared, strip?.project, strip?.displayEdge)
   // On a hit the first paint already has the correct unedited source.
   // The normal focus effect still adopts it and pins it for this selection.
   const hit = visible && !linear.active && loaded?.key !== key ? cache.peek(key) : undefined
@@ -76,8 +84,8 @@ export function usePhoto(
   }>()
   const [retryCount, retry] = useState(0)
   const previewJob = useRef<{ active: boolean; next?: () => Promise<void> }>({ active: false })
-  const loadPreview = (photo: Photo, target: Edit, signal?: AbortSignal) =>
-    sourceFor({ ...photo, edit: target }, previewEdge(compact), signal)
+  const loadPreview = (photo: Photo, target: Edit, signal?: AbortSignal, size = edge) =>
+    sourceFor({ ...photo, edit: target }, size, signal)
   const previewSource = useCallback(
     (target: Edit) => {
       if (!current) return Promise.reject(Error('请选择照片'))
@@ -280,6 +288,7 @@ export function usePhoto(
     return pressure.current === state ? memory : undefined
   }, [])
   useEffect(() => monitor?.((memory, workingBytes, background) => {
+    latestMemory.current = memory
     const state = pressure.current
     if (state.workingBytes !== workingBytes || state.background !== background) {
       pressure.current = { workingBytes, background }
@@ -304,7 +313,7 @@ export function usePhoto(
         pressure.current === snapshot && !snapshot.background && !snapshot.workingBytes &&
         !fullSize.busy() && !document.querySelector('dialog[open]')
       if (!active()) return
-      const neighbors = previewNeighbors(strip.photos, strip.visibleIds.current, id, reload, compact, strip.project)
+      const neighbors = previewNeighbors(strip.photos, strip.visibleIds.current, id, reload, compact, strip.project, edgeFor)
       cache.retainNeighbors(neighbors.map(entry => entry.key))
       const pending = neighbors.filter((entry) => !tried.has(entry.key))
       if (!pending.length && cache.bytes <= sourceBytes(original)) return
@@ -326,7 +335,7 @@ export function usePhoto(
               controller.abort()
               return
             }
-            return loadPreview(entry.photo, entry.photo.edit, controller.signal)
+            return loadPreview(entry.photo, entry.photo.edit, controller.signal, entry.edge)
           })
           if (proceed) tried.add(entry.key)
           return proceed
@@ -376,7 +385,8 @@ export function usePhoto(
   // preferences alone don't guarantee an accelerated rendering context.
   const clearDraft = draft && clean && hardware && !economy && !overlay && !compare &&
     pointwise({ edit }) && gpuInfo().available
-  const draftEdge = clearDraft ? 2048 : hardware ? (desktop?.compact ? 1024 : 1536) : 860
+  const draftEdge = Math.max(strip?.displayEdge?.current || edge,
+    clearDraft ? 2048 : hardware ? (desktop?.compact ? 1024 : 1536) : 860)
   // Allocate a reduced input only while dragging and only if it saves
   // pixels. Reuse it across events and release it when the edit settles.
   const working = useMemo(() => {
@@ -440,12 +450,20 @@ export function usePhoto(
       setFrame({ edit: target, clean: output, rendered })
     }
   }
-  const processed = useMemo(() => {
+  const draw = useCallback(() => {
     if (!draft && !overlay && frame?.edit === edit && frame.clean === clean) return frame.rendered
     if (!working || !original) return null
     const data = renderPixels(working, edit, overlay)
     return data === pixels ? original : pixelsCanvas(data)
   }, [edit, clean, pixels, working, draft, original, hardware, overlay, frame])
+  // Large CPU drafts can exceed a refresh interval several times over.
+  // A private worker coalesces edits without replacing the stable frame
+  // or joining the export queue. Overlays and both halves of a comparison
+  // must remain synchronous with one another.
+  const offload = !!working && draft && visible && working.width * working.height >= 750_000 &&
+    (!hardware || !pointwise({ edit }) || !gpuInfo().available)
+  const processed = useDraftRender(working, !overlay && !compare && !waiting && !linear.active ? clean : null,
+    edit, hardware, offload, draw)
   const comparisonSource = compare === 'baseline' ? noiseBase : compare === 'noise' ? original : null
   const comparisonInput = useMemo(() => {
     if (!comparisonSource) return working

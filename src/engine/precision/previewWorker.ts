@@ -21,7 +21,7 @@ type Init = {
 }
 export type SavedPixels = { stable: LinearSurface; denoised?: CachedNoise }
 export type PreviewJob = Init | { effects: number } | { park: true } | { resume: SavedPixels; draft: number; edge: number } |
-  { edit: Edit; draft: boolean; hardware: boolean; adapter?: string; base: boolean; noise?: NoiseLink }
+  { edit: Edit; display?: number; draft: boolean; hardware: boolean; adapter?: string; base: boolean; noise?: NoiseLink }
 
 let prepareNoise = previewNoise()
 let skin: SkinCache[] = [{}, {}]
@@ -105,7 +105,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     original = base ? displayCanvas((await renderPrecision(
       stable, { ...blank(), rotation, mirror }, 0, false,
     )).image).transferToImageBitmap() : undefined
-    const input = draft ? interactive.select(edit, hardware) : stable
+    const input = draft ? interactive.select(edit, hardware, data.display) : stable
     const start = performance.now()
     const ready = await prepareNoise(input, edit, hardware, draft, data.noise)
     const { image, backend } = await renderPrecision(

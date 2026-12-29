@@ -1,6 +1,16 @@
 import type { Crop } from '../../core/model.ts'
 import type { RawLinearFrame } from '../rawLinear.ts'
 
+export const automaticPixels = 48_000_000
+export const automaticRegion = 8_000_000
+export const residentRegion = 10_000_000
+
+// The larger route can only copy from an already resident sensor. Recheck
+// this at the read itself, since the display can outlive the RAW buffer.
+export function needsResidentRegion(source: { width: number; height: number }, pixels: number) {
+  return source.width * source.height > automaticPixels || pixels > automaticRegion
+}
+
 // A disposable preview worker must never own the only copy of the sensor.
 // Pointwise edits need just the overscanned rectangle, in native RGB16.
 // Whole-image effects copy in strips so pointer events can preempt the job.

@@ -5,12 +5,16 @@ import { decodePixels, regionReader, type EncodedSource, type RegionSource } fro
 import { withBackgroundMaster } from './masks/backgroundMaster'
 
 const readRegion = regionReader()
+// Only the dedicated interactive instance sends draft jobs. Its lifetime
+// is one input and orientation, ending at mouse-up or a source switch.
+let draft: ImageData | undefined
 
 self.onmessage = async ({
   data,
 }: {
   data: {
-    input: ImageData | EncodedSource | RegionSource
+    input?: ImageData | EncodedSource | RegionSource
+    draft?: boolean
     edit: Edit
     hardware: boolean
     backgroundPng?: Blob
@@ -20,20 +24,23 @@ self.onmessage = async ({
 }) => {
   try {
     setHardware(data.hardware)
-    const input = 'region' in data.input
-      ? await readRegion(data.input)
-      : 'file' in data.input ? await decodePixels(data.input, data.edit) : data.input
+    const source = data.input ?? (data.draft ? draft : undefined)
+    if (!source) throw Error('未读取图像')
+    const input = 'region' in source
+      ? await readRegion(source)
+      : 'file' in source ? await decodePixels(source, data.edit) : source
     if ('close' in input) {
       self.postMessage({ image: input, accelerated: false }, { transfer: [input] })
       return
     }
+    if (data.draft) draft = input
     const frames = data.hardware ? gpuInfo().frames : 0
     const draw = () => renderPixels(input, data.edit)
-    const image = data.preview
+    const image = data.preview || data.draft
       ? draw()
       : await withBackgroundMaster(data.edit.background, data.backgroundPng, draw)
     const accelerated = data.hardware && gpuInfo().frames > frames
-    if (data.automatic) {
+    if (data.automatic || data.draft) {
       // Chromium can still deserialize a whole ImageData on the UI thread
       // even with its buffer in the transfer list. Hand over a drawable.
       const surface = new OffscreenCanvas(image.width, image.height)

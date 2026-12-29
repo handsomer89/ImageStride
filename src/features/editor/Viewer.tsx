@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { displayDemand } from '../../engine/displayDemand'
 import { inspectionLabel } from './toolLabels'
 import { tr } from '../../i18n/index'
 import type { MouseEvent } from 'react'
@@ -24,6 +25,7 @@ export type ViewCommand = 'in' | 'out' | 'fit' | 'actual'
 type ViewerProps = {
   /** Only supplied while the visible frame is the current, committed edit. */
   photo?: Photo
+  displayEdge?: { current: number }
   precisionStatus?: string
   precisionWarning?: boolean
   precisionPending?: boolean
@@ -193,6 +195,13 @@ function Workspace(props: ViewerProps) {
   const photo = tool === 'hand' && !painting && !props.pin && !props.alternative ? props.photo : undefined
   const originalVisible = showOriginal || peek
   const tile = visiblePixels(frameAt(pane, size, view), pane, dpr)
+  useLayoutEffect(() => {
+    if (!props.displayEdge || !area.w || !area.h) return
+    // The interactive crop canvas uses CSS coordinates. Its input still
+    // needs physical pixels on Retina and other scaled displays.
+    const scale = cropping ? area.dpr : 1
+    props.displayEdge.current = displayDemand(tile.imageWidth * scale, tile.imageHeight * scale, crop.w, crop.h)
+  }, [props.displayEdge, tile.imageWidth, tile.imageHeight, crop.w, crop.h, cropping, area])
   const [panning, setPanning] = useState(false)
   const viewportKey = useMemo(() => ({ position, area }), [position, area])
   const proxy = edited.width < width || edited.height < height

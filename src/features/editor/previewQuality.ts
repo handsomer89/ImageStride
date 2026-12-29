@@ -4,11 +4,16 @@ import { previewHeadroom } from '../../engine/previewMemory.ts'
 import { directPreview } from '../../engine/fullSize.ts'
 import { canComposite } from '../../engine/generation/geometry.ts'
 import { pointwise } from '../../engine/pointwise.ts'
+import { maxLinearBytes } from '../../../desktop/raw/linear-limit.mjs'
+import {
+  automaticPixels, automaticRegion, needsResidentRegion, residentRegion,
+} from '../../engine/precision/previewInput.ts'
 import type { PixelWindow } from './pixelWindow.ts'
 
 export { pointwise }
 
 type Size = { width: number; height: number }
+type Candidate = Size & Partial<Pick<Photo, 'edit' | 'sample' | 'raw' | 'precisionSource' | 'transparent'>>
 type Device = {
   compact: boolean
   limitDetail?: boolean
@@ -33,14 +38,23 @@ export function detailRegion(view: PixelWindow, { width, height }: Size, pad = 3
   return { x, y, w, h }
 }
 
-export function usefulRegion(photo: Photo, view: PixelWindow, linear = false) {
+function linearRaw(photo: Candidate) {
+  return !!photo.raw && photo.precisionSource === 'raw' && !photo.transparent &&
+    photo.width * photo.height * 6 <= maxLinearBytes && Math.max(photo.width, photo.height) <= 16384
+}
+
+export function usefulRegion(photo: Photo, view: PixelWindow, linear = false, resident = false) {
   const pixels = photo.width * photo.height
   if (pixels < 6_000_000 || (!linear && directPreview(photo)) || !pointwise(photo)) return
-  const area = detailRegion(view, photo)
-  // Match the export GPU threshold, even for a narrow window. A large
-  // viewport is cheaper to serve from a single complete edited frame.
-  const size = area.w * area.h
-  if (size >= 100_000 && size <= 8_000_000 && size < pixels / 2) return area
+  // A 4K physical viewport already exceeds 8 MP. Shrink only the margin;
+  // never subsample the visible pixels or drop the coverage test's two pixels.
+  const warm = linear && resident && linearRaw(photo)
+  for (const pad of warm ? [320, 128, 64, 16, 2] : [320]) {
+    const area = detailRegion(view, photo, pad)
+    const size = area.w * area.h
+    if (size >= 100_000 && size <= (warm ? residentRegion : automaticRegion) && size < pixels / 2)
+      return area
+  }
 }
 
 export function limitsDetail(device?: Device) {
@@ -48,10 +62,11 @@ export function limitsDetail(device?: Device) {
 }
 
 export async function previewPlan(
-  photo: Size & Partial<Pick<Photo, 'edit' | 'sample'>>,
+  photo: Candidate,
   device: Device | undefined,
   browserGiB?: number,
   regionPixels?: number,
+  resident = false,
 ): Promise<'full' | 'region' | false> {
   const bg = photo.edit?.background
   const master = bg?.mode === 'image' ? bg.image?.master : undefined
@@ -60,11 +75,19 @@ export async function previewPlan(
     if (layer.visible && layer.opacity && layer.master)
       pixels = Math.max(pixels, layer.master.width * layer.master.height)
   }
-  if (limitsDetail(device) || !canComposite(photo) || pixels > 48_000_000 || !(pixels > 0)) return false
+  if (limitsDetail(device) || !(pixels > 0)) return false
   const input = photo.edit && { edit: photo.edit, sample: photo.sample }
   const area = regionPixels && input && pointwise(input) ? regionPixels : 0
   if (regionPixels !== undefined && (!Number.isSafeInteger(regionPixels) || regionPixels <= 0 ||
-      regionPixels > 8_000_000 || regionPixels >= pixels / 2)) return false
+      regionPixels > residentRegion || regionPixels >= pixels / 2)) return false
+  if (regionPixels !== undefined && needsResidentRegion(photo, regionPixels)) {
+    // No master, fallback decode or idle whole-image upgrade. Retain the
+    // full sensor reservation used by withPrecisionBudget even for a crop.
+    if (!device || !resident || !linearRaw(photo) || area < 100_000) return false
+    const memory = await device.previewMemory()
+    return memory.ramGiB >= 14 && previewHeadroom(memory, pixels * 48 + area * 32 + 256 * 1024 ** 2) > 0 && 'region'
+  }
+  if (!canComposite(photo) || pixels > automaticPixels) return false
   if (!device) return pixels <= (browserGiB && browserGiB < 8 ? 12_000_000 : 25_000_000) && (area ? 'region' : 'full')
   const memory = await device.previewMemory()
   const { ramGiB } = memory

@@ -1,3 +1,4 @@
+import { workingEdge, windowDemand } from '../displayDemand'
 import { effectBudget } from '../previewMemory'
 import { rasters } from '../rasterBudget'
 import { sameEdit } from '../../core/equality'
@@ -26,7 +27,7 @@ export type Preview = {
   adapter?: string
 }
 type Bitmaps = { retained?: number; original?: ImageBitmap; edited: ImageBitmap; backend: PrecisionBackend }
-type Request = Pick<Preview, 'edit' | 'draft' | 'hardware' | 'adapter'>
+type Request = Pick<Preview, 'edit' | 'draft' | 'hardware' | 'adapter'> & { display?: number }
 type InFlight = { key: string; draft: boolean; noise?: ReturnType<typeof connectNoise>; cancelled?: boolean }
 type OnError = (error: unknown, noiseKey?: string) => void
 
@@ -156,6 +157,7 @@ export class PrecisionWorkspace {
       const { cache, memory, draft } = await budgetFor(photo)
       signal.throwIfAborted()
       recent.sample(memory)
+      if (memory) this.pressure(memory, 0, false)
       this.edge = hit.display.edge
       this.draftEdge = draft
       this.paused = pixelsInMemory
@@ -168,7 +170,8 @@ export class PrecisionWorkspace {
       prior?.display?.proxy.cancel?.()
       await withPrecisionBudget(photo, signal, async ({ cache, edge, draft, memory }) => {
         recent.sample(memory)
-        this.edge = edge
+        this.edge = memory ? workingEdge(edge, windowDemand(), width, height,
+          !!desktop?.limitDetail || (!!desktop?.compact && desktop.memoryProfile !== 'auto'), memory) : edge
         this.draftEdge = draft
         if (!hit?.source) onRead?.()
         const input = hit?.source ? { source: hit.source, revision: hit.revision } :
@@ -178,7 +181,7 @@ export class PrecisionWorkspace {
         this.worker = new PreviewWorker()
         if (memory) this.pressure(memory, 0, false)
         const loaded = await this.request<{ original?: RawLinearFrame; noise: NoiseMeasurement }>({
-          source: input.source, width, height, edge, draft, retain: cache && !!revision,
+          source: input.source, width, height, edge: this.edge, draft, retain: cache && !!revision,
         })
         signal.throwIfAborted()
         original = loaded.original
@@ -189,7 +192,7 @@ export class PrecisionWorkspace {
     this.pending = undefined
     const pixels = (side: number) => width * height * Math.min(1, side / Math.max(width, height)) ** 2
     this.proxyBytes = pixelsInMemory?.stable.data.byteLength ?? Math.ceil(6 * pixels(this.edge))
-    this.releaseProxy = rasters.retain(this.proxyBytes + Math.ceil(6 * pixels(this.draftEdge)))
+    this.releaseProxy = rasters.retain(this.proxyBytes * 2)
     if (pixelsInMemory?.denoised) this.releaseNoise = rasters.retain(pixelsInMemory.denoised.input.data.byteLength)
     if (photo.raw && revision) {
       this.revision = revision
@@ -248,8 +251,8 @@ export class PrecisionWorkspace {
     })
   }
 
-  render(edit: Edit, draft: boolean, hardware: boolean, adapter?: string) {
-    this.next = { edit, draft, hardware, adapter }
+  render(edit: Edit, draft: boolean, hardware: boolean, adapter?: string, display?: number) {
+    this.next = { edit, draft, hardware, adapter, display }
     const current = this.active
     // A history jump can remove or replace the model. Colour-only changes
     // share an in-flight pass, just as they share a completed denoise.
@@ -278,7 +281,8 @@ export class PrecisionWorkspace {
     // neither clone its bitmap into the worker nor reprocess the photograph.
     const previewEdit = (edit: Edit) => ({ ...edit, layers: undefined, crop: null })
     const edit = previewEdit(job.edit)
-    if (last && last.draft === job.draft && last.hardware === job.hardware && last.adapter === job.adapter &&
+    if (last && (!job.draft || Math.max(last.processed.width, last.processed.height) >= (job.display ?? 0)) &&
+      last.draft === job.draft && last.hardware === job.hardware && last.adapter === job.adapter &&
       (last.edit === job.edit || sameEdit(previewEdit(last.edit), edit))) {
       this.last = { ...last, ...job }
       this.onFrame(this.last)

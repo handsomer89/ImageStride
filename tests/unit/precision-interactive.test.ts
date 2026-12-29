@@ -88,3 +88,18 @@ test('结束交互后清除去噪草稿，保留已完成的稳定推理', async
     port2.close()
   }
 })
+
+test('slow CPU and WebGPU gestures never drop below the requested display or decimate a previous draft', () => {
+  const edit = blank(), policy = interactivePreview(stable, 512, 3072)
+  const a = policy.select(edit, false, 1472)
+  assert.deepEqual(a, makeProxy(stable, 1472))
+  assert.equal(policy.select(edit, false, 1408), a)
+  const b = policy.select(edit, false, 1920)
+  assert.deepEqual(b, makeProxy(stable, 1920))
+  assert.equal(policy.select(edit, false, 3840), stable)
+  policy.finish()
+  policy.record(true, stable, true, 125)
+  assert.equal(policy.select(edit, true, 2048).width, 2048)
+  policy.finish()
+  assert.equal(policy.select(edit, true, 2048), stable)
+})
