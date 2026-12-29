@@ -74,6 +74,28 @@ function projectBridge(catalog, dialog, win, shell) {
         await catalog.backup(id, /\.isproject$/i.test(result.filePath) ? result.filePath : result.filePath + '.isproject')
         return { backedUp: true }
       }
+      case 'copies': {
+        const copies = catalog.copies()
+        for (const [i, { file, token }] of copies.entries()) {
+          const safe = catalog.checkCopy(token)
+          const buttons = [tr('取消')]
+          const reveal = require('../originals/relocate.cjs').localPath(file) && fs.existsSync(file)
+            ? buttons.push(tr('显示位置')) - 1 : -1
+          if (i + 1 < copies.length) buttons.push(tr('下一份'))
+          const discard = safe ? buttons.push(tr('永久删除副本')) - 1 : -1
+          const { response } = await dialog.showMessageBox(win, {
+            type: safe ? 'warning' : 'info', buttons, cancelId: 0, defaultId: 0, noLink: true,
+            message: tr('旧迁移副本 · {0} / {1}', i + 1, copies.length),
+            detail: [file, safe ? tr('删除这份未完成迁移留下的副本？当前项目和原片将保留。')
+              : tr('无法确认副本可安全删除，已保留记录。')].join('\n'),
+          })
+          if (response <= 0) break
+          if (response === reveal) { shell.showItemInFolder(file); break }
+          if (response === discard && !catalog.checkCopy(token, true))
+            await dialog.showMessageBox(win, { type: 'info', message: tr('无法确认副本可安全删除，已保留记录。') })
+        }
+        break
+      }
       case 'release':
         if (!await confirm(tr('释放旧库空间？'), tr('将再次验证所有迁移项目，然后永久移除旧库中的项目副本。独立文件、原片和个人预设将保留。'), '释放旧库空间')) return
         catalog.release()

@@ -262,6 +262,22 @@ function validate(value: unknown): Preset {
   return p as Preset
 }
 
+// Local-only attribution and library IDs are not exchange fields. Preview
+// data is optional and checked separately, only when the shelf displays it.
+export function checkStoredPreset(preset: Preset) {
+  requireValue(!!preset && typeof preset === 'object' && !Array.isArray(preset))
+  requireValue(preset.keywords === undefined ||
+    (Array.isArray(preset.keywords) && preset.keywords.every(key => typeof key === 'string')))
+  const { hubCode, preview: _preview, ...recipe } = preset
+  requireValue(hubCode === undefined || typeof hubCode === 'string')
+  if (recipe.lut) {
+    const { libraryId, ...lut } = recipe.lut
+    requireValue(libraryId === undefined || typeof libraryId === 'string')
+    recipe.lut = lut
+  }
+  validate(recipe)
+}
+
 export function serializePreset(preset: Preset) {
   const { hubCode: _localCode, ...clean } = preset
   if (preset.lut) {

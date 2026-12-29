@@ -12,6 +12,8 @@ import { expandTransfer } from '../../desktop/asset-fields.mjs'
 import { adopt } from '../../desktop/generation/service.cjs'
 import { openLibrary } from '../../desktop/library.cjs'
 import { openWorkspace } from '../../desktop/projects/workspace.cjs'
+import { parseCube } from '../../src/engine/lut.ts'
+import { createAssetSession } from '../../src/platform/assets.ts'
 import { chooseOriginal } from '../fixtures/relocation.ts'
 
 const raw = { rawExtensions: [] }
@@ -19,7 +21,8 @@ const digest = (data: Uint8Array) => createHash('sha256').update(data).digest('h
 const image = (red: number) => PNG.sync.write({ width: 1, height: 1, data: Buffer.from([red, 13, 43, 170]) })
 const original = image(21), generated = image(67), master = image(123), preview = image(200)
 const thumb = 'data:image/png;base64,' + preview.toString('base64')
-const presets = [{ name: '个人配方', values: { exposure: 0.1 }, lut: { data: 'private-LUT' },
+const privateLut = parseCube('LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1', 'sea.cube')
+const presets = [{ name: '个人配方', values: { exposure: 0.1 }, lut: privateLut,
   preview: { before: thumb, after: thumb } }]
 
 function query(file: string, sql: string) {
@@ -102,7 +105,7 @@ test('旧库拆出多个项目后原片离线仍保留编辑和缩略图，母�
   assert.equal(query(index, 'SELECT * FROM photos').length, 3)
   for (const project of [one, two]) {
     assert.equal(query(project, 'SELECT content FROM catalog_presets_v2')[0].content, '[]')
-    assert.ok(query(project, 'SELECT payload FROM edit_assets').every(row => row.payload !== 'private-LUT'))
+    assert.ok(query(project, 'SELECT payload FROM edit_assets').every(row => row.payload !== privateLut.data))
     assert.equal(digest(query(project, 'SELECT png FROM layer_masters_v1')[0].png as Uint8Array), ref.id)
   }
   assert.equal(query(one, 'SELECT * FROM project_png_v1').length, 0)
@@ -559,11 +562,11 @@ test('旧库任一预设素材损坏或提交前项目被替换都不发布半�
   await seed()
   const db = new DatabaseSync(index)
   const damage = db.prepare('UPDATE edit_assets SET payload=? WHERE payload=?')
-  assert.equal(damage.run('bad', 'private-LUT').changes, 1)
+  assert.equal(damage.run('bad', privateLut.data).changes, 1)
   const ws = open()
   await assert.rejects(ws.upgrade())
   assert.equal(query(index, 'SELECT * FROM project_index_v1').length, 0)
-  damage.run('private-LUT', 'bad')
+  damage.run(privateLut.data, 'bad')
   db.close()
   await assert.rejects(ws.split(done => {
     if (done === 2) {
@@ -661,4 +664,149 @@ test('进程在首个项目验证后退出，重启复用已验证文件且只�
   assert.equal(digest(await readFile(file)), before)
   assert.equal(again.loadTransfer().projects.length, 2)
   assert.equal(query(index, 'SELECT * FROM photos').length, 3)
+})
+
+test('损坏的预览可降级，损坏的配方和 LUT 隔离，增量及整库保存均保留隐藏记录', async t => {
+  const { open, close, file, index } = await fixture(t)
+  const ws = open()
+  const [source] = await ws.scan([file])
+  const draft = ws.suggest(source.id)
+  const { active } = await ws.createDraft(draft.name, [{ ...source, thumb, edit: { lut: privateLut } }])
+  const path = ws.find(active).file
+  const packet = ws.loadTransfer()
+  const healthy = { name: '健康', values: { exposure: 1 } }
+  packet.presets = [presets[0], { ...healthy, preview: presets[0].preview },
+    { ...healthy, name: '参数' }, { ...healthy, name: '记录' }, { ...healthy, name: '末尾' }]
+  await ws.saveTransfer(packet)
+  await close(ws)
+  const db = new DatabaseSync(index)
+  db.prepare('UPDATE global_assets_v1 SET payload=? WHERE payload=?').run('bad LUT', privateLut.data)
+  db.prepare('UPDATE global_assets_v1 SET payload=? WHERE payload=?').run('bad thumbnail', thumb)
+  db.exec(`UPDATE global_presets_v1 SET content=json_set(content,'$.values.exposure',999) WHERE position=2;
+    UPDATE global_presets_v1 SET content='{' WHERE position=3`)
+  db.close()
+  const hidden = () => query(index, 'SELECT * FROM global_presets_v1 LEFT JOIN global_use_v1 USING(position) WHERE position IN (0,2,3)')
+  const before = hidden()
+  const next = open()
+  const data = await next.open(path, undefined, '')
+  assert.equal(data.projectFiles.presetStatus, 'partial')
+  assert.deepEqual(data.presets, [healthy, packet.presets[4]])
+  assert.deepEqual(data.presetAssets, [])
+  assert.deepEqual(expandTransfer(data).projects[0].photos[0].edit.lut, privateLut)
+  const session = createAssetSession(true)
+  const current = session.restore({ active: '', projects: [], presets: data.presets, revisionV2: data.presetRevision })
+  const renamed = { ...healthy, name: '改名' }
+  for (const items of [[renamed, current.presets[1]], [renamed], [healthy, renamed]])
+    await session.save({ ...current, presets: items }, assert.fail, next.savePresets)
+  assert.deepEqual(next.loadTransfer().presets, [healthy, renamed])
+  const full = next.loadTransfer()
+  full.projects[0].photos[0].edit.values = { exposure: 0.75 }
+  full.presets = [renamed]
+  await next.saveTransfer(full)
+  await close(next)
+  const reopened = await open().open(path)
+  assert.deepEqual(reopened.presets, [renamed])
+  assert.deepEqual(expandTransfer(reopened).projects[0].photos[0].edit, { lut: privateLut, values: { exposure: 0.75 } })
+  assert.deepEqual(hidden(), before)
+  assert.equal(query(index, "SELECT * FROM global_assets_v1 WHERE payload='bad LUT'").length, 1)
+})
+
+test('预设元数据和整个全局库不可读时仍可直接打开、保存项目，不重建损坏库', async t => {
+  const { open, close, index } = await fixture(t)
+  const ws = open()
+  ws.suggest(undefined, '正常')
+  const { active } = await ws.createDraft('正常', [])
+  const path = ws.find(active).file
+  await close(ws)
+  const db = new DatabaseSync(index)
+  db.exec("UPDATE workspace_v1 SET settings='bad JSON'")
+  db.close()
+  for (const temporary of [false, true]) {
+    if (temporary) await writeFile(index, 'invalid SQLite')
+    const next = open()
+    assert.equal(next.info().temporary, temporary)
+    const data = await next.open(path)
+    assert.equal(data.projectFiles.presetStatus, 'unavailable')
+    assert.equal(data.projects[0].name, temporary ? '改名' : '正常')
+    data.projects[0].name = temporary ? '再次保存' : '改名'
+    await next.saveTransfer(data)
+    await close(next)
+    if (!temporary) assert.equal(query(index, 'SELECT settings FROM workspace_v1')[0].settings, 'bad JSON')
+  }
+  assert.equal((await open().open(path)).projects[0].name, '再次保存')
+  assert.equal(await readFile(index, 'utf8'), 'invalid SQLite')
+})
+
+for (const state of ['未改变', '用户修改', '同内容替换']) test('迁移重试后复核旧副本 · ' + state, async t => {
+  const { seed, open, close, index, file } = await fixture(t)
+  const { png } = await seed()
+  let ws = open()
+  await rename(png, png + '.offline')
+  await assert.rejects(ws.upgrade())
+  const partial = join(ws.info().directory, '相册.isproject')
+  await ws.openLegacy('a')
+  const legacy = ws.loadTransfer()
+  legacy.projects[0].name = '改过的旧项目'
+  await ws.saveTransfer(legacy)
+  await close(ws)
+  await rename(png + '.offline', png)
+  if (state === '用户修改') {
+    const edited = new DatabaseSync(partial)
+    edited.exec("UPDATE catalog SET content=json_set(content, '$.projects[0].name', '独立修改')")
+    edited.close()
+  }
+  const prior = digest(await readFile(partial))
+  ws = open()
+  await ws.split()
+  assert.equal(ws.find('a').name, '改过的旧项目')
+  assert.ok(ws.info().archive && ws.info().migrationCopies)
+  assert.equal(ws.summaries().filter(p => p.id === 'a').length, 1)
+  assert.equal(query(index, 'SELECT * FROM photos').length, 3)
+  await close(ws)
+  ws = open()
+  await ws.upgrade(assert.fail)
+  const [copy] = ws.copies()
+  assert.equal(copy.file, partial)
+  assert.equal(ws.checkCopy(copy.token), state !== '用户修改')
+  const changed = state !== '未改变'
+  if (state === '同内容替换') {
+    await rename(partial, partial + '.bak')
+    await writeFile(partial, await readFile(partial + '.bak'))
+  }
+  const guard = lock(partial)
+  try { assert.equal(ws.checkCopy(copy.token, true), false) } finally { guard.release() }
+  assert.equal(digest(await readFile(partial)), prior)
+  ws.release()
+  assert.ok(ws.info().migrationCopies)
+  assert.equal(ws.checkCopy(copy.token, true), !changed)
+  if (changed) assert.equal(digest(await readFile(partial)), prior)
+  else await assert.rejects(readFile(partial), { code: 'ENOENT' })
+  assert.equal(ws.info().migrationCopies, changed)
+  assert.deepEqual(await readFile(file), original)
+  assert.equal((await ws.open(ws.find('a').file)).active, 'a')
+})
+
+test('内联全局预设转成分行存储时保留坏参数，健康预设仍可保存并重开', async t => {
+  const { index, open, close } = await fixture(t)
+  const ws = open()
+  ws.suggest(undefined, '内联')
+  const { active } = await ws.createDraft('内联', [])
+  const path = ws.find(active).file
+  await close(ws)
+  const bad = { name: '异常', values: { exposure: 'bad' } }
+  const usable = { name: '缺一张预览', values: { contrast: 5 } }
+  const db = new DatabaseSync(index)
+  db.prepare('UPDATE workspace_v1 SET settings=?').run(JSON.stringify({
+    presets: [bad, ...presets, { ...usable, preview: { before: thumb } }], presetEdition: 2,
+  }))
+  db.close()
+  const next = open()
+  const data = await next.open(path)
+  assert.deepEqual(data.presets, [...presets, usable])
+  assert.equal(data.projectFiles.presetStatus, 'partial')
+  data.presets = []
+  await next.saveTransfer(data)
+  await close(next)
+  assert.deepEqual((await open().open(path)).presets, [])
+  assert.equal(query(index, 'SELECT content FROM global_presets_v1')[0].content, JSON.stringify(bad))
 })

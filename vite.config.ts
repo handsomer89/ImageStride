@@ -14,9 +14,9 @@ export default defineConfig({
       name: 'imagestride-project-stats',
       apply: (_, env) => env.mode === 'desktop',
       async writeBundle({ dir }) {
-        // Bundle just the editor's actual edit predicate for Electron's main process.
+        // Share the editor’s edit predicate and recipe checks for Electron's main process.
         await build({
-          stdin: { contents: "export { blank, modified } from './src/core/model.ts'", resolveDir: process.cwd() },
+          stdin: { contents: "export { blank, modified } from './src/core/model.ts'; export { checkStoredPreset } from './src/core/presetFiles.ts'", resolveDir: process.cwd() },
           outfile: join(dir!, 'modified.cjs'), platform: 'node', bundle: true, minify: true,
         })
       },

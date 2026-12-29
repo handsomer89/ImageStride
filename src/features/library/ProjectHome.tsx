@@ -46,7 +46,7 @@ import {
 } from './homeProjects'
 import './home.css'
 
-export type ProjectAction = 'example' | 'open' | 'directory' | 'migrate' | 'release' | 'locate' | 'reveal' | 'backup' | 'forget'
+export type ProjectAction = 'example' | 'open' | 'directory' | 'migrate' | 'copies' | 'release' | 'locate' | 'reveal' | 'backup' | 'forget'
 
 type HomeProps = {
   fileAction?: (action: ProjectAction, id?: string) => void
@@ -156,7 +156,7 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onSe
   })
   const items = findProjects(available, query, state, order, projectTitle, locale() === 'en-US' ? englishOrder : undefined)
 
-  const example = manage && view === 'local' && !query.trim() && state === 'all' &&
+  const example = manage && !files?.temporary && view === 'local' && !query.trim() && state === 'all' &&
     !library.projects.some(p => p.id === 'demo')
   function resetSearch() {
     setQuery('')
@@ -264,6 +264,12 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onSe
               {tr('迁移旧项目')}
             </button>
           </>
+        )}
+        {manage && files?.migrationCopies && (
+          <button onClick={() => manage('copies')}>
+            <DatabaseBackup size={17} />
+            {tr('旧迁移副本')}
+          </button>
         )}
         {manage && files?.archive && (
           <button onClick={() => manage('release')}>
@@ -518,7 +524,8 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onSe
         </div>
         {!items.length && !example && (
           <div className="muted-note home-empty">
-            <span>{deleted && !query.trim() && state === 'all' ? tr('回收站为空') : tr('没有匹配的项目')}</span>
+            <span>{files?.temporary && !library.projects.length ? tr('本机项目列表暂不可用，请直接打开项目文件')
+              : deleted && !query.trim() && state === 'all' ? tr('回收站为空') : tr('没有匹配的项目')}</span>
             {(query || state !== 'all') && <button onClick={resetSearch}>{tr('清除筛选')}</button>}
           </div>
         )}

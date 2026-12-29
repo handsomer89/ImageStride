@@ -50,15 +50,16 @@ async function persist(library: Library) {
   if (!library.projectFiles || library.projectFiles.legacy || !desktop.saveDelta)
     return assets.save(library, desktop.save, desktop.saveDelta)
   const current = documentOf(library)
-  if (savedPresets !== library.presets && desktop.savePresets) {
+  if (current.projects[0] !== savedProject) {
+    await assets.save(current, desktop.save, desktop.saveDelta)
+    savedProject = current.projects[0]
+  }
+  if (library.projectFiles.presetStatus !== 'unavailable' && savedPresets !== library.presets && desktop.savePresets) {
     const save = desktop.savePresets
     await globals.save({ active: '', projects: [], presets: library.presets, presetEdition: library.presetEdition },
       desktop.save, async change => (presetRevision = await save(change)))
     savedPresets = library.presets
   }
-  if (current.projects[0] === savedProject) return
-  await assets.save(current, desktop.save, desktop.saveDelta)
-  savedProject = current.projects[0]
 }
 
 const queue = createSaveQueue(
@@ -72,7 +73,7 @@ export async function loadLibrary() {
 }
 
 export function seedPresets(initial: Library) {
-  if (!initial.projectFiles?.standby && initial.presetEdition !== 2) {
+  if (!initial.projectFiles?.standby && !initial.projectFiles?.presetStatus && initial.presetEdition !== 2) {
     const seeded = initializePresets(initial, readShelf(localStorage.getItem(shelfKey), initial.presets))
     initial = seeded.library
     try {

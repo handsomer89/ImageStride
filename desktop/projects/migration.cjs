@@ -6,7 +6,7 @@ const { randomUUID, createHash } = require('node:crypto')
 const { readCatalog, createRows } = require('../catalog-rows.cjs')
 const { mapAssets, isAssetId, assetId, expandTransfer } = require('../asset-fields.mjs')
 const { legacyPNG, digest } = require('./generated.cjs')
-const { ensure, existing, identity, reserve, verify, openProject } = require('./format.cjs')
+const { ensure, existing, identity, reserve, verify, openProject, lock } = require('./format.cjs')
 
 function transaction(db, work) {
   db.exec('BEGIN IMMEDIATE')
@@ -122,6 +122,51 @@ function copyRows(source, target, project, profile) {
   })
 }
 
+function stamp(file) {
+  const stat = fs.lstatSync(file, { bigint: true })
+  ensure(stat.isFile() && stat.nlink === 1n)
+  return [stat.dev, stat.ino, stat.birthtimeNs, stat.ctimeNs, stat.mtimeNs, stat.size].join('/')
+}
+
+// Replacing the plan and retaining its previous receipt are one index commit.
+// Receipts outlive archive release. Only a stamped, verified output can be removed.
+function retire(index, id) {
+  index.prepare('INSERT INTO migration_copies_v1 SELECT * FROM migration_v1 WHERE id=?').run(id)
+  index.prepare('DELETE FROM migration_v1 WHERE id=?').run(id)
+}
+
+function checkCopy(index, token, remove = false) {
+  let guard, db
+  try {
+    const row = index.prepare('SELECT * FROM migration_copies_v1 WHERE token=?').get(token)
+    const expected = JSON.parse(row.expected)
+    const latest = index.prepare('SELECT * FROM project_index_v1 WHERE id=?').get(row.id)
+    ensure(latest && latest.token !== token && latest.file !== row.file && stamp(row.file) === expected.stamp)
+    db = existing(latest.file, true)
+    ensure(identity(db).token === latest.token && verify(db).id === row.id)
+    db.close()
+    db = undefined
+    for (const suffix of ['.lock', '-journal', '-wal', '-shm'])
+      ensure(!fs.lstatSync(row.file + suffix, { throwIfNoEntry: false }))
+    guard = lock(row.file)
+    db = existing(row.file)
+    db.exec('BEGIN EXCLUSIVE')
+    const meta = identity(db)
+    ensure(meta.id === row.id && meta.token === token && meta.revision === expected.revision &&
+      fingerprint(db, verify(db)).full === expected.full)
+    db.close()
+    db = undefined
+    guard.assertCurrent()
+    ensure(stamp(row.file) === expected.stamp)
+    if (remove) {
+      fs.unlinkSync(row.file)
+      index.prepare('DELETE FROM migration_copies_v1 WHERE token=?').run(token)
+    }
+    return true
+  } catch { return false }
+  finally { db?.close(); guard?.release() }
+}
+
 async function migrate({ source, index, folder, destinations, progress, commit }) {
   const profile = path.dirname(index.location())
   const header = index.prepare('SELECT content FROM catalog WHERE id=1')
@@ -144,9 +189,15 @@ async function migrate({ source, index, folder, destinations, progress, commit }
     // A prior attempt may have committed the document but not the index.
     // Only reuse an independently verified, unchanged file from that attempt.
     let verified = false
-    if (plan && plan.expected === expected.full && fs.existsSync(plan.file)) {
+    if (plan && fs.existsSync(plan.file)) {
       let db
       try {
+        // Earlier versions only persisted the content hash before index publication.
+        if (plan.expected !== expected.full) {
+          const saved = JSON.parse(plan.expected)
+          ensure(saved.full === expected.full && stamp(plan.file) === saved.stamp)
+        }
+        ensure(!fs.lstatSync(plan.file + '.lock', { throwIfNoEntry: false }))
         db = existing(plan.file, true)
         const meta = identity(db)
         verified = meta.token === plan.token && expected.full === fingerprint(db, verify(db)).full
@@ -157,10 +208,14 @@ async function migrate({ source, index, folder, destinations, progress, commit }
     if (!verified) {
       const name = destinations.available(folder, project.name)
       plan = { file: destinations.filename(folder, name), token: randomUUID() }
-      index.prepare('INSERT OR REPLACE INTO migration_v1 VALUES(?,?,?,?)')
-        .run(project.id, plan.file, plan.token, expected.full)
-      const rollback = reserve(plan.file)
+      transaction(index, () => {
+        retire(index, project.id)
+        index.prepare('INSERT INTO migration_v1 VALUES(?,?,?,?)')
+          .run(project.id, plan.file, plan.token, expected.full)
+      })
+      let rollback
       try {
+        rollback = reserve(plan.file)
         const target = openProject(plan.file, { raw: { rawExtensions: [] } }, plan.token)
         try {
           copyRows(source, target, project, profile)
@@ -168,24 +223,28 @@ async function migrate({ source, index, folder, destinations, progress, commit }
           expected.revision = identity(target.db).revision
         } finally { await target.close() }
       } catch (error) {
-        rollback()
+        rollback?.()
+        if (!rollback || !fs.lstatSync(plan.file, { throwIfNoEntry: false }))
+          index.prepare('DELETE FROM migration_v1 WHERE token=?').run(plan.token)
         throw error
       }
     }
     const { edited, exported } = require('./stats.cjs').count(project.photos)
-    const stamp = fs.lstatSync(plan.file, { bigint: true })
-    projects.push({ ...plan, stamp, expected, edited, exported, id: project.id,
+    const signature = stamp(plan.file)
+    if (!verified) index.prepare('UPDATE migration_v1 SET expected=? WHERE token=?')
+      .run(JSON.stringify({ full: expected.full, revision: expected.revision, stamp: signature }), plan.token)
+    projects.push({ ...plan, signature, expected, edited, exported, id: project.id,
       name: project.name, count: project.photos.length, trashed: !!project.trashed })
     progress?.(projects.length, total)
     await new Promise(resolve => setImmediate(resolve))
   }
   transaction(index, () => {
     ensure(before === header.get().content && changes.get().data_version === version)
+    for (const { id } of index.prepare('SELECT id FROM migration_v1').all())
+      if (!ids.has(id)) retire(index, id)
     const save = index.prepare('UPDATE migration_v1 SET expected=? WHERE id=?')
     for (const row of projects) {
-      const now = fs.lstatSync(row.file, { bigint: true })
-      ensure(now.isFile() && now.nlink === 1n && ['dev', 'ino', 'birthtimeNs', 'size', 'mtimeNs']
-        .every(key => now[key] === row.stamp[key]))
+      ensure(stamp(row.file) === row.signature)
       save.run(JSON.stringify({ ...row.expected, header: headerDigest }), row.id)
     }
     commit(projects, globals, library.active)
@@ -228,4 +287,4 @@ function releaseArchive(index, rows, current, state) {
   index.exec("PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE); UPDATE workspace_v1 SET archive=NULL")
 }
 
-module.exports = { transaction, migrate, releaseArchive }
+module.exports = { transaction, migrate, releaseArchive, checkCopy }

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { openWorkspace } from '../../desktop/projects/workspace.cjs'
 import { createAssetSession } from '../../src/platform/assets.ts'
+import { parseCube } from '../../src/engine/lut.ts'
 import { blank } from '../../src/core/model.ts'
 
 test('500 张项目只写变化的行，切片不改缩略图，切项目不加载其他项目的图片和蒙版', async t => {
@@ -81,7 +82,8 @@ test('内联全局预设转换后只传并写变化行，共用素材去重，�
   const path = ws.find(active).file
   await ws.close()
 
-  const lut = { data: 'cube1.' + 'L'.repeat(65536), strength: 80 }
+  const lut = parseCube('LUT_3D_SIZE 20\n' + Array.from({ length: 8000 }, (_, i) =>
+    [i % 20, Math.floor(i / 20) % 20, Math.floor(i / 400)].map(x => x / 19).join(' ')).join('\n'), 'test.cube')
   const preview = { before: 'data:image/jpeg;base64,' + 'A'.repeat(4096),
     after: 'data:image/jpeg;base64,' + 'B'.repeat(4096) }
   const presets = Array.from({ length: 24 }, (_, i) => ({

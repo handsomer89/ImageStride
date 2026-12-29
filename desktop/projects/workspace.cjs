@@ -8,13 +8,33 @@ const { openLibrary } = require('../library.cjs')
 const { thumbnailBase } = require('../thumbnail-url.mjs')
 const { decode } = require('../thumbnails.cjs')
 const { createDestinations } = require('./destinations.cjs')
-const { transaction, migrate, releaseArchive } = require('./migration.cjs')
+const { transaction, migrate, releaseArchive, checkCopy } = require('./migration.cjs')
 const { ensure, identity, existing, openProject, reserve, copyProject, lock } = require('./format.cjs')
 
 function openWorkspace(layout, raw, compact, startup) {
-  const destinations = createDestinations(layout)
   const filename = path.join(layout.profile, 'library.sqlite3')
-  const db = new DatabaseSync(filename)
+  let db
+  try {
+    const file = fs.lstatSync(filename, { throwIfNoEntry: false })
+    ensure(!file || (file.isFile() && file.size))
+    db = new DatabaseSync(filename)
+    if (file) {
+      const tables = new Set(db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all().map(r => r.name))
+      ensure(tables.has('catalog') && tables.has('workspace_v1') === tables.has('project_index_v1'))
+      if (tables.has('workspace_v1')) ensure(db.prepare('SELECT 1 FROM workspace_v1 WHERE id=1').get())
+    }
+    return workspace(db, filename, layout, raw, compact, startup)
+  } catch {
+    db?.close()
+    // Project files remain writable even when the profile cannot be read.
+    // Never rebuild or replace the damaged index, even on a successful edit.
+    return workspace(new DatabaseSync(':memory:'), ':memory:', layout, raw, compact, startup)
+  }
+}
+
+function workspace(db, filename, layout, raw, compact, startup) {
+  const temporary = filename === ':memory:'
+  const destinations = createDestinations(layout)
   db.exec(`
     PRAGMA trusted_schema=OFF; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS workspace_v1(id INTEGER PRIMARY KEY CHECK(id=1),
@@ -24,6 +44,7 @@ function openWorkspace(layout, raw, compact, startup) {
       exported INTEGER NOT NULL, trashed INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS pending_stats_v1(id TEXT PRIMARY KEY REFERENCES project_index_v1 ON DELETE CASCADE,
       revision TEXT, name TEXT, count INTEGER, edited INTEGER, exported INTEGER);
+    CREATE TABLE IF NOT EXISTS migration_copies_v1(id TEXT, file TEXT, token TEXT PRIMARY KEY, expected TEXT);
     CREATE TABLE IF NOT EXISTS migration_v1(id TEXT PRIMARY KEY, file TEXT, token TEXT, expected TEXT);
   `)
   const state = () => db.prepare('SELECT active,directory,archive FROM workspace_v1').get()
@@ -89,7 +110,7 @@ function openWorkspace(layout, raw, compact, startup) {
         OR json_type(content,'$.revisionV2') IS NOT NULL ELSE 1 END`).get()
     // Keep the profile schema recognizable to previous installers. Never run
     // the legacy editor's master sweep against an existing catalog on startup.
-    if (!catalog) openLibrary(filename, raw, compact).close()
+    if (!catalog && !temporary) openLibrary(filename, raw, compact).close()
     const directory = old ? destinations.migrationDirectory() : destinations.defaultDirectory()
     if (old) {
       try { destinations.validate(directory, true) } catch {} // Report the actual target at migration.
@@ -97,11 +118,22 @@ function openWorkspace(layout, raw, compact, startup) {
     db.prepare('INSERT INTO workspace_v1 VALUES(1,NULL,?,?,?)')
       .run(directory, old ? 'legacy' : null, '{"presets":[]}')
   }
-  const presets = require('./presets.cjs').createPresets(db)
+  let presets
+  if (!temporary) {
+    try { presets = require('./presets.cjs').createPresets(db) } catch {} // Never replace an unreadable shelf.
+  }
+  function globalPresets(known) {
+    if (presets) {
+      try { return presets.load(known) } catch { presets = undefined }
+    }
+    return { presets: [] }
+  }
   const pendingMigration = archive => archive === 'legacy' || archive === 'retry'
   function info() {
     const { directory, archive, active } = state()
-    return { directory, standby, last: standby ? active : undefined,
+    const presetStatus = !presets ? 'unavailable' : presets.damaged ? 'partial' : undefined
+    return { directory, standby, presetStatus, temporary, last: standby ? active : undefined,
+      migrationCopies: !pendingMigration(archive) && !!db.prepare('SELECT 1 FROM migration_copies_v1 LIMIT 1').get(),
       legacy: pendingMigration(archive) && !current?.file, archive: !!archive && !pendingMigration(archive) }
   }
   // A legacy header already contains the project names, ordering and counts.
@@ -143,15 +175,16 @@ function openWorkspace(layout, raw, compact, startup) {
     } catch { return undefined }
     finally { src?.close() }
   }
-  function pack(packet, known, globals) {
+  function pack(packet, known) {
     if (!packet) return
+    const globals = current.file && globalPresets(known)
     const projectFiles = info()
     if (projectFiles.legacy) return { ...packet, projectFiles }
     const active = packet.projects[0]
     const projects = summaries()
     const position = entries().findIndex(row => row.id === active.id)
     projects.splice(position < 0 ? projects.length : position, 0, active)
-    return { ...packet, ...(globals ?? presets.load(known)), projects, projectFiles }
+    return { ...packet, ...globals, projects, projectFiles }
   }
   function loadTransfer(view, known) {
     if (standby) return { active: '', projects: summaries(), presets: [], projectFiles: info() }
@@ -200,9 +233,7 @@ function openWorkspace(layout, raw, compact, startup) {
   async function activate(target, snapshot, known) {
     const meta = identity(target.db)
     const prev = current
-    let globals
     try {
-      globals = presets.load(known)
       const row = find(meta.id)
       if (pendingMigration(state().archive)) ensure(!legacyRows().some(p => p.id === meta.id))
       if (exporting && exporting.owner !== target)
@@ -221,7 +252,7 @@ function openWorkspace(layout, raw, compact, startup) {
     target.activated()
     standby = false
     if (prev !== exporting?.owner) await Promise.resolve(prev.close()).catch(() => {})
-    return pack(snapshot, known, globals)
+    return pack(snapshot, known)
   }
   async function create(directory, project, known) {
     const folder = destinations.validate(directory)
@@ -256,7 +287,7 @@ function openWorkspace(layout, raw, compact, startup) {
     ensure(item && !item.summary && !item.trashed && change.deltaV2 === true)
     const prior = identity(current.db)
     ensure(prior.id === item.id && prior.revision === change.revision)
-    if (change.globals) transaction(db, () => presets.replace(change.globals))
+    if (presets && change.globals) transaction(db, () => presets.replace(change.globals))
     const totals = require('./stats.cjs').count(item.photos, !change.full && item.photos.length &&
       current.db.prepare('SELECT content FROM photo_edits_v2 WHERE id=?'))
     const finish = stageStats(prior, item.name, change.full ? item.photos.length : undefined, totals)
@@ -436,15 +467,18 @@ function openWorkspace(layout, raw, compact, startup) {
     exportOwner, recordExports,
     get proposedDirectory() { return draft?.directory },
     find, info, summaries, scan, suggest, directory, createDraft, example, open, openLegacy, update, backup, split, upgrade,
+    copies: () => db.prepare('SELECT token,file FROM migration_copies_v1 ORDER BY rowid').all(),
+    checkCopy: (token, remove) => info().migrationCopies && checkCopy(db, token, remove),
     release() {
       ensure(info().archive)
-      presets.load() // Recheck shared assets before discarding their archived copies.
+      presets.load(undefined, true) // Recheck shared assets before discarding their archived copies.
       releaseArchive(db, entries(), current, state().archive)
     },
     loadTransfer, thumbnail, saveDelta,
     savePresets(change) {
       ensure(current.file)
       current.assertCurrent()
+      ensure(presets)
       return presets.save(change)
     },
     async saveTransfer(packet) {

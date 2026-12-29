@@ -279,6 +279,11 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const [activeLayer, selectLayer] = useState('')
   const [showHome, setHome] = useState(false)
   const home = showHome || !!library.projectFiles?.standby
+  const presetStatus = library.projectFiles?.presetStatus
+  useEffect(() => {
+    if (!home && presetStatus) say(presetStatus === 'partial'
+      ? tr('部分预设或预览不可用，原记录已保留') : tr('个人预设暂不可用，项目可正常保存'))
+  }, [home, presetStatus, say])
   const [creation, setCreation] = useState<{
     name: string; directory: string; photos: Photo[]; finish: (result?: Library) => void
   }>()
@@ -1208,8 +1213,9 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                 : undefined,
           move: position,
         }
-  const looks = original && (
-    <Looks
+  const looks = original && (presetStatus === 'unavailable'
+    ? <div className="muted-note">{tr('个人预设暂不可用，项目可正常保存')}</div>
+    : <Looks
       frames={current && preview === current.edit && !draft && !overlay && !comparing && !looksJob.pending && !notice && !precisionPending && before && processed ? {before,after:processed} : undefined}
       onDismiss={quickLooks ? closeLooks : undefined}
       onOtherPaste={presetPasteEnabled ? pasteEffects : undefined}
@@ -1465,7 +1471,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         )}
       </div>
       <div className="sync-bar" inert={error}>
-        {!(quickLooks && looks) && (
+        {presetStatus !== 'unavailable' && !(quickLooks && looks) && (
           <button onClick={() => show('save')}>
             <BookImage size={15} />
             {tr('保存预设')}
