@@ -13,7 +13,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { parseArgs } from 'node:util'
 import { _electron } from '@playwright/test'
 import { PNG } from 'pngjs'
-import { acceptAgreement } from './accept-agreement.mjs'
+import { acceptAgreement, openTestProject } from './accept-agreement.mjs'
 import { root, openDevelop, expect } from './session.mjs'
 
 const { values } = parseArgs({ options: { single: { type: 'boolean' }, pair: { type: 'boolean' }, reverse: { type: 'boolean' } } })
@@ -310,6 +310,7 @@ async function run(mode, index) {
     }, photos)
     await page.setViewportSize({ width: 1440, height: 900 })
     assert.ok(await acceptAgreement(page, app))
+    await openTestProject(page)
     const active = page.locator('.fs-rail .fs-item[data-current=true]')
     const editor = page.locator('.isv-meta span').first()
     const settled = () => expect(page.locator('.head-right .local')).toHaveText('已保存到本机')

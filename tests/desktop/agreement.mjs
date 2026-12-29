@@ -7,7 +7,7 @@ import { join, relative, resolve } from 'node:path'
 import { _electron } from '@playwright/test'
 import { PNG } from 'pngjs'
 import { termsAt } from '../../desktop/agreement.cjs'
-import { acceptAgreement, agreementURL } from './accept-agreement.mjs'
+import { acceptAgreement, openTestProject, agreementURL } from './accept-agreement.mjs'
 import { root, expect } from './session.mjs'
 
 const local = join(root, '.local')
@@ -149,6 +149,11 @@ async function run(stage) {
       await page.waitForURL('stride://editor/index.html')
       assert.equal(await acceptAgreement(page, app), false)
     }
+    if (stage === 'accept') {
+      const create = page.getByRole('dialog', { name: '新建项目' })
+      await expect(create.getByLabel('项目名称')).toHaveValue('queued')
+      await create.getByRole('button', { name: '创建项目' }).click()
+    } else await openTestProject(page)
     await expect(page.locator('.isv-meta')).toContainText('queued.png')
     // Compact layouts hide the status label while retaining its live text.
     await expect(page.getByText('已保存到本机', { exact: true })).toBeAttached()

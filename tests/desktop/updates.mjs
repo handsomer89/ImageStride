@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron, expect as baseExpect } from '@playwright/test'
-import { acceptAgreement } from './accept-agreement.mjs'
+import { acceptAgreement, openTestProject } from './accept-agreement.mjs'
 
 const expect = baseExpect.configure({ timeout: 15000 })
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -29,6 +29,7 @@ async function launch(profile, kind, test) {
     const errors = []
     page.on('pageerror', (error) => errors.push(error.message))
     await acceptAgreement(page, app)
+    await openTestProject(page)
     page.setDefaultTimeout(15000)
     await page.locator('.is-settings').waitFor()
     await test({

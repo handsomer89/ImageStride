@@ -47,9 +47,9 @@ function remaining() {
 }
 
 let expected
-await session(ctx, async ({ app, page, btn, choose, screenshot, digest, openDevelop }) => {
+await session({ ...ctx, startAtHome: true }, async ({ app, page, btn, choose, screenshot, digest, openDevelop }) => {
   const home = page.locator('.project-home')
-  await page.locator('.home-button').click()
+  await expect(home.locator('article')).toHaveCount(2)
   await choose([directory])
   await btn('默认项目目录', home).click()
   await expect(btn('默认项目目录', home)).toHaveAttribute('title', directory)
@@ -94,7 +94,7 @@ const moved = directory + '-moved'
 await rename(directory, moved)
 await session({ ...ctx, startAtHome: true }, async ({ page, digest, choose, btn, screenshot }) => {
   const home = page.locator('.project-home')
-  await expect(home.locator('article')).toHaveCount(2)
+  await expect(home.getByText('项目文件缺失', { exact: true })).toHaveCount(2)
   await expect(btn('返回修图', home)).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(home).toBeVisible()

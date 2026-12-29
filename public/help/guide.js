@@ -5,7 +5,7 @@ window.ImageStrideHelp = [
     group: '开始使用',
     title: '从导入到第一张成片',
     html: `
-      <p>第一次打开 ImageStride，可以直接用「夏日原野」练习。选中一张照片，试一款预设，再把成片另存到新文件夹。这个练习无需下载模型。</p>
+      <p>第一次使用 ImageStride，在项目主页点「夏日原野」创建练习项目。选中一张照片，试一款预设，再把成片另存到新文件夹。这个练习无需下载模型。</p>
       <figure>
         <button id="enlarge" aria-label="放大工作区示例图" aria-haspopup="dialog">
           <img src="workspace.png" alt="标准布局示例。左边是工具栏，中间是画布，下方是胶片条，右边展开白平衡与光线参数。" width="2560" height="1440">
@@ -49,7 +49,7 @@ window.ImageStrideHelp = [
       </table>
       <h3>Linux 和 Mac 源码版</h3>
       <p>Linux x64 AppImage 与 Apple Silicon DMG 尚未正式发布。只运行来自可信来源并经核对的包。Linux 只给自己的 AppImage 增加执行权限。系统缺少 FUSE 或限制沙盒时请联系管理员，不要关闭沙盒。Mac 将应用复制到「应用程序」，系统拦截时不要绕过保护。</p>
-      <p>首次同意协议后，打开「常用模型」。可选轻量模型或精细模型查看清单和容量，确认后下载。点「暂不下载」可直接修图。两档都不按内存预选，之后可在设置更改。</p>
+      <p>首次同意协议后，打开「常用模型」。可选轻量模型或精细模型查看清单和容量，确认后下载。点「暂不下载」可跳过下载。两档都不按内存预选，之后可在设置更改。</p>
       <p>Mac 可在访达中用 ImageStride 打开照片。Linux 可从文件管理器拖入。文件名大小写可能影响原片定位。高分屏请按系统缩放调整可用窗口空间。</p>
       <h3>按工作负载选择</h3>
       <dl>
@@ -138,13 +138,13 @@ window.ImageStrideHelp = [
     group: '项目与选片',
     title: '本地项目与回收站',
     html: `
-      <p>桌面版的每个项目都有一个 <code>.isproject</code> 文件。普通原片留在原位置。点顶栏小房子回到主页。<a href="#projects-english" lang="en">Project files in English</a></p>
+      <p>桌面版启动后进入项目主页，不会自动打开上次的项目。第一次用样片练习时，点「夏日原野」才会创建示例项目。<a href="#projects-english" lang="en">Project files in English</a></p>
       <h3>创建和继续编辑</h3>
       <ol>
         <li>在主页<a href="#import">导入或拖入照片、文件夹</a>。在「新建项目」中检查名称，点保存位置可改选文件夹，再点「创建项目」。取消或整批照片都无法读取时，不会创建空文件。</li>
         <li>想先建空项目，点「新建项目」或在主页按 <kbd>Ctrl+N</kbd>。在修图界面导入或拖入照片、文件夹会追加到当前项目，保存位置不变。</li>
-        <li>点封面继续编辑，或用「打开项目文件」选择 <code>.isproject</code>。点卡片上的铅笔修改项目名，按回车确认或按 <kbd>Esc</kbd> 放弃。</li>
-        <li>点卡片上的「…」可显示项目位置或备份项目。文件移动后用「定位项目文件」重新关联。<a href="#storage">迁移旧库、备份和找回原片</a>。</li>
+        <li>点封面或「打开项目文件」进入修图。也可在文件管理器里双击已关联的 <code>.isproject</code> 直接打开该项目。点编辑器顶栏的项目名快速切换，点小房子返回主页。</li>
+        <li>点卡片上的铅笔修改项目名，按回车确认或按 <kbd>Esc</kbd> 放弃。点「…」可显示位置、备份项目或<a href="#missing-project">定位缺失的项目文件</a>。</li>
       </ol>
       <h3>项目名称与保存位置</h3>
       <ul>
@@ -157,18 +157,19 @@ window.ImageStrideHelp = [
       <p>「本地项目」默认把当前项目放在前面。「最近打开」只列出本机有访问记录的项目，最多保留 20 条记录。主页按 <kbd>Ctrl+F</kbd> 搜项目名，空格分开的词要同时匹配。结果只剩一个可打开项目时，按回车进入。按 <kbd>Esc</kbd> 先清除搜索与筛选。</p>
       <p>「项目状态」可区分尚未修图、已有修图、含未导出、全部已导出和空项目。「项目排序」可按名称升降序或照片数量排列。只有能区分当前项目的筛选项才会显示。</p>
       <h3>移至回收站和恢复</h3>
-      <p>先打开另一项目，再在要整理的项目卡片点垃圾桶。「回收站」里的项目暂时无法打开，点「恢复」可移回项目列表。在回收站点「… → 移出列表」可清除本机条目。项目文件、原片和导出的照片都保留。稍后可用「打开项目文件」找回。</p>
+      <p>在未打开的项目卡片上点垃圾桶。要整理当前项目，先切换到另一项目。「回收站」里的项目暂时无法打开，点「恢复」可移回项目列表。在回收站点「… → 移出列表」可清除本机条目。项目文件、原片和导出的照片都保留。稍后可用「打开项目文件」找回。</p>
       <aside class="warning"><strong>单张「移出项目」无法从回收站恢复。</strong> 右键缩略图，核对移出数量再确认。此操作移除相关项目记录和调整，清空本次项目的撤销历史，磁盘原片保持不变。</aside>
       <p>桌面版自动增量保存。切图只更新当前位置，调参只保存改动的照片。等到「已保存到本机」后再退出。撤销记录只保留在本次项目会话中。外接盘断开或更换文件夹时先看<a href="#storage">原片重新定位</a>，避免把同一批原片当作新照片重复导入。</p>
       <h3 id="projects-english" lang="en">Project files · Create, open and move</h3>
       <div lang="en">
+        <p>ImageStride starts on Home without reopening your last project. Choose <strong>Summer Meadow</strong> to create the sample project. Double-click a <code>.isproject</code> file associated with ImageStride to open it directly. In the editor, click the project name to switch projects or the house icon to return to Home.</p>
         <p>On Home, choose <strong>Import photos</strong> or <strong>Import folder</strong>, or drop files or folders. Check the project name and click the folder path to change the location. Select <strong>Create project</strong>. Cancelling or importing only unreadable photos leaves no project file.</p>
         <ul>
           <li>Photos use the first readable filename without its extension. If they share a folder, the project goes there.</li>
           <li>One folder gives the project its name and location. Multiple folders form one project named after the first folder, saved in their shared direct parent if they have one.</li>
           <li>For scattered sources, read-only folders or an empty <strong>New project</strong>, choose the default in <strong>Settings → Advanced settings → Default project folder</strong>. Windows uses a writable <code>projects</code> folder beside <code>app</code> when available. Otherwise look in Documents under <code>ImageStride/Projects</code>. Duplicate suggestions use (2), (3) and so on.</li>
         </ul>
-        <p>Importing or dropping photos in the editor adds them to the current project. Choose <strong>Open project file</strong> on Home to open an existing <code>.isproject</code>. For a moved file, use <strong>… → Locate project file</strong> on its card. Switch projects before moving one to Trash. Choose <strong>Restore</strong> or <strong>… → Remove from list</strong> there. The project file, originals and exports stay on disk.</p>
+        <p>Importing or dropping photos in the editor adds them to the current project. Choose <strong>Open project file</strong> on Home to open an existing <code>.isproject</code>. For a moved file, use <strong>… → Locate project file</strong> on its card. You can move any closed project to <strong>Trash</strong>, then choose <strong>Restore</strong> or <strong>… → Remove from list</strong>. The project file, originals and exports stay on disk.</p>
         <p><a href="#storage-english">Back up a project, migrate a library or relink originals</a>.</p>
       </div>`,
   },

@@ -130,10 +130,14 @@ function lock(file) {
     throw error
   }
   const stamp = fs.lstatSync(filename, { bigint: true })
+  function checkLock() {
+    const current = fs.lstatSync(filename, { bigint: true })
+    ensure(current.dev === stamp.dev && current.ino === stamp.ino && current.birthtimeNs === stamp.birthtimeNs)
+  }
   function assertCurrent() {
     const now = checkedPath(file)
-    const current = fs.lstatSync(filename, { bigint: true })
-    ensure(now.dev === info.dev && now.ino === info.ino && current.dev === stamp.dev && current.ino === stamp.ino)
+    ensure(now.dev === info.dev && now.ino === info.ino && now.birthtimeNs === info.birthtimeNs)
+    checkLock()
   }
   return {
     assertCurrent,
@@ -141,7 +145,7 @@ function lock(file) {
       // Keep the lock through unlink where the OS permits it.
       if (process.platform === 'win32') guard.close()
       try {
-        assertCurrent()
+        checkLock()
         fs.unlinkSync(filename)
       } catch {}
       if (process.platform !== 'win32') guard.close()
@@ -161,7 +165,11 @@ function openProject(file, { raw, compact, startup, pending, samples }, createTo
     } else identity(db)
     let active = false
     const lib = openLibrary(file, raw, compact, startup, { db, project: true, pending, samples,
-      assertCurrent: guard.assertCurrent, canSweep: () => active })
+      assertCurrent: guard.assertCurrent, canSweep: () => {
+        if (!active) return false
+        guard.assertCurrent()
+        return true
+      } })
     let closing
     return { ...lib, file, assertCurrent: guard.assertCurrent,
       get decoding() { return lib.decoding },

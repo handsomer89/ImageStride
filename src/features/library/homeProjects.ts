@@ -31,7 +31,7 @@ export function recentProjects(library: Library, raw: string | null) {
     // A damaged preference must not affect the catalog.
   }
   const valid = new Set(library.projects.map((project) => project.id))
-  const ids = [library.active, ...(Array.isArray(stored) ? stored : [])]
+  const ids = [library.active || library.projectFiles?.last, ...(Array.isArray(stored) ? stored : [])]
   return [...new Set(ids.filter((id): id is string => typeof id === 'string' && valid.has(id)))].slice(0, 20)
 }
 

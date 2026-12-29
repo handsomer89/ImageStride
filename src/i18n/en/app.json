@@ -238,6 +238,7 @@
   "批量同步": "Batch sync",
   "无法读取本地项目。已停止写入，以保留现有数据。": "Could not read local projects. Writes have stopped to protect your data.",
   "夏日原野": "Summer Meadow",
+  "示例项目": "Sample project",
   "无法加载本地工作区。": "Could not load the local workspace.",
   "无效果": "No effects",
   "移除预设": "Remove preset",

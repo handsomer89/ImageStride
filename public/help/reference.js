@@ -465,6 +465,9 @@ window.ImageStrideHelp.push(
         <li>把普通原片、导出成片和用户资料分开备份。用 U 盘带走项目时，保持项目文件与原片之间的目录结构。等保存完成，正常退出再拔盘。不要在两台电脑上同时编辑同一个项目。模型、引擎和缓存由各台电脑独立管理。</li>
         <li>检查备份的文件数量、大小及代表性原片能否打开。换电脑前另存常用的 <code>.ispack</code> 和 <code>.isflow</code>。没有确认新库完整之前，请保留原备份，避免覆盖已有项目库。</li>
       </ol>
+      <h3 id="missing-project">项目文件缺失</h3>
+      <p>项目移动、U 盘未连接或在文件管理器中删除了 <code>.isproject</code>，主页都会保留条目，不会新建空文件替代。先接回设备，路径变化时点卡片「… → 定位项目文件」。编辑中的项目文件被删除或替换后，软件会停止向它保存。</p>
+      <p>误删后请从系统回收站恢复文件，或定位到同一项目备份的可写副本。普通原片和导出照片仍在，主页条目本身无法还原编辑、图层和内嵌生成图。只想清理列表时，把条目移至应用内「回收站」，再点「… → 移出列表」。</p>
       <h3>找回移动过的原片</h3>
       <p>软件先按项目文件的相对位置查找，再尝试适用于本机的原绝对路径，核对文件大小与内容抽样。只带走项目文件时，已有缩略图和修图记录仍保留。需要原片的编辑和原尺寸导出要等找回原片后才能继续。</p>
       <ol>
@@ -476,6 +479,7 @@ window.ImageStrideHelp.push(
       <h3 id="storage-english" lang="en">Back up projects, migrate a library and relink originals</h3>
       <div lang="en">
         <p>Use <strong>… → Back up project</strong> on Home and pick a new filename. Each <code>.isproject</code> stores thumbnails, flags, edits, masks, layer masters and adopted generated images. Back up imported originals, exports and personal presets separately. A backup keeps the project identity. If the original project file is offline, use <strong>Locate project file</strong> to reconnect a working copy.</p>
+        <p><strong>Project file missing</strong> can mean the drive is offline or the file was moved or deleted. ImageStride keeps the entry without creating a replacement. Reconnect the drive, restore the file from your system trash or locate a writable copy of the backup. Deleting the project leaves ordinary originals and exports intact. The list alone cannot recover edits, layers or embedded images. If the open file is deleted or replaced, ImageStride stops saving to it.</p>
         <p>For a USB drive, keep the project and originals together in the same folder layout. Wait for <strong>Saved locally</strong> and quit before unplugging. Open the project on only one computer at a time. Models, engines and caches stay local.</p>
         <p>ImageStride checks relative paths first, then compatible absolute paths. It checks size and sampled content. For <strong>Original missing</strong>, reconnect the drive and click <strong>Reload</strong>, or choose <strong>Relink</strong> for one file or <strong>Relink folder</strong> for a folder containing that same filename. Confirm the matching files. Thumbnails cannot replace originals for editing or full-size export. Verify older, unsampled photos individually on the original system.</p>
         <p>Back up your user profile and originals before upgrading. On Home, choose a writable <strong>Default project folder</strong> and select <strong>Migrate projects</strong>. Verification covers every project, including Trash. If interrupted, reconnect the drive and retry. Check and back up the new files before choosing <strong>Free up space</strong> to remove the old library data. Keep all migrated files available for the final check. You can then remove migrated projects from the list.</p>

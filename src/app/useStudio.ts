@@ -28,6 +28,9 @@ export function discardSources(items: (File | Source | Photo)[]) {
 
 type Undo = { actions: Change[]; position: number }
 const empty: Undo = { actions: [], position: 0 }
+// A home-only session has no active document. This empty selection is never
+// placed in the project list or sent to the persistence queue.
+const noSelection: Project = { id: '', name: '', photos: [], current: '' }
 export function useStudio(initial: Library, persistent: boolean) {
   const [library, displayLibrary] = useState(initial)
   // A background export and an asynchronous edit can finish in the same
@@ -62,7 +65,7 @@ export function useStudio(initial: Library, persistent: boolean) {
   useEffect(() => {
     // A concurrent export or import may update the library while removal is
     // pending. Save those updates only after applying the removal to them.
-    if (removing) return
+    if (removing || library.projectFiles?.standby) return
     // A browser copy can exhaust storage independently of the source import.
     // Never commit a manifest that points to bytes held only in this page.
     if (memory.current || hasTemporaryPhotos(library)) {
@@ -101,7 +104,7 @@ export function useStudio(initial: Library, persistent: boolean) {
       active = false
     }
   }, [library, removing, say])
-  const project = library.projects.find((p) => p.id === library.active)!
+  const project = library.projects.find((p) => p.id === library.active) ?? noSelection
   const { photos } = project
   const current = photos.find((p) => p.id === project.current) ?? photos[0]
   const onCameraReady = useCallback(

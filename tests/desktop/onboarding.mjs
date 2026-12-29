@@ -3,7 +3,7 @@ import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, writeFile, unlin
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron, expect as baseExpect } from '@playwright/test'
-import { acceptAgreement } from './accept-agreement.mjs'
+import { acceptAgreement, openTestProject } from './accept-agreement.mjs'
 import { definition } from '../../desktop/models/manifest.cjs'
 import { modelPlan } from '../../desktop/models/recommend.cjs'
 
@@ -38,7 +38,8 @@ async function launch(profile, tier, test) {
     await page.setViewportSize({ width: 1024, height: 668 })
     const probe = () => app.evaluate(() => global.modelTest)
     const consent = await acceptAgreement(page, app)
-    await page.locator('.is-settings').waitFor()
+    await page.locator('.project-home').waitFor()
+    if (!consent) await openTestProject(page)
     await expect.poll(async () => (await probe()).lists).toBe(1)
     assert.deepEqual((await probe()).requests, [])
     assert.deepEqual((await probe()).batches, [])
@@ -93,6 +94,8 @@ await launch(lightProfile, 'light', async ({ page, probe, quick, button, consent
   assert.equal((await probe()).requests.length, 1)
   await button('暂不下载').click()
   await expect(quick).toBeHidden()
+  await expect(page.locator('.project-home')).toBeVisible()
+  await expect(page.locator('.topbar')).toHaveCount(0)
   await page.evaluate(() =>
     localStorage.setItem('model-strategies', JSON.stringify({ pose: 'heavy', noise: 'drunet' })),
   )
@@ -220,6 +223,7 @@ await launch(fineProfile, 'standard', async ({ page, button, quick, probe }) => 
 })
 const skip = await setup('skip')
 await launch(skip, 'standard', async ({ page, quick, button, settings, probe }) => {
+  await openTestProject(page)
   await expect(page.locator('dialog[open]')).toHaveCount(0)
   await button('人像', page.locator('.panel-rail')).click()
   const natural = button('自然美肤')

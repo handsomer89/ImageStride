@@ -36,32 +36,45 @@ function openWorkspace(layout, raw, compact, startup) {
   }
   const options = { raw, compact, startup, pending: new Map(), samples: new Map() }
   const covers = new Map()
-  let current, draft, initial, exporting
-  let standby = false
+  let current, draft, exporting
+  let standby = true
   function legacyLibrary() {
     return openLibrary(filename, raw, compact, startup, options)
   }
   if (!state()) {
-    const lib = legacyLibrary()
-    const old = lib.db.prepare('SELECT 1 FROM catalog').get()
-    if (old) current = lib
-    else lib.close()
+    const catalog = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='catalog'").get()
+    const old = catalog && db.prepare('SELECT 1 FROM catalog').get()
+    // Keep the profile schema recognizable to previous installers. Never run
+    // the legacy editor's master sweep against an existing catalog on startup.
+    if (!catalog) openLibrary(filename, raw, compact).close()
     db.prepare('INSERT INTO workspace_v1 VALUES(1,NULL,?,?,?)')
       .run(destinations.defaultDirectory(), old ? 'legacy' : null, '{"presets":[]}')
   }
   function info() {
-    const { directory, archive } = state()
-    return { directory, standby, legacy: archive === 'legacy', archive: !!archive && archive !== 'legacy' }
+    const { directory, archive, active } = state()
+    return { directory, standby, last: standby ? active : undefined,
+      legacy: archive === 'legacy' && !current?.file, archive: !!archive && archive !== 'legacy' }
+  }
+  // A legacy header already contains the project names, ordering and counts.
+  // For v1, extract just those fields in SQLite instead of materializing edits.
+  function legacyRows() {
+    return db.prepare(`SELECT
+      json_extract(value,'$.id') id, json_extract(value,'$.name') name,
+      json_extract(value,'$.current') current, json_extract(value,'$.trashed') trashed,
+      coalesce(json_extract(value,'$.count'),json_array_length(value,'$.photos')) count
+      FROM catalog, json_each(catalog.content,'$.projects') WHERE catalog.id=1`).all()
   }
   function summaries() {
     const urls = new Map(Array.from(covers, ([url, row]) => [row.token, url]))
     covers.clear()
-    return entries().filter(row => row.file !== current?.file).map(row => {
-      const missing = !fs.existsSync(row.file)
+    const rows = entries().filter(row => row.file !== current.file)
+    if (info().legacy && standby) rows.unshift(...legacyRows().map(row => ({ ...row, token: 'legacy:' + row.id, legacy: true })))
+    return rows.map(row => {
+      const missing = !row.legacy && !fs.existsSync(row.file)
       const cover = !missing && row.count ? urls.get(row.token) ?? thumbnailBase + randomUUID() : undefined
       if (cover) covers.set(cover, row)
       return { id: row.id, name: row.name, current: '', photos: [], trashed: !!row.trashed,
-        summary: { count: row.count, edited: row.edited, exported: row.exported, missing, cover } }
+        summary: { count: row.count, edited: row.edited ?? 0, exported: row.exported ?? 0, missing, cover, legacy: row.legacy } }
     })
   }
   function thumbnail(url) {
@@ -70,10 +83,10 @@ function openWorkspace(layout, raw, compact, startup) {
     // Read a single visible cover, never the inactive project's edit graph.
     let src
     try {
-      src = existing(row.file, true)
-      const meta = identity(src)
+      if (!row.legacy) src = existing(row.file, true)
+      const meta = src ? identity(src) : row
       ensure(row.token === meta.token)
-      const value = src.prepare('SELECT thumbnail FROM photos WHERE id=? AND octet_length(thumbnail)<=1048576')
+      const value = (src ?? db).prepare('SELECT thumbnail FROM photos WHERE id=? AND octet_length(thumbnail)<=1048576')
         .get(meta.current)?.thumbnail
       return decode(value)
     } catch { return undefined }
@@ -90,8 +103,8 @@ function openWorkspace(layout, raw, compact, startup) {
     return { ...packet, ...settings(), projects, projectFiles }
   }
   function loadTransfer(view) {
-    const result = pack(view === 'workspace' && initial ? initial : current.loadTransfer(view))
-    initial = undefined
+    if (standby) return { active: '', projects: summaries(), presets: [], projectFiles: info() }
+    const result = pack(current.loadTransfer(view))
     if (result && !view && current.file) result.revisionV2 = identity(current.db).revision
     return result
   }
@@ -109,43 +122,42 @@ function openWorkspace(layout, raw, compact, startup) {
       throw error
     }
   }
-  function start() {
-    if (info().legacy) {
-      current ??= legacyLibrary()
-      return
-    }
-    const { active } = state()
-    const rows = entries().filter(row => !row.trashed)
-    for (const row of rows.sort((a, b) => Number(b.id === active) - Number(a.id === active))) {
-      try {
-        const { target, snapshot } = prepare(row.file, row)
-        target.activated()
-        initial = snapshot
-        current = target
-        return
-      } catch {} // A damaged or unplugged document must not hide the library.
-    }
-    current = openLibrary(':memory:', raw, compact, undefined, { ...options, project: true })
-    if (entries().length) {
-      standby = true
-      const id = randomUUID()
-      current.save({ active: id, projects: [{ id, name: '新项目', photos: [], current: '' }], presets: [] })
-    }
+  // Scanning an explicit import needs a pending-source registry, never the
+  // last project, its RAW startup cache or a writable document on disk.
+  function idleLibrary() {
+    return openLibrary(':memory:', raw, compact, undefined, { ...options, project: true })
   }
-  start()
+  current = idleLibrary()
 
-  async function activate(target, snapshot, globals) {
+  async function openLegacy(id) {
+    ensure(standby && info().legacy && legacyRows().some(p => p.id === id && !p.trashed))
+    const target = legacyLibrary()
+    let snapshot
+    try {
+      snapshot = target.loadTransfer('workspace')
+      snapshot.active = id
+    } catch (error) {
+      await target.close()
+      throw error
+    }
+    await current.close()
+    current = target
+    standby = false
+    return pack(snapshot)
+  }
+
+  async function activate(target, snapshot) {
     const meta = identity(target.db)
     const prev = current
     try {
       const row = find(meta.id)
+      if (state().archive === 'legacy') ensure(!legacyRows().some(p => p.id === meta.id))
       if (exporting && exporting.owner !== target)
         ensure(!snapshot.projects[0].photos.some(photo => exporting.photos.has(photo.id)))
       ensure(!row || (row.token === meta.token && (row.file === target.file || !fs.existsSync(row.file))))
       transaction(db, () => {
         register({ ...row, ...meta, file: target.file, trashed: false })
         db.prepare('UPDATE workspace_v1 SET active=?').run(meta.id)
-        if (globals) saveSettings(globals)
       })
     } catch (error) {
       if (target !== exporting?.owner) await target.close()
@@ -154,7 +166,6 @@ function openWorkspace(layout, raw, compact, startup) {
     current = target
     target.activated()
     standby = false
-    initial = undefined
     if (prev !== exporting?.owner) await Promise.resolve(prev.close()).catch(() => {})
     return pack(snapshot)
   }
@@ -164,7 +175,7 @@ function openWorkspace(layout, raw, compact, startup) {
     const encoded = JSON.stringify({ presets, presetEdition })
     db.prepare('UPDATE workspace_v1 SET settings=? WHERE settings<>?').run(encoded, encoded)
   }
-  async function create(directory, project, globals, packet) {
+  async function create(directory, project) {
     const folder = destinations.validate(directory)
     const name = destinations.available(folder, project.name, entries().map(p => p.name))
     const file = destinations.filename(folder, name)
@@ -175,12 +186,12 @@ function openWorkspace(layout, raw, compact, startup) {
       const pending = new Map(options.pending), samples = new Map(options.samples)
       target = openProject(file, { ...options, pending, samples }, randomUUID())
       const item = { ...project, name }
-      const revision = await target.saveDelta({ deltaV2: true, full: true,
-        packet: { projects: [item], active: item.id, presets: [], editAssetsV1: packet?.editAssetsV1 } })
-      const result = await activate(target, target.loadTransfer('workspace'), globals)
+      await target.saveDelta({ deltaV2: true, full: true,
+        packet: { projects: [item], active: item.id, presets: [] } })
+      const result = await activate(target, target.loadTransfer('workspace'))
       options.pending = pending
       options.samples = samples
-      return packet ? revision : result
+      return result
     } catch (error) {
       if (current !== target) {
         await target?.close()
@@ -190,16 +201,11 @@ function openWorkspace(layout, raw, compact, startup) {
     }
   }
   async function saveDelta(change) {
-    initial = undefined
+    ensure(!standby)
     const { projectFiles, ...packet } = change.packet
     if (info().legacy) return current.saveDelta({ ...change, packet })
     const item = packet.projects.find(p => p.id === packet.active)
     ensure(item && !item.summary && !item.trashed && change.deltaV2 === true)
-    if (!current.file) {
-      ensure(!standby)
-      ensure(change.full)
-      return create(info().directory, item, change.globals, packet)
-    }
     const prior = identity(current.db)
     ensure(prior.id === item.id && prior.revision === change.revision)
     if (change.globals) saveSettings(change.globals)
@@ -243,8 +249,12 @@ function openWorkspace(layout, raw, compact, startup) {
     draft = undefined
     return snapshot
   }
+  async function example(photos) {
+    ensure(!info().legacy && !find('demo') && Array.isArray(photos) && photos.length &&
+      photos.every((photo, index) => photo.id === 'summer-' + index && Number.isInteger(photo.sample)))
+    return create(info().directory, { id: 'demo', name: '夏日原野', photos, current: photos[2]?.id ?? photos[0].id })
+  }
   async function open(file, expected) {
-    ensure(!info().legacy)
     if (current.file && !path.relative(file, current.file)) {
       current.assertCurrent()
       ensure(!expected || expected.id === identity(current.db).id)
@@ -297,15 +307,35 @@ function openWorkspace(layout, raw, compact, startup) {
   }
   async function split(summaries) {
     ensure(info().legacy)
-    await migrate({ source: current, index: db, folder: destinations.validate(info().directory),
-      destinations, summaries, commit(rows, globals, active) {
-        saveSettings(globals)
-        for (const row of rows) register(row)
-        db.prepare("UPDATE workspace_v1 SET active=?,archive='verified'").run(active)
-      } })
-    const previous = current
-    start()
-    await previous.close()
+    const source = standby ? legacyLibrary() : current
+    try {
+      await migrate({ source, index: db, folder: destinations.validate(info().directory),
+        destinations, summaries, commit(rows, globals, active) {
+          // A shell-opened standalone project may have been used before
+          // migration. Retain presets created there as well as the old set.
+          const prior = settings()
+          if (prior.presets.length) {
+            const known = new Set(globals.presets.map(p => JSON.stringify(p)))
+            const extra = prior.presets.filter(p => !known.has(JSON.stringify(p)))
+            saveSettings({ presets: [...extra, ...globals.presets], presetEdition: globals.presetEdition ?? prior.presetEdition })
+          } else saveSettings(globals)
+          for (const row of rows) {
+            ensure(!find(row.id))
+            register(row)
+          }
+          db.prepare("UPDATE workspace_v1 SET active=?,archive='verified'").run(active)
+        } })
+    } finally {
+      if (source !== current) await source.close()
+    }
+    if (!standby) {
+      const row = find(state().active)
+      try { return await open(row.file, row) } catch {
+        await current.close()
+        current = idleLibrary()
+        standby = true
+      }
+    }
     return loadTransfer('workspace')
   }
   function recordStats(rows) {
@@ -352,13 +382,14 @@ function openWorkspace(layout, raw, compact, startup) {
   const api = {
     exportOwner, recordExports,
     get proposedDirectory() { return draft?.directory },
-    find, info, summaries, scan, suggest, directory, createDraft, open, update, backup, split, recordStats,
+    find, info, summaries, scan, suggest, directory, createDraft, example, open, openLegacy, update, backup, split, recordStats,
     release() {
       ensure(info().archive)
       releaseArchive(db, entries(), current, state().archive)
     },
     loadTransfer, thumbnail, saveDelta,
-    saveTransfer(packet) {
+    async saveTransfer(packet) {
+      ensure(!standby)
       if (info().legacy) return current.saveTransfer(packet)
       return saveDelta({ deltaV2: true, full: true, packet, revision: packet.revisionV2, globals: packet })
     },

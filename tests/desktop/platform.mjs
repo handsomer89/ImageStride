@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, realpath, writeFile, readFile, stat } from 'node:fs/pro
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { _electron, expect as baseExpect } from '@playwright/test'
-import { acceptAgreement } from './accept-agreement.mjs'
+import { acceptAgreement, openTestProject } from './accept-agreement.mjs'
 import { makeDng } from '../fixtures/dng.mjs'
 
 const expect = baseExpect.configure({ timeout: 20000 })
@@ -49,6 +49,7 @@ async function launch(stage) {
     const btn = (name, scope=page) => scope.getByRole('button',{name,exact:typeof name === 'string'})
     if (first) {
       if (win) {
+        await openTestProject(page)
         await page.locator('.is-settings').click()
         await btn('常用模型').click()
       }
@@ -63,6 +64,7 @@ async function launch(stage) {
       }
       await btn('暂不下载',box).click()
       await expect(box).toBeHidden()
+      if (!win) await openTestProject(page)
       await page.locator('.is-settings').click()
       await btn('高级设置').click()
       await btn('GPU 加速').click()
@@ -90,6 +92,11 @@ async function launch(stage) {
     } else {
       if (mac && stage === 'open') await application.evaluate(({app},path) =>
         app.emit('open-file',{preventDefault() {}},path), file)
+      if (stage === 'open') {
+        const create = page.getByRole('dialog', {name:'新建项目'})
+        await expect(create.getByLabel('项目名称')).toHaveValue('照片 #1')
+        await btn('创建项目', create).click()
+      } else await openTestProject(page)
       await expect(page.locator('.isv-meta')).toContainText('照片 #1.DNG')
       await expect(page.locator('.isv-meta')).toContainText('240 × 320')
       // Keep the real machine's memory decision on open and reopen. Only

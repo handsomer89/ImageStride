@@ -5,7 +5,7 @@ import { access, mkdir, mkdtemp, open, readdir, realpath, stat, writeFile } from
 import { basename, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron, expect as baseExpect } from '@playwright/test'
-import { acceptAgreement } from './accept-agreement.mjs'
+import { acceptAgreement, openTestProject } from './accept-agreement.mjs'
 import { openDevelop, openHardware } from './session.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -216,6 +216,7 @@ async function run(application) {
   })
   await page.context().setOffline(true)
   await acceptAgreement(page, application)
+  await openTestProject(page)
   report.offline = await page.evaluate(() => !navigator.onLine)
   assert.ok(report.offline)
   await expect(page.locator('.isv-photo canvas').first()).toBeVisible()

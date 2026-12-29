@@ -6,7 +6,7 @@ import { _electron, expect as baseExpect } from '@playwright/test'
 import { PNG } from 'pngjs'
 import assert from 'node:assert/strict'
 import { prime, watchFixture } from './model-cache.mjs'
-import { acceptAgreement } from './accept-agreement.mjs'
+import { acceptAgreement, openTestProject } from './accept-agreement.mjs'
 export const root = fileURLToPath(new URL('../../', import.meta.url))
 export const expect = baseExpect.configure({ timeout: 45000 })
 const developFields = new Map(
@@ -115,7 +115,7 @@ export async function workspace(prefix, ids = []) {
   console.log(prefix, work)
   return { work, profile }
 }
-export async function session({ work, profile, startAtHome = false }, run, executable = process.argv[2]) {
+export async function session({ work, profile, startAtHome = false, files = [] }, run, executable = process.argv[2]) {
   const executablePath = executable && executable !== '-' ? resolve(executable) : undefined
   const generation =
     process.env.IMAGESTRIDE_TEST_GENERATION === '1'
@@ -126,7 +126,7 @@ export async function session({ work, profile, startAtHome = false }, run, execu
   const app = await _electron.launch({
     cwd: root,
     executablePath,
-    args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + profile],
+    args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + profile, ...files],
     timeout: 45000,
   })
   let p,
@@ -153,6 +153,7 @@ export async function session({ work, profile, startAtHome = false }, run, execu
     })
     await p.setViewportSize({ width: 1440, height: 900 })
     const agreementShown = await acceptAgreement(p, app)
+    if (!startAtHome && !files.length) await openTestProject(p)
     const btn = (name, scope = p) => scope.getByRole('button', { name, exact: true })
     const canvas = p.locator('.isv-photo canvas').last()
     await expect(startAtHome ? p.locator('.project-home') : canvas).toBeVisible()

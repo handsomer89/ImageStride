@@ -1,3 +1,4 @@
+import previews from '../../assets/presetPreviews.json' with { type: 'json' }
 import { locale, tr, translate } from '../../i18n/index'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -12,6 +13,7 @@ import {
   HardDrive,
   Trash2,
   Search,
+  Settings2,
   Images,
   Keyboard,
   FolderOpen,
@@ -44,7 +46,7 @@ import {
 } from './homeProjects'
 import './home.css'
 
-export type ProjectAction = 'open' | 'directory' | 'migrate' | 'release' | 'locate' | 'reveal' | 'backup' | 'forget'
+export type ProjectAction = 'example' | 'open' | 'directory' | 'migrate' | 'release' | 'locate' | 'reveal' | 'backup' | 'forget'
 
 type HomeProps = {
   fileAction?: (action: ProjectAction, id?: string) => void
@@ -54,6 +56,7 @@ type HomeProps = {
   rename: (id: string, name: string) => void
   trash: (id: string, trashed: boolean) => void
   onHelp: () => void
+  onSettings: () => void
   onImport?: (folder: boolean) => void
 }
 
@@ -129,10 +132,7 @@ function FileActions({ run, deleted, missing }: {
   )
 }
 
-export function ProjectHome({ library: snapshot, open, create, trash, rename, onHelp, onImport, fileAction }: HomeProps) {
-  const library = useMemo(() => snapshot.projectFiles?.standby
-    ? { ...snapshot, projects: snapshot.projects.filter(p => p.id !== snapshot.active) }
-    : snapshot, [snapshot])
+export function ProjectHome({ library, open, create, trash, rename, onHelp, onSettings, onImport, fileAction }: HomeProps) {
   const files = library.projectFiles
   const manage = files && !files.legacy ? fileAction : undefined
   const [view, setView] = useState<HomeView>('local')
@@ -156,6 +156,8 @@ export function ProjectHome({ library: snapshot, open, create, trash, rename, on
   })
   const items = findProjects(available, query, state, order, projectTitle, locale() === 'en-US' ? englishOrder : undefined)
 
+  const example = manage && view === 'local' && !query.trim() && state === 'all' &&
+    !library.projects.some(p => p.id === 'demo')
   function resetSearch() {
     setQuery('')
     filter('all')
@@ -245,8 +247,8 @@ export function ProjectHome({ library: snapshot, open, create, trash, rename, on
             </button>
           )
         })}
-        {manage && (
-          <button onClick={() => manage('open')}>
+        {fileAction && (
+          <button onClick={() => fileAction('open')}>
             <FolderOpen size={17} />
             {tr('打开项目文件')}
           </button>
@@ -267,6 +269,12 @@ export function ProjectHome({ library: snapshot, open, create, trash, rename, on
           <button onClick={() => manage('release')}>
             <DatabaseZap size={17} />
             {tr('释放旧库空间')}
+          </button>
+        )}
+        {files?.standby && (
+          <button onClick={onSettings}>
+            <Settings2 size={17} />
+            {tr('设置')}
           </button>
         )}
         <button onClick={onHelp}>
@@ -468,7 +476,7 @@ export function ProjectHome({ library: snapshot, open, create, trash, rename, on
                       </small>
                     </span>
                   )}
-                  {deleted ? (
+                  {files?.legacy && files.standby ? null : deleted ? (
                     <button onClick={() => trash(p.id, false)}>
                       <RotateCcw size={15} />
                       {tr('恢复')}
@@ -496,8 +504,18 @@ export function ProjectHome({ library: snapshot, open, create, trash, rename, on
               </article>
             )
           })}
+          {example && (
+            <article>
+              <button className="cover" aria-label={tr('打开项目「{0}」', tr('夏日原野'))}
+                onClick={() => manage('example')}>
+                <img src={previews.before} loading="lazy" alt="" />
+                <span>{tr('示例项目')}</span>
+              </button>
+              <div><span className="home-project-text"><b>{tr('夏日原野')}</b><small>{tr('{0} 张', 13)}</small></span></div>
+            </article>
+          )}
         </div>
-        {!items.length && (
+        {!items.length && !example && (
           <div className="muted-note home-empty">
             <span>{deleted && !query.trim() && state === 'all' ? tr('回收站为空') : tr('没有匹配的项目')}</span>
             {(query || state !== 'all') && <button onClick={resetSearch}>{tr('清除筛选')}</button>}

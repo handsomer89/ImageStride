@@ -4,7 +4,7 @@ import { access, mkdir, mkdtemp, readFile, readdir, realpath, stat, writeFile } 
 import { basename, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron, expect as baseExpect } from '@playwright/test'
-import { acceptAgreement } from './accept-agreement.mjs'
+import { acceptAgreement, openTestProject } from './accept-agreement.mjs'
 import { openDevelop, openHardware } from './session.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -77,6 +77,7 @@ async function session(stage, run) {
     page.setDefaultTimeout(25_000)
     page.on('pageerror', (err) => errors.push(err.message))
     await acceptAgreement(page, application)
+    await openTestProject(page)
     await expect(page.locator('.isv-photo canvas').first()).toBeVisible()
     await expect(page.locator('.top-tabs')).toHaveCount(0)
     await expect(button(page.locator('.fs-strip'), '图库')).toBeVisible()

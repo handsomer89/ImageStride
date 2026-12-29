@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { PNG } from 'pngjs'
 import { makeDng } from '../fixtures/dng.mjs'
 import { jpegWithExif } from '../fixtures/photo-exif.mjs'
+import { openTestProject } from './accept-agreement.mjs'
 import { expect, session, workspace } from './session.mjs'
 
 const ctx = await workspace('thumbnails')
@@ -56,6 +57,7 @@ await session(ctx, async ({ page, btn, numeric, savePng }) => {
   }
   await page.addInitScript(holdRead)
   await page.reload()
+  await openTestProject(page)
   const placeholder = page.getByAltText('原片缩略图')
   await loaded(placeholder)
   const first = await placeholder.getAttribute('src')

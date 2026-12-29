@@ -90,7 +90,7 @@ import {
 import { prepareEffects, needsAnalysis, type Effects } from '../features/editor/recipe'
 import { recipeSummary } from '../features/presets/feedback'
 import { detailSource } from '../features/export/DetailPanel'
-import { outputFor, read, resize, setHardware } from '../engine/render'
+import { outputFor, read, resize, samples, setHardware } from '../engine/render'
 import { exposureRepair } from '../engine/develop/exposureRepair'
 import { flush, loadFile, keepFile, restoreLibrary } from '../platform/storage'
 import { desktop, type Source, type MemoryProfile } from '../platform/desktop'
@@ -214,6 +214,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const [flowEntry, setFlowEntry] = useState<FlowEntry>({ mode: 'edit' })
   const [suggested, suggest] = useState<ModelId[]>([])
   const [modelFeature, setModelFeature] = useState<string>()
+  const [modelsChecked, setModelsChecked] = useState(false)
   const openModels: OpenModels = (ids = [], feature) => {
     setSettingsPage((page) => page ?? (feature === 'generation' ? '常用模型' : '性能'))
     setModelFeature(feature)
@@ -224,6 +225,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     if (!desktop) return
     let live = true
     void initModels().then((ids) => {
+      if (live) setModelsChecked(true)
       // Never replace an active task or start a transfer from installer state.
       if (!live || (!ids.length && modelLibrary().initialMode !== 'choose') || document.querySelector('dialog[open]')) return
       if (modelLibrary().initialMode === 'custom') openModels(ids)
@@ -551,17 +553,43 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     }
     await importFiles(files, home)
   }
-  const incomingProject = useRef((key: string) => {})
-  incomingProject.current = key => {
-    if (!modal && !creation) void fileAction('incoming', undefined, key)
-  }
+  const [incomingProject, setIncomingProject] = useState<string>()
+  useEffect(() => {
+    if (!incomingProject || modal || creation || s.importing || s.backgroundImport || archiving) return
+    setIncomingProject(undefined)
+    void fileAction('incoming', undefined, incomingProject)
+  }, [incomingProject, modal, creation, s.importing, s.backgroundImport, archiving])
   useEffect(() => {
     if (!desktop) return
-    const opened = desktop.onProject?.(key => incomingProject.current(key))
+    const opened = desktop.onProject?.(setIncomingProject)
     const unsubscribe = desktop.onOpen((files) => onIncoming.current(files))
-    desktop.ready()
     return () => { unsubscribe(); opened?.() }
   }, [])
+  const ready = useRef(false)
+  useEffect(() => {
+    // Delay queued shell photos until the first-run model chooser is finished.
+    if (desktop && modelsChecked && !modal && !ready.current) {
+      ready.current = true
+      desktop.ready()
+    }
+  }, [modelsChecked, modal])
+  useEffect(() => {
+    if (!home || !separate || !desktop?.project) return
+    let live = true
+    async function refresh() {
+      if (changing.current) return
+      const result = await desktop?.project?.('refresh').catch(() => undefined)
+      if (!live || changing.current || !result?.summaries) return
+      const rows = new Map(result.summaries.map(row => [row.id, row]))
+      s.setLibrary(prev => ({ ...prev, projects: prev.projects.map(p => rows.get(p.id) ?? p) }))
+    }
+    if (!library.projectFiles?.standby) void refresh()
+    window.addEventListener('focus', refresh)
+    return () => {
+      live = false
+      window.removeEventListener('focus', refresh)
+    }
+  }, [home, separate, library.active])
   useEffect(() => {
     if (!desktop) return
     return desktop.onClose(async () => {
@@ -585,12 +613,13 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       }
       try {
         await flush()
+        if (separate && library.active) await desktop?.project?.('stats', { summaries: stats() })
         desktop!.finishClose(true)
       } catch {
         desktop!.finishClose(confirm(tr('本次项目改动未保存成功。仍要退出吗？')))
       }
     })
-  }, [s.importing, !!s.backgroundImport, modal, draft, exportTask?.kind, !!looksJob.pending])
+  }, [s.importing, !!s.backgroundImport, modal, draft, exportTask?.kind, !!looksJob.pending, library])
   function close() {
     if (modal === 'healing') setHealing(undefined)
     setSettingsPage(undefined)
@@ -658,7 +687,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       if (action === 'migrate' || action === 'release') setArchiving(true)
       // Allow recovery from an unwritable initial directory.
       if (action !== 'directory') await flush()
-      const response = await desktop.project(action, { id, value, summaries: stats() })
+      const photos = action === 'example' ? await samples() : undefined
+      const response = await desktop.project(action, { id, value, photos, summaries: stats() })
       if (response?.snapshot) {
         s.replaceLibrary(restoreLibrary(response.snapshot))
         if (action !== 'migrate') enterProject()
@@ -707,6 +737,11 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     close()
   }
   function openProject(id: string) {
+    if (library.projectFiles?.standby) {
+      const row = library.projects.find(p => p.id === id)
+      if (row) void fileAction(row.summary?.legacy ? 'legacy' : 'switch', id)
+      return
+    }
     if (separate && id !== project.id) return void fileAction('switch', id)
     setHome(false)
     if (id !== project.id || home) {
@@ -1482,7 +1517,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           if (desktop)
             desktop
               .dropped(files)
-              .then((sources) => 'projectKey' in sources ? incomingProject.current(sources.projectKey) : importFiles(sources, home))
+              .then((sources) => 'projectKey' in sources ? setIncomingProject(sources.projectKey) : importFiles(sources, home))
               .catch(() => say(tr('无法导入拖放的文件')))
           else importFiles(files, home)
         }
@@ -1499,7 +1534,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           e.target.value = ''
         }}
       />
-      <header className="topbar">
+      {!library.projectFiles?.standby && <header className="topbar">
         <div className="head-left">
           <Brand
             className="brand"
@@ -1570,8 +1605,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           </button>
           <ExportAction count={error ? 0 : selected.length} task={exportTask} onClick={() => show('export')} />
         </div>
-      </header>
-      {!current ? (
+      </header>}
+      {library.projectFiles?.standby ? null : !current ? (
         <div className="empty">
           <Images size={50} />
           <h2>{projectTitle(project)}</h2>
@@ -1867,6 +1902,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             }))
           }}
           onHelp={() => show('help')}
+          onSettings={() => openSettings()}
         />
       )}
       {s.backgroundImport && !modal && !s.importing && (

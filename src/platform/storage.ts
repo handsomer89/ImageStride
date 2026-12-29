@@ -1,3 +1,4 @@
+import { initializePresets, readShelf, shelfKey } from '../core/presets/library'
 import type { Library } from '../core/model'
 import { desktop } from './desktop'
 import { createAssetSession, validatePreviews } from './assets'
@@ -41,6 +42,7 @@ function documentOf(library: Library) {
 }
 
 async function persist(library: Library) {
+  if (library.projectFiles?.standby) return
   if (!desktop) return write('library-v1', library)
   if (!library.projectFiles || library.projectFiles.legacy || !desktop.saveDelta)
     return assets.save(library, desktop.save, desktop.saveDelta)
@@ -64,7 +66,22 @@ export async function loadLibrary() {
   return restoreLibrary(snapshot)
 }
 
+export function seedPresets(initial: Library) {
+  if (!initial.projectFiles?.standby && initial.presetEdition !== 2) {
+    const seeded = initializePresets(initial, readShelf(localStorage.getItem(shelfKey), initial.presets))
+    initial = seeded.library
+    try {
+      localStorage.setItem(shelfKey, JSON.stringify(seeded.shelf))
+    } catch {
+      // Categories are optional. Keep all presets accessible in the local library.
+    }
+  }
+  return initial
+}
+
 export function restoreLibrary(snapshot: Library & { revisionV2?: string; editAssetsV1?: [string, string][] }) {
+  if (snapshot.projectFiles?.standby && snapshot.active === '' &&
+      snapshot.projects.every(p => p.summary && p.photos.length === 0)) return queue.restored(snapshot)
   if (
     !Array.isArray(snapshot.projects) ||
     !snapshot.projects.some((p) => p.id === snapshot.active && !p.trashed) ||
@@ -77,11 +94,11 @@ export function restoreLibrary(snapshot: Library & { revisionV2?: string; editAs
     const active = assets.restore({ ...documentOf(snapshot), revisionV2, editAssetsV1 }).projects[0]
     savedProject = active
     savedPresets = library.presets
-    return queue.restored(validatePreviews({
+    return seedPresets(queue.restored(validatePreviews({
       ...library, projects: library.projects.map(p => p.id === active.id ? active : p),
-    }))
+    })))
   }
-  return queue.restored(desktop ? assets.restore(snapshot) : validatePreviews(snapshot))
+  return seedPresets(queue.restored(desktop ? assets.restore(snapshot) : validatePreviews(snapshot)))
 }
 export const saveLibrary = queue.save
 export const flush = queue.flush

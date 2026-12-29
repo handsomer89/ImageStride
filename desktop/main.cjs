@@ -157,7 +157,19 @@ function bridge(setProfile, moveInspector, rawCache, cache) {
     project: projectFiles.project,
     exportOwner: catalog.exportOwner,
     recordExports: catalog.recordExports,
-    load: (view) => catalog.loadTransfer(view),
+    load: async (view) => {
+      // Consume a shell-open request once, after consent but before choosing
+      // the first React screen. Photo arguments still use the import flow.
+      if (!ready && view === 'workspace') {
+        const key = projectFiles.receive([...new Set(queued)])
+        if (key) {
+          queued.splice(0)
+          const result = await projectFiles.project('incoming', { value: key })
+          if (result?.snapshot) return result.snapshot
+        }
+      }
+      return catalog.loadTransfer(view)
+    },
     storeLayerMaster: (png) => catalog.storeLayerMaster(png, true),
     loadLayerMaster: (id) => catalog.loadLayerMaster(id),
     cameraInfo: (id) => catalog.cameraInfo(id),

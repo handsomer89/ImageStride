@@ -14,7 +14,15 @@
 | Linux | `$XDG_CONFIG_HOME/ImageStride`，未设置时使用 `~/.config/ImageStride` |
 | macOS | `~/Library/Application Support/ImageStride` |
 
-全局 `library.sqlite3` 的 `workspace_v1` 记录当前项目、默认目录、迁移状态及个人预设，`project_index_v1` 保存项目身份、路径、名称、数量摘要和回收站状态。非活动项目只按需读取可见封面。回收站中「移出列表」只清除本机条目，重新打开原项目文件即可恢复。升级时保留的旧表见下文。
+全局 `library.sqlite3` 的 `workspace_v1` 记录上次打开的项目、默认目录、迁移状态及个人预设，`project_index_v1` 保存项目身份、路径、名称、数量摘要和回收站状态。普通启动时主页读取索引和按需显示的封面，不自动打开项目或解码原片。
+
+## 项目文件缺失
+
+移动文件、拔出 U 盘或在文件管理器中删除 `.isproject` 都可能让主页显示「项目文件缺失」。软件保留索引，不创建空文件替代，也不会继续向已删除或被替换的当前项目文件保存。
+
+- 接回设备后重新打开项目。路径变化时用卡片「… → 定位项目文件」选择原项目文件。
+- 误删时从系统回收站恢复，或定位到同一项目备份的可写副本。普通原片和导出文件不受影响。只有索引无法还原修图记录、图层或内嵌生成图。
+- 不再需要条目时，将未打开的项目移至应用内回收站，再选「… → 移出列表」。这只清除本机索引，不删除磁盘文件。
 
 ## 迁移旧库与释放空间
 
@@ -117,7 +125,7 @@
 
 Windows 新导入的图层超过长边 2048 或 256 万像素时，工程使用小预览，原尺寸 PNG 保存在同一数据库的 `layer_masters_v1` 表。自定义背景照片长边超过 1600 像素也保存原尺寸副本。PNG 不带原素材的元数据。最高 6400 万像素且长边不超过 16384。低分辨率素材无法自动恢复丢失的细节，建议直接导入高清原图。
 
-[存储线程](../desktop/layer-masters.cjs)按内容去重，载入和保存时校验数据，保留隐藏图层和停用的背景。为了支持撤销，运行期间不会回收刚删除的层。正常退出或下次启动时按已保存项目检查引用并回收，SQLite 可复用空闲页，数据库文件大小不一定立即变化。
+[存储线程](../desktop/layer-masters.cjs)按内容去重，载入和保存时校验数据，保留隐藏图层和停用的背景。为了支持撤销，运行期间不会回收刚删除的层。关闭项目时按已保存内容检查引用并回收，SQLite 可复用空闲页，数据库文件大小不一定立即变化。
 - [本机工作流库](../src/features/generation/workflowLibrary.ts)最多保存 64 个工作流，包含尚未删除的 6 个基础款。完整清单和来源口令以一条 `localStorage` 记录写入。[工作流预览](../src/features/generation/workflowPreviews.ts)另存在 IndexedDB 的 `ImageStride-workflow-previews` 中，同一版本口令共用一对图。删除最后一份对应工作流后清理这项预览。缓存受限时保留已保存的配方和口令，新导入的预览仍可在当前窗口查看。导出的 `.isflow` 包含提示词、模型方案、采样和选区类型等参数，不携带预览图、原片、参考图、定位坐标、手绘蒙版、本机路径或权重。分享前请检查提示词。
 
 ## 项目以外的本机数据
@@ -140,7 +148,7 @@ Windows 新导入的图层超过长边 2048 或 256 万像素时，工程使用�
 
 ## 保存、撤销及异常恢复
 
-1. [启动入口](../src/app/main.tsx)加载项目时，主进程核对仍被引用的数据。每份内容只传输一次，渲染进程还原原始字符串并准备可见图片图层。必需的编辑素材缺失或损坏会中止加载，避免空白项目覆盖原有数据。预设的可选示例图例外，缺少任意一张时仅去除这对预览。重开后项目内容没有变化时，应用跳过目录写入。
+1. [打开项目](../desktop/projects/workspace.cjs)时，主进程核对仍被引用的数据。每份内容只传输一次，渲染进程还原原始字符串并准备可见图片图层。必需的编辑素材缺失或损坏会中止加载，避免空白项目覆盖原有数据。预设的可选示例图例外，缺少任意一张时仅去除这对预览。重开后项目内容没有变化时，应用跳过目录写入。
 2. [保存队列](../src/platform/saveQueue.ts)串行处理编辑快照。桌面版在 150 毫秒的固定窗口内合并连续切图和编辑。一次写入期间，只保留最新一份待保存状态。移出照片独立提交，成功后再合并同时完成的导入或导出标记。关闭窗口、切换或备份项目、重新定位原片或移出照片时，立即结束合并等待并按顺序完成保存。[传输层](../src/platform/assets.ts)跳过已确认的缩略图和未变素材，逐项计算新增内容的摘要，随 `editAssetsV1` 传输。这个数组不写入目录 JSON。
 3. [项目记录](../desktop/catalog-rows.cjs)按上次确认的版本提交。切图只更新项目头。同步、标记、撤销、重做只传动过的照片，结构变化时核对当前项目成员、顺序和素材，但跳过相同的照片行。用引用索引在所有改动写完后再回收失去引用的素材。新照片、缩略图、编辑素材、目录、版本和回收在同一笔 SQLite 事务中提交，独立文件使用回滚日志模式 `DELETE`，全局库使用 WAL，均设为 `synchronous=FULL`。失败时回滚，传输缓存只记住上次成功的快照。重试会补发尚未确认的内容。
 4. 各项目单独管理素材引用，回收站不清理项目内容。删除最后一个引用后，SQLite 可重用回收的页面，文件大小未必立即缩小。撤销时从会话历史补发已回收的数据。主进程只在会话内记住自己创建的副本及来源 ID，供[重做副本](../src/core/photoHistory.ts)恢复原片引用。
@@ -175,7 +183,7 @@ Linux、Node 24.22.3，4 个虚拟 CPU、16 GiB 容器上限。使用 500 条模
 
 运行 `node --experimental-strip-types --test tests/unit/projectFiles.test.ts tests/unit/projectDestinations.test.ts tests/unit/projectOriginals.test.ts tests/unit/projectIncremental.test.ts` 检查项目迁移、中断恢复、空间不足、备份、目录建议、原片路径和 500 张照片的增量写入。
 
-运行 `npm run build:editor` 后，用 `node tests/desktop/project-files.mjs -` 验证真实桌面窗口中的拖入、新建、备份及异地打开。可将环境变量 `IMAGESTRIDE_TEST_VOLUME` 指向另一可写卷。用 `node tests/desktop/project-migration.mjs -` 验证迁移、释放空间和拔盘后的启动恢复。
+运行 `npm run build:editor` 后，用 `node tests/desktop/project-startup.mjs -` 验证首次与再次启动、显式打开文件、缺失提示与移出列表。用 `node tests/desktop/project-files.mjs -` 验证拖入、新建、备份及异地打开。可将环境变量 `IMAGESTRIDE_TEST_VOLUME` 指向另一可写卷。用 `node tests/desktop/project-migration.mjs -` 验证迁移、释放空间和拔盘后的启动恢复。
 
 运行 `node --experimental-strip-types --test tests/unit/library.test.ts tests/unit/assets.test.ts tests/unit/saveQueue.test.ts tests/unit/thumbnails.test.ts tests/unit/photoHistory.test.ts tests/unit/relocate.test.ts tests/unit/exports.test.ts tests/unit/transparentLayers.test.ts` 检查连续保存、去重、回滚、重做、千张照片的工作区清单体积、原片跨系统重新定位、导出权限与长文件名和透明图层。
 

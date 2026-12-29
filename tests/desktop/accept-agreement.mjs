@@ -5,6 +5,16 @@ import { fileURLToPath } from 'node:url'
 
 export const agreementURL = 'stride://editor/agreement.html'
 
+// Editor suites explicitly choose the most recent fixture, or the sample on
+// first use. Comparison runs may still launch an older editor without Home.
+export async function openTestProject(page) {
+  await page.locator('.studio').waitFor()
+  const home = page.locator('.project-home')
+  if (!await home.isVisible()) return
+  await home.locator('.project-grid .cover').first().click()
+  await home.waitFor({ state: 'hidden' })
+}
+
 // Keep earlier executables usable by the comparison and migration suites.
 // Consent is exercised by clicking the real UI, only in an isolated test profile.
 export async function acceptAgreement(page, application, { keepChooser = false } = {}) {

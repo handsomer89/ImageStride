@@ -205,10 +205,10 @@ export type Preset = {
   guard?: GuardSettings
 }
 export type Project = {
-  summary?: { count: number; edited: number; exported: number; cover?: string; missing?: boolean }
+  summary?: { count: number; edited: number; exported: number; cover?: string; missing?: boolean; legacy?: boolean }
   id: string; name: string; photos: Photo[]; current: string; trashed?: boolean }
 export type Library = {
-  projectFiles?: { directory: string; legacy?: boolean; archive?: boolean; standby?: boolean }
+  projectFiles?: { directory: string; legacy?: boolean; archive?: boolean; standby?: boolean; last?: string }
   projects: Project[]; active: string; presets: Preset[]; presetEdition?: 2 }
 export const looks: Preset[] = [
   {

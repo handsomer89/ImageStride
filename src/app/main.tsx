@@ -2,11 +2,10 @@ import { locale, tr } from '../i18n/index'
 import { createRoot } from 'react-dom/client'
 import { LoaderCircle } from 'lucide-react'
 import { Studio } from './Studio'
-import { loadLibrary } from '../platform/storage'
+import { loadLibrary, seedPresets } from '../platform/storage'
 import { desktop } from '../platform/desktop'
 import { setHardware, samples } from '../engine/render'
 import type { Library } from '../core/model'
-import { initializePresets, readShelf, shelfKey } from '../core/presets/library'
 
 async function main() {
   document.documentElement.lang = locale()
@@ -30,24 +29,15 @@ async function main() {
   }
   setHardware(localStorage.getItem('compute') !== 'cpu')
   if (!initial) {
+    if (desktop) throw Error('无法读取本地项目。已停止写入，以保留现有数据。')
     const photos = await samples()
     initial = {
       projects: [{ id: 'demo', name: '夏日原野', photos, current: photos[2].id }],
       active: 'demo',
-      projectFiles: (await desktop?.project?.('info'))?.info,
       presets: [],
     }
   }
-  if (initial.presetEdition !== 2) {
-    const seeded = initializePresets(initial, readShelf(localStorage.getItem(shelfKey), initial.presets))
-    initial = seeded.library
-    try {
-      localStorage.setItem(shelfKey, JSON.stringify(seeded.shelf))
-    } catch {
-      // Categories are optional. Keep all presets accessible in the local library.
-    }
-  }
-  root.render(<Studio initial={initial} persistent={persistent} />)
+  root.render(<Studio initial={seedPresets(initial)} persistent={persistent} />)
 }
 if (desktop?.diagnosticEvent) {
   // The browser's message, URL, stack and rejection value may contain private data.

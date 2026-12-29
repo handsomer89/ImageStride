@@ -2,7 +2,7 @@
 // Pass a packaged executable as the first argument, or run after npm run build.
 import { prime } from './model-cache.mjs'
 import { _electron, expect as baseExpect } from '@playwright/test'
-import { acceptAgreement } from './accept-agreement.mjs'
+import { acceptAgreement, openTestProject } from './accept-agreement.mjs'
 import { openHardware, readRenderer } from './session.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
@@ -120,6 +120,7 @@ async function start() {
   page.setDefaultTimeout(20000)
   await page.setViewportSize({ width: 1440, height: 900 })
   await acceptAgreement(page, app)
+  await openTestProject(page)
   await expect(target()).toBeVisible()
 }
 // Two identical halves from the supplied sample give a precise boundary check.

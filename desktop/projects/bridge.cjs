@@ -21,6 +21,8 @@ function projectBridge(catalog, dialog, win, shell) {
   }
   async function perform(action, { id, name, photos, summaries, value } = {}) {
     if (action === 'info') return { info: catalog.info() }
+    if (action === 'refresh') return { summaries: catalog.summaries() }
+    if (action === 'stats') return catalog.recordStats(summaries)
     if (action === 'suggest') return { draft: catalog.suggest(id, name) }
     if (action === 'directory' || action === 'browse') {
       const { filePaths, canceled } = await dialog.showOpenDialog(win, {
@@ -36,9 +38,12 @@ function projectBridge(catalog, dialog, win, shell) {
       if (!await confirm(tr('将旧项目拆分为独立文件？'), tr('项目将保存到 {0}。验证完成后仍保留旧库。', catalog.info().directory), '迁移旧项目')) return
       return { snapshot: await catalog.split(summaries) }
     }
-    ensure(!catalog.info().legacy)
+    if (action === 'legacy') return { snapshot: await catalog.openLegacy(id) }
+    if (catalog.info().legacy) ensure(['open', 'incoming', 'switch', 'locate'].includes(action))
     catalog.recordStats(summaries)
     switch (action) {
+      case 'example':
+        return { snapshot: await catalog.example(photos) }
       case 'create':
         return { snapshot: await catalog.createDraft(name, photos) }
       case 'incoming': {
