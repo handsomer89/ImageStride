@@ -1,3 +1,4 @@
+import { effectBudget } from '../previewMemory'
 import { rasters } from '../rasterBudget'
 import { sameEdit } from '../../core/equality'
 import { rememberLinearNoise } from '../develop/reference'
@@ -24,7 +25,7 @@ export type Preview = {
   hardware: boolean
   adapter?: string
 }
-type Bitmaps = { original?: ImageBitmap; edited: ImageBitmap; backend: PrecisionBackend }
+type Bitmaps = { retained?: number; original?: ImageBitmap; edited: ImageBitmap; backend: PrecisionBackend }
 type Request = Pick<Preview, 'edit' | 'draft' | 'hardware' | 'adapter'>
 type InFlight = { key: string; draft: boolean; noise?: ReturnType<typeof connectNoise>; cancelled?: boolean }
 type OnError = (error: unknown, noiseKey?: string) => void
@@ -114,6 +115,9 @@ export class PrecisionWorkspace {
   private last?: Preview
   private controller = new AbortController()
   private releaseProxy?: () => void
+  private effects = 0
+  private retained = 0
+  private releaseEffects?: () => void
   private releaseNoise?: () => void
   private resident?: ReturnType<typeof rememberRaw>
   private key: string
@@ -172,6 +176,7 @@ export class PrecisionWorkspace {
         signal.throwIfAborted()
         revision = input.revision
         this.worker = new PreviewWorker()
+        if (memory) this.pressure(memory, 0, false)
         const loaded = await this.request<{ original?: RawLinearFrame; noise: NoiseMeasurement }>({
           source: input.source, width, height, edge, draft, retain: cache && !!revision,
         })
@@ -194,6 +199,14 @@ export class PrecisionWorkspace {
     this.flush()
   }
 
+  private account(bytes: number) {
+    if (this.retained === bytes) return
+    const old = this.releaseEffects
+    this.retained = bytes
+    this.releaseEffects = bytes ? rasters.retain(bytes) : undefined
+    old?.()
+  }
+
   private async request<T>(data: PreviewJob) {
     if (this.paused) {
       const resume = this.paused
@@ -203,6 +216,7 @@ export class PrecisionWorkspace {
       this.worker.postMessage({ resume, edge: this.edge, draft: this.draftEdge } satisfies PreviewJob,
         transfer)
       this.paused = undefined
+      this.worker.postMessage({ effects: this.effects } satisfies PreviewJob)
     }
     const worker = this.worker!
     let timer = 0
@@ -273,7 +287,8 @@ export class PrecisionWorkspace {
     const current: InFlight = { key: denoiseKey(job.edit, job.hardware, job.adapter), draft: job.draft }
     this.active = current
     if (current.key) this.releaseNoise ??= rasters.retain(this.proxyBytes)
-    void this.request<Bitmaps>({ ...job, edit, base }).then(({ original, edited, backend }) => {
+    void this.request<Bitmaps>({ ...job, edit, base }).then(({ original, edited, backend, retained }) => {
+      if (!this.controller.signal.aborted) this.account(Math.min(retained ?? 0, this.effects))
       this.active = undefined
       if (!current.key) {
         this.releaseNoise?.()
@@ -314,7 +329,14 @@ export class PrecisionWorkspace {
     }
   }
   pressure(memory: Memory | undefined, working: number, background: boolean) {
-    if (!this.resident || this.controller.signal.aborted) return
+    if (this.controller.signal.aborted) return
+    const { effects } = effectBudget(memory, working, background)
+    if (this.effects !== effects) {
+      this.effects = effects
+      this.worker?.postMessage({ effects } satisfies PreviewJob)
+      if (this.retained > effects) this.account(effects)
+    }
+    if (!this.resident) return
     if (!memory || background) return this.resident.trim()
     // A short reservation already has priority over nearby photos. Keep
     // the current sensor available to lend to that job if it still fits.
@@ -328,6 +350,7 @@ export class PrecisionWorkspace {
     this.fail?.(this.controller.signal.reason)
     const source = this.resident?.release()
     this.resident = undefined
+    this.account(0)
     this.releaseProxy?.()
     this.releaseNoise?.()
     const { worker, last, revision, measurement, edge } = this

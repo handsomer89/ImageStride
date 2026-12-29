@@ -6,6 +6,7 @@ import { checkSurface, fromRawFrame, type LinearSurface, type RawLinearFrame } f
 import { readPng16 } from './png.ts'
 import { makeProxy } from './proxy.ts'
 import { interactivePreview } from './interactive.ts'
+import type { SkinCache } from './cpu.ts'
 import { renderPrecision } from './pipeline.ts'
 import { displayCanvas } from './display.ts'
 import { createGpuSession, type GpuSession } from './webgpu.ts'
@@ -19,11 +20,25 @@ type Init = {
   retain: boolean
 }
 export type SavedPixels = { stable: LinearSurface; denoised?: CachedNoise }
-export type PreviewJob = Init | { park: true } | { resume: SavedPixels; draft: number; edge: number } |
+export type PreviewJob = Init | { effects: number } | { park: true } | { resume: SavedPixels; draft: number; edge: number } |
   { edit: Edit; draft: boolean; hardware: boolean; adapter?: string; base: boolean; noise?: NoiseLink }
 
 let prepareNoise = previewNoise()
-let skin = [{}, {}]
+let skin: SkinCache[] = [{}, {}]
+let effects = 0
+let rendering = false
+const MiB = 1024 ** 2
+function trimEffects() {
+  if (effects < 80 * MiB) skin[1] = {}
+  if (effects < 40 * MiB) skin[0] = {}
+  const used = skin.reduce((n, item) => n + (item.last?.result.data.byteLength ?? 0), 0)
+  prepareNoise.resize(Math.max(0, effects - used))
+  if (!effects && !rendering) {
+    session?.dispose()
+    session = undefined
+  }
+  return used + prepareNoise.bytes()
+}
 let session: GpuSession | undefined
 let stable: LinearSurface
 let interactive: ReturnType<typeof interactivePreview>
@@ -36,6 +51,12 @@ async function load({ source, width, height, edge, draft, retain }: Init) {
 }
 
 self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
+  // A pressure notification has no reply and cannot resolve an active job.
+  if ('effects' in data) {
+    effects = data.effects
+    trimEffects()
+    return
+  }
   let original: ImageBitmap | undefined
   try {
     // Return ownership of the stable RGB16 source before the workspace
@@ -57,14 +78,17 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
       checkSurface(data.resume.stable)
       stable = data.resume.stable
       prepareNoise = previewNoise(data.resume.denoised)
+      trimEffects()
       interactive = interactivePreview(stable, data.draft, data.edge)
       return
     }
     if ('source' in data) {
+      trimEffects()
       const { original, noise } = await load(data)
       self.postMessage({ original, noise }, { transfer: original ? [original.data] : [] })
       return
     }
+    rendering = true
     const { edit, draft, base, hardware } = data
     if (!draft) {
       interactive.finish()
@@ -86,15 +110,18 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     const ready = await prepareNoise(input, edit, hardware, draft, data.noise)
     const { image, backend } = await renderPrecision(
       ready.input, { ...ready.edit, crop: null, layers: undefined }, 0, hardware && input === stable,
-      session, skin[Number(draft)],
+      session, effects >= (draft ? 80 : 40) * MiB ? skin[Number(draft)] : undefined,
     )
     const edited = displayCanvas(image).transferToImageBitmap()
     interactive.record(draft, input, backend.kind === 'webgpu', performance.now() - start)
-    self.postMessage({ original, edited, backend }, { transfer: original ? [original, edited] : [edited] })
+    self.postMessage({ original, edited, backend, retained: trimEffects() }, { transfer: original ? [original, edited] : [edited] })
   } catch (error) {
     original?.close()
     const message = error instanceof Error ? error.message : ''
     const safe = ['不支持此 PNG 的色彩信息，请使用普通导出', '可用内存不足', 'AI 降噪失败']
     self.postMessage({ error: safe.includes(message) ? message : '无法读取或处理高精度原片' })
+  } finally {
+    rendering = false
+    trimEffects()
   }
 }

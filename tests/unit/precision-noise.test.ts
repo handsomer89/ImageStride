@@ -290,3 +290,39 @@ test('highlights and protected RAW profile are applied once after classic denois
     }
   }
 })
+
+test('committed AI and classic A/B/A reuse exact passes, distinguish size and trim without losing active AI', async () => {
+  const { port1, port2 } = new MessageChannel()
+  let calls = 0
+  port1.onmessage = ({ data }) => {
+    calls++
+    port1.postMessage(data.rgb16, [data.rgb16.buffer])
+  }
+  try {
+    const input = frame(80, 56)
+    const prepare = previewNoise()
+    const link = { port: port2, compact: true }
+    const run = (neural: number, src = input, draft = false) => prepare(src,
+      { ...blank(), develop: { ...developDefaults, neural, texture: 25 } }, true, draft, link)
+    prepare.resize(input.data.byteLength * 3)
+    const first = await run(41)
+    await run(65)
+    assert.equal((await run(41)).input, first.input)
+    assert.equal(calls, 2)
+    assert.ok(prepare.bytes() <= 3 * input.data.byteLength)
+    assert.equal((await run(41, frame(40, 28), true)).input.width, 40)
+    assert.equal((await run(41, frame(60, 42), true)).input.width, 60)
+    assert.equal(calls, 2)
+    prepare.resize(0)
+    assert.equal(prepare.bytes(), 0)
+    await run(41)
+    assert.equal(calls, 2)
+    await run(65)
+    assert.equal(calls, 3)
+    await run(65, frame(120, 84))
+    assert.equal(calls, 4)
+  } finally {
+    port1.close()
+    port2.close()
+  }
+})
