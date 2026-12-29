@@ -89,13 +89,30 @@ export function validLayerImage(src: string | undefined): src is string {
   return !!src && /^data:image\/(?:webp|png|jpeg);base64,/.test(src)
 }
 
+let imageBudget = 96 * 1024 ** 2
+export function resizeLayerCache(bytes: number) {
+  imageBudget = bytes
+  // Only evict secondary lookups. A prepared layer can still paint in the
+  // same tick, even if a foreground render forced a trim during decode.
+  let used = 0
+  let count = 0
+  for (const [key, image] of [...recentImages].reverse()) {
+    const size = (image.naturalWidth || 0) * (image.naturalHeight || 0) * 4
+    if (!bytes || used + size > bytes || count >= 8) recentImages.delete(key)
+    else {
+      used += size
+      count++
+    }
+  }
+}
+
 async function loadImage(src: string) {
   const img = new Image()
   img.src = src
   await img.decode()
   recentImages.set(src, img)
   // Keep a small secondary cache for immutable copies made by the slider tools.
-  if (recentImages.size > 8) recentImages.delete(recentImages.keys().next().value!)
+  resizeLayerCache(imageBudget)
   return img
 }
 

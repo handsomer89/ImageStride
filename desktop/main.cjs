@@ -142,7 +142,10 @@ function bridge(setProfile, moveInspector, rawCache, cache) {
     setMemoryProfile: setProfile,
     previewMemory: () => {
       const ramGiB = os.totalmem() / 1024 ** 3
-      return { ramGiB, availableGiB: Math.min(ramGiB, os.freemem() / 1024 ** 3) }
+      const availableGiB = Math.min(ramGiB, os.freemem() / 1024 ** 3)
+      // releaseIdle refuses to interrupt an active or queued inference.
+      if (availableGiB <= Math.max(1.75, Math.min(5, ramGiB * 0.1))) models?.releaseIdle()
+      return { ramGiB, availableGiB }
     },
     projectPage: () => shell.openExternal('https://github.com/handsomer89/ImageStride'),
     openHelp: async () => {

@@ -6,6 +6,7 @@ import {
   paintWhenReady,
   prepareLayers,
   reuseLayerImage,
+  resizeLayerCache,
 } from '../../src/engine/layers.ts'
 
 const source = (name: string) => 'data:image/png;base64,' + Buffer.from(name).toString('base64')
@@ -115,4 +116,20 @@ test('单张损坏时预览等待其他可用素材，导出明确失败以免�
   await prepareLayers([{ ...layers[0], visible: false }, layers[1]])
   await prepareLayers([{ ...layers[0], opacity: 0 }, layers[1]])
   assert.equal(jobs.length, 2)
+})
+
+test('pressure drops secondary layer lookups without breaking a prepared layer', async t => {
+  const jobs = decoder(t)
+  const layer = { ...createLayer('image'), src: source('pressure'), visible: true }
+  const first = prepareLayers([layer])
+  jobs[0].finish()
+  await first
+  resizeLayerCache(0)
+  t.after(() => resizeLayerCache(96 * 1024 ** 2))
+  await prepareLayers([layer])
+  assert.equal(jobs.length, 1)
+  const copy = prepareLayers([{ ...layer }])
+  assert.equal(jobs.length, 2)
+  jobs[1].finish()
+  await copy
 })

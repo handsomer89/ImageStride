@@ -5,8 +5,7 @@ import { noiseMode, reportBlocked, reportPrecision } from '../engine/precision/d
 import { sourceKey } from '../engine/precision/input'
 import { usesByteAssets, observePrecision, precisionEnabled, precisionFallbackReason, precisionRoute } from '../engine/precision/policy'
 import { PrecisionWorkspace, WorkspaceHistory, type Preview } from '../engine/precision/workspace'
-import { observePreviewPressure } from '../engine/previewMemory'
-import { desktop } from '../platform/desktop'
+import { monitor } from './previewMonitor'
 import { preferredAdapter } from '../platform/models'
 import { denoiseFailure } from '../platform/inferenceError'
 import { tr } from '../i18n/index'
@@ -54,28 +53,10 @@ export function usePrecisionPhoto(
     }
   }, [key, recent])
   useEffect(() => () => recent.clear(), [recent, project, reload, enabled])
-  useEffect(() => {
-    const device = desktop
-    if (!device?.previewMemory) return
-    let generation = 0
-    const sample = () => {
-      const token = ++generation
-      if (!recent.bytes) return
-      void device.previewMemory().then(memory => {
-        if (generation === token) recent.sample(memory)
-      }).catch(() => { if (generation === token) recent.clear() })
-    }
-    const stop = observePreviewPressure((working, background) => {
-      recent.pressure(working, background)
-      sample()
-    })
-    const timer = window.setInterval(sample, 2000)
-    return () => {
-      generation++
-      stop()
-      window.clearInterval(timer)
-    }
-  }, [recent])
+  useEffect(() => monitor?.((memory, working, background) => {
+    recent.pressure(working, background, memory)
+    session.current?.pressure(memory, working, background)
+  }), [recent])
   // Keep short mask/compare gestures warm. A prolonged fallback should
   // not pin the alternate sensor and both proxy workers indefinitely.
   useEffect(() => {

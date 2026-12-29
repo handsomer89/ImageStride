@@ -72,3 +72,57 @@ export function observePreviewPressure(listener: Listener) {
     background = false
   }
 }
+
+// One desktop sample per tick. Decreases are immediate. When other programs
+// give memory back, grow optional caches gradually instead of oscillating.
+export function smoothMemory(previous: Memory | undefined, sample?: Memory): Memory | undefined {
+  if (!sample || !Number.isFinite(sample.ramGiB) || !Number.isFinite(sample.availableGiB)
+    || sample.ramGiB <= 0 || sample.availableGiB < 0) return
+  const ceiling = previous?.ramGiB === sample.ramGiB ? previous.availableGiB + 0.5 : sample.ramGiB
+  return { ramGiB: sample.ramGiB, availableGiB: Math.min(sample.ramGiB, sample.availableGiB, ceiling) }
+}
+
+export function effectBudget(memory: Memory | undefined, working: number, background: boolean) {
+  // Optional passes only. Keep room for the actual frame and transient buffers.
+  const room = background ? 0 : previewHeadroom(memory, working)
+  const MiB = 1024 ** 2
+  return {
+    layers: Math.floor(Math.min(96 * MiB, room * 0.015)),
+    effects: Math.floor(Math.min(192 * MiB, room * 0.05) / (8 * MiB)) * 8 * MiB,
+  }
+}
+
+type SampleListener = (memory: Memory | undefined, working: number, background: boolean) => void
+export function memoryMonitor(read: () => Promise<Memory>) {
+  const clients = new Set<SampleListener>()
+  let memory: Memory | undefined
+  let timer: ReturnType<typeof setInterval>
+  let stop: () => void
+  let generation = 0
+  const publish = () => {
+    for (const client of clients) client(memory, working, background)
+  }
+  async function sample() {
+    const token = ++generation
+    const next = await read().catch(() => undefined)
+    if (token !== generation) return
+    memory = smoothMemory(memory, next)
+    publish()
+  }
+  return (client: SampleListener) => {
+    clients.add(client)
+    if (clients.size === 1) {
+      stop = observePreviewPressure(publish)
+      void sample()
+      timer = setInterval(sample, 2000)
+    } else client(memory, working, background)
+    return () => {
+      clients.delete(client)
+      if (clients.size) return
+      stop()
+      clearInterval(timer)
+      generation++
+      memory = undefined
+    }
+  }
+}

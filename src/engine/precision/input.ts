@@ -27,6 +27,10 @@ async function rawSource(photo: Photo, signal: AbortSignal, index = false) {
 
 export async function budgetFor(photo: Photo) {
   const memory = await desktop?.previewMemory?.().catch(() => undefined)
+  return budgetFromSample(photo, memory)
+}
+
+export function budgetFromSample(photo: Photo, memory?: import('../analysisSize').Memory) {
   // Also called by the active workspace's pressure check while viewing
   // the same photo. Drop the optional model pass before its sensor.
   if (current && !fitsDetailNoise(memory, photo.width * photo.height * 6) && current.key === sourceKey(photo))

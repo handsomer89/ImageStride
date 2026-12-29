@@ -4,7 +4,9 @@ import { PhotoSources, sourceBytes } from './photoSources'
 import { preloadNeighbors, previewCacheBudget, previewNeighbors, previewPrefix } from './previewNeighbors'
 import { fullSize } from '../engine/fullSize'
 import { previewEdge } from '../engine/analysisSize'
-import { observePreviewPressure } from '../engine/previewMemory'
+import { monitor } from './previewMonitor'
+import { resizeLayerCache } from '../engine/layers'
+import { effectBudget } from '../engine/previewMemory'
 import { gpuInfo } from '../engine/gpu'
 import { pointwise } from '../engine/pointwise'
 import { applyNetwork } from '../engine/develop/neural'
@@ -275,32 +277,21 @@ export function usePhoto(
   const sampleMemory = useCallback(async () => {
     const state = pressure.current
     const memory = await desktop?.previewMemory?.().catch(() => undefined)
-    // An older idle sample must not undo a foreground reservation.
-    if (pressure.current !== state) return
-    const { bytes, limit } = previewCacheBudget(memory, compact, economy, state.workingBytes, state.background)
-    cache.resize(bytes, limit)
-    return memory
-  }, [cache, compact, economy])
-  // The observer also supplies the initial state. A recovery only adjusts
-  // the ceiling. Wait for a fresh user action before resuming idle reads.
-  useEffect(() => {
-    if (!desktop?.previewMemory) return
-    const stop = observePreviewPressure((workingBytes, background) => {
+    return pressure.current === state ? memory : undefined
+  }, [])
+  useEffect(() => monitor?.((memory, workingBytes, background) => {
+    const state = pressure.current
+    if (state.workingBytes !== workingBytes || state.background !== background) {
       pressure.current = { workingBytes, background }
       if (background || workingBytes) {
         cache.cancelPreload()
         cache.retainNeighbors([])
       }
-      void sampleMemory()
-    })
-    const timer = window.setInterval(() => {
-      if (cache.bytes) void sampleMemory()
-    }, 2000)
-    return () => {
-      stop()
-      clearInterval(timer)
     }
-  }, [cache, sampleMemory])
+    const { bytes, limit } = previewCacheBudget(memory, compact, economy, workingBytes, background)
+    cache.resize(bytes, limit)
+    resizeLayerCache(effectBudget(memory, workingBytes, background).layers)
+  }), [cache, compact, economy])
   const idle = strip?.idle && visible && !draft && !overlay && !compare && !notice && !!original && !waiting
   useEffect(() => {
     const device = desktop

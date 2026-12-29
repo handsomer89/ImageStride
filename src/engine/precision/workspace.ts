@@ -10,7 +10,7 @@ import type { Edit, Photo } from '../../core/model'
 import type { PrecisionBackend } from './pipeline'
 import type { RawLinearFrame } from './surface'
 import { fullSize } from '../fullSize'
-import { withPrecisionBudget, budgetFor, openInput, rememberRaw, revisionOf, sourceKey } from './input'
+import { withPrecisionBudget, budgetFor, budgetFromSample, openInput, rememberRaw, revisionOf, sourceKey } from './input'
 import { RecentRaw, recentRawBudget } from './recent'
 import type { Memory } from '../analysisSize'
 import { desktop } from '../../platform/desktop'
@@ -72,19 +72,17 @@ function park(worker: Worker, rendering: boolean): SavedProxy {
 }
 
 export class WorkspaceHistory extends RecentRaw<Parked> {
-  private memory?: Memory
   private working = 0
   private background = false
   constructor() {
     super(entry => entry.display?.proxy.cancel?.())
   }
-  pressure(working: number, background: boolean) {
+  pressure(working: number, background: boolean, memory?: Memory) {
     this.working = working
     this.background = background
-    this.sample(this.memory)
+    this.sample(memory)
   }
   sample(memory?: Memory) {
-    this.memory = memory
     this.resize(recentRawBudget(memory, desktop?.compact ?? true,
       desktop?.memoryProfile === 'auto' && !desktop.limitDetail, this.working, this.background))
   }
@@ -123,13 +121,14 @@ export class PrecisionWorkspace {
   private edge = 0
   private draftEdge = 0
   private proxyBytes = 0
-  private check?: number
+  private photo: Photo
   private fail?: (reason: unknown) => void
   private onFrame: (frame: Preview) => void
   private onError: OnError
 
   constructor(photo: Photo, recent: WorkspaceHistory, onFrame: (frame: Preview) => void, onError: OnError,
     onRead?: () => void) {
+    this.photo = photo
     this.onFrame = onFrame
     this.onError = onError
     this.key = sourceKey(photo)
@@ -190,7 +189,6 @@ export class PrecisionWorkspace {
     if (photo.raw && revision) {
       this.revision = revision
       this.resident = rememberRaw(photo, original, revision)
-      this.watchOriginal(photo)
     }
     this.ready = true
     this.flush()
@@ -315,18 +313,19 @@ export class PrecisionWorkspace {
       this.onError(error)
     }
   }
-  private watchOriginal(photo: Photo) {
-    this.check = window.setInterval(() => {
-      void budgetFor(photo).then(({ cache }) => {
-        if (!cache) this.resident?.trim()
-      })
-    }, 10_000)
+  pressure(memory: Memory | undefined, working: number, background: boolean) {
+    if (!this.resident || this.controller.signal.aborted) return
+    if (!memory || background) return this.resident.trim()
+    // A short reservation already has priority over nearby photos. Keep
+    // the current sensor available to lend to that job if it still fits.
+    const live = { ...memory, availableGiB: memory.availableGiB - working / 1024 ** 3 }
+    if (!budgetFromSample(this.photo, live).cache && (!working || live.availableGiB < 1.75))
+      this.resident.trim()
   }
   dispose(recent?: RecentRaw<Parked>) {
     if (this.controller.signal.aborted) return
     this.controller.abort()
     this.fail?.(this.controller.signal.reason)
-    window.clearInterval(this.check)
     const source = this.resident?.release()
     this.resident = undefined
     this.releaseProxy?.()
