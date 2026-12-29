@@ -11,6 +11,7 @@ import { DatabaseSync } from 'node:sqlite'
 import test, { type TestContext } from 'node:test'
 import { PNG } from 'pngjs'
 import { cleanup, confirmation, options } from '../../desktop/uninstall.cjs'
+import { oldCache } from '../../desktop/storage.cjs'
 import { layout, removeEngine } from '../../desktop/uninstall/engine.cjs'
 import { openLibrary } from '../../desktop/library.cjs'
 import { adopt } from '../../desktop/generation/service.cjs'
@@ -80,7 +81,9 @@ test('默认清理只删除经识别的临时文件、缓存和日志，原片�
     await put('vision-backends-v1.json', JSON.stringify([{ key: sha('abc'), failed: false, warm: [], cold: [] }])),
   ]
   const keep = [
-    'library.sqlite3', 'generated/ImageStride-2000-01-01-12345678-abc.png', 'GPUCache/export.png', 'Cache/original.3FR', 'Code Cache/camera.SRW',
+    'library.sqlite3', 'projects/旅行.isproject', 'Cache/重要.isproject', 'Cache/重要.isproject-journal',
+    'asset-cache/hub/工作.ISPROJECT', 'asset-cache/hub/工作.ISPROJECT.lock',
+    'generated/ImageStride-2000-01-01-12345678-abc.png', 'GPUCache/export.png', 'Cache/original.3FR', 'Code Cache/camera.SRW',
     'diagnostics/private.txt', 'last-raw-v1.cache.off',
     'window.json', 'generation.json', 'models/.face_landmarker.task.part',
     'models/private.onnx', 'engines/unknown/runtime.dll', 'generation-temp/session-secret/photo.dng',
@@ -91,6 +94,17 @@ test('默认清理只删除经识别的临时文件、缓存和日志，原片�
   for (const file of remove) assert.equal(existsSync(file), false, file)
   for (const file of retained) assert.deepEqual(await readFile(file), png)
   assert.equal(clearStorageData.mock.callCount(), 0)
+})
+
+test('设置清理不计入或删除独立项目、打开锁和 SQLite 恢复文件', async t => {
+  const { profile, put } = await fixture(t)
+  const base = 'generation-temp/session-123ABC/照片.isproject'
+  const files = await Promise.all(['', '.lock', '-journal', '-wal', '-shm'].map(s => put(base + s, png)))
+  const cache = await put('generation-temp/session-123ABC/output.tmp', '123')
+  assert.equal(await oldCache(profile, false), 3)
+  assert.equal(await oldCache(profile, true), 3)
+  assert.equal(existsSync(cache), false)
+  for (const file of files) assert.deepEqual(await readFile(file), png)
 })
 
 test('项目二次确认保护编辑、生成原图和设置；仅可删除当前项目中可证明属于应用的生成图', async t => {

@@ -82,12 +82,12 @@ window.ImageStrideHelp = [
         <li><strong>选择本地 AI 模型。</strong> 首次安装时，从「轻量模型」「精细模型」「暂不下载」中选一项才能继续。向导不预选，只记录选择。同页可分别指定视觉模型和千问生成模型的位置，也可以保留默认值。升级和静默安装跳过此页。选了模型后，首次启动同意协议，再核对所选清单和缺少的文件大小，点「下载所选模型」才会联网获取模型。选「暂不下载」时不会弹出清单，也不会连接模型下载源。稍后可在「设置 → 常用模型」选择，免安装版也从这里开始。<a href="#models">查看两档区别和下载步骤</a>。</li>
       </ol>
       <p>以后可在「设置 → 常用模型」<a href="#model-folders">更改模型位置或迁移已下载的文件</a>。Windows 卸载时可<a href="#uninstall-options">选择清理范围</a>。</p>
-      <aside class="warning">程序位于 <code>app</code>，与模型、引擎和缓存目录并列。升级、卸载会处理程序目录。请把照片、项目备份、外部模型目录和导出文件放在安装目录以外的独立位置。</aside>
+      <aside class="warning">程序位于 <code>app</code>，与模型、引擎和缓存目录并列。升级、卸载会处理程序目录。独立项目可保存在同级的 <code>projects</code>。请把照片、项目备份和导出文件放在程序、缓存和引擎目录以外。</aside>
       <h3>首次启动与条款</h3>
       <p>在「用户协议」和「软件许可证」之间切换，可用 A−、A+ 调字号，方向键或翻页键阅读。勾选后点「同意并继续」。若选择「不同意并退出」、按 Esc 或直接关窗，软件退出，保留原有项目。条款正文变更时会再次提示。</p>
       <p>进入修图后，点右上角问号切换到「帮助」。点「打开帮助文档」可在本机浏览器阅读本手册。「关于与许可」中可选读、复制协议和第三方声明。<a href="#license">查看许可范围</a>。</p>
       <h3>界面语言</h3>
-      <p>打开「设置 → 外观 → 界面语言」，选择简体中文或 English。界面立即切换，独立参数窗口也会更新。用英文时，从 Settings → Appearance → Language 切回简体中文。语言选择保存在本机，不会重置编辑或更改文件名。系统文件选择框的部分按钮随 Windows 语言显示。本手册以简体中文为主。<a href="#model-folders-english" lang="en">Model folders and repair</a> · <a href="#precision-english" lang="en">English guide to RAW and 16-bit export</a>。</p>
+      <p>打开「设置 → 外观 → 界面语言」，选择简体中文或 English。界面立即切换，独立参数窗口也会更新。用英文时，从 Settings → Appearance → Language 切回简体中文。语言选择保存在本机，不会重置编辑或更改文件名。系统文件选择框的部分按钮随 Windows 语言显示。本手册以简体中文为主。<a href="#projects-english" lang="en">Project files</a> · <a href="#model-folders-english" lang="en">Model folders and repair</a> · <a href="#precision-english" lang="en">English guide to RAW and 16-bit export</a>。</p>
       <p>英文界面中，「常用模型」在 Settings → AI models，「高级设置」在 Settings → Advanced settings。从后者可进入 Models &amp; Algorithms（模型与算法）或 GPU acceleration（GPU 加速）。</p>
       <h3>检查更新与重启</h3>
       <p>已发布的 Windows 1.0.0 需要先从官方发行页手动升级一次。支持更新的版本默认在启动时联网检查 GitHub 正式版。若已关闭，升级后仍保持关闭。进入「设置 → 更新」可取消勾选「自动检查更新」，也可随时手动检查。检测到新版时，设置按钮右上角会出现主题色圆点。下载和安装都需要你确认。</p>
@@ -138,20 +138,39 @@ window.ImageStrideHelp = [
     group: '项目与选片',
     title: '本地项目与回收站',
     html: `
-      <p>项目把一组原片位置、缩略图、选片标记和编辑参数保存在一起。点顶栏小房子回到主页。点旁边的项目名也可进入项目管理。</p>
+      <p>桌面版的每个项目都有一个 <code>.isproject</code> 文件。普通原片留在原位置。点顶栏小房子回到主页。<a href="#projects-english" lang="en">Project files in English</a></p>
       <h3>创建和继续编辑</h3>
       <ol>
-        <li>在「本地项目」直接<a href="#import">导入照片或文件夹</a>。项目以文件夹名或首张成功导入照片的文件名命名，重名时追加编号。取消选择或全部无法读取时不会建立空项目。</li>
-        <li>想自己命名，在主页按 <kbd>Ctrl+N</kbd>，在「新项目名称」输入名称，点「新建项目」。不填时自动命名。新建后再导入，可以分次追加不同文件夹的照片。</li>
-        <li>点项目封面打开，点「返回修图」继续当前项目。封面下方显示修图和导出数量。点铅笔修改项目名称，回车确认或按 <kbd>Esc</kbd> 放弃。</li>
+        <li>在主页<a href="#import">导入或拖入照片、文件夹</a>。在「新建项目」中检查名称，点保存位置可改选文件夹，再点「创建项目」。取消或整批照片都无法读取时，不会创建空文件。</li>
+        <li>想先建空项目，点「新建项目」或在主页按 <kbd>Ctrl+N</kbd>。在修图界面导入或拖入照片、文件夹会追加到当前项目，保存位置不变。</li>
+        <li>点封面继续编辑，或用「打开项目文件」选择 <code>.isproject</code>。点卡片上的铅笔修改项目名，按回车确认或按 <kbd>Esc</kbd> 放弃。</li>
+        <li>点卡片上的「…」可显示项目位置或备份项目。文件移动后用「定位项目文件」重新关联。<a href="#storage">迁移旧库、备份和找回原片</a>。</li>
       </ol>
+      <h3>项目名称与保存位置</h3>
+      <ul>
+        <li>一张或多张照片取第一张有效照片的文件名，去掉扩展名。照片在同一文件夹时，项目默认存到该文件夹。</li>
+        <li>单个文件夹以目录名命名，项目存到里面。多个文件夹合并为一个项目，取第一个文件夹的名称。它们同属一个直接上级目录时，项目存到该上级目录。</li>
+        <li>来源分散、来源目录不可写或手动新建时，使用「设置 → 高级设置 → 默认项目目录」。更改此项不会移动已有项目。Windows 优先使用可写安装根目录下的 <code>projects</code>，其他情况使用系统文档目录下的 <code>ImageStride/Projects</code>。</li>
+        <li>建议名称重名时会加上 (2)、(3) 等编号。创建项目不会覆盖已有文件。</li>
+      </ul>
       <h3>查找项目</h3>
       <p>「本地项目」默认把当前项目放在前面。「最近打开」只列出本机有访问记录的项目，最多保留 20 条记录。主页按 <kbd>Ctrl+F</kbd> 搜项目名，空格分开的词要同时匹配。结果只剩一个可打开项目时，按回车进入。按 <kbd>Esc</kbd> 先清除搜索与筛选。</p>
       <p>「项目状态」可区分尚未修图、已有修图、含未导出、全部已导出和空项目。「项目排序」可按名称升降序或照片数量排列。只有能区分当前项目的筛选项才会显示。</p>
       <h3>移至回收站和恢复</h3>
-      <p>先打开另一项目，再在要整理的项目卡片点垃圾桶。「回收站」里的项目暂时无法打开，点「恢复」可移回项目列表。移动项目不会删除磁盘原片。</p>
+      <p>先打开另一项目，再在要整理的项目卡片点垃圾桶。「回收站」里的项目暂时无法打开，点「恢复」可移回项目列表。在回收站点「… → 移出列表」可清除本机条目。项目文件、原片和导出的照片都保留。稍后可用「打开项目文件」找回。</p>
       <aside class="warning"><strong>单张「移出项目」无法从回收站恢复。</strong> 右键缩略图，核对移出数量再确认。此操作移除相关项目记录和调整，清空本次项目的撤销历史，磁盘原片保持不变。</aside>
-      <p>桌面版自动增量保存。切图只更新当前位置，调参只保存改动的照片。等到「已保存到本机」后再退出。撤销记录只保留在本次项目会话中。外接盘断开或更换文件夹时先看<a href="#storage">原片重新定位</a>，避免把同一批原片当作新照片重复导入。</p>`,
+      <p>桌面版自动增量保存。切图只更新当前位置，调参只保存改动的照片。等到「已保存到本机」后再退出。撤销记录只保留在本次项目会话中。外接盘断开或更换文件夹时先看<a href="#storage">原片重新定位</a>，避免把同一批原片当作新照片重复导入。</p>
+      <h3 id="projects-english" lang="en">Project files · Create, open and move</h3>
+      <div lang="en">
+        <p>On Home, choose <strong>Import photos</strong> or <strong>Import folder</strong>, or drop files or folders. Check the project name and click the folder path to change the location. Select <strong>Create project</strong>. Cancelling or importing only unreadable photos leaves no project file.</p>
+        <ul>
+          <li>Photos use the first readable filename without its extension. If they share a folder, the project goes there.</li>
+          <li>One folder gives the project its name and location. Multiple folders form one project named after the first folder, saved in their shared direct parent if they have one.</li>
+          <li>For scattered sources, read-only folders or an empty <strong>New project</strong>, choose the default in <strong>Settings → Advanced settings → Default project folder</strong>. Windows uses a writable <code>projects</code> folder beside <code>app</code> when available. Otherwise look in Documents under <code>ImageStride/Projects</code>. Duplicate suggestions use (2), (3) and so on.</li>
+        </ul>
+        <p>Importing or dropping photos in the editor adds them to the current project. Choose <strong>Open project file</strong> on Home to open an existing <code>.isproject</code>. For a moved file, use <strong>… → Locate project file</strong> on its card. Switch projects before moving one to Trash. Choose <strong>Restore</strong> or <strong>… → Remove from list</strong> there. The project file, originals and exports stay on disk.</p>
+        <p><a href="#storage-english">Back up a project, migrate a library or relink originals</a>.</p>
+      </div>`,
   },
 
   {
@@ -163,14 +182,14 @@ window.ImageStrideHelp = [
       <table>
         <thead><tr><th>目的</th><th>入口与结果</th></tr></thead>
         <tbody>
-          <tr><td>新建项目</td><td>回到主页，在「本地项目」点「照片导入」「文件夹导入」，也可把文件拖进主页。首批成功读入的照片归入新项目。</td></tr>
+          <tr><td>新建项目</td><td>回到主页，在「本地项目」点「照片导入」「文件夹导入」，也可把文件拖进主页。确认名称和目录，点「创建项目」。<a href="#projects">查看默认位置</a>。</td></tr>
           <tr><td>追加照片</td><td>打开目标项目。在修图工具栏点「导入」，或拖入照片。图库或隐藏工具栏时，导入按钮在胶片条。先看顶栏项目名，避免加到练习项目。</td></tr>
           <tr><td>用快捷键</td><td><kbd>Ctrl+O</kbd> 选文件，<kbd>Ctrl+Shift+O</kbd> 选文件夹。主页新建、工作区追加。选文件时可在系统窗口按住 Ctrl 多选、按住 Shift 连选。</td></tr>
         </tbody>
       </table>
       <p><strong>文件夹导入只读取这一层。</strong> 照片会按文件名中的数字顺序排列，例如 2 排在 10 前面。子目录要分别导入。想比较几种修法时，建议从图库<a href="#copies">创建虚拟副本</a>，便于识别来源和版本。</p>
       <h3>含 RAW 的一批照片</h3>
-      <p>多张文件中有 RAW 时，第一张成功读取的照片会先显示，其余照片在后台分批追加。导入过程中切换照片，已选照片保持不变。即使切换项目，余下文件仍归入最初的目标项目。</p>
+      <p>多张文件中有 RAW 时，第一张成功读取的照片会先显示，其余照片在后台分批追加。导入过程中切换照片，已选照片保持不变。切换项目前请等本次导入结束。</p>
       <p>点「停止后续导入」会先处理完当前照片，已导入的记录保留。准备启动另一次导入或使用 AI 生成时，请先等这批读完或停止后续导入。要整批选片或导出，也请先核对最终张数。</p>
       <h3>文件格式与读取结果</h3>
       <ul>

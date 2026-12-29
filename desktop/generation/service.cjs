@@ -116,6 +116,7 @@ async function adopt(base, bytes, library, platform = process.platform) {
   const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   if (!isPng(data) || data.readUInt32BE(16) * data.readUInt32BE(20) > 64000000)
     throw Error('请使用有效的 6400 万像素以内 PNG')
+  if (library.adoptGenerated) return library.adoptGenerated(data)
   const folder = await safeDirectory(base, 'generated')
   const filename = path.join(
     folder,

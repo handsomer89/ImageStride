@@ -415,3 +415,32 @@
   text-align: right;
   margin-top: 12px;
 }
+
+.is-project-directory {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  width: 100%;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bar);
+  color: var(--sub);
+}
+.is-project-directory:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-quiet);
+}
+.is-project-directory > svg:first-child {
+  color: var(--accent);
+}
+.is-project-directory b {
+  color: #e6e6e9;
+}
+.is-project-directory span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: right;
+}

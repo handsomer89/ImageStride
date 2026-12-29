@@ -204,8 +204,12 @@ export type Preset = {
   lens?: LensSettings
   guard?: GuardSettings
 }
-export type Project = { id: string; name: string; photos: Photo[]; current: string; trashed?: boolean }
-export type Library = { projects: Project[]; active: string; presets: Preset[]; presetEdition?: 2 }
+export type Project = {
+  summary?: { count: number; edited: number; exported: number; cover?: string; missing?: boolean }
+  id: string; name: string; photos: Photo[]; current: string; trashed?: boolean }
+export type Library = {
+  projectFiles?: { directory: string; legacy?: boolean; archive?: boolean; standby?: boolean }
+  projects: Project[]; active: string; presets: Preset[]; presetEdition?: 2 }
 export const looks: Preset[] = [
   {
     name: '落日余温',

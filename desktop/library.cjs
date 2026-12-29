@@ -18,10 +18,11 @@ function reference(payload) {
   return assetId(createHash('sha256').update(payload).digest('hex'))
 }
 
-function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, indexRaw, expectedRawVariant }, compact = false, startup) {
-  const db = new DatabaseSync(filename)
+function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, indexRaw, expectedRawVariant }, compact = false, startup, options = {}) {
+  const db = options.db ?? new DatabaseSync(filename)
   db.exec(`
-    PRAGMA journal_mode=WAL;
+    PRAGMA trusted_schema=OFF;
+    PRAGMA journal_mode=${options.project ? 'DELETE' : 'WAL'};
     PRAGMA synchronous=FULL;
     PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS catalog (id INTEGER PRIMARY KEY CHECK(id=1), content TEXT NOT NULL);
@@ -40,12 +41,12 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     CREATE TEMP TABLE live_edit_assets (id TEXT PRIMARY KEY);
   `)
   const rows = createRows(db)
-  const pending = new Map()
-  const samples = new Map()
-  const relocator = createRelocator(db, detach)
+  const pending = options.pending ?? new Map()
+  const samples = options.samples ?? new Map()
   // Undo can drop a virtual copy from SQLite before the user presses redo.
   // Remember only the source id created here, never a path from a project.
   const copies = new Map()
+  const generated = options.project && require('./projects/generated.cjs').generatedPhotos(db, pending, copies)
   function restored(id) {
     const source = copies.get(id)
     if (!source) return
@@ -53,6 +54,9 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
   }
   const raw = new Set(rawExtensions)
   const extensions = ['jpeg', 'jpg', 'webp', 'png', 'bmp', 'avif', ...rawExtensions]
+  const links = options.project ? require('./originals/portable.cjs').originalPaths(db, filename, extensions) : undefined
+  const relocator = createRelocator(db, detach, links, options.assertCurrent)
+  const embedded = generated && db.prepare('SELECT 1 FROM project_generated_v1 WHERE id=?')
   const suffix = (file) => path.extname(file).slice(1).toLowerCase()
   // Never probe a foreign path, even if two systems share POSIX path syntax.
   // Catalogues without platform rows retain the legacy native-path behavior.
@@ -61,6 +65,20 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
   )
   const mark = db.prepare('INSERT INTO original_platform_v1(id,platform) VALUES(?,?)')
   const localFile = (row) => row && localPath(row.original, row.platform) ? row.original : undefined
+  function savedFile(id) {
+    return links ? links.resolve(id) : localFile(existing.get(id))
+  }
+  // Pending imports were authorized by the picker. A copy, even while
+  // pending or restored by redo, must use its source's verified identity.
+  function currentFile(id, redo = false) {
+    while (copies.has(id) && (pending.has(id) || (redo && !existing.get(id)))) id = copies.get(id)
+    return pending.has(id) ? localFile(pending.get(id)) : savedFile(id)
+  }
+  function originalAvailable(id) {
+    if (typeof id !== 'string') return false
+    if (embedded && (pending.get(id)?.png || embedded.get(id) || (copies.has(id) && embedded.get(copies.get(id))))) return true
+    return !!currentFile(id, true)
+  }
   const thumbnails = createThumbnails(db)
   const record = db.prepare('INSERT INTO original_samples_v1(id,size,digest) VALUES(?,?,?)')
   const inherited = db.prepare('SELECT size,digest FROM original_samples_v1 WHERE id=?')
@@ -71,7 +89,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
   const put = db.prepare(
     'INSERT INTO catalog(id,content) VALUES(1,?) ON CONFLICT DO UPDATE SET content=excluded.content',
   )
-  const masters = createLayerMasters(db, () => readCatalog(db)?.library)
+  const masters = createLayerMasters(db, () => readCatalog(db)?.library, options.canSweep)
   // Cache only successful renders. All originals are still stat'ed on access.
   const raws = new Map()
   const rawLinks = new Map()
@@ -98,10 +116,10 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     if (!setting?.enabled) return
     // Cache-only previews never attach a virtual copy to rawLinks. Resolve
     // only the saved photo's authorized path, without decoding or promoting it.
-    const file = localFile(existing.get(active.id))
+    const file = savedFile(active.id)
     if (!file || !raw.has(suffix(file))) return
     const stat = await fs.stat(file).catch(() => undefined)
-    if (!stat?.isFile() || focused !== active || localFile(existing.get(active.id)) !== file) return
+    if (!stat?.isFile() || focused !== active || savedFile(active.id) !== file) return
     const entry = rendered(rawKey(file, stat), active.mode)
     if (entry) await startup.save(active.owner, file, stat, await entry.result, entry.variant)
   }
@@ -214,6 +232,9 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     if (!library.projects.some((p) => p.id === library.active)) throw new Error('项目无效')
     const supplied = new Map(editAssetsV1)
     if (editAssetsV1 && supplied.size !== editAssetsV1.length) throw new Error('编辑数据引用重复')
+    // Verify the mounted document inside the queue, after any asynchronous
+    // master writes, and again before making this transaction durable.
+    options.assertCurrent?.()
     db.exec('BEGIN IMMEDIATE')
     const inserted = []
     const kept = new Set()
@@ -237,7 +258,11 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
             if (entry?.platform != null) mark.run(id, entry.platform)
             const source = copies.get(id) ?? id
             const sample = samples.get(source) ?? (parent && inherited.get(source))
-            if (sample) record.run(id, sample.size, sample.digest)
+            if (sample) {
+              record.run(id, sample.size, sample.digest)
+              if (entry?.original) links?.register(id, entry.original, copies.get(id), entry.platform)
+            }
+            if (generated) generated.insert(id, entry)
             inserted.push(id)
           }
           if (!patch) {
@@ -258,7 +283,9 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
         DELETE FROM photos WHERE id NOT IN (SELECT id FROM live);
         DELETE FROM edit_assets WHERE id NOT IN (SELECT id FROM live_edit_assets);
       `)
+      if (!patch && generated) generated.collect()
       if (patch && startup) focus = rows.focus(header)
+      options.assertCurrent?.()
       db.exec('COMMIT')
     } catch (error) {
       // A failing trigger or a disk error may already have aborted SQLite's transaction.
@@ -300,7 +327,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     })
   }
   function original(id) {
-    const file = localFile(pending.get(id) ?? existing.get(id) ?? restored(id))
+    const file = currentFile(id, true)
     if (!file) throw new Error('未找到原片')
     return file
   }
@@ -309,7 +336,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id)) return {}
     // Only current catalogue entries and picker-authorized pending imports.
     // A deleted virtual copy's redo link does not confer access here.
-    const current = () => localFile(pending.get(id) ?? existing.get(id))
+    const current = () => currentFile(id)
     try {
       const file = current()
       if (!file) return {}
@@ -323,6 +350,10 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
   async function read(id, fbdd = 0, recover = false, cacheOnly = false, signal) {
     signal?.throwIfAborted()
     checkFbdd(fbdd)
+    if (generated && !cacheOnly) {
+      const image = generated.read(id)
+      if (image) return image
+    }
     if (typeof recover !== 'boolean') throw new TypeError('高光设置无效')
     const file = original(id)
     const stat = await fs.stat(file).catch((error) => {
@@ -346,7 +377,8 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     if (!camera && recover) throw Error('高光保护仅适用于 RAW 原片')
     const bytes = camera ? await readRaw(id, file, stat, fbdd, recover, signal) : await fs.readFile(file, { signal })
     signal?.throwIfAborted()
-    if (original(id) !== file) throw Error('未找到原片')
+    if (original(id) !== file || (links && rawKey(file, stat) !== rawKey(file, await fs.stat(file))))
+      throw Error('未找到原片')
     await captureImport(id, file, stat, camera ? undefined : bytes)
     return bytes
   }
@@ -531,7 +563,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
   function release() {
     relocator.close()
     thumbnails.clear()
-    samples.clear()
+    if (!options.samples) samples.clear()
     rawLinks.clear()
     copies.clear()
     captures.clear()
@@ -540,6 +572,7 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
   }
   let closing
   return {
+    db, generated, masters,
     load,
     loadTransfer,
     thumbnail: thumbnails.read,
@@ -555,6 +588,8 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     discard: ids => masters.enqueue(() => discard(ids)),
     get decoding() { return decoding.size > 0 },
     original,
+    reveal: id => embedded && (pending.get(id)?.png || embedded.get(id)) ? filename : original(id),
+    originalAvailable,
     copy,
     read,
     rawIndex,

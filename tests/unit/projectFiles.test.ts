@@ -1,0 +1,401 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import test, { type TestContext } from 'node:test'
+import { PNG } from 'pngjs'
+import { expandTransfer } from '../../desktop/asset-fields.mjs'
+import { adopt } from '../../desktop/generation/service.cjs'
+import { openLibrary } from '../../desktop/library.cjs'
+import { openWorkspace } from '../../desktop/projects/workspace.cjs'
+import { chooseOriginal } from '../fixtures/relocation.ts'
+
+const raw = { rawExtensions: [] }
+const digest = (data: Uint8Array) => createHash('sha256').update(data).digest('hex')
+const image = (red: number) => PNG.sync.write({ width: 1, height: 1, data: Buffer.from([red, 13, 43, 170]) })
+const original = image(21), generated = image(67), master = image(123), preview = image(200)
+const thumb = 'data:image/png;base64,' + preview.toString('base64')
+const presets = [{ name: '个人配方', values: { exposure: 0.1 }, lut: { data: 'private-LUT' },
+  preview: { before: thumb, after: thumb } }]
+
+function query(file: string, sql: string) {
+  const db = new DatabaseSync(file, { readOnly: true })
+  try { return db.prepare(sql).all() } finally { db.close() }
+}
+
+async function fixture(t: TestContext) {
+  const base = await realpath(await mkdtemp(join(tmpdir(), 'stride-docs-')))
+  const [profile, second, docs, folder] = ['profile', 'second', '文档', '相册'].map(name => join(base, name))
+  for (const dir of [profile, second, docs, folder]) await mkdir(dir)
+  const file = join(folder, '海边.png')
+  await writeFile(file, original)
+  const index = join(profile, 'library.sqlite3')
+  const active = new Set<ReturnType<typeof openWorkspace>>()
+  function open(user = profile) {
+    const ws = openWorkspace({ profile: user, install: join(base, 'app'), root: user, documents: docs, windows: false }, raw)
+    active.add(ws)
+    return ws
+  }
+  async function close(ws: ReturnType<typeof openWorkspace>) {
+    if (active.delete(ws)) await ws.close()
+  }
+  t.after(async () => {
+    for (const ws of active) await close(ws)
+    await rm(base, { recursive: true, force: true })
+  })
+
+  async function seed(version = 2) {
+    const old = openLibrary(index, raw)
+    try {
+      const [a] = await old.scan([file])
+      const b = await adopt(profile, generated, old)
+      await old.read(a.id)
+      await old.read(b.id)
+      const ref = await old.storeLayerMaster(master)
+      const first = { ...a, thumb, favorite: true, label: 'red', exported: true,
+        edit: { layers: [{ kind: 'image', src: thumb, master: ref, visible: false }],
+          semantic: { map: { payload: 'mask' }, layers: [{ custom: { payload: 'brush' } }] } } }
+      const copy = { ...first, id: old.copy(a.id), copyOf: a.id, name: '副本.png', exported: false,
+        edit: { values: { exposure: 0.4 }, lut: { data: 'project-LUT' } } }
+      const art = { ...b, thumb, edit: { background: { matte: { payload: 'matte' },
+        image: { payload: thumb, master: ref } } } }
+      const packet = { active: 'a', presets, presetEdition: 2, projects: [
+        { id: 'a', name: '相册', photos: [first, copy], current: copy.id },
+        { id: 'b', name: '创作', photos: [art], current: art.id, trashed: true },
+      ] }
+      if (version === 1) old.save(packet)
+      else await old.saveDelta({ deltaV2: true, full: true, packet })
+      return { old: old.load(), a, b, copy, ref, png: old.original(b.id) }
+    } finally { await old.close() }
+  }
+  return { base, profile, second, file, folder, index, open, close, seed }
+}
+
+test('旧库拆出多个项目后原片离线仍保留编辑和缩略图，母版、生成图和个人预设可分别恢复', async t => {
+  const { base, file, index, open, close, seed } = await fixture(t)
+  const { old, a, b, copy, ref, png } = await seed()
+  const moved = join(base, a.name)
+  await rename(file, moved)
+  const ws = open()
+  assert.ok(ws.info().legacy)
+  const snapshot = await ws.split([{ id: 'b', edited: 1, exported: 0 }])
+  assert.equal(snapshot.active, 'a')
+  assert.ok(snapshot.projectFiles.archive && !snapshot.projectFiles.legacy)
+  assert.deepEqual(snapshot.projects[1].photos, [])
+  assert.equal(snapshot.projects[1].summary.edited, 1)
+  assert.ok(snapshot.projects[1].trashed)
+  assert.deepEqual(ws.thumbnail(snapshot.projects[1].summary.cover).data, preview)
+  assert.deepEqual(expandTransfer(ws.loadTransfer()).projects[0], old.projects[0])
+  assert.equal(ws.originalAvailable(a.id), false)
+  await assert.rejects(ws.read(copy.id))
+  const one = ws.find('a').file, two = ws.find('b').file
+  assert.notEqual(one, two)
+  assert.equal(query(index, 'SELECT * FROM photos').length, 3)
+  for (const project of [one, two]) {
+    assert.equal(query(project, 'SELECT content FROM catalog_presets_v2')[0].content, '[]')
+    assert.ok(query(project, 'SELECT payload FROM edit_assets').every(row => row.payload !== 'private-LUT'))
+    assert.equal(digest(query(project, 'SELECT png FROM layer_masters_v1')[0].png as Uint8Array), ref.id)
+  }
+  assert.equal(query(one, 'SELECT * FROM project_png_v1').length, 0)
+  assert.equal(digest(query(two, 'SELECT png FROM project_png_v1')[0].png as Uint8Array), digest(generated))
+  const result = await ws.relocate(a.id, chooseOriginal(moved))
+  assert.equal(result.status, 'ok', result.message)
+  assert.equal(result.photos, 2)
+  assert.deepEqual(await ws.read(copy.id), original)
+  assert.throws(() => ws.update('b', 'forget'))
+  await rename(png, png + '.offline')
+  ws.update('b', 'trash', false)
+  await ws.open(two, ws.find('b'))
+  assert.deepEqual(expandTransfer(ws.loadTransfer()).projects[1].photos, old.projects[1].photos)
+  assert.equal(digest(await ws.read(b.id)), digest(generated))
+  assert.equal(digest(await ws.loadLayerMaster(ref.id)), digest(master))
+  await rename(one, one + '.offline')
+  assert.throws(() => ws.release())
+  assert.equal(query(index, 'SELECT * FROM photos').length, 3)
+  await rename(one + '.offline', one)
+  ws.release()
+  assert.equal(ws.info().archive, false)
+  await close(ws)
+  for (const table of ['catalog', 'photos', 'photo_edits_v2', 'edit_assets', 'layer_masters_v1'])
+    assert.equal(query(index, 'SELECT count(*) AS n FROM ' + table)[0].n, 0)
+  const restarted = open()
+  assert.deepEqual(restarted.loadTransfer().presets, presets)
+  assert.equal(restarted.loadTransfer().presetEdition, 2)
+  assert.equal(digest(await restarted.read(b.id)), digest(generated))
+  await restarted.open(one)
+  assert.deepEqual(await restarted.read(copy.id), original)
+  assert.deepEqual(await readFile(png + '.offline'), generated)
+})
+
+test('旧版内联目录的字段顺序不影响项目迁移', async t => {
+  const { open, seed } = await fixture(t)
+  const { old } = await seed(1)
+  const ws = open()
+  await ws.split([])
+  assert.deepEqual(expandTransfer(ws.loadTransfer()).projects[0], old.projects[0])
+})
+
+test('第二个项目生成原片校验失败时保留旧库，重开后沿用首个已验证文件并避开用户同名文件', async t => {
+  const { seed, open, close, index } = await fixture(t)
+  const { png, old } = await seed()
+  const ws = open()
+  const folder = ws.info().directory
+  const occupied = join(folder, '相册.isproject')
+  await writeFile(occupied, 'user file')
+  await writeFile(png, original)
+  await assert.rejects(ws.split([]))
+  assert.ok(ws.info().legacy)
+  assert.equal(query(index, 'SELECT * FROM project_index_v1').length, 0)
+  assert.deepEqual(expandTransfer(ws.loadTransfer()).projects, old.projects)
+  await close(ws)
+  const partial = join(folder, '相册 (2).isproject')
+  const before = digest(await readFile(partial))
+  await writeFile(png, generated)
+  const retry = open()
+  await retry.split([])
+  assert.equal(retry.find('a').file, partial)
+  assert.equal(digest(await readFile(partial)), before)
+  assert.equal(await readFile(occupied, 'utf8'), 'user file')
+  assert.equal((await readdir(folder)).filter(name => name.endsWith('.isproject')).length, 3)
+})
+
+test('新建失败不留空文件，可重试；生成图副本随单文件备份恢复，不带个人预设或普通原片', async t => {
+  const { base, profile, second, open, close, folder, file } = await fixture(t)
+  const ws = open()
+  const [source] = await ws.scan([folder])
+  await ws.read(source.id)
+  const draft = ws.suggest(source.id)
+  assert.deepEqual(draft, { name: '相册', directory: folder })
+  await assert.rejects(ws.createDraft(draft.name, [{ ...source, thumb: 'invalid' }]))
+  assert.deepEqual(await readdir(folder), [source.name])
+  const { active } = await ws.createDraft(draft.name, [{ ...source, thumb }])
+  const project = ws.find(active).file
+  const adopted = await adopt(profile, generated, ws)
+  const packet = ws.loadTransfer()
+  packet.presets = presets
+  packet.projects[0].photos.push({ ...adopted, thumb })
+  await ws.saveTransfer(packet)
+  const alias = ws.copy(adopted.id)
+  const next = ws.loadTransfer()
+  next.projects[0].photos[1] = { ...adopted, id: alias, copyOf: adopted.id, thumb }
+  await ws.saveTransfer(next)
+  assert.equal(digest(await ws.read(alias)), digest(generated))
+  await assert.rejects(ws.saveTransfer(packet), '旧版快照不能覆盖新版')
+  assert.equal((await ws.open(project)).active, active)
+  const backup = join(base, '备份.isproject')
+  await ws.backup(active, backup)
+  await assert.rejects(ws.backup(active, project))
+  await assert.rejects(ws.backup(active, backup))
+  await assert.rejects(ws.open(backup), '在线原项目和同 ID 备份不可同时登记')
+  assert.equal(ws.find(active).file, project)
+  assert.equal(query(backup, 'SELECT * FROM project_png_v1').length, 1)
+  await close(ws)
+  await rename(file, file + '.offline')
+  const other = open(second)
+  const restored = await other.open(backup)
+  assert.deepEqual(restored.presets, [])
+  assert.equal(other.originalAvailable(source.id), false)
+  assert.equal(digest(await other.read(alias)), digest(generated))
+  assert.equal(restored.projects[0].photos[1].copyOf, adopted.id)
+  assert.deepEqual(await readFile(file + '.offline'), original)
+})
+
+test('并发打开同一路径被拒，原文件移位可重新关联，移出列表仅删除索引', async t => {
+  const { base, open, close, second, file } = await fixture(t)
+  const ws = open()
+  const [source] = await ws.scan([file])
+  await ws.read(source.id)
+  ws.suggest(source.id)
+  const { active } = await ws.createDraft('原项目', [{ ...source, thumb }])
+  const project = ws.find(active).file
+  const another = open(second)
+  await assert.rejects(another.open(project))
+  assert.deepEqual(await ws.read(source.id), original)
+  await close(ws)
+  assert.equal((await another.open(project)).active, active)
+  another.suggest(undefined, '空项目')
+  const empty = await another.createDraft('空项目', [])
+  assert.equal(another.find(empty.active).count, 0)
+  assert.throws(() => another.update(empty.active, 'trash', true))
+  const moved = join(base, '新位置.isproject')
+  await rename(project, moved)
+  assert.equal(another.summaries()[0].summary.missing, true)
+  await assert.rejects(another.open(project))
+  await assert.rejects(another.open(another.find(empty.active).file, another.find(active)))
+  assert.equal((await another.open(moved, another.find(active))).active, active)
+  assert.equal(another.find(active).file, moved)
+  await another.open(another.find(empty.active).file)
+  another.update(active, 'rename', '新标题')
+  another.update(active, 'trash', true)
+  another.update(active, 'forget')
+  assert.equal(another.find(active), undefined)
+  await another.open(moved)
+  assert.equal(another.find(active).name, '新标题')
+  assert.deepEqual(await readFile(file), original)
+})
+
+test('项目损坏只隔离该文件，重启可进入其他项目，旧库释放必须检查生成图内容', async t => {
+  const { seed, open, close, index } = await fixture(t)
+  const { a } = await seed()
+  const ws = open()
+  await ws.split([])
+  const two = ws.find('b').file
+  await ws.open(two)
+  await close(ws)
+  const db = new DatabaseSync(two)
+  try { db.prepare('UPDATE project_png_v1 SET png=?').run(master) } finally { db.close() }
+  const corrupt = open()
+  assert.throws(() => corrupt.release())
+  assert.equal(query(index, 'SELECT * FROM photos').length, 3)
+  await close(corrupt)
+  await writeFile(two, 'broken database')
+  const recovered = open()
+  assert.equal(recovered.loadTransfer().active, 'a')
+  await assert.rejects(recovered.open(two))
+  assert.deepEqual(await recovered.read(a.id), original)
+  assert.equal(await readFile(two, 'utf8'), 'broken database')
+  assert.equal(recovered.find('b').file, two)
+})
+
+test('拆分中断留下的未完成文件不被覆盖，重试仍能恢复旧库', async t => {
+  const { seed, open, close } = await fixture(t)
+  const { png, old } = await seed()
+  const ws = open()
+  const folder = ws.info().directory
+  await rename(png, png + '.offline')
+  await assert.rejects(ws.split([]))
+  await close(ws)
+  const partial = join(folder, '相册.isproject')
+  await writeFile(partial, 'incomplete')
+  await rename(png + '.offline', png)
+  const retry = open()
+  await retry.split([])
+  assert.notEqual(retry.find('a').file, partial)
+  assert.equal(await readFile(partial, 'utf8'), 'incomplete')
+  assert.deepEqual(expandTransfer(retry.loadTransfer()).projects[0], old.projects[0])
+})
+
+test('活动文件移位时拒绝保存及释放旧库', { skip: process.platform === 'win32' }, async t => {
+  const { seed, open, index } = await fixture(t)
+  await seed()
+  const ws = open()
+  await ws.split([])
+  const file = ws.find('a').file
+  const snapshot = ws.loadTransfer()
+  // Simulate a mount disappearing while SQLite still has a live file handle.
+  await rename(file, file + '.offline')
+  try {
+    await assert.rejects(ws.saveTransfer(snapshot))
+    assert.throws(() => ws.release())
+    assert.equal(query(index, 'SELECT * FROM photos').length, 3)
+  } finally { await rename(file + '.offline', file) }
+})
+
+test('生成素材关联断裂时不能释放旧库，即使 PNG 本身仍通过摘要校验', async t => {
+  const { seed, open, index } = await fixture(t)
+  await seed()
+  const ws = open()
+  await ws.split([])
+  const target = new DatabaseSync(ws.find('b').file)
+  try { target.exec('DELETE FROM project_generated_v1') } finally { target.close() }
+  assert.throws(() => ws.release())
+  assert.equal(query(index, 'SELECT * FROM photos').length, 3)
+})
+
+test('仅有的项目离线时显示主页，不将占位项目写入磁盘，找回后继续编辑', async t => {
+  const { open, close, base, index } = await fixture(t)
+  const ws = open()
+  ws.suggest(undefined, '自选')
+  const { active } = await ws.createDraft('自选', [])
+  const file = ws.find(active).file
+  await close(ws)
+  const moved = join(base, '另一位置.isproject')
+  await rename(file, moved)
+  const next = open()
+  const snapshot = next.loadTransfer('workspace')
+  assert.equal(snapshot.projectFiles.standby, true)
+  assert.equal(snapshot.projects.find(p => p.id === active).summary.missing, true)
+  await assert.rejects(next.saveTransfer(snapshot))
+  assert.equal(query(index, 'SELECT * FROM project_index_v1').length, 1)
+  const reopened = await next.open(moved, next.find(active))
+  assert.equal(reopened.projectFiles.standby, false)
+  assert.equal(reopened.active, active)
+})
+
+test('重新校验拒绝静默改变的缩略图或旧库，保留全部档案', async t => {
+  const { seed, open, index } = await fixture(t)
+  await seed()
+  const ws = open()
+  await ws.split([])
+  const file = ws.find('b').file
+  const db = new DatabaseSync(file)
+  try {
+    db.prepare('UPDATE photos SET thumbnail=?').run(thumb + 'x')
+    assert.throws(() => ws.release())
+    db.prepare('UPDATE photos SET thumbnail=?').run(thumb)
+  } finally { db.close() }
+  const old = new DatabaseSync(index)
+  try { old.exec("UPDATE catalog SET content=json_set(content,'$.active','b')") }
+  finally { old.close() }
+  assert.throws(() => ws.release())
+  assert.equal(query(index, 'SELECT * FROM photos').length, 3)
+})
+
+test('缺表的项目不会被自动补空，失败后原文件保持不动', async t => {
+  const { seed, open } = await fixture(t)
+  await seed()
+  const ws = open()
+  await ws.split([])
+  const file = ws.find('b').file
+  const db = new DatabaseSync(file)
+  try { db.exec('DROP TABLE original_samples_v1') } finally { db.close() }
+  const before = digest(await readFile(file))
+  await assert.rejects(ws.open(file))
+  assert.equal(digest(await readFile(file)), before)
+  assert.throws(() => ws.release())
+})
+
+test('SQLite 空间耗尽会回滚编辑，释放空间后仍可按同一版本重试', async t => {
+  const { base } = await fixture(t)
+  const db = new DatabaseSync(join(base, 'capacity.isproject'))
+  const doc = openLibrary(db.location(), raw, false, undefined, { db, project: true })
+  try {
+    const photo = { id: 'summer-1', name: 'test', thumb, edit: {} }
+    const project = { id: 'a', current: photo.id, photos: [photo] }
+    const packet = { active: 'a', presets: [], projects: [project] }
+    const revision = await doc.saveDelta({ deltaV2: true, full: true, packet })
+    const pages = db.prepare('PRAGMA page_count').get().page_count
+    db.exec('PRAGMA max_page_count=' + pages)
+    photo.edit = { lut: { data: 'x'.repeat(256 * 1024) } }
+    const change = { deltaV2: true, full: false, packet, revision }
+    await assert.rejects(doc.saveDelta(change), { errcode: 13 })
+    assert.deepEqual(doc.load().projects[0].photos[0].edit, {})
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM edit_assets').get().n, 0)
+    db.exec('PRAGMA max_page_count=4096')
+    await doc.saveDelta(change)
+    assert.deepEqual(doc.load().projects[0].photos[0].edit, photo.edit)
+  } finally { await doc.close() }
+})
+
+test('只读项目拒绝写入式打开，不遗留锁或改变文件，恢复权限后可打开',
+  { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async t => {
+    const { open, close } = await fixture(t)
+    const ws = open()
+    ws.suggest(undefined, '只读')
+    const { active } = await ws.createDraft('只读', [])
+    const { file } = ws.find(active)
+    const dir = ws.info().directory
+    await close(ws)
+    const before = digest(await readFile(file))
+    await chmod(file, 0o444)
+    const next = open()
+    try {
+      assert.ok(next.info().standby)
+      await assert.rejects(next.open(file))
+      assert.equal(digest(await readFile(file)), before)
+      assert.deepEqual(await readdir(dir), ['只读.isproject'])
+    } finally { await chmod(file, 0o600) }
+    assert.equal((await next.open(file)).active, active)
+  })

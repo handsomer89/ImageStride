@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, session, workspace } from './session.mjs'
 
 const ctx = await workspace('catalog')
-const dbPath = join(ctx.profile, 'library.sqlite3')
+let dbPath
 const first = 'IMG_3021.JPG'
 const last = 'IMG_3033.JPG'
 const saved = (page) => expect(page.getByText('已保存到本机', { exact: true })).toBeVisible()
@@ -34,17 +34,9 @@ await session(ctx, async ({ page, btn, numeric, digest }) => {
   await saved(page)
 })
 
-// Count durable manifest writes only in this disposable test profile.
-const db = new DatabaseSync(dbPath)
-try {
-  db.exec(`
-    CREATE TABLE saves (total INTEGER NOT NULL);
-    INSERT INTO saves VALUES(0);
-    CREATE TRIGGER countSave AFTER UPDATE ON catalog BEGIN UPDATE saves SET total = total + 1; END;
-  `)
-} finally {
-  db.close()
-}
+const index = new DatabaseSync(join(ctx.profile, 'library.sqlite3'), { readOnly: true })
+dbPath = index.prepare('SELECT file FROM project_index_v1 WHERE id=?').get('demo').file
+index.close()
 function snapshot() {
   const db = new DatabaseSync(dbPath, { readOnly: true })
   try {
@@ -58,6 +50,16 @@ function snapshot() {
 
 await session(ctx, async ({ page, btn, digest, numeric }) => {
   const film = page.locator('.fs-root')
+  // Instrument only this disposable open document. Project opening itself
+  // rejects externally supplied triggers.
+  const db = new DatabaseSync(dbPath)
+  try {
+    db.exec(`
+      CREATE TABLE saves (total INTEGER NOT NULL);
+      INSERT INTO saves VALUES(0);
+      CREATE TRIGGER countSave AFTER UPDATE ON catalog BEGIN UPDATE saves SET total = total + 1; END;
+    `)
+  } finally { db.close() }
   const current = film.locator('.fs-item[data-current=true]')
   const alpha = (button) => button.locator('canvas').evaluate((c) =>
     c.getContext('2d').getImageData(c.width >> 1, c.height >> 1, 1, 1).data[3],

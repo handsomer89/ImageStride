@@ -247,5 +247,8 @@
   "GPU 预览 {0} 次 · GPU 导出 {1} / {2} 张": "GPU previews {0} · GPU exports {1} / {2}",
   "{0}来源": "{0} source",
   "删除来源「{0}」？": "Delete source “{0}”?",
-  "项目尚未保存，更新已暂停。请检查磁盘空间和用户目录的写入权限。": "Update paused. Your project is unsaved. Check available space and write permissions for your profile."
+  "项目尚未保存，更新已暂停。请检查磁盘空间和用户目录的写入权限。": "Update paused. Your project is unsaved. Check available space and write permissions for your profile.",
+  "项目已备份": "Project backed up",
+  "请先完成当前项目的导入或导出": "Finish importing or exporting this project first",
+  "项目操作失败，请检查保存状态": "Project operation failed. Check the save status."
 }

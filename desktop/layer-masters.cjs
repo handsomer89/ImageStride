@@ -157,7 +157,7 @@ if (!isMainThread && workerData?.task === 'layer-master-v1') {
     .catch((error) => parentPort.postMessage({ error: error.message || '图层母版读写失败' }))
 }
 
-function createLayerMasters(db, readManifest) {
+function createLayerMasters(db, readManifest, canSweep) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS layer_masters_v1 (
       id TEXT NOT NULL PRIMARY KEY CHECK (length(id)=64 AND id NOT GLOB '*[^0-9a-f]*'),
@@ -252,6 +252,7 @@ function createLayerMasters(db, readManifest) {
   // Use the last durable catalog, including inactive and trashed projects.
   function sweep() {
     try {
+      if (canSweep && !canSweep()) return
       if (!db.prepare('SELECT 1 FROM layer_masters_v1 LIMIT 1').get()) return
       db.exec('BEGIN IMMEDIATE')
       const saved = readManifest ? readManifest() : require('./catalog-rows.cjs').readCatalog(db)?.library

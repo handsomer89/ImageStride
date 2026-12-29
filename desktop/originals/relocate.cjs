@@ -125,7 +125,7 @@ async function collect(entries, task, active) {
   return results
 }
 
-function createRelocator(db, detach) {
+function createRelocator(db, detach, paths, assertCurrent) {
   let closed = false
   let busy = false
   const lookup = db.prepare(
@@ -191,6 +191,8 @@ function createRelocator(db, detach) {
   }
 
   function commit(project, files) {
+    // A file picker may outlive the original mount or project lock.
+    assertCurrent?.()
     db.exec('BEGIN IMMEDIATE')
     try {
       const current = membership()
@@ -200,6 +202,7 @@ function createRelocator(db, detach) {
           checkRow(current, row)
           if (replace.run(file, row.id, row.original).changes !== 1) throw changed()
           mark.run(row.id, process.platform)
+          paths?.register(row.id, file)
           if (row.digest === null) enroll.run(row.id, sample.size, sample.digest)
         }
       }
@@ -211,7 +214,7 @@ function createRelocator(db, detach) {
     for (const { rows } of files) for (const row of rows) detach(row.id)
   }
 
-  async function run(id, dialog, win, filters) {
+  async function run(id, dialog, win, filters, directoryPicker = false) {
     if (busy || closed) return { status: 'failed', message: '请先完成当前定位操作' }
     busy = true
     const active = () => !closed && !win?.isDestroyed?.()
@@ -221,21 +224,26 @@ function createRelocator(db, detach) {
       const name = style.basename(original)
       const picked = await dialog.showOpenDialog(win, {
         title: tr('重新定位') + ' ' + name,
-        properties: ['openFile', 'dontAddToRecent'],
-        filters,
+        properties: [directoryPicker ? 'openDirectory' : 'openFile', 'dontAddToRecent'],
+        ...(!directoryPicker && { filters }),
       })
       if (!active() || picked.canceled || picked.filePaths?.length !== 1) return cancelled
       const input = picked.filePaths[0]
       if (!localPath(input)) throw new Notice('请选择本机磁盘上的普通照片文件')
-      const pickedPath = path.normalize(input)
+      const pickedPath = directoryPicker ? path.join(input, name) : path.normalize(input)
+      if (!localPath(pickedPath) || (directoryPicker && !samePath(path.dirname(pickedPath), input))) throw changed()
       const pickedName = path.basename(pickedPath)
       if (pickedName !== name && (foreign || process.platform !== 'win32' || pickedName.toLowerCase() !== name.toLowerCase()))
         throw new Notice('请选择与原片同名的文件')
       const { info: directory, folder: destination } = await folderInfo(path.dirname(pickedPath))
       const selected = path.join(destination, pickedName)
-      const previous = !foreign && await checkOldFolder(folder)
+      // Independent projects can legitimately encounter a different file at
+      // the old drive letter. A verified, explicitly chosen replacement
+      // still repairs the link. Never rewrite or delete the old file.
+      const checkLocal = !foreign && !(paths && verified)
+      const previous = checkLocal && await checkOldFolder(folder)
       const sameFolder = previous && samePath(previous.folder, destination) && sameFile(previous.info, directory)
-      const checkPrevious = !foreign && !sameFolder
+      const checkPrevious = checkLocal && !sameFolder
       if (checkPrevious && !(await missing(original))) throw new Notice('原位置仍有文件或无法访问，请先核对原片')
       const first = await checkedFile(selected, verified ? source : undefined, foreign)
       const offer = nearby.size > 0 && !sameFolder
@@ -255,7 +263,7 @@ function createRelocator(db, detach) {
           '\n' + tr('不会移动、覆盖或删除任何原片。'),
         ...(offer && {
           checkboxLabel: tr('一并检查同目录其他 {0} 张原片', nearby.size),
-          checkboxChecked: false,
+          checkboxChecked: directoryPicker === true,
         }),
         buttons: [tr('重新定位'), tr('取消')],
         defaultId: verified && !foreign ? 0 : 1,
@@ -275,11 +283,12 @@ function createRelocator(db, detach) {
             [...nearby],
             async ([old, rows]) => {
               for (const row of rows) checkRow(current, row)
-              if (!foreign && !(await missing(old))) return
+              if (checkLocal && !(await missing(old))) return
               const file = path.join(destination, style.basename(old))
               if (!localPath(file) || path.dirname(file) !== destination) return
               const candidate = await checkedFile(file, undefined, foreign)
-              const matching = rows.filter((row) => sameSample(row, candidate.sample))
+              const matching = rows.filter((row) =>
+                sameSample(row, candidate.sample) && !paths?.resolve(row.id))
               if (matching.length) return { ...candidate, old, rows: matching }
             },
             active,
@@ -290,7 +299,7 @@ function createRelocator(db, detach) {
       const others = await collect(
         found,
         async (item) => {
-          if (unchanged(item.info, await fileInfo(item.file, foreign)) && (foreign || await missing(item.old))) return item
+          if (unchanged(item.info, await fileInfo(item.file, foreign)) && (!checkLocal || await missing(item.old))) return item
         },
         active,
       )
@@ -327,4 +336,4 @@ function createRelocator(db, detach) {
   }
 }
 
-module.exports = { createRelocator, localPath }
+module.exports = { createRelocator, localPath, pathStyle }

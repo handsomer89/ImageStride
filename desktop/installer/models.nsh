@@ -24,7 +24,7 @@
   !insertmacro ISLabel Assets "删除 AI 模型和运行库" "Delete AI models and runtimes"
   !insertmacro ISLabel AssetsNote "仅删除 ImageStride 管理的文件，保留外部共享模型。" "Only files managed by ImageStride will be removed. Shared models will be kept."
   !insertmacro ISLabel Personal "删除本地项目和个人数据" "Delete local projects and personal data"
-  !insertmacro ISLabel PersonalNote "包括编辑记录和项目中的 AI 生成图片。删除前会再次确认。" "Includes edit history and AI images in projects. You will be asked to confirm."
+  !insertmacro ISLabel PersonalNote "包括旧库和个人预设。保留独立项目文件，删除前会再次确认。" "Includes legacy projects and presets. Separate project files are kept. Confirmation required."
   !insertmacro ISLabel Cleaning "正在检查并清理所选文件…" "Checking and removing selected files…"
   !insertmacro ISLabel CleanupFailed "部分数据可能未清理。将继续卸载 ImageStride。" "Some data may remain. ImageStride will still be uninstalled."
 !else

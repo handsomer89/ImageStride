@@ -1,7 +1,7 @@
 import { modified, type Library, type Project } from '../../core/model.ts'
 
 export type HomeView = 'local' | 'recent' | 'trash'
-export type ProjectRow = { project: Project; edited: number; exported: number }
+export type ProjectRow = { project: Project; count: number; edited: number; exported: number }
 export const projectStates = {
   all: '全部状态',
   original: '尚未修图',
@@ -36,17 +36,20 @@ export function recentProjects(library: Library, raw: string | null) {
 }
 
 export function projectRow(project: Project): ProjectRow {
+  if (project.summary) {
+    const { count, edited, exported } = project.summary
+    return { project, count, edited, exported }
+  }
   let edited = 0
   let exported = 0
   for (const photo of project.photos) {
     if (modified(photo.edit)) edited++
     if (photo.exported) exported++
   }
-  return { project, edited, exported }
+  return { project, count: project.photos.length, edited, exported }
 }
 
-export function hasState({ project, edited, exported }: ProjectRow, state: HomeState) {
-  const n = project.photos.length
+export function hasState({ count: n, edited, exported }: ProjectRow, state: HomeState) {
   switch (state) {
     case 'all':
       return true
@@ -93,9 +96,9 @@ export function findProjects(
     return terms.every((term) => name.includes(term))
   })
   if (order === 'default') return result
-  return result.sort(({ project: a }, { project: b }) => {
+  return result.sort((a, b) => {
     if (order === 'ascending' || order === 'descending')
-      return sortBy.compare(title(a), title(b)) * (order === 'ascending' ? 1 : -1)
-    return (a.photos.length - b.photos.length) * (order === 'most' ? -1 : 1)
+      return sortBy.compare(title(a.project), title(b.project)) * (order === 'ascending' ? 1 : -1)
+    return (a.count - b.count) * (order === 'most' ? -1 : 1)
   })
 }

@@ -126,4 +126,4 @@ function createThumbnails(db) {
   }
   return { attach, read, add, committed, clear: () => bind(new Map()) }
 }
-module.exports = { createThumbnails }
+module.exports = { createThumbnails, decode }

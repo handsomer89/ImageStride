@@ -1,7 +1,7 @@
 // Disposable profile and generated fixtures only. The native file picker is
 // replaced in this test process, so no personal album or folder is opened.
 import assert from 'node:assert/strict'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { PNG } from 'pngjs'
 import { expect, session, workspace } from './session.mjs'
@@ -39,6 +39,14 @@ await session(ctx, async ({ app, page, btn, numeric, screenshot }) => {
   }
   const action = (name) => btn(name, home).click()
   const key = (name) => page.keyboard.press(name)
+  const create = page.getByRole('dialog', { name: '新建项目' })
+  const nameField = create.getByRole('textbox', { name: '项目名称' })
+  const location = btn('保存位置', create)
+  async function checkProposal(name, directory) {
+    await expect(nameField).toBeFocused()
+    await expect(nameField).toHaveValue(name)
+    await expect(location).toHaveText(directory)
+  }
   const cards = home.locator('.project-grid article')
   const names = cards.locator('b')
   const search = home.getByPlaceholder('搜索项目')
@@ -102,6 +110,16 @@ await session(ctx, async ({ app, page, btn, numeric, screenshot }) => {
   await expect(cards).toHaveCount(initial)
 
   await pick(() => key('Control+o'), 'photos', [single])
+  await checkProposal('single', ctx.work)
+  await btn('取消', create).click()
+  await expect(create).toBeHidden()
+  await expect(cards).toHaveCount(initial)
+  assert.equal((await readdir(ctx.work)).some(name => name.endsWith('.isproject')), false)
+
+  await pick(() => key('Control+o'), 'photos', [invalid, single])
+  await checkProposal('single', ctx.work)
+  await screenshot('new-project')
+  await btn('创建项目', create).click()
   await expect(home).toBeHidden()
   await expect(page.locator('.fs-photo')).toHaveCount(1)
   await expect(btn('single.png')).toBeVisible()
@@ -115,6 +133,8 @@ await session(ctx, async ({ app, page, btn, numeric, screenshot }) => {
   await renameCurrent(fileProject)
 
   await pick(() => action('文件夹导入'), 'folder', [folder])
+  await checkProposal('folder', folder)
+  await btn('创建项目', create).click()
   await expect(home).toBeHidden()
   await expect(page.locator('.fs-photo')).toHaveCount(2)
   await expect(btn('album-2.png')).toBeVisible()
@@ -128,13 +148,14 @@ await session(ctx, async ({ app, page, btn, numeric, screenshot }) => {
   await expect(cards).toHaveCount(initial + 2)
   await renameCurrent(folderProject)
 
-  // The original empty-project form stays reachable even from the trash.
+  // A manual empty project uses the same dialog, including from the trash.
   await action('回收站')
   await key('Control+n')
-  const nameField = home.getByPlaceholder('新项目名称')
   await expect(nameField).toBeFocused()
   await nameField.fill(emptyProject)
-  await action('新建项目')
+  await pick(() => location.click(), 'folder', [ctx.work])
+  await expect(location).toHaveText(ctx.work)
+  await btn('创建项目', create).click()
   await expect(home).toBeHidden()
   await openHome()
   await expect(cards).toHaveCount(initial + 3)
@@ -142,6 +163,13 @@ await session(ctx, async ({ app, page, btn, numeric, screenshot }) => {
   await expect(cards.first().getByTitle('当前项目正在使用')).toBeDisabled()
   await fit()
   await screenshot('projects')
+  assert.ok((await readdir(ctx.work)).includes(emptyProject + '.isproject'))
+  await cards.first().getByTitle('项目文件操作').click()
+  await expect(btn('备份项目', home)).toBeVisible()
+  await screenshot('project-actions')
+  await key('Escape')
+  await expect(home).toBeVisible()
+  await expect(btn('备份项目', home)).toBeHidden()
 
   await action('最近打开')
   await expect(names.nth(0)).toHaveText(emptyProject)

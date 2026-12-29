@@ -8,6 +8,8 @@ const { names, inspect, removeEmpty } = require('./files.cjs')
 const protectedTypes = new Set([...rawExtensions, 'jpg', 'jpeg', 'png', 'webp', 'avif', 'heic', 'heif',
   'tif', 'tiff', 'bmp', 'gif', 'psd', 'onnx', 'safetensors', 'gguf', 'task', 'sqlite', 'sqlite3'])
 
+// Preserve the document, its open-session lock and any SQLite recovery files.
+const projectFile = /\.isproject(?:\.lock)?(?:-journal|-wal|-shm)?$/i
 const writeSuffix = /\.[a-f0-9-]{36}\.tmp$/
 const hubKey = /^(?:[0-9a-f]{64}\.(?:preview\.json|islook|isflow|isidx)|[a-z0-9_-]+-(?:presets|workflows|models)-index\.(?:json|isidx))$/
 
@@ -18,7 +20,8 @@ function disposable(dir, visit, prune) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const file = join(dir, entry.name)
     if (entry.isDirectory()) disposable(file, visit, prune)
-    else if (entry.isFile() && !protectedTypes.has(extname(entry.name).slice(1).toLowerCase())) visit(file)
+    else if (entry.isFile() && !projectFile.test(entry.name) &&
+        !protectedTypes.has(extname(entry.name).slice(1).toLowerCase())) visit(file)
   }
   prune(dir)
 }

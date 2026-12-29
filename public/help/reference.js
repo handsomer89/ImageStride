@@ -281,7 +281,7 @@ window.ImageStrideHelp.push(
         <thead><tr><th>按键</th><th>操作</th></tr></thead>
         <tbody>
           <tr><td><kbd>Ctrl+Shift+0</kbd> / <kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></td><td>按住 Ctrl+Shift 加主键区相应数字，依次进入主页、图库、修图、预设。</td></tr>
-          <tr><td><kbd>Ctrl+N</kbd></td><td>工作区打开本地项目窗口。在主页定位新项目名称。</td></tr>
+          <tr><td><kbd>Ctrl+N</kbd></td><td>工作区打开本地项目窗口。在主页打开「新建项目」。</td></tr>
           <tr><td><kbd>Ctrl+O</kbd> / <kbd>Ctrl+Shift+O</kbd></td><td>导入照片或文件夹。主页新建项目，工作区追加。</td></tr>
           <tr><td><kbd>Ctrl+F</kbd></td><td>主页搜项目，工作区搜功能、参数或照片文件名。上下键选择结果，回车打开。</td></tr>
           <tr><td><kbd>Ctrl+G</kbd> / <kbd>Ctrl+T</kbd></td><td>进入图库、回到精修单图。</td></tr>
@@ -359,7 +359,7 @@ window.ImageStrideHelp.push(
         <dt>RAW 机型在列表里，仍然导入失败。</dt>
         <dd>核对实际压缩格式、机身记录方式和文件完整性，尤其是 HE / HE*。先试同机身另一张常规压缩原片。高光保护增加临时内存开销，能打开但重解码失败时，可关闭后再试。<a href="#raw-decoder">查看自动回退与内存限制</a>。</dd>
         <dt>显示“仅当前页面”或无法写入项目数据库。</dt>
-        <dd>先保留当前窗口，检查磁盘空间和用户资料目录写入权限。若仍可操作，先另存重要成片和可复用预设。保存状态恢复前避免切换项目或重启。启动时提示项目库读取失败，请在退出后备份原数据库，勿直接删除。</dd>
+        <dd>先保留当前窗口，检查存放项目的设备、磁盘空间以及项目目录和用户资料目录的写入权限。若仍可操作，先另存重要成片和可复用预设。保存状态恢复前避免切换项目或重启。启动时提示项目库读取失败，请在退出后备份原数据库，勿直接删除。</dd>
       </dl>
       <h3>编辑和选片</h3>
       <dl>
@@ -425,8 +425,14 @@ window.ImageStrideHelp.push(
     group: '查阅与支持',
     title: '项目备份与原片重新定位',
     html: `
-      <p>升级前退出软件并备份完整用户资料和原片。旧项目首次成功保存后会转换为按照片存储的项目库。旧版无法读取新格式，回到旧版时请使用升级前的备份。</p>
-      <p>Linux 默认资料目录为 <code>~/.config/ImageStride</code>（设置 XDG_CONFIG_HOME 时使用该位置），macOS 使用 <code>~/Library/Application Support/ImageStride</code>。迁移前先退出软件并备份资料和原片。切换系统后请通过「重新定位」核对原片，保留大小写。无法核对时请返回原系统检查。用「自定义或导入」复用经校验的模型文件，生成运行库需在新系统重新安装。</p>
+      <p><a href="#projects">新建或打开项目</a> · <a href="#storage-english" lang="en">Backup, migration and missing originals</a></p>
+      <h3>迁移旧项目</h3>
+      <ol>
+        <li>升级前正常退出软件，备份完整用户资料、原片和旧版生成图片。降级时请使用这份备份。</li>
+        <li>在主页选好有足够空间的「默认项目目录」，点「迁移旧项目」。软件为每个项目创建一个独立文件，包括回收站中的项目。全部通过校验后才切换。中断后请接好相关磁盘，检查空间和权限，再试一次。</li>
+        <li>打开新项目检查照片、图层和调整，做好备份。旧库数据会保留到你主动点「释放旧库空间」并确认。释放前请保持迁移的项目都可访问。缺少文件时先用「定位项目文件」恢复关联。完成释放后，才能把迁移的项目移出本机列表。</li>
+      </ol>
+      <p>Linux 默认资料目录为 <code>~/.config/ImageStride</code>（设置 XDG_CONFIG_HOME 时使用该位置），macOS 使用 <code>~/Library/Application Support/ImageStride</code>。迁移前先退出软件并备份资料和原片。切换系统时请保留文件名大小写。无法核对时请返回原系统检查。用「自定义或导入」复用经校验的模型文件，生成运行库需在新系统重新安装。</p>
       <p>Windows 版默认资料目录为 <code>%APPDATA%\\ImageStride</code>，可粘贴到资源管理器地址栏。普通导入的原片留在原目录。应用保存位置和编辑状态，只有数据库不足以恢复整组作品。</p>
       <p>Windows 新装后，<code>ImageStride</code> 下的 <code>app</code> 放程序，<code>engines</code> 放专用引擎，<code>cache</code> 放临时文件、共享库缓存和日志。程序位置不可写或使用 Linux、macOS 时，资源存放在用户资料目录，缓存使用 <code>asset-cache</code>。升级不会自动搬走旧模型和引擎。请在<a href="#model-folders">存储管理</a>查看实际模型路径。</p>
       <h3>需要保留哪些数据</h3>
@@ -434,8 +440,9 @@ window.ImageStrideHelp.push(
         <thead><tr><th>位置</th><th>内容与注意事项</th></tr></thead>
         <tbody>
           <tr><td>原片文件夹</td><td>保存实际照片。虚拟副本共享原片。保留原文件名、目录结构和原始内容，避免就地替换。</td></tr>
-          <tr><td><code>library.sqlite3</code></td><td>项目、路径、缩略图、标记、调整、个人预设、蒙版和部分图层原尺寸素材。可能包含人脸坐标、局部像素和文字。</td></tr>
-          <tr><td><code>generated/</code></td><td>通过「加入项目」「保存透明层」另存的生成 PNG。它们也是项目引用的原片，移出项目后仍可能留在磁盘。</td></tr>
+          <tr><td><code>.isproject</code></td><td>单个项目的原片引用、缩略图、标记、调整、蒙版、图层母版和已加入项目的生成图片。可能包含人脸坐标、局部像素和文字。</td></tr>
+          <tr><td><code>library.sqlite3</code></td><td>本机项目索引、默认目录、个人预设和尚未释放的旧库数据。</td></tr>
+          <tr><td><code>generated/</code></td><td>旧项目引用的生成 PNG。迁移时会把所需图片存入独立项目，原有 PNG 仍保留。</td></tr>
           <tr><td>编辑器本地存储</td><td>外观与算法偏好、预设分类收藏、工作流、图库筛选排序、导出方案等。需要迁移配方时，另行导出原生文件。</td></tr>
           <tr><td><code>models/</code>、<code>diffusion/</code>、<code>engines/</code></td><td>视觉模型、千问权重和专用引擎的默认位置。另行备份<a href="#model-folders">自选模型目录</a>和外部关联的权重。<code>model-locations.json</code> 记录自选位置与托管文件归属。</td></tr>
           <tr><td><code>vision-backends-v1.json</code></td><td>常规 AI 设备选择用的本机性能记录，含耗时、内存变化和失败标记。无需迁移。</td></tr>
@@ -448,22 +455,31 @@ window.ImageStrideHelp.push(
       <ul>
         <li>默认只勾选「清除临时文件、缓存和日志」。已加入项目的 AI 生成图片属于项目资产。</li>
         <li>勾选「删除 AI 模型和运行库」可清理默认、当前和旧位置中确认归属的模型、下载断点和运行库。引擎仅清理有安装凭据的专用目录中的程序文件。额外文件、共享模型及无法确认的内容均保留。</li>
-        <li>「删除本地项目和个人数据」默认关闭，二次确认后才删除项目、编辑记录、偏好和可确认归属的项目生成图。删除后无法恢复，请先备份。旧版缺少归属记录的生成图片会保留。</li>
+        <li>「删除本地项目和个人数据」默认关闭。二次确认后可删除本机索引、旧库、偏好及可确认归属的旧版生成图片。请先备份。独立的 <code>.isproject</code> 文件保留。</li>
       </ul>
       <p>原片和已导出的照片均保留。升级、静默安装和静默卸载不会执行上述清理。</p>
       <h3>备份前后</h3>
       <ol>
         <li>确认需要的 AI 候选已另存或加入图层。等导入与导出结束，确认顶栏「已保存到本机」，正常退出应用再复制资料。</li>
-        <li>将原片、生成文件、导出成片和用户资料目录分别备份到独立位置。备份含私人数据，请限制访问。不要把唯一备份留在安装目录。</li>
+        <li>在主页点项目卡片的「… → 备份项目」，选一个新文件名。备份与原项目共用身份，原项目在线时无法把备份登记成第二个项目。旧文件离线时可选「定位项目文件」恢复。若要继续保留原始备份，先复制一份供编辑。</li>
+        <li>把普通原片、导出成片和用户资料分开备份。用 U 盘带走项目时，保持项目文件与原片之间的目录结构。等保存完成，正常退出再拔盘。不要在两台电脑上同时编辑同一个项目。模型、引擎和缓存由各台电脑独立管理。</li>
         <li>检查备份的文件数量、大小及代表性原片能否打开。换电脑前另存常用的 <code>.ispack</code> 和 <code>.isflow</code>。没有确认新库完整之前，请保留原备份，避免覆盖已有项目库。</li>
       </ol>
       <h3>找回移动过的原片</h3>
+      <p>软件先按项目文件的相对位置查找，再尝试适用于本机的原绝对路径，核对文件大小与内容抽样。只带走项目文件时，已有缩略图和修图记录仍保留。需要原片的编辑和原尺寸导出要等找回原片后才能继续。</p>
       <ol>
-        <li>出现「无法读取原片」时，若只是移动硬盘断开，接回原位置后点「重新读取」。已搬到新目录时点「重新定位」，选同名真实原片。虚拟副本也按原片文件名查找。</li>
+        <li>出现「原片缺失」时，若只是移动硬盘断开，接回原位置后点「重新读取」。已搬到新目录时点「重新定位」，选同名真实原片。虚拟副本也按原片文件名查找。</li>
         <li>核对系统确认框的新路径、关联数量和内容提示。Windows 可能会把缩写的目录名展开为完整名称。确认后，同项目中原路径和识别记录一致的关联副本可一起恢复，保留各自调整。</li>
-        <li>若整组一起移动，勾选「一并检查同目录其他原片」。只检查新目录这一层。原位置仍存在、无法核验、文件名或抽样不一致、使用链接或权限不足的文件会跳过。</li>
+        <li>整组移动时可点「定位文件夹」，选择包含当前同名原片的新目录。「一并检查同目录其他原片」只检查这一层。仍可读取、无法核验、名称或抽样不一致、使用链接或权限不足的文件会跳过。</li>
         <li>按找回和跳过的张数复核。旧记录没有内容抽样时，需要逐张核对，尤其要防止存储卡之间同名照片混淆。内容抽样只检查部分数据，仍应人工确认画面。</li>
-      </ol>`,
+      </ol>
+      <h3 id="storage-english" lang="en">Back up projects, migrate a library and relink originals</h3>
+      <div lang="en">
+        <p>Use <strong>… → Back up project</strong> on Home and pick a new filename. Each <code>.isproject</code> stores thumbnails, flags, edits, masks, layer masters and adopted generated images. Back up imported originals, exports and personal presets separately. A backup keeps the project identity. If the original project file is offline, use <strong>Locate project file</strong> to reconnect a working copy.</p>
+        <p>For a USB drive, keep the project and originals together in the same folder layout. Wait for <strong>Saved locally</strong> and quit before unplugging. Open the project on only one computer at a time. Models, engines and caches stay local.</p>
+        <p>ImageStride checks relative paths first, then compatible absolute paths. It checks size and sampled content. For <strong>Original missing</strong>, reconnect the drive and click <strong>Reload</strong>, or choose <strong>Relink</strong> for one file or <strong>Relink folder</strong> for a folder containing that same filename. Confirm the matching files. Thumbnails cannot replace originals for editing or full-size export. Verify older, unsampled photos individually on the original system.</p>
+        <p>Back up your user profile and originals before upgrading. On Home, choose a writable <strong>Default project folder</strong> and select <strong>Migrate projects</strong>. Verification covers every project, including Trash. If interrupted, reconnect the drive and retry. Check and back up the new files before choosing <strong>Free up space</strong> to remove the old library data. Keep all migrated files available for the final check. You can then remove migrated projects from the list.</p>
+      </div>`,
   },
   {
     id: 'privacy',

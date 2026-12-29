@@ -147,6 +147,22 @@ export function useStudio(initial: Library, persistent: boolean) {
     if (ids.length) focus(ids.includes(current.id) ? current.id : ids[0], ids)
     else setTargets([])
   }
+  const exporting = useRef<{ id: string; ids: Set<string>; project?: Project } | undefined>(undefined)
+  function trackExport(id?: string, ids?: string[]) {
+    exporting.current = id ? { id, ids: new Set(ids) } : undefined
+  }
+  function replaceLibrary(snapshot: Library) {
+    const task = exporting.current
+    if (task?.id === latest.current.active) {
+      const source = latest.current.projects.find(p => p.id === task.id)!
+      task.project = { ...source, photos: source.photos.filter(p => task.ids.has(p.id)) }
+    }
+    aliases.current.clear()
+    published.current.clear()
+    setTargets([])
+    setHistory(empty)
+    setLibrary(() => snapshot)
+  }
   function activate(id: string) {
     setLibrary((lib) => ({ ...lib, active: id }))
     setTargets([])
@@ -191,7 +207,7 @@ export function useStudio(initial: Library, persistent: boolean) {
     if (importRun.current) importRun.current.stop = true
     setBackgroundImport('正在完成当前照片…')
   }
-  async function add(files: (File | Source)[], newProject = false, onReady?: () => void) {
+  async function add(files: (File | Source)[], newProject = false, onReady?: () => void, createFile?: (photos: Photo[]) => Promise<Library | undefined>) {
     if (!files.length) return 0
     if (importing || importRun.current) {
       discardSources(files)
@@ -208,11 +224,20 @@ export function useStudio(initial: Library, persistent: boolean) {
       count = 0,
       checked = 0,
       last = 0
-    function publish() {
+    async function publish() {
       if (!pending.length) return
       const batch = pending.splice(0)
       const first = count === 0
-      if (first && newProject) {
+      if (first && newProject && createFile) {
+        setImporting('')
+        const snapshot = await createFile(batch)
+        if (!snapshot) {
+          run.stop = true
+          return
+        }
+        target = snapshot.active
+        replaceLibrary(snapshot)
+      } else if (first && newProject) {
         const folder = 'folderName' in files[0] ? files[0].folderName : ''
         const base = (folder || batch[0].name.replace(/\.[^.]+$/, '')).trim().slice(0, 48) || '导入照片'
         const names = new Set(latest.current.projects.map((p) => p.name.toLowerCase()))
@@ -252,9 +277,10 @@ export function useStudio(initial: Library, persistent: boolean) {
         } catch {
           /* Skip damaged or unsupported originals without aborting the batch. */
         }
-        if (progressive && (!count || pending.length >= 12 || performance.now() - last > 750)) publish()
+        if ((createFile && !count && pending.length) ||
+          (progressive && (!count || pending.length >= 12 || performance.now() - last > 750))) await publish()
       }
-      publish()
+      await publish()
     } finally {
       if (desktop) {
         const included = new Set(latest.current.projects.flatMap(p => p.photos.map(row => row.id)))
@@ -267,6 +293,7 @@ export function useStudio(initial: Library, persistent: boolean) {
         count, failed: checked - count, cancelled: run.stop, ms: performance.now() - started,
       })
     }
+    if (run.stop && !count) return 0
     const invalid = checked - count
     say(
       tr(checked < files.length ? '已停止，已导入 {0} 张' : '已导入 {0} 张', count) +
@@ -281,7 +308,21 @@ export function useStudio(initial: Library, persistent: boolean) {
       return { actions, position: actions.length }
     })
   }
-  function exported(id: string, completed: Photo[]) {
+  async function exported(id: string, completed: Photo[]) {
+    const source = exporting.current?.project
+    if (source?.id === id && latest.current.active !== id && desktop?.recordExports) {
+      // Keep export badges tied to the exact edits that were written.
+      const marked = markExported({ projects: [source], active: id, presets: [] }, id, completed).projects[0]
+      const ids = marked.photos.filter((p, i) => p !== source.photos[i]).map(p => p.id)
+      if (!ids.length) return
+      try {
+        await desktop.recordExports(id, ids)
+        if (exporting.current) exporting.current.project = marked
+        setLibrary(prev => ({ ...prev, projects: prev.projects.map(p => p.id === id && p.summary
+          ? { ...p, summary: { ...p.summary, exported: p.summary.exported + ids.length } } : p) }))
+      } catch { say(tr('项目操作失败，请检查保存状态')) }
+      return
+    }
     setLibrary((prev) => markExported(prev, id, completed))
     if (latest.current.active === id)
       setHistory((prev) => ({ ...prev, actions: rememberExports(prev.actions, completed) }))
@@ -371,6 +412,8 @@ export function useStudio(initial: Library, persistent: boolean) {
   return {
     library,
     setLibrary,
+    replaceLibrary,
+    trackExport,
     notice,
     say,
     importing,

@@ -71,8 +71,8 @@ export async function verifyDirectoryGuard(root, compile, work, compileOnly) {
       'resources/elevate.exe',
       'resources/app-update.yml',
     ])
-    await fixture('split', [...app.map(file => 'app/' + file), 'models/keep', 'diffusion/keep', 'engines/keep', 'cache/keep'])
-    await fixture('leftovers', ['models/keep', 'engines/keep'])
+    await fixture('split', [...app.map(file => 'app/' + file), 'models/keep', 'diffusion/keep', 'engines/keep', 'cache/keep', 'projects/a.isproject'])
+    await fixture('leftovers', ['models/keep', 'engines/keep', 'projects/a.isproject'])
     await fixture('flat-data', [...app, 'models/keep'])
     await fixture('detached', app)
     await fixture('extra', [...app, '原片.jpg'])

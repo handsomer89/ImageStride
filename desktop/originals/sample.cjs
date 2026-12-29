@@ -1,5 +1,6 @@
 const fs = require('node:fs/promises')
-const { constants } = require('node:fs')
+const sync = require('node:fs')
+const { constants } = sync
 const { createHash } = require('node:crypto')
 
 const block = 16 * 1024
@@ -59,4 +60,30 @@ async function sampleFile(file, expected) {
   }
 }
 
-module.exports = { sampleBytes, sampleFile, sameFile, unchanged }
+// original(id) is a synchronous authorization boundary used by RAW workers
+// and the shell. Read at most 48 KiB on a new or changed file, never a frame.
+function sampleFileSync(file, expected) {
+  const fd = sync.openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+  try {
+    const info = sync.fstatSync(fd, { bigint: true })
+    if (!unchanged(expected, info) || info.nlink !== 1n) throw Error('文件已发生变化')
+    const size = Number(info.size)
+    const digest = hash(size)
+    for (const [start, length] of ranges(size)) {
+      const bytes = Buffer.allocUnsafe(length)
+      let filled = 0
+      while (filled < length) {
+        const n = sync.readSync(fd, bytes, filled, length - filled, start + filled)
+        if (!n) throw Error('未能读取完整样本')
+        filled += n
+      }
+      digest.update(bytes)
+    }
+    if (!unchanged(info, sync.fstatSync(fd, { bigint: true }))) throw Error('读取期间文件变化')
+    return { size, digest: digest.digest('hex') }
+  } finally {
+    sync.closeSync(fd)
+  }
+}
+
+module.exports = { sampleBytes, sampleFile, sampleFileSync, sameFile, unchanged }

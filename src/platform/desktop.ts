@@ -68,15 +68,26 @@ export type DesktopBridge = ModelBridge & {
   memoryProfile: MemoryProfile
   previewMemory: () => Promise<{ ramGiB: number; availableGiB: number }>
   setMemoryProfile: (profile: MemoryProfile) => Promise<MemoryProfile>
+  exportOwner?: (id?: string, ids?: string[]) => Promise<void>
+  recordExports?: (id: string, ids: string[]) => Promise<void>
+  project?: (action: string, args?: {
+    id?: string; name?: string; photos?: Library['projects'][number]['photos']; value?: string | boolean
+    summaries?: { id: string; edited: number; exported: number }[]
+  }) => Promise<{
+    snapshot?: Library; info?: Library['projectFiles']; summaries?: Library['projects']
+    draft?: { name: string; directory: string }; directory?: string; backedUp?: boolean
+  } | undefined>
+  onProject?: (handler: (key: string) => void) => () => void
   load: (view?: 'workspace') => Promise<Library | undefined>
   storeLayerMaster: (png: Uint8Array) => Promise<{ id: string; width: number; height: number }>
   loadLayerMaster: (id: string) => Promise<Uint8Array>
   saveDelta?: (change: import('./assets').ChangePacket) => Promise<string>
   save: (library: Library) => Promise<void>
   pickSources: (folder: boolean) => Promise<Source[]>
-  dropped: (files: File[]) => Promise<Source[]>
+  dropped: (files: File[]) => Promise<Source[] | { projectKey: string }>
   revealPhoto: (id: string) => Promise<void>
-  locate: (id: string) => Promise<LocateResult>
+  originalAvailable?: (id: string) => Promise<boolean>
+  locate: (id: string, folder?: boolean) => Promise<LocateResult>
   discard?: (ids: string[]) => Promise<void>
   copy: (id: string) => Promise<string>
   pickExportFolder: () => Promise<string | null>

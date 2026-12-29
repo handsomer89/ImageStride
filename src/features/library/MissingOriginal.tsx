@@ -15,14 +15,14 @@ export function MissingOriginal({ photo, refresh, notify }: Props) {
   const [problem, setProblem] = useState('')
   const canLocate = desktop && photo.sample === undefined
   const source = (photo.copyOf && photo.sourceName?.split(/[\\/]/).pop()) || photo.name
-  async function locate() {
+  async function locate(folder = false) {
     if (!desktop || pending) return
     setProblem('')
     setPending(true)
     try {
       // Ensure the active project, including copies, is already in SQLite.
       await flush()
-      const result = await desktop.locate(photo.id)
+      const result = await desktop.locate(photo.id, folder)
       if (result.status === 'cancelled') return
       if (result.status === 'failed') {
         setProblem(result.message)
@@ -48,7 +48,7 @@ export function MissingOriginal({ photo, refresh, notify }: Props) {
       {(photo.thumb?.startsWith('data:image/') || isThumbnailURL(photo.thumb)) && (
         <img src={photo.thumb} alt={tr('图库缩略图')} />
       )}
-      <h2 id="missing-heading">{tr('无法读取原片')}</h2>
+      <h2 id="missing-heading">{tr('原片缺失')}</h2>
       <b title={source}>{source}</b>
       <p>{canLocate ? tr('请接回存储设备，或选择文件的新位置。已有调整会保留。') : tr('请检查文件是否仍然可用。')}</p>
       {problem && <p role="alert">{tr(problem)}</p>}
@@ -57,9 +57,14 @@ export function MissingOriginal({ photo, refresh, notify }: Props) {
           {tr('重新读取')}
         </button>
         {canLocate && (
-          <button className="primary" disabled={pending} onClick={locate}>
-            {pending ? tr('正在核对…') : tr('重新定位')}
-          </button>
+          <>
+            <button disabled={pending} onClick={() => locate(true)}>
+              {tr('定位文件夹')}
+            </button>
+            <button className="primary" disabled={pending} onClick={() => locate()}>
+              {pending ? tr('正在核对…') : tr('重新定位')}
+            </button>
+          </>
         )}
       </div>
     </section>

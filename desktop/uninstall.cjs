@@ -24,8 +24,8 @@ function confirmation(english) {
     title: 'ImageStride',
     message: english ? 'Permanently delete local projects and personal data?' : '永久删除本地项目和个人数据？',
     detail: english
-      ? 'Projects, edits, presets, workflows, settings and AI images in projects cannot be recovered. Original and exported photos will be kept.'
-      : '项目、编辑记录、预设、工作流、设置和项目中的 AI 生成图片将无法恢复。原片和导出的照片将保留。',
+      ? 'The project list, legacy projects and AI images, presets, workflows and settings cannot be recovered. Original and exported photos and .isproject files will be kept.'
+      : '项目列表、旧库和其中的 AI 生成图、预设、工作流及设置将无法恢复。原片和导出的照片、独立项目文件将保留。',
     buttons: english ? ['Keep data', 'Permanently delete'] : ['保留数据', '永久删除'],
     cancelId: 0,
     defaultId: 0,

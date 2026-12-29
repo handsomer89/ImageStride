@@ -58,6 +58,7 @@ type Props = {
   side: ToolEdge
   labels: boolean
   desktop: boolean
+  offline?: boolean
   tool: 'hand' | 'crop' | 'heal' | 'liquify'
   guides: boolean
   quickLooks: boolean
@@ -148,6 +149,7 @@ export default function Toolbox({
   side,
   labels,
   desktop,
+  offline,
   tool,
   guides,
   quickLooks,
@@ -185,6 +187,7 @@ export default function Toolbox({
           'tb-key' + (active ? ' active' : '') + (action === 'fill' ? ' is-gen-tool is-intensive' : '')
         }
         data-action={action}
+        disabled={offline && action !== 'import' && action !== 'zen'}
         data-short={tr(short) ?? tr(name)}
         aria-label={tr(name)}
         aria-pressed={pressed[action]}

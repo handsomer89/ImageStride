@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   Box,
   ChevronRight,
+  FolderOpen,
   Cpu,
   Gpu,
   HardDrive,
@@ -257,6 +258,8 @@ export default function Settings({
   openDevice,
   accelerated,
   renderer,
+  projectDirectory,
+  changeProjectDirectory,
 }: {
   page: SettingsPage
   dismiss?: () => void
@@ -268,6 +271,8 @@ export default function Settings({
   openDevice: () => void
   accelerated: boolean
   renderer?: string
+  projectDirectory?: string
+  changeProjectDirectory?: () => void
 }) {
   const [detail, setDetail] = useState<'diagnostics' | 'back'>()
   return (
@@ -350,6 +355,19 @@ export default function Settings({
                 </button>
               )}
             </div>
+          )}
+          {projectDirectory && changeProjectDirectory && (
+            <button
+              className="is-project-directory"
+              aria-label={tr('默认项目目录')}
+              title={projectDirectory}
+              onClick={changeProjectDirectory}
+            >
+              <FolderOpen size={17} />
+              <b>{tr('默认项目目录')}</b>
+              <span dir="auto">{projectDirectory}</span>
+              <ChevronRight size={15} />
+            </button>
           )}
           <RawCacheSetting />
           <GenerationPerformance />

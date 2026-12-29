@@ -65,7 +65,7 @@ export function usePhoto(
   // The normal focus effect still adopts it and pins it for this selection.
   const hit = visible && !linear.active && loaded?.key !== key ? cache.peek(key) : undefined
   const source = hit ? { key, c: hit, pixels: undefined } : loaded
-  const error = failedKey === key && !hit
+  const error = failedKey === key
   const [lastNetwork, setNetwork] = useState<{
     pixels: ImageData
     pass: string
@@ -110,6 +110,23 @@ export function usePhoto(
       live = false
     }
   }, [key, visible, linear.active])
+  // Reusing a cached frame must not silently authorize a disconnected drive.
+  // The main process only re-samples a file when its identity has changed.
+  useEffect(() => {
+    if (!visible || !id || current?.sample !== undefined || !desktop?.originalAvailable) return
+    const available = desktop.originalAvailable
+    let live = true
+    const check = async () => {
+      const found = await available(id).catch(() => false)
+      if (live && !found) setFailedKey(key)
+    }
+    if (loaded?.key === key || cache.peek(key)) void check()
+    window.addEventListener('focus', check)
+    return () => {
+      live = false
+      window.removeEventListener('focus', check)
+    }
+  }, [visible, key])
   // Keep the same picture visible during a RAW development switch. Never
   // display the previous photo or orientation under another one's controls.
   const original = !linear.active && source?.key.startsWith(prefix) && !error ? source.c : null
@@ -476,7 +493,7 @@ export function usePhoto(
     compare,
     current?.camera?.iso,
   ])
-  if (linear.active) {
+  if (linear.active && !error) {
     const frame = linear.frame
     return {
       original: frame?.original ?? null,

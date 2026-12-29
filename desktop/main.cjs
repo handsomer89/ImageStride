@@ -18,7 +18,9 @@ const { updateBridge } = require('./update-bridge.cjs')
 const { setLanguage, tr } = require('./locale.cjs')
 const fs = require('node:fs')
 const os = require('node:os')
-const { openLibrary } = require('./library.cjs')
+const { openWorkspace } = require('./projects/workspace.cjs')
+const { projectBridge } = require('./projects/bridge.cjs')
+let projectFiles
 const { thumbnailBase } = require('./thumbnail-url.mjs')
 const { createExporter } = require('./exports.cjs')
 const raw = require('./raw.cjs')
@@ -85,6 +87,8 @@ async function openFiles(files) {
   if (updates?.locked || quitting) throw Error(tr('正在更新，请稍候。'))
   pending++
   try {
+    const key = projectFiles.receive(files)
+    if (key) return win.webContents.send('studio:project-open', key)
     const sources = await catalog.scan(files)
     if (sources.length) win.webContents.send('studio:open', sources)
   } catch (error) {
@@ -150,6 +154,9 @@ function bridge(setProfile, moveInspector, rawCache, cache) {
     hubRead: (request) => hub.read(request),
     hubSources: (change) => hub.configure(change),
     hubStats: (request) => hub.stats(request),
+    project: projectFiles.project,
+    exportOwner: catalog.exportOwner,
+    recordExports: catalog.recordExports,
     load: (view) => catalog.loadTransfer(view),
     storeLayerMaster: (png) => catalog.storeLayerMaster(png, true),
     loadLayerMaster: (id) => catalog.loadLayerMaster(id),
@@ -165,7 +172,7 @@ function bridge(setProfile, moveInspector, rawCache, cache) {
       const result = await dialog.showOpenDialog(
         win,
         folder
-          ? { title: tr('导入文件夹中的照片'), properties: ['openDirectory'] }
+          ? { title: tr('导入文件夹中的照片'), properties: ['openDirectory', 'multiSelections'] }
           : { title: tr('导入照片'), properties: ['openFile', 'multiSelections'], filters: filters() },
       )
       if (result.canceled) return []
@@ -173,11 +180,15 @@ function bridge(setProfile, moveInspector, rawCache, cache) {
       if (folder && sources.length) sources[0].folderName = path.basename(result.filePaths[0])
       return sources
     },
-    drop: (files) => catalog.scan(files),
-    show: (id) => shell.showItemInFolder(catalog.original(id)),
+    drop: (files) => {
+      const key = projectFiles.receive(files)
+      return key ? { projectKey: key } : catalog.scan(files)
+    },
+    show: (id) => shell.showItemInFolder(catalog.reveal(id)),
     copy: (id) => catalog.copy(id),
     discard: (ids) => catalog.discard(ids),
-    locate: (id) => catalog.relocate(id, dialog, win, filters()),
+    originalAvailable: (id) => catalog.originalAvailable(id),
+    locate: (id, folder) => catalog.relocate(id, dialog, win, filters(), folder === true),
     output: () => exporter.pickExportFolder(),
     writePart: (part) => exporter.writePart(part),
     write: (folder, name, bytes) => exporter.writeExport(folder, name, bytes),
@@ -495,7 +506,9 @@ async function boot() {
   } catch {
     dialog.showErrorBox('ImageStride', tr('未能应用安装时选择的模型位置，请在设置中重新选择'))
   }
-  catalog = openLibrary(path.join(dir, 'library.sqlite3'), raw, lowMemory, rawCache)
+  catalog = openWorkspace({ profile: dir, install, root: layout.root, windows,
+    documents: app.getPath('documents') }, raw, lowMemory, rawCache)
+  projectFiles = projectBridge(catalog, dialog, win, shell)
   models = createModelService({ app, dialog, utilityProcess, win, locations, compact: lowMemory })
   generation = createGeneration({
     locations,

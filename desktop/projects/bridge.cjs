@@ -1,0 +1,104 @@
+'use strict'
+
+const fs = require('node:fs')
+const path = require('node:path')
+const { randomUUID } = require('node:crypto')
+const { tr } = require('../locale.cjs')
+const { ensure } = require('./format.cjs')
+
+function projectBridge(catalog, dialog, win, shell) {
+  const filters = [{ name: 'ImageStride', extensions: ['isproject'] }]
+  let incoming
+  function receive(files) {
+    if (files.length !== 1 || path.extname(files[0]).toLowerCase() !== '.isproject') return
+    incoming = { file: files[0], key: randomUUID() }
+    return incoming.key
+  }
+  async function confirm(message, detail, label) {
+    const { response } = await dialog.showMessageBox(win, { type: 'warning', message, detail,
+      buttons: [tr('取消'), tr(label)], cancelId: 0, defaultId: 0, noLink: true })
+    return response === 1
+  }
+  async function perform(action, { id, name, photos, summaries, value } = {}) {
+    if (action === 'info') return { info: catalog.info() }
+    if (action === 'suggest') return { draft: catalog.suggest(id, name) }
+    if (action === 'directory' || action === 'browse') {
+      const { filePaths, canceled } = await dialog.showOpenDialog(win, {
+        title: tr('选择项目保存位置'), defaultPath: action === 'browse' ? catalog.proposedDirectory : catalog.info().directory,
+        properties: ['openDirectory', 'createDirectory'],
+      })
+      if (canceled) return
+      const directory = catalog.directory(filePaths[0], action === 'browse')
+      return { directory, info: catalog.info() }
+    }
+    const row = id && catalog.find(id)
+    if (action === 'migrate') {
+      if (!await confirm(tr('将旧项目拆分为独立文件？'), tr('项目将保存到 {0}。验证完成后仍保留旧库。', catalog.info().directory), '迁移旧项目')) return
+      return { snapshot: await catalog.split(summaries) }
+    }
+    ensure(!catalog.info().legacy)
+    catalog.recordStats(summaries)
+    switch (action) {
+      case 'create':
+        return { snapshot: await catalog.createDraft(name, photos) }
+      case 'incoming': {
+        ensure(incoming && incoming.key === value)
+        const { file } = incoming
+        incoming = undefined
+        return { snapshot: await catalog.open(file) }
+      }
+      case 'open':
+      case 'locate':
+      case 'switch': {
+        if (action !== 'open') ensure(row)
+        if (action === 'switch' && fs.existsSync(row.file))
+          return { snapshot: await catalog.open(row.file, row) }
+        const result = await dialog.showOpenDialog(win, { title: tr(row ? '定位项目文件' : '打开项目文件'),
+          properties: ['openFile'], filters, defaultPath: catalog.info().directory })
+        if (result.canceled) return
+        return { snapshot: await catalog.open(result.filePaths[0], row) }
+      }
+      case 'reveal':
+        ensure(row && fs.existsSync(row.file))
+        shell.showItemInFolder(row.file)
+        return
+      case 'backup': {
+        ensure(row)
+        const parsed = path.parse(row.file)
+        const result = await dialog.showSaveDialog(win, { title: tr('备份项目'), filters,
+          defaultPath: path.join(parsed.dir, parsed.name + ' - ' + tr('备份') + '.isproject') })
+        if (result.canceled || !result.filePath) return
+        await catalog.backup(id, /\.isproject$/i.test(result.filePath) ? result.filePath : result.filePath + '.isproject')
+        return { backedUp: true }
+      }
+      case 'release':
+        if (!await confirm(tr('释放旧库空间？'), tr('将再次验证所有迁移项目，然后永久移除旧库中的项目副本。独立文件、原片和个人预设将保留。'), '释放旧库空间')) return
+        catalog.release()
+        break
+      case 'forget':
+        if (!await confirm(tr('从本机列表移出项目？'), tr('项目文件和原片将保留。'), '移出列表')) return
+        catalog.update(id, action)
+        break
+      default: catalog.update(id, action, value)
+    }
+    return { info: catalog.info(), summaries: catalog.summaries() }
+  }
+  let busy = false
+  async function project(action, args) {
+    if (busy) throw Error(tr('请先完成当前操作'))
+    busy = true
+    try {
+      return await perform(action, args)
+    } catch (error) {
+      if (action === 'create' || action === 'browse') throw error
+      const reason = error.code === 'EEXIST' ? '目标文件已存在，请选择其他名称。'
+        : action === 'migrate' ? '迁移未完成，旧库已保留。请检查空间、权限和生成图片后重试。'
+        : action === 'release' ? '未能释放旧库空间，请检查迁移项目和可用空间后重试。'
+        : action === 'forget' ? '请先完成迁移并释放旧库空间。'
+        : '请检查项目是否完整、可写、已在别处打开或与列表中的项目重复。'
+      await dialog.showMessageBox(win, { type: 'error', message: tr('项目操作失败'), detail: tr(reason) })
+    } finally { busy = false }
+  }
+  return { receive, project }
+}
+module.exports = { projectBridge }

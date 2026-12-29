@@ -157,7 +157,7 @@ FunctionEnd
     Call ISValidate
     ${If} $ISError != ""
       StrCmp $ISError "$(IS_NotEmpty)" 0 done
-      ; After a normal uninstall the four data directories may remain.
+      ; After a normal uninstall data directories may remain.
       ; Do not inspect their contents or grant them to the uninstaller.
       FindFirst $1 $2 "$ISRoot\*.*"
       IfErrors done
@@ -169,6 +169,7 @@ FunctionEnd
         StrCmp $2 "models" known
         StrCmp $2 "diffusion" known
         StrCmp $2 "engines" known
+        StrCmp $2 "projects" known
         StrCmp $2 "cache" 0 reject
         known:
           StrCpy $3 "$ISRoot\$2"

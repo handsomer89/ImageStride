@@ -27,6 +27,7 @@ require('electron') // Ensure the matching binary is installed for both CLI and 
 module.exports = {
   appId: 'com.imagestride.studio',
   productName: 'ImageStride',
+  fileAssociations: [{ ext: 'isproject', name: 'ImageStride Project', role: 'Editor' }],
   directories: { output },
   // Explicit build-time trust anchor. No environment or network lookup in the app.
   extraMetadata: { ...kind, imageStrideUpdateKey: keyPath ? publicPem(readFileSync(keyPath, 'utf8')) : null },

@@ -107,6 +107,7 @@
 }
 .home-shelf .project-grid article > div {
   min-height: 60px;
+  gap: 5px;
 }
 .home-project-text {
   flex: 1;
@@ -155,4 +156,114 @@
   .home-shelf .shelf-heading .home-search {
     flex: 1 1 165px;
   }
+}
+
+.project-home nav[aria-label] button {
+  padding-inline: 12px;
+  gap: 9px;
+  text-align: left;
+  white-space: normal;
+}
+.home-shelf .home-actions > button {
+  margin-left: auto;
+  min-height: 38px;
+}
+.home-shelf .project-grid article {
+  position: relative;
+}
+.project-file-menu {
+  position: absolute;
+  right: 12px;
+  bottom: 50px;
+  display: grid;
+  padding: 4px;
+  border: 1px solid #46484e;
+  border-radius: 7px;
+  background: var(--panel);
+  box-shadow: 0 5px 24px #0008;
+}
+.project-grid article .project-file-menu button {
+  justify-content: start;
+  color: inherit;
+  padding: 6px 10px;
+  gap: 8px;
+}
+.project-grid article .project-file-menu button:enabled:hover {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+
+.new-project-dialog {
+  width: min(460px, calc(100vw - 24px));
+  padding: 22px 24px;
+  border: 1px solid #46484e;
+  border-radius: 10px;
+  background: var(--panel);
+  color: #e6e6e9;
+  box-shadow: 0 18px 60px #0009;
+}
+.new-project-dialog::backdrop {
+  background: #06070999;
+}
+.new-project-dialog header,
+.new-project-dialog footer,
+.project-title-field,
+.new-project-dialog #project-folder {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.new-project-dialog header {
+  font-size: 16px;
+  margin-bottom: 20px;
+}
+.new-project-dialog svg {
+  color: var(--accent);
+}
+.project-title-field,
+.new-project-dialog #project-folder {
+  width: 100%;
+  min-height: 38px;
+  background: #18191c;
+  border: 1px solid #4c4d53;
+  border-radius: 5px;
+  padding: 0 11px;
+  margin: 7px 0 15px;
+}
+.project-title-field:focus-within,
+.new-project-dialog #project-folder:hover {
+  border-color: var(--accent);
+}
+.project-title-field input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  background: transparent;
+  outline: none;
+  border: 0;
+  padding: 0;
+}
+.project-title-field span {
+  color: var(--sub);
+}
+.new-project-dialog #project-folder span {
+  flex: 1;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-block: 8px;
+}
+.new-project-dialog [role='alert'] {
+  color: #ffc176;
+}
+.new-project-dialog footer {
+  justify-content: end;
+  margin-top: 22px;
+}
+.new-project-dialog footer button {
+  height: 34px;
+  padding: 0 18px;
+}
+.new-project-dialog footer button:not(.primary) {
+  border: 1px solid #45464b;
 }

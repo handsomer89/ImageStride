@@ -2,6 +2,13 @@ import { locale, tr, translate } from '../../i18n/index'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ImagePlus,
+  Archive,
+  DatabaseBackup,
+  DatabaseZap,
+  Ellipsis,
+  FileSearch,
+  FolderSearch,
+  ListMinus,
   HardDrive,
   Trash2,
   Search,
@@ -37,7 +44,10 @@ import {
 } from './homeProjects'
 import './home.css'
 
+export type ProjectAction = 'open' | 'directory' | 'migrate' | 'release' | 'locate' | 'reveal' | 'backup' | 'forget'
+
 type HomeProps = {
+  fileAction?: (action: ProjectAction, id?: string) => void
   library: Library
   open: (id: string) => void
   create: (name: string) => void
@@ -63,7 +73,68 @@ export function projectTitle(project: { id: string; name: string }) {
   return project.id === 'demo' && project.name === '夏日原野' ? tr(project.name) : project.name
 }
 
-export function ProjectHome({ library, open, create, trash, rename, onHelp, onImport }: HomeProps) {
+function FileActions({ run, deleted, missing }: {
+  run: (action: ProjectAction) => void
+  deleted: boolean
+  missing?: boolean
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  function choose(action: ProjectAction) {
+    setExpanded(false)
+    run(action)
+  }
+  return (
+    <span
+      className="project-file-actions"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setExpanded(false)
+      }}
+      onKeyDown={(e) => {
+        if (expanded && e.key === 'Escape') {
+          e.stopPropagation()
+          setExpanded(false)
+          trigger.current?.focus()
+        }
+      }}
+    >
+      <button
+        title={tr('项目文件操作')}
+        aria-label={tr('项目文件操作')}
+        aria-expanded={expanded}
+        ref={trigger}
+        onClick={() => setExpanded(!expanded)}
+      >
+        <Ellipsis size={16} />
+      </button>
+      {expanded && (
+        <span className="project-file-menu" role="group" aria-label={tr('项目文件操作')}>
+          <button onClick={() => choose('reveal')} disabled={missing}>
+            <FolderOpen size={14} />{tr('显示项目位置')}
+          </button>
+          <button onClick={() => choose('backup')} disabled={missing}>
+            <Archive size={14} />{tr('备份项目')}
+          </button>
+          <button onClick={() => choose('locate')}>
+            <FileSearch size={14} />{tr('定位项目文件')}
+          </button>
+          {deleted && (
+            <button onClick={() => choose('forget')}>
+              <ListMinus size={14} />{tr('移出列表')}
+            </button>
+          )}
+        </span>
+      )}
+    </span>
+  )
+}
+
+export function ProjectHome({ library: snapshot, open, create, trash, rename, onHelp, onImport, fileAction }: HomeProps) {
+  const library = useMemo(() => snapshot.projectFiles?.standby
+    ? { ...snapshot, projects: snapshot.projects.filter(p => p.id !== snapshot.active) }
+    : snapshot, [snapshot])
+  const files = library.projectFiles
+  const manage = files && !files.legacy ? fileAction : undefined
   const [view, setView] = useState<HomeView>('local')
   const [state, filter] = useState<HomeState>('all')
   const [order, sort] = useState<HomeOrder>('default')
@@ -126,7 +197,9 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
         search.current?.select()
       } else if (key === 'n' && !e.shiftKey) {
         e.preventDefault()
-        if (projectName.current) {
+        if (fileAction) {
+          if (!e.repeat) create('')
+        } else if (projectName.current) {
           projectName.current.focus()
           projectName.current.select()
         } else {
@@ -140,7 +213,7 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
     }
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
-  }, [onImport])
+  }, [create, fileAction, onImport])
   return (
     <div className="project-home">
       <div className="home-top">
@@ -150,11 +223,11 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
           </svg>
           <strong>ImageStride</strong>
         </div>
-        <button aria-label={tr('返回修图')} onClick={() => open(library.active)}>
+        {active && <button aria-label={tr('返回修图')} onClick={() => open(library.active)}>
           <ChevronLeft size={16} />
           {tr('返回修图')}
-          {active && <span title={projectTitle(active)}>{projectTitle(active)}</span>}
-        </button>
+          <span title={projectTitle(active)}>{projectTitle(active)}</span>
+        </button>}
       </div>
       <nav aria-label={tr('项目导航')}>
         {(Object.keys(pages) as HomeView[]).map((key) => {
@@ -172,6 +245,30 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
             </button>
           )
         })}
+        {manage && (
+          <button onClick={() => manage('open')}>
+            <FolderOpen size={17} />
+            {tr('打开项目文件')}
+          </button>
+        )}
+        {fileAction && files?.legacy && (
+          <>
+            <button title={files.directory} onClick={() => fileAction('directory')}>
+              <FolderSearch size={17} />
+              {tr('默认项目目录')}
+            </button>
+            <button onClick={() => fileAction('migrate')}>
+              <DatabaseBackup size={17} />
+              {tr('迁移旧项目')}
+            </button>
+          </>
+        )}
+        {manage && files?.archive && (
+          <button onClick={() => manage('release')}>
+            <DatabaseZap size={17} />
+            {tr('释放旧库空间')}
+          </button>
+        )}
         <button onClick={onHelp}>
           <Keyboard size={17} />
           {tr('帮助')}
@@ -269,31 +366,42 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
                 </button>
               </div>
             )}
-            <form
-              className="new-project"
-              onSubmit={(e) => {
-                e.preventDefault()
-                create(name.trim() || tr('新项目') + ' ' + (library.projects.length + 1))
-              }}
-            >
-              <input
-                ref={projectName}
-                aria-label={tr('新项目名称')}
+            {fileAction ? (
+              <button
                 aria-keyshortcuts="Control+N"
-                maxLength={36}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder={tr('新项目名称')}
-              />
-              <button className={onImport ? '' : 'primary'} title={tr('先创建一个空项目')}>
-                <Plus size={15} />
+                title={tr('先创建一个空项目')}
+                onClick={() => create('')}
+              >
+                <Plus size={16} />
                 {tr('新建项目')}
               </button>
-            </form>
+            ) : (
+              <form
+                className="new-project"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  create(name.trim() || tr('新项目') + ' ' + (library.projects.length + 1))
+                }}
+              >
+                <input
+                  ref={projectName}
+                  aria-label={tr('新项目名称')}
+                  aria-keyshortcuts="Control+N"
+                  maxLength={36}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder={tr('新项目名称')}
+                />
+                <button className={onImport ? '' : 'primary'} title={tr('先创建一个空项目')}>
+                  <Plus size={15} />
+                  {tr('新建项目')}
+                </button>
+              </form>
+            )}
           </div>
         )}
         <div className="project-grid">
-          {items.map(({ project: p, edited, exported }) => {
+          {items.map(({ project: p, count, edited, exported }) => {
             const cover = p.photos.find((f) => f.id === p.current) ?? p.photos[0]
             return (
               <article key={p.id} data-current={p.id === library.active}>
@@ -301,16 +409,20 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
                   className="cover"
                   aria-label={tr('打开项目「{0}」', projectTitle(p))}
                   disabled={deleted}
-                  onClick={() => open(p.id)}
+                  onClick={() => p.summary?.missing && manage ? manage('locate', p.id) : open(p.id)}
                 >
-                  {cover ? (
+                  {p.summary?.missing ? (
+                    <FileSearch size={40} />
+                  ) : p.summary?.cover ? (
+                    <Thumbnail thumb={p.summary.cover} edit={null} gallery />
+                  ) : cover ? (
                     <Thumbnail thumb={cover.thumb} edit={modified(cover.edit) ? cover.edit : null} gallery />
                   ) : (
                     <FolderOpen size={40} />
                   )}
                   <span>
                     {p.id === library.active && tr('当前项目 · ')}
-                    {tr('{0} 张', p.photos.length)}
+                    {tr('{0} 张', count)}
                   </span>
                 </button>
                 <div>
@@ -328,7 +440,7 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
                         name="name"
                         aria-label={tr('项目新名称')}
                         defaultValue={p.name}
-                        maxLength={36}
+                        maxLength={manage ? 80 : 36}
                         onKeyDown={(e) => {
                           if (e.key === 'Escape') setEditing('')
                         }}
@@ -341,16 +453,18 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
                     <span className="home-project-text">
                       <b title={projectTitle(p)}>{projectTitle(p)}</b>
                       <small>
-                        {!p.photos.length
-                          ? tr('空项目')
-                          : !edited && !exported
-                            ? tr('尚未修图')
-                            : [
-                                edited ? tr('已修 {0} 张', edited) : '',
-                                exported ? tr('已导出 {0} 张', exported) : '',
-                              ]
-                                .filter(Boolean)
-                                .join(' · ')}
+                        {p.summary?.missing
+                          ? tr('项目文件缺失')
+                          : !count
+                            ? tr('空项目')
+                            : !edited && !exported
+                              ? tr('尚未修图')
+                              : [
+                                  edited ? tr('已修 {0} 张', edited) : '',
+                                  exported ? tr('已导出 {0} 张', exported) : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
                       </small>
                     </span>
                   )}
@@ -374,6 +488,9 @@ export function ProjectHome({ library, open, create, trash, rename, onHelp, onIm
                         <Trash2 size={15} />
                       </button>
                     </>
+                  )}
+                  {manage && editing !== p.id && (
+                    <FileActions run={(action) => manage(action, p.id)} deleted={deleted} missing={p.summary?.missing} />
                   )}
                 </div>
               </article>

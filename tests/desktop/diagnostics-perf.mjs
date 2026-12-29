@@ -229,7 +229,10 @@ async function drag(app, page) {
 }
 
 function checkProject(profile, exposure) {
-  const db = new DatabaseSync(join(profile, 'library.sqlite3'), { readOnly: true })
+  const index = new DatabaseSync(join(profile, 'library.sqlite3'), { readOnly: true })
+  const { file } = index.prepare('SELECT file FROM project_index_v1 JOIN workspace_v1 ON project_index_v1.id=workspace_v1.active').get()
+  index.close()
+  const db = new DatabaseSync(file, { readOnly: true })
   try {
     const library = readCatalog(db).library
     const project = library.projects.find((p) => p.id === library.active)

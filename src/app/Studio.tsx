@@ -92,7 +92,7 @@ import { recipeSummary } from '../features/presets/feedback'
 import { detailSource } from '../features/export/DetailPanel'
 import { outputFor, read, resize, setHardware } from '../engine/render'
 import { exposureRepair } from '../engine/develop/exposureRepair'
-import { flush, loadFile, keepFile } from '../platform/storage'
+import { flush, loadFile, keepFile, restoreLibrary } from '../platform/storage'
 import { desktop, type Source, type MemoryProfile } from '../platform/desktop'
 import { gpuInfo } from '../engine/gpu'
 import { exportStats } from '../engine/workerClient'
@@ -116,6 +116,8 @@ import { applyMark, kept, setFavorite } from '../features/library/selection'
 import { generationActions } from '../features/generation/shortcuts'
 import Culling from '../features/library/CullingDialog.tsx'
 
+import { NewProject } from '../features/library/NewProject'
+import { projectRow } from '../features/library/homeProjects'
 import { ProjectHome, SearchTools, projectTitle } from '../features/library/ProjectHome'
 import { MissingOriginal } from '../features/library/MissingOriginal'
 import './windows.css'
@@ -237,12 +239,13 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const cancelBatch = useRef(false)
   const busy = useRef(false)
   const blocker = useRef<HTMLDialogElement>(null)
+  const [archiving, setArchiving] = useState(false)
   useLayoutEffect(() => {
     const node = blocker.current
     if (!node) return
     node.showModal()
     return () => node.close()
-  }, [modal, !!s.importing])
+  }, [modal, !!s.importing, archiving])
   function cancelProcessing() {
     if (cancelBatch.current) return
     cancelBatch.current = true
@@ -273,7 +276,13 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const [memoryError, setMemoryError] = useState(false)
   const [hardware, switchHardware] = useState(() => localStorage.getItem('compute') !== 'cpu')
   const [activeLayer, selectLayer] = useState('')
-  const [home, setHome] = useState(false)
+  const [showHome, setHome] = useState(false)
+  const home = showHome || !!library.projectFiles?.standby
+  const [creation, setCreation] = useState<{
+    name: string; directory: string; photos: Photo[]; finish: (result?: Library) => void
+  }>()
+  const changing = useRef(false)
+  const separate = library.projectFiles && !library.projectFiles.legacy
   const device = gpuInfo()
   // ONNX runs in the native worker independently of the preview's WebGL context.
   const accelerated = hardware && (!!desktop || device.available)
@@ -428,7 +437,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   })
   const presetPasteEnabled = quickLooks && !!original && canUseLooks && !ws.menu && !looksJob.pending
   function pasteEffects() {
-    if (!desktop || !copySource.current) return false
+    if (error || !desktop || !copySource.current) return false
     if (!selected.some((id) => id !== copySource.current?.id)) say(tr('请选择其他照片再粘贴效果'))
     else show('paste')
     return true
@@ -535,23 +544,28 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   }, [panel, gallery, lightTab, current?.id])
   const onIncoming = useRef<(files: Source[]) => Promise<unknown>>((files) => s.add(files))
   onIncoming.current = async (files) => {
-    if (modal || s.importing || s.backgroundImport) {
+    if (modal || s.importing || s.backgroundImport || creation || changing.current) {
       discardSources(files)
       say(tr('请先完成当前操作，再导入照片'))
       return
     }
-    setHome(false)
-    await s.add(files)
+    await importFiles(files, home)
+  }
+  const incomingProject = useRef((key: string) => {})
+  incomingProject.current = key => {
+    if (!modal && !creation) void fileAction('incoming', undefined, key)
   }
   useEffect(() => {
     if (!desktop) return
+    const opened = desktop.onProject?.(key => incomingProject.current(key))
     const unsubscribe = desktop.onOpen((files) => onIncoming.current(files))
     desktop.ready()
-    return unsubscribe
+    return () => { unsubscribe(); opened?.() }
   }, [])
   useEffect(() => {
     if (!desktop) return
     return desktop.onClose(async () => {
+      if (changing.current) return desktop!.finishClose(false)
       if (
         (s.importing ||
           s.backgroundImport ||
@@ -620,7 +634,80 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     setTool('hand')
     setZen(false)
   }
+  function stats() {
+    return library.projects.filter(p => !p.summary).map(p => {
+      const { edited, exported } = projectRow(p)
+      return { id: p.id, edited, exported }
+    })
+  }
+  const exportId = separate && exportTask && exportTask.kind !== 'done' ? exportTask.projectId : undefined
+  useEffect(() => {
+    if (!separate || !desktop?.exportOwner) return
+    s.trackExport(exportId, exportTask?.photoIds)
+    void desktop.exportOwner(exportId, exportTask?.photoIds).catch(() => say(tr('项目操作失败，请检查保存状态')))
+  }, [exportId, separate])
+  function canSwitch() {
+    if (!s.backgroundImport && !s.importing && (separate || !exportTask || exportTask.kind === 'done')) return true
+    say(tr('请先完成当前项目的导入或导出'))
+    return false
+  }
+  async function fileAction(action: string, id?: string, value?: string | boolean) {
+    if (!desktop?.project || changing.current || creation || !canSwitch()) return
+    changing.current = true
+    try {
+      if (action === 'migrate' || action === 'release') setArchiving(true)
+      // Allow recovery from an unwritable initial directory.
+      if (action !== 'directory') await flush()
+      const response = await desktop.project(action, { id, value, summaries: stats() })
+      if (response?.snapshot) {
+        s.replaceLibrary(restoreLibrary(response.snapshot))
+        if (action !== 'migrate') enterProject()
+        return true
+      }
+      if (response?.backedUp) say(tr('项目已备份'))
+      if (response?.info) s.setLibrary(prev => {
+        const rows = response.summaries
+        return {
+          ...prev, projectFiles: response.info,
+          projects: !rows ? prev.projects : prev.projects.flatMap(p =>
+            p.id === prev.active ? [p] : rows.filter(row => row.id === p.id)),
+        }
+      })
+    } catch {
+      say(tr('项目操作失败，请检查保存状态'))
+    } finally {
+      setArchiving(false)
+      changing.current = false
+    }
+  }
+  async function createFile(photos: Photo[] = []) {
+    if (!desktop?.project || changing.current || creation) return
+    await flush()
+    const result = await desktop.project('suggest', { id: photos[0]?.id, name: tr('新项目') })
+    if (!result?.draft) return
+    return new Promise<Library | undefined>(finish => setCreation({ ...result.draft!, photos, finish }))
+  }
+  async function newEmpty() {
+    if (!canSwitch()) return
+    if (!separate && !await fileAction('migrate')) return
+    try {
+      const snapshot = await createFile()
+      if (snapshot) {
+        s.replaceLibrary(snapshot)
+        enterProject()
+      }
+    } catch { say(tr('项目操作失败，请检查保存状态')) }
+  }
+  function enterProject() {
+    setHome(false)
+    setRef('')
+    setMode('single')
+    switchGallery(false)
+    setPanel('调色')
+    close()
+  }
   function openProject(id: string) {
+    if (separate && id !== project.id) return void fileAction('switch', id)
     setHome(false)
     if (id !== project.id || home) {
       setRef('')
@@ -632,6 +719,11 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     close()
   }
   async function importFiles(files: (Source | File)[], newProject: boolean) {
+    const independent = newProject && !!desktop?.project
+    if (independent && (!files.length || !canSwitch() || (!separate && !await fileAction('migrate')))) {
+      discardSources(files)
+      return
+    }
     await s.add(files, newProject, () => {
       if (!newProject) return
       setHome(false)
@@ -639,7 +731,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       setRef('')
       switchGallery(false)
       setPanel('调色')
-    })
+    }, independent ? createFile : undefined)
   }
   async function openPhotos(folder = false, newProject = false) {
     if (s.backgroundImport) return say(tr('请先完成或停止导入'))
@@ -716,6 +808,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     s.jump(position)
   }
   function setEdit(e: Edit, title: string) {
+    if (error) return say(tr('原片缺失'))
     setDraft(null)
     s.change(markManualChanges(current.edit, e), title)
   }
@@ -920,6 +1013,12 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         return
       }
       if (!current) return
+      if (error && ((k === 'e' && (ctrl || e.shiftKey) && !exportTask) ||
+          (ctrl && (k === 'v' || (k === 's' && e.shiftKey))) || (!ctrl && ['c', 'j', 'h'].includes(k)))) {
+        e.preventDefault()
+        say(tr('原片缺失'))
+        return
+      }
       if (
         tool === 'crop' &&
         !ctrl &&
@@ -1126,7 +1225,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   )
   const rail = (
     <>
-      <div className="inspector" key={panel}>
+      <div className="inspector" key={panel} inert={error}>
         {panel === '图层' ? (
           <LayerPanel
             key={current?.id}
@@ -1338,7 +1437,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           )
         )}
       </div>
-      <div className="sync-bar">
+      <div className="sync-bar" inert={error}>
         {!(quickLooks && looks) && (
           <button onClick={() => show('save')}>
             <BookImage size={15} />
@@ -1370,7 +1469,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       className={'studio' + (desktop ? ' windows' : '') + (zen ? ' zen' : '')}
       onDragOver={(e) => {
         e.preventDefault()
-        if (!modal && !s.importing && !s.backgroundImport && e.dataTransfer.types.includes('Files')) setDragging(true)
+        if (!modal && !creation && !changing.current && !s.importing && !s.backgroundImport && e.dataTransfer.types.includes('Files')) setDragging(true)
       }}
       onDragLeave={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false)
@@ -1378,12 +1477,12 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       onDrop={(e) => {
         e.preventDefault()
         setDragging(false)
-        if (!modal && !s.importing && !s.backgroundImport) {
+        if (!modal && !creation && !changing.current && !s.importing && !s.backgroundImport) {
           const files = Array.from(e.dataTransfer.files)
           if (desktop)
             desktop
               .dropped(files)
-              .then((sources) => importFiles(sources, home))
+              .then((sources) => 'projectKey' in sources ? incomingProject.current(sources.projectKey) : importFiles(sources, home))
               .catch(() => say(tr('无法导入拖放的文件')))
           else importFiles(files, home)
         }
@@ -1469,7 +1568,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           >
             <Redo2 size={18} />
           </button>
-          <ExportAction count={selected.length} task={exportTask} onClick={() => show('export')} />
+          <ExportAction count={error ? 0 : selected.length} task={exportTask} onClick={() => show('export')} />
         </div>
       </header>
       {!current ? (
@@ -1509,6 +1608,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             <>
               {!layout.hideTools && (
                 <Toolbox
+                  offline={error}
                   side={layout.tools}
                   labels={layout.toolNames}
                   desktop={!!desktop}
@@ -1720,19 +1820,36 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           {home ? tr('松开以新建本地项目') : tr('松开以添加到「{0}」', projectTitle(project))}
         </div>
       )}
+      {creation && (
+        <NewProject
+          name={creation.name}
+          directory={creation.directory}
+          cancel={() => { creation.finish(); setCreation(undefined) }}
+          browse={async () => (await desktop?.project?.('browse'))?.directory}
+          create={async name => {
+            const result = await desktop?.project?.('create', { name, photos: creation.photos, summaries: stats() })
+            if (!result?.snapshot) return false
+            creation.finish(restoreLibrary(result.snapshot))
+            setCreation(undefined)
+            return true
+          }}
+        />
+      )}
       {home && (
         <ProjectHome
+          fileAction={desktop?.project ? fileAction : undefined}
           library={library}
           open={openProject}
           onImport={(folder) => void openPhotos(folder, true)}
           create={(name) => {
+            if (desktop?.project) return void newEmpty()
             s.create(name)
             setHome(false)
             switchGallery(false)
             setMode('single')
             setPanel('调色')
           }}
-          rename={(id, name) =>
+          rename={(id, name) => separate && id !== project.id ? void fileAction('rename', id, name) :
             s.setLibrary((prev) => ({
               ...prev,
               projects: prev.projects.map((p) => (p.id === id ? { ...p, name } : p)),
@@ -1743,6 +1860,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               window.alert(tr('此项目仍有导出任务，请先完成或结束任务'))
               return
             }
+            if (separate) return void fileAction('trash', id, trashed)
             s.setLibrary((prev) => ({
               ...prev,
               projects: prev.projects.map((p) => (p.id === id ? { ...p, trashed } : p)),
@@ -1758,7 +1876,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           <button onClick={s.stopImport}>{tr('停止后续导入')}</button>
         </div>
       )}
-      {(modal === 'analyzing' || !!s.importing) && (
+      {(modal === 'analyzing' || !!s.importing || archiving) && (
         <dialog
           className="blocker"
           ref={blocker}
@@ -1769,7 +1887,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           }}
         >
           <LoaderCircle />
-          <span aria-live="polite">{tr(s.importing) || tr(progress)}</span>
+          <span aria-live="polite">{archiving ? tr('正在本机处理') : tr(s.importing) || tr(progress)}</span>
           {modal === 'analyzing' && (
             <button className="primary" onClick={cancelProcessing} disabled={cancelBatch.current}>
               {tr('取消')}
@@ -1791,19 +1909,25 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                 const cover = p.photos.find((x) => x.id === p.current) ?? p.photos[0]
                 return (
                   <button key={p.id} onClick={() => openProject(p.id)}>
-                    {cover ? (
+                    {p.summary?.cover ? <Thumbnail thumb={p.summary.cover} edit={null} gallery={false} /> : cover ? (
                       <Thumbnail thumb={cover.thumb} edit={cover.edit} gallery={false} />
                     ) : (
                       <FolderOpen />
                     )}
                     <span>{projectTitle(p)}</span>
-                    <small>{tr('{0} 张', p.photos.length)}</small>
+                    <small>{tr('{0} 张', p.summary?.count ?? p.photos.length)}</small>
                     {project.id === p.id && <Check size={15} />}
                   </button>
                 )
               })}
           </div>
-          <form
+          {desktop?.project && !rename ? (
+            <div className="name-form">
+              <button className="primary" onClick={() => { close(); void newEmpty() }}>
+                <Plus size={16} />{tr('新建项目')}
+              </button>
+            </div>
+          ) : <form
             className="name-form"
             onSubmit={(e) => {
               e.preventDefault()
@@ -1831,7 +1955,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               {!rename && <Plus size={16} />}
               {rename ? tr('确认重命名') : tr('新建项目')}
             </button>
-          </form>
+          </form>}
           <button
             className="rename"
             onClick={() => {
@@ -1891,7 +2015,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     models: () => openModels([], 'generation'),
                     objectPicker: () => openModels(['sam-encoder', 'sam-decoder']),
                     draw: () => openFlow('draw'),
-                    ...(current
+                    ...(current && !error
                       ? {
                           export: () => show('export'),
                           gallery: () => {
@@ -2050,6 +2174,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       {modal === 'settings' && settingsPage && (
         <Popup title="设置" close={close} locked={prefs.locked}>
           <Settings
+            projectDirectory={library.projectFiles?.directory}
+            changeProjectDirectory={() => void fileAction('directory')}
             prefs={prefs}
             unsaved={saved === 'memory'}
             blocked={!!(

@@ -115,7 +115,7 @@ export async function workspace(prefix, ids = []) {
   console.log(prefix, work)
   return { work, profile }
 }
-export async function session({ work, profile }, run, executable = process.argv[2]) {
+export async function session({ work, profile, startAtHome = false }, run, executable = process.argv[2]) {
   const executablePath = executable && executable !== '-' ? resolve(executable) : undefined
   const generation =
     process.env.IMAGESTRIDE_TEST_GENERATION === '1'
@@ -155,7 +155,7 @@ export async function session({ work, profile }, run, executable = process.argv[
     const agreementShown = await acceptAgreement(p, app)
     const btn = (name, scope = p) => scope.getByRole('button', { name, exact: true })
     const canvas = p.locator('.isv-photo canvas').last()
-    await expect(canvas).toBeVisible()
+    await expect(startAtHome ? p.locator('.project-home') : canvas).toBeVisible()
     async function panel(name) {
       const direct = btn(name, p.locator('.panel-rail'))
       if (name === '预设' && !(await direct.count())) {

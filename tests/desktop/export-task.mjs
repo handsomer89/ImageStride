@@ -94,8 +94,9 @@ await session(ctx, async ({ page, btn, choose, panel, numeric, screenshot, openD
 
   // A project with no photos must still expose the running job.
   await page.getByTitle('返回主页', { exact: true }).click()
-  await page.getByPlaceholder('新项目名称').fill('并行工作')
   await btn('新建项目').click()
+  await page.getByLabel('项目名称', { exact: true }).fill('并行工作')
+  await btn('创建项目').click()
   await expect(page.locator('.empty h2')).toHaveText('并行工作')
   await expect(action).toBeEnabled()
   await release()
@@ -110,6 +111,9 @@ await session(ctx, async ({ page, btn, choose, panel, numeric, screenshot, openD
     assert.ok(png.data.equals(PNG.sync.read(originals[i]).data), '后台导出使用了后续编辑')
   }
   await expect(page.getByText('已保存到本机', { exact: true })).toBeAttached()
+  await page.getByTitle('返回主页', { exact: true }).click()
+  await btn('打开项目「夏日原野」').click()
+  await expect(btn(names[3])).toBeVisible()
   const snapshot = await page.evaluate(async (names) => {
     const lib = await window.imageStride.load()
     const project = lib.projects.find((p) => p.id === 'demo')
@@ -123,7 +127,7 @@ await session(ctx, async ({ page, btn, choose, panel, numeric, screenshot, openD
     }
   }, names)
   assert.deepEqual(snapshot, {
-    active: '并行工作',
+    active: '夏日原野',
     current: names[3],
     photos: [
       [true, 0],
@@ -132,8 +136,6 @@ await session(ctx, async ({ page, btn, choose, panel, numeric, screenshot, openD
       [false, 0.25],
     ],
   })
-  await page.getByTitle('返回主页', { exact: true }).click()
-  await btn('打开项目「夏日原野」').click()
   await page.setViewportSize({ width: 1440, height: 900 })
 
   // Two failures and one successful write. Retry only failures to another folder.

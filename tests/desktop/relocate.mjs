@@ -55,6 +55,13 @@ await session(ctx, async ({ app, page, btn, digest, choose, screenshot }) => {
   const locate = btn('重新定位')
   const error = page.locator('.missing-original [role=alert]')
   await expect(locate).toBeVisible()
+  const folder = btn('定位文件夹')
+  await expect(folder).toBeVisible()
+  await expect(page.locator('.missing-original h2')).toHaveText('原片缺失')
+  await expect(page.locator('.export-action')).toBeDisabled()
+  await expect(btn('裁剪', page.locator('.tools'))).toBeDisabled()
+  await page.keyboard.press('Shift+e')
+  await expect(page.getByRole('dialog', { name: '导出照片' })).toHaveCount(0)
   await expect(page.locator('.missing-original b')).toHaveText(names[0])
   await screenshot('locate')
   await btn('重新读取').click()
@@ -64,18 +71,27 @@ await session(ctx, async ({ app, page, btn, digest, choose, screenshot }) => {
   await expect(error).toBeVisible()
   assert.ok(!(await error.innerText()).includes(work))
   await expect(page.locator('.isv-photo')).toHaveCount(0)
-  await app.evaluate(({ dialog }) => {
+  await app.evaluate(({ dialog }, path) => {
+    let folder = false
+    dialog.showOpenDialog = async (_win, options) => {
+      folder = options.properties.includes('openDirectory')
+      return { canceled: false, filePaths: [folder ? path.folder : path.photo] }
+    }
     dialog.showMessageBox = async (...args) => {
       const config = args.at(-1)
       const index = config.buttons.indexOf('重新定位')
-      if (index < 0 || !config.checkboxLabel?.includes('同目录') || config.checkboxChecked !== false)
-        throw Error('未出现默认关闭的批量找回选项')
-      return { response: index, checkboxChecked: true }
+      if (index < 0 || !config.checkboxLabel?.includes('同目录') || config.checkboxChecked !== folder)
+        throw Error('文件或目录的批量找回选项有误')
+      return { response: folder ? index : config.cancelId, checkboxChecked: folder }
     }
-  })
-  await choose([join(moved, names[0])])
+  }, { folder: moved, photo: join(moved, names[0]) })
   await locate.click()
+  await expect(locate).toBeEnabled()
+  await expect(error).toHaveCount(0)
+  await folder.click()
   await frame(page, names[0])
+  await expect(page.locator('.export-action')).toBeEnabled()
+  await expect(btn('裁剪', page.locator('.tools'))).toBeEnabled()
   await expect.poll(digest).toBe(adjusted)
   for (const [name, expected] of [
     [copy, adjusted],

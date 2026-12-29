@@ -571,6 +571,10 @@ export default function ExportDialog({
         if (signal.aborted) break
         let blob: Blob
         try {
+          // A cached size trial can outlive its removable drive. Never export
+          // a missing original from a previously encoded preview.
+          if (entry.sample === undefined && desktop?.originalAvailable && !(await desktop.originalAvailable(id)))
+            throw Error(tr('原片缺失'))
           const file = await encoder.prepare(request, render, signal, (stage, ratio) => {
             advance(ratio)
             networkStage(tr(stage) + ' · ')
@@ -628,7 +632,7 @@ export default function ExportDialog({
         if (!desktop) setWritten(saved)
         // A temporary look is not the library's current edit. Keep existing
         // export badges intact without claiming this variant is that version.
-        if (!look) onExported(source.projectId, success)
+        if (!look) await onExported(source.projectId, success)
       }
       if (signal.aborted && success.length < batch.length) {
         const remaining = batch.filter(({ photo }) => !saved.has(photo.id))

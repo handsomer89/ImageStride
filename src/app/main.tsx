@@ -34,6 +34,7 @@ async function main() {
     initial = {
       projects: [{ id: 'demo', name: '夏日原野', photos, current: photos[2].id }],
       active: 'demo',
+      projectFiles: (await desktop?.project?.('info'))?.info,
       presets: [],
     }
   }

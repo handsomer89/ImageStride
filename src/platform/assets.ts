@@ -26,6 +26,7 @@ export type ChangePacket = {
   deltaV2: true
   revision?: string
   full: boolean
+  globals?: Pick<Library, 'presets' | 'presetEdition'>
   packet: AssetTransfer
 }
 
