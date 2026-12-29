@@ -6,7 +6,7 @@ const { randomUUID, createHash } = require('node:crypto')
 const { pngKey } = require('./raw/variant.cjs')
 const { checkFbdd } = require('./raw/camera.cjs')
 const { inspectPhoto } = require('./photo-info.cjs')
-const { sampleFile, sampleBytes } = require('./originals/sample.cjs')
+const { sampleFile, sampleBytes, unchanged } = require('./originals/sample.cjs')
 const { createRelocator, localPath } = require('./originals/relocate.cjs')
 const { createLayerMasters } = require('./layer-masters.cjs')
 const { createThumbnails } = require('./thumbnails.cjs')
@@ -67,15 +67,16 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
   )
   const mark = db.prepare('INSERT INTO original_platform_v1(id,platform) VALUES(?,?)')
   const localFile = (row) => row && localPath(row.original, row.platform) ? row.original : undefined
-  function savedFile(id) {
-    return links ? links.resolve(id) : localFile(existing.get(id))
+  function savedSource(id) {
+    return links ? links.resolve(id) : { file: localFile(existing.get(id)) }
   }
   // Pending imports were authorized by the picker. A copy, even while
   // pending or restored by redo, must use its source's verified identity.
-  function currentFile(id, redo = false) {
+  function currentSource(id, redo = false) {
     while (copies.has(id) && (pending.has(id) || (redo && !existing.get(id)))) id = copies.get(id)
-    return pending.has(id) ? localFile(pending.get(id)) : savedFile(id)
+    return pending.has(id) ? { file: localFile(pending.get(id)) } : savedSource(id)
   }
+  const currentFile = (id, redo) => currentSource(id, redo)?.file
   function originalAvailable(id, exportOnly = false) {
     if (typeof id !== 'string') return false
     // A redo can preview its source before the restored row is saved.
@@ -121,10 +122,10 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     if (!setting?.enabled) return
     // Cache-only previews never attach a virtual copy to rawLinks. Resolve
     // only the saved photo's authorized path, without decoding or promoting it.
-    const file = savedFile(active.id)
+    const file = savedSource(active.id)?.file
     if (!file || !raw.has(suffix(file))) return
     const stat = await fs.stat(file).catch(() => undefined)
-    if (!stat?.isFile() || focused !== active || savedFile(active.id) !== file) return
+    if (!stat?.isFile() || focused !== active || savedSource(active.id)?.file !== file) return
     const entry = rendered(rawKey(file, stat), active.mode)
     if (entry) await startup.save(active.owner, file, stat, await entry.result, entry.variant)
   }
@@ -348,11 +349,12 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
       return { id, name: path.basename(file), raw: raw.has(suffix(file)) }
     })
   }
-  function original(id) {
-    const file = currentFile(id, true)
-    if (!file) throw new Error('未找到原片')
-    return file
+  function originalSource(id) {
+    const source = currentSource(id, true)
+    if (!source?.file) throw new Error('未找到原片')
+    return source
   }
+  const original = id => originalSource(id).file
   // New standalone photos must meet the same path rules as saved originals.
   // Check on demand before decoding, not while listing an entire directory.
   async function sourceStat(id, file) {
@@ -434,8 +436,12 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
       if (image) return image
     }
     if (typeof recover !== 'boolean') throw new TypeError('高光设置无效')
-    const file = original(id)
-    const stat = await sourceStat(id, file).catch((error) => {
+    const { file, info } = originalSource(id)
+    const camera = raw.has(suffix(file))
+    // Project resolution already checks the file with bigint lstat before
+    // and after a read. RAW and export cache keys use regular Stats instead.
+    const verified = !camera && !exportOnly && info
+    const stat = verified || await sourceStat(id, file).catch((error) => {
       if (!cacheOnly && focused?.id === id) void startup.discard()
       throw error
     })
@@ -444,7 +450,6 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
       throw new Error('照片过大或不可读')
     }
     signal?.throwIfAborted()
-    const camera = raw.has(suffix(file))
     // An automatic preview may borrow a finished PNG. Never wait on, start
     // or promote a RAW decode ahead of the user's next photo or export.
     if (cacheOnly) {
@@ -458,7 +463,11 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     const bytes = camera ? await readRaw(id, file, stat, fbdd, recover, signal, exportOnly)
       : await readBytes(id, file, stat, signal, exportOnly)
     signal?.throwIfAborted()
-    if (original(id) !== file || ((links || exportOnly) && rawKey(file, stat) !== rawKey(file, await fs.stat(file))))
+    const after = originalSource(id)
+    if (after.file !== file) throw Error('未找到原片')
+    if (verified) {
+      if (!after.info || !unchanged(verified, after.info)) throw Error('未找到原片')
+    } else if ((links || exportOnly) && rawKey(file, stat) !== rawKey(file, await fs.stat(file)))
       throw Error('未找到原片')
     await captureImport(id, file, stat, camera ? undefined : bytes)
     if (exportOnly && currentFile(id) !== file) throw Error('未找到原片')
