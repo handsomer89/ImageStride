@@ -1666,10 +1666,10 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     precisionPending={precisionPending}
                     precisionStatus={precisionStatus}
                     precisionWarning={precisionWarning}
+                    portraitDraft={panel === '人像' ? draft ?? undefined : undefined}
                     photo={
                       !precisionPending &&
-                      preview === current.edit &&
-                      !draft &&
+                      ((!draft && preview === current.edit) || (draft && panel === '人像')) &&
                       !overlay &&
                       !comparing &&
                       !looksJob.pending &&

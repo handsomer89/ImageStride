@@ -1,0 +1,34 @@
+import type { Edit } from '../../core/model.ts'
+import { valuesFor } from './settings.ts'
+import { bodyKeys, shapeKeys, skinKeys, type PortraitEdit } from './types.ts'
+
+const geometry = new Set<string>([...shapeKeys, ...bodyKeys])
+
+// A slider returning to zero still belongs to the same gesture.
+export function hasShape(edit: Edit) {
+  const p = edit.portrait
+  if (edit.warps.length) return true
+  if (!p) return false
+  return p.manual.some(k => geometry.has(k)) ||
+    [p.values, ...Object.values(p.people), ...Object.values(p.bodies)]
+      .some(patch => Object.keys(patch).some(k => geometry.has(k)))
+}
+
+// Geometry does not affect retouch. Keep the group and effective per-face
+// settings, including legacy side links and explicit single-person zeros.
+export function skinParams(p?: PortraitEdit) {
+  if (!p) return
+  return [p.landmarks, skinKeys.map(k => p.values[k]), ...p.landmarks.faces.map((_, face) => {
+    const values = valuesFor(p, { face })
+    return skinKeys.map(k => values[k])
+  })]
+}
+
+// Start from all fields so a new upstream effect invalidates by default.
+// Warp, protection and finishing are always evaluated on the current edit.
+export function warpBaseKey(edit: Edit) {
+  return {
+    ...edit, portrait: skinParams(edit.portrait), warps: undefined, guard: undefined,
+    spots: undefined, healing: undefined, finish: undefined, layers: undefined,
+  }
+}

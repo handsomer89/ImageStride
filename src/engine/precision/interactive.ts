@@ -1,5 +1,6 @@
 import type { Edit } from '../../core/model.ts'
 import { pointwise } from '../pointwise.ts'
+import { hasShape } from '../portrait/warpBase.ts'
 import { makeProxy } from './proxy.ts'
 import type { LinearSurface } from './surface.ts'
 
@@ -10,6 +11,12 @@ export function interactivePreview(stable: LinearSurface, draftEdge: number, edg
   let accelerated = false
   let slow = 0
   function select(edit: Edit, hardware: boolean, display = 0) {
+    // A second reduction before displacement changes the sampling grid,
+    // even when the smaller image still fills every screen pixel.
+    if (hasShape(edit)) {
+      fast = undefined
+      return stable
+    }
     const target = Math.max(draftEdge, display)
     if (Math.max(stable.width, stable.height) <= target) return stable
     if (fast && Math.max(fast.width, fast.height) >= target) return fast

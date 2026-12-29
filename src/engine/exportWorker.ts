@@ -1,5 +1,5 @@
 import type { Edit } from '../core/model'
-import { renderPixels, setHardware } from './pipeline'
+import { renderPixels, renderShape, setHardware } from './pipeline'
 import { gpuInfo } from './gpu'
 import { decodePixels, regionReader, type EncodedSource, type RegionSource } from './sourcePixels'
 import { withBackgroundMaster } from './masks/backgroundMaster'
@@ -15,6 +15,7 @@ self.onmessage = async ({
   data: {
     input?: ImageData | EncodedSource | RegionSource
     draft?: boolean
+    shape?: boolean
     edit: Edit
     hardware: boolean
     backgroundPng?: Blob
@@ -35,7 +36,13 @@ self.onmessage = async ({
     }
     if (data.draft) draft = input
     const frames = data.hardware ? gpuInfo().frames : 0
-    const draw = () => renderPixels(input, data.edit)
+    const draw = () => {
+      if (!data.draft || !data.shape) return renderPixels(input, data.edit)
+      if (!data.input) return renderShape(input, data.edit)
+      // Replace the worker's input with the unwarped result. Never reshape
+      // a previous frame or keep a second full-size source between messages.
+      return renderPixels(input, data.edit, false, base => { draft = base })
+    }
     const image = data.preview || data.draft
       ? draw()
       : await withBackgroundMaster(data.edit.background, data.backgroundPng, draw)

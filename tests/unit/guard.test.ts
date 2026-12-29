@@ -11,6 +11,8 @@ import {
 } from '../../src/engine/guard/index.ts'
 import { contour } from '../../src/engine/guard/mask.ts'
 import { alphaReader, movedContour } from '../../src/engine/guard/coverage.ts'
+import { blank } from '../../src/core/model.ts'
+import { canShapeWindow, windowSampler } from '../../src/engine/portrait/shapeWindow.ts'
 import { sculpt } from '../../src/engine/portrait/shape.ts'
 import { liquify } from '../../src/engine/liquify.ts'
 import { portraitDefaults, type Point } from '../../src/engine/portrait/types.ts'
@@ -63,6 +65,44 @@ function scene() {
   const guard: GuardEdit = { ...guardDefaults, matte: pack(width, height, 1, mask) }
   return { input, guard, wall, silhouette }
 }
+
+test('原寸人像视口按整图网格采样，跨块边界、保护与冻结和完整渲染逐通道一致', () => {
+  const { input, guard } = scene()
+  const base = { ...blank(), portrait: {
+    landmarks: { faces: [face], bodies: [] }, values: {}, manual: [], people: {}, bodies: {},
+  } }
+  const view = { x: 64, y: 43, w: 83, h: 69 }
+  function region(source: ImageData, x: number, y: number, w: number, h: number) {
+    const pixels = new ImageData(w, h)
+    for (let j = 0; j < h; j++)
+      pixels.data.set(source.data.subarray(offset(x, y + j), offset(x + w, y + j)), j * w * 4)
+    return pixels
+  }
+  const crop = (image: ImageData) => region(image, view.x, view.y, view.w, view.h)
+  const mask = new Uint8Array(width * height)
+  for (let y = 70; y < 83; y++) mask.fill(255, offset(75, y) / 4, offset(81, y) / 4)
+  for (const lock of [undefined, guard, { ...guard, freeze: pack(width, height, 1, mask) }]) {
+    const edit = { ...base, guard: lock,
+      portrait: { ...base.portrait, values: { slimFace: 100, slimFaceRight: 100 } } }
+    assert.ok(canShapeWindow(base, edit))
+    assert.ok(canShapeWindow(blank(), edit))
+    assert.ok(!canShapeWindow(edit, edit))
+    assert.ok(!canShapeWindow(base, { ...edit, warps: warp }))
+    assert.ok(!canShapeWindow(base, { ...edit, values: { ...edit.values, exposure: 1 } }))
+    const sample = windowSampler(width, height, lock, (x, y, w, h) => region(input, x, y, w, h))
+    for (const value of [100, 35, 0]) {
+      const dst = crop(input)
+      const values = { slimFace: value, slimFaceRight: value }
+      const current = { ...edit, portrait: { ...edit.portrait, values } }
+      const subjects = [{ points: face, params: { ...portraitDefaults, ...values } }]
+      Array.from(sample(view, current, dst))
+      if (value) assert.notDeepEqual(dst, crop(input))
+      const full = reshape(input, subjects, [], [], lock)
+      assert.deepEqual(dst, crop(full))
+      assert.deepEqual(reshape(input, subjects, [], [], lock, undefined, true), full)
+    }
+  }
+})
 
 test('关闭、零强度或无形变时保留原来的逐像素逻辑，蒙版和源图只读', () => {
   const { input, guard } = scene()

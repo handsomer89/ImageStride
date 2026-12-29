@@ -160,14 +160,16 @@ export function sculptField(
   const last = Math.min(height, y0 + Math.ceil((Math.max(...fields.map((f) => f.bottom)) - y0) / step) * step)
   let row = new Float32Array((Math.ceil((width - x0) / step) + 1) * 2)
   let next = new Float32Array(row.length)
-  return (start: number, end: number, sample: (pixel: number, x: number, y: number) => void) => {
+  return (start: number, end: number, sample: (pixel: number, x: number, y: number) => void,
+    left = 0, rightEdge = width) => {
     const begin = first + Math.max(0, Math.floor((start - first) / step)) * step
     const stop = Math.min(end, last)
     if (begin >= stop) return
     displacements(row, begin, step, x0, fields)
     for (let y = begin; y < stop; y += step) {
       displacements(next, y + step, step, x0, fields)
-      for (let x = x0, k = 0; x < width; x += step, k += 2) {
+      for (let x = x0, k = 0; x < rightEdge; x += step, k += 2) {
+        if (x + step <= left) continue
         if (
           !(
             row[k] ||
@@ -181,7 +183,7 @@ export function sculptField(
           )
         )
           continue
-        const right = Math.min(x + step, width),
+        const right = Math.min(x + step, rightEdge),
           bottom = Math.min(y + step, stop)
         for (let py = Math.max(start, Math.ceil(y)); py < bottom; py++) {
           const s = (py - y) / step
@@ -189,7 +191,7 @@ export function sculptField(
           const dy = row[k + 1] + (next[k + 1] - row[k + 1]) * s
           const slopeX = (row[k + 2] + (next[k + 2] - row[k + 2]) * s - dx) / step
           const slopeY = (row[k + 3] + (next[k + 3] - row[k + 3]) * s - dy) / step
-          for (let px = Math.max(0, Math.ceil(x)); px < right; px++) {
+          for (let px = Math.max(left, Math.ceil(x)); px < right; px++) {
             const u = dx + slopeX * (px - x),
               v = dy + slopeY * (px - x)
             if (u || v) sample(py * width + px, px - u, py - v)

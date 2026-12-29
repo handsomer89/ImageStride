@@ -90,10 +90,11 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     }
     rendering = true
     const { edit, draft, base, hardware } = data
-    if (!draft) {
-      interactive.finish()
-      skin[1] = {}
-    }
+    if (!draft) interactive.finish()
+    const input = draft ? interactive.select(edit, hardware, data.display) : stable
+    // A gesture on the stable grid shares its committed slot, including on release.
+    const slot = input === stable ? 0 : 1
+    if (!slot) skin[1] = {}
     if (hardware) session ??= createGpuSession()
     else if (session) {
       session.dispose()
@@ -105,12 +106,11 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     original = base ? displayCanvas((await renderPrecision(
       stable, { ...blank(), rotation, mirror }, 0, false,
     )).image).transferToImageBitmap() : undefined
-    const input = draft ? interactive.select(edit, hardware, data.display) : stable
     const start = performance.now()
     const ready = await prepareNoise(input, edit, hardware, draft, data.noise)
     const { image, backend } = await renderPrecision(
       ready.input, { ...ready.edit, crop: null, layers: undefined }, 0, hardware && input === stable,
-      session, effects >= (draft ? 80 : 40) * MiB ? skin[Number(draft)] : undefined,
+      session, effects >= (slot ? 80 : 40) * MiB ? skin[slot] : undefined,
     )
     const edited = displayCanvas(image).transferToImageBitmap()
     interactive.record(draft, input, backend.kind === 'webgpu', performance.now() - start)

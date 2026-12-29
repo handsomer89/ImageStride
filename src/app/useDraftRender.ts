@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Edit } from '../core/model'
+import { sameEdit } from '../core/equality'
+import { hasShape, warpBaseKey } from '../engine/portrait/warpBase'
 import DraftWorker from '../engine/exportWorker?worker&inline'
 import { rasters } from '../engine/rasterBudget'
 
@@ -14,6 +16,7 @@ export function draftSession(
   const release = rasters.retain(input.data.byteLength)
   let first = true, busy = false, closed = false
   let queued: Edit | undefined
+  let base: ReturnType<typeof warpBaseKey> | undefined
   let timer: number
   function close() {
     if (closed) return
@@ -37,8 +40,13 @@ export function draftSession(
     busy = true
     timer = window.setTimeout(fail, 5000)
     try {
+      // The worker owns one slot. If upstream parameters change, restore
+      // the input once and use normal rendering for the rest of the drag.
+      if (first && hasShape(edit)) base = warpBaseKey(edit)
+      const reset = !first && base && !sameEdit(base, warpBaseKey(edit))
+      if (reset) base = undefined
       worker.postMessage({
-        draft: true, hardware, input: first ? input : undefined,
+        draft: true, hardware, input: first || reset ? input : undefined, shape: !!base,
         edit: edit.layers?.length ? { ...edit, layers: undefined } : edit,
       })
       first = false

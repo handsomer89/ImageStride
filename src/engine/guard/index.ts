@@ -1,9 +1,10 @@
+import { sameEdit } from '../../core/equality.ts'
 import type { BackgroundEdit } from '../masks/backdrop.ts'
 import { liquify, type Warp } from '../liquify.ts'
 import { sculpt, sampleWarp, type Portrait } from '../portrait/shape.ts'
 import type { Body, Shape } from '../portrait/types.ts'
 import { contour, unit, type GuardEdit } from './mask.ts'
-import { alphaReader, coverageFor, movedContour, type GuardPlate, type ReadAlpha } from './coverage.ts'
+import { alphaReader, coverageFor, fractional, movedContour, type GuardPlate, type ReadAlpha } from './coverage.ts'
 import { revealBackground } from './reveal.ts'
 
 export {
@@ -16,6 +17,14 @@ export {
   type GuardSettings,
 } from './mask.ts'
 
+// Only the private drag worker marks a plate as immutable. A combined
+// manual pass tracks moved coverage and must start fresh every time.
+const previews = new WeakMap<ImageData, {
+  guard: GuardEdit
+  background?: BackgroundEdit
+  passes: ReturnType<typeof guardPasses<ImageData, Uint8ClampedArray>>
+}>()
+
 /** Preserve the original deformation fields. Separate the movement of the
  * foreground from that of the background at the inverse sampling stage. */
 export function reshape(
@@ -25,15 +34,21 @@ export function reshape(
   warps: Warp[],
   guard?: GuardEdit,
   background?: BackgroundEdit,
+  reuse = false,
 ): ImageData {
   if (!faces.length && !bodies.length && !warps.length) return input
   if (!guard?.enabled || !(guard.strength > 0) || (!guard.manual && !faces.length && !bodies.length)) {
     return liquify(sculpt(input, faces, bodies), warps)
   }
+  reuse = reuse && !warps.length
+  const prior = reuse && previews.get(input)
+  if (prior && sameEdit(guard, prior.guard) && sameEdit(background, prior.background))
+    return sculpt(input, faces, bodies, prior.passes.portrait)
   const passes = guardPasses<ImageData, Uint8ClampedArray>(
     input, guard, !!warps.length && !!(faces.length || bodies.length),
-    (source: ImageData, i) => source.data[i], sampleWarp, new Uint8ClampedArray(4), background,
+    (source: ImageData, i) => source.data[i], sampleWarp, new Uint8ClampedArray(4), background, reuse,
   )
+  if (reuse) previews.set(input, { guard, background, passes })
   const shaped = sculpt(input, faces, bodies, passes.portrait)
   return liquify(shaped, warps, passes.manual)
 }
@@ -49,12 +64,13 @@ export function guardPasses<Source, Pixel extends Uint8ClampedArray | Float64Arr
   sample: (source: Source, dst: Pixel, i: number, x: number, y: number) => void,
   pixel: Pixel,
   background?: BackgroundEdit,
+  reuse = false,
 ) {
   const { width, height } = input
-  const epsilon = 'read' in input ? 1 / 131072 : 1 / 512
+  const epsilon = fractional(input) ? 1 / 131072 : 1 / 512
   // The edge classifier was calibrated in 8-bit steps. Quantize only its
   // evidence, never the colour supplied to the compositing equation.
-  const difference = 'read' in input
+  const difference = fractional(input)
     ? (a: number, b: number) => Math.abs(Math.round(a) - Math.round(b))
     : (a: number, b: number) => Math.abs(a - b)
   const strength = unit(guard.strength / 100)
@@ -62,7 +78,7 @@ export function guardPasses<Source, Pixel extends Uint8ClampedArray | Float64Arr
   const mask = contour(guard)
   const alpha = coverageFor(input, raster, mask, !guard.range)
   const frozen = guard.freeze && alphaReader(guard.freeze, width, height)
-  const backgroundAt = revealBackground(input, raster, mask, alpha, background)
+  const backgroundAt = revealBackground(input, raster, mask, alpha, background, reuse)
   const sparse =
     guard.manual && combined
       ? movedContour(width, height, alpha)

@@ -14,6 +14,7 @@ import { applyScene, hasScene, unsupportedScene } from './scene.ts'
 import { developPrecision } from './noise.ts'
 import { validLut } from '../lut.ts'
 import { hasPortrait } from '../portrait/settings.ts'
+import { skinParams, warpBaseKey } from '../portrait/warpBase.ts'
 import { colorPipeline } from './color.ts'
 import { precisionFinish } from './finish.ts'
 import { inputSteps, outputGeometry, outputRows } from './geometry.ts'
@@ -66,6 +67,7 @@ export function unsupportedEdit(edit: Edit, external = true): string | undefined
 // Only a preview worker owns these slots. Source identity includes the RAW
 // variant, scale, AI and classic noise result. No export caches a full frame.
 export type SkinCache = { last?: { source: WeakRef<LinearSurface>; params: unknown[]; result: LinearSurface } }
+const slotBytes = 40 * 1024 * 1024
 
 export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, tileRows = 64, skin?: SkinCache): Rgb16 {
   checkSurface(input)
@@ -74,28 +76,35 @@ export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, til
   if (!Number.isSafeInteger(tileRows) || tileRows < 1) throw RangeError('Invalid tile height')
   const geometry = outputGeometry(input, edit, maxEdge)
   const { width, height, fullWidth, fullHeight } = geometry
-  input = developPrecision(input, edit.develop)
+  const source = developPrecision(input, edit.develop)
+  input = source
   const fabric = needsFabric(edit), scene = hasScene(edit)
   const healing = !!(edit.spots.length || edit.healing?.length)
+  const prepare = prepareWarp(fullWidth, fullHeight, edit)
+  const retouch = needsSkin(edit)
+  // A single portrait pass reads the graded plate and writes only to the tile.
+  // The combined portrait/manual path and scene operators can overwrite it.
+  const baseKey = skin && prepare && !edit.warps.length && !scene && !fabric && !healing &&
+    source.data.byteLength <= slotBytes ? ['warp', retouch, warpBaseKey(edit)] : undefined
+  const base = baseKey && skin?.last?.source.deref() === source && sameEdit(skin.last.params, baseKey)
+    ? skin.last.result.data : undefined
   // The face operators run after development and before the global grade.
   // Preserve the RAW shoulder's upstream EV and WB without applying them
   // a second time after portrait retouch. Orientation is baked in once.
   let grade = fabric ? { ...edit, semantic: undefined } : edit
-  const retouch = needsSkin(edit)
-  if (!retouch && skin) skin.last = undefined
-  if (retouch) {
+  if (!base && !retouch && skin) skin.last = undefined
+  if (!base && retouch) {
     const protectedRaw = needsShoulder(input)
     // WB and EV affect skin upstream only on protected RAW. All local
     // masks, grading, warps and repairs after this stage still run in order.
     const { smooth, even, brighten, temp, tint, exposure } = edit.values
-    const params = [edit.rotation, edit.mirror, edit.develop, edit.portrait, edit.individuals,
+    const params = [edit.rotation, edit.mirror, edit.develop, skin && skinParams(edit.portrait), edit.individuals,
       edit.repair, edit.complexion, smooth, even, brighten,
       ...(protectedRaw ? [temp, tint, edit.softExposure ? 0 : exposure] : [])]
     const last = skin?.last
     if (last && last.source.deref() === input && sameEdit(last.params, params)) {
       input = last.result
     } else {
-      const source = input
       if (skin) skin.last = undefined
       const { start, step, row } = inputSteps(input, edit)
       const values = protectedRaw && !edit.softExposure ? edit.values : { ...edit.values, exposure: 0 }
@@ -112,7 +121,7 @@ export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, til
       }
       input = { width: fullWidth, height: fullHeight, transfer: 'srgb', scale: 1, data }
       skin16(input, edit)
-      if (skin && input.data.byteLength <= 40 * 1024 * 1024)
+      if (skin && !baseKey && input.data.byteLength <= slotBytes)
         skin.last = { source: new WeakRef(source), params, result: input }
     }
     grade = { ...grade, develop: undefined, rotation: 0, mirror: false,
@@ -120,13 +129,12 @@ export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, til
         exposure: edit.softExposure ? edit.values.exposure : 0 } : edit.values }
   }
   const { start, step, row } = inputSteps(input, grade)
-  const color = colorPipeline(input, grade, fullWidth, fullHeight)
+  const color = base ? undefined : colorPipeline(input, grade, fullWidth, fullHeight)
   const stride = fullWidth * 3
   // At most 8 MiB of floating-point tile storage, even for a wide panorama.
   const rows = Math.min(tileRows, fullHeight, Math.floor((8 * 1024 * 1024) / (4 * stride)))
   const tile = new Float32Array(rows * stride)
-  const prepare = prepareWarp(fullWidth, fullHeight, edit)
-  const cache = prepare || scene || fabric || healing ? new Uint16Array(fullHeight * stride) : undefined
+  const cache = base ?? (prepare || scene || fabric || healing ? new Uint16Array(fullHeight * stride) : undefined)
   const image = { width, height, data: new Uint16Array(width * height * 3) }
   const output = outputRows(geometry, image)
   const finish = precisionFinish(edit)
@@ -148,7 +156,7 @@ export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, til
     if (finish) finish(tile, offset + 3 * cropLeft, offset + 3 * cropRight)
     output(tile, offset, y)
   }
-  for (let top = first; top < stop; top += rows) {
+  for (let top = first; color && top < stop; top += rows) {
     const end = Math.min(top + rows, stop)
     for (let y = top; y < end; y++) {
       const offset = (y - top) * stride
@@ -161,6 +169,8 @@ export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, til
   }
   if (!cache) return image
   const oriented = { width: fullWidth, height: fullHeight, data: cache }
+  if (skin && baseKey && !base)
+    skin.last = { source: new WeakRef(source), params: baseKey, result: { ...oriented, scale: 1, transfer: 'srgb' } }
   if (fabric) fabric16(oriented, edit)
   if (scene) applyScene(oriented, edit)
   const warp = prepare?.(cache, tile)

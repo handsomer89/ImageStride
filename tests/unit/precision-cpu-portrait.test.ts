@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { blank, type Edit } from '../../src/core/model.ts'
+import { guardDefaults } from '../../src/engine/guard/mask.ts'
+import { pack } from '../../src/engine/masks/raster.ts'
 import { liquify } from '../../src/engine/liquify.ts'
 import { sculpt } from '../../src/engine/portrait/shape.ts'
 import { transformPortrait, valuesFor } from '../../src/engine/portrait/settings.ts'
 import { skinKeys, type Point, type PortraitEdit, type PortraitPatch } from '../../src/engine/portrait/types.ts'
-import { renderCpu, unsupportedEdit } from '../../src/engine/precision/cpu.ts'
+import { renderCpu, unsupportedEdit, type SkinCache } from '../../src/engine/precision/cpu.ts'
 import type { LinearSurface } from '../../src/engine/precision/surface.ts'
 import { mesh } from '../fixtures/portrait.ts'
 
@@ -118,6 +120,42 @@ test('manual liquify samples the already sculpted RGB16 surface, including a lon
   const combined = renderCpu(frame, { ...blank(), portrait: p, warps }, 0, 1)
   assert.deepEqual(combined, result)
   assert.deepEqual(frame.data, before)
+})
+
+test('RGB16 瘦脸复用调色底图，按当帧冻结，叠加手动液化不改写缓存', () => {
+  const source = grid(128, 128)
+  const slot: SkinCache = {}
+  const check = (edit: Edit, input = source) => {
+    const image = renderCpu(input, edit, 0, 17, slot)
+    assert.deepEqual(image, renderCpu(input, edit, 0, 17))
+    return image.data
+  }
+  const edit = { ...blank(), portrait: portrait({ slimFace: 18, rosy: 24 }) }
+  edit.values.exposure = 0.4
+  const first = check(edit)
+  const base = slot.last!.result.data
+  const before = base.slice()
+  const changed = { ...edit, portrait: portrait({ slimFace: 80, rosy: 24 }) }
+  assert.notDeepEqual(check(changed), first)
+  assert.equal(slot.last!.result.data, base)
+  const matte = pack(1, 1, 1, Uint8Array.of(255))
+  assert.deepEqual(check({ ...changed, guard: { ...guardDefaults, matte, freeze: matte } }), base)
+  assert.equal(slot.last!.result.data, base)
+  check({ ...changed, warps: [{ x: 0.3, y: 0.6, r: 0.2, dx: 0.1, dy: 0 }] })
+  assert.deepEqual(base, before)
+  const miss = (next: Edit, input = source) => {
+    const previous = slot.last!.result
+    check(next, input)
+    assert.notEqual(slot.last!.result, previous)
+  }
+  check(changed)
+  const mirrored = { ...changed, mirror: true }
+  miss(mirrored)
+  const brighter = { ...mirrored, values: { ...edit.values, exposure: 1 } }
+  miss(brighter)
+  const sculpt = { ...brighter, portrait: portrait({ slimFace: 80 }) }
+  miss(sculpt)
+  miss(sculpt, { ...source, data: source.data.slice() })
 })
 
 test('mesh alignment is independent of stripe height on rotated, mirrored and cropped frames', () => {

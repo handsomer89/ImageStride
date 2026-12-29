@@ -11,7 +11,7 @@ const stable: LinearSurface = {
   width: 2560, height: 16, scale: 1,
   data: Uint16Array.from({ length: 2560 * 16 * 3 }, (_, i) => i * 179),
 }
-test('基础调色通过实际加速验证后直接复用稳定源，CPU、节省模式和液化才按需缩小', () => {
+test('基础调色通过实际加速验证后直接复用稳定源，CPU 和节省模式按需缩小', () => {
   const edit = blank()
   edit.manual.push('exposure')
   edit.values.exposure = 0.25
@@ -24,7 +24,7 @@ test('基础调色通过实际加速验证后直接复用稳定源，CPU、节�
   assert.equal(standard.select(edit, true), stable)
   edit.values.temp = 10
   assert.equal(standard.select(edit, true), stable)
-  edit.warps.push({ x: 0.3, y: 0.6, r: 0.05, dx: 0.1, dy: 0 })
+  edit.values.sharpness = 10
   const fast = standard.select(edit, true)
   assert.deepEqual(fast, makeProxy(stable, 640))
   standard.record(true, fast, false, 120)
@@ -32,8 +32,27 @@ test('基础调色通过实际加速验证后直接复用稳定源，CPU、节�
   standard.finish()
   assert.notEqual(standard.select(edit, true), fast)
   standard.finish()
-  edit.warps.length = 0
+  edit.values.sharpness = 0
   assert.equal(standard.select(edit, false).width, 640)
+})
+
+test('人像滑杆回到零和手动液化沿用稳定网格，不复用先前缩小的调色草稿', () => {
+  for (const hardware of [false, true]) {
+    const policy = interactivePreview(stable, 512, 2048)
+    const edit = blank()
+    assert.equal(policy.select(edit, hardware, 1280).width, 1280)
+    edit.portrait = { landmarks: { faces: [], bodies: [] }, values: { slimFace: 40 },
+      manual: ['slimFace'], people: {}, bodies: {} }
+    assert.equal(policy.select(edit, hardware, 1280), stable)
+    policy.record(true, stable, false, 120)
+    edit.portrait.values = {}
+    assert.equal(policy.select(edit, hardware, 1280), stable)
+    delete edit.portrait
+    edit.warps.push({ x: 0.3, y: 0.6, r: 0.05, dx: 0.1, dy: 0 })
+    assert.equal(policy.select(edit, hardware), stable)
+    policy.finish()
+    assert.equal(policy.select(blank(), hardware).width, 512)
+  }
 })
 
 test('闲置照片释放临时图，恢复后重新确认 GPU；小图不再另建副本', () => {

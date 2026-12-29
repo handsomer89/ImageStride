@@ -1,7 +1,7 @@
 import { imageReader } from '../masks/backgroundImage.ts'
 import type { BackgroundEdit } from '../masks/backdrop.ts'
 import type { Raster } from '../masks/raster.ts'
-import { plateReader, type GuardPlate, type ReadAlpha } from './coverage.ts'
+import { fractional, plateReader, type GuardPlate, type ReadAlpha } from './coverage.ts'
 import { unit } from './mask.ts'
 import { lineProbe } from './lines.ts'
 
@@ -85,6 +85,7 @@ export function revealBackground(
   mask: Uint8Array,
   alpha: ReadAlpha,
   bg?: BackgroundEdit,
+  reuse = false,
 ): Fill {
   const { width, height } = input
   const data = plateReader(input)
@@ -101,14 +102,19 @@ export function revealBackground(
     return data(i + 3) === 255 && alpha(x, y) <= 0.03 ? i : -1
   }
   const lum = (i: number) => (data(i) * 3 + data(i + 1) * 6 + data(i + 2)) * 0.1
-  const columns = 'read' in input ? new Float64Array(3 * width) : undefined
-  const rows = 'read' in input ? new Float64Array(3 * height) : undefined
+  const columns = fractional(input) ? new Float64Array(3 * width) : undefined
+  const rows = fractional(input) ? new Float64Array(3 * height) : undefined
   const vertical = lineProbe(width, height, step, data, index, true, columns)
   const horizontal = lineProbe(height, width, step, data, index, false, rows)
   const candidate = new Int32Array(4)
   const sign = new Int8Array(4)
   const distance = new Float64Array(4)
   const taps = new Int32Array(5)
+  const light = new Float64Array(5)
+  // A preview can keep this sampler across slider values.
+  // The donor depends on the fixed plate and matte. The blend still uses
+  // this frame's displacement, even when it reuses that donor.
+  const donors = reuse ? new Map<number, number>() : undefined
   const stride = [0, 1, 2, 3, 4]
   return (x, y, out, local = 0) => {
     const mx = Math.min(w - 1, Math.floor((x + 0.5) / sx))
@@ -139,6 +145,12 @@ export function revealBackground(
       return true
     }
     if (local === 1) return true
+    const key = donors && x === ix && y === iy ? iy * width + ix : -1
+    const cached = key >= 0 ? donors?.get(key) : undefined
+    if (cached !== undefined) {
+      for (let k = 0; k < 3; k++) out[k] = data(cached + k) * (1 - local) + out[k] * local
+      return true
+    }
     rays ??= directions(mask, w, h)
     candidate.fill(-1)
     let near = Infinity
@@ -188,17 +200,21 @@ export function revealBackground(
         bright = 0,
         dark = 0,
         contrast = 0
+      let center = 0
       for (const k of stride) {
         const u = px + k * s * dx,
           v = py + k * s * dy
         const p = k ? index(u, v) : c
         if (p < 0) break
         const l = lum(p)
+        if (!k) center = l
         let z = n++
-        while (z > 0 && lum(taps[z - 1]) > l) {
+        while (z > 0 && light[z - 1] > l) {
+          light[z] = light[z - 1]
           taps[z] = taps[z - 1]
           z--
         }
+        light[z] = l
         taps[z] = p
         const a = index(u + rx, v + ry),
           b = index(u - rx, v - ry)
@@ -214,15 +230,15 @@ export function revealBackground(
       }
       if (!n) continue
       const donor = taps[(n - 1) >> 1]
-      const central = lum(donor)
+      const central = light[(n - 1) >> 1]
       // Ignore up to two samples spoiled by a crossing rail or a nearby
       // pattern when the majority agrees with the nearest visible colour.
       const drift =
         n < 3
           ? 6
           : n < 5
-            ? lum(taps[n - 1]) - lum(taps[0])
-            : Math.min(lum(taps[2]) - lum(taps[0]), lum(taps[3]) - lum(taps[1]), lum(taps[4]) - lum(taps[2]))
+            ? light[n - 1] - light[0]
+            : Math.min(light[2] - light[0], light[3] - light[1], light[4] - light[2])
       // A true crossing survives several steps, including both flanks.
       // A chance hit on a tangential rail does not.
       const line =
@@ -232,13 +248,14 @@ export function revealBackground(
       let cost = (path + step) * (1 + Math.min(2, drift / 40)) * (1 - 0.94 * line)
       if (n < 3) cost *= 2.25
       if (j >= 2) cost *= 1.38
-      if (Math.abs(lum(c) - central) > 32) cost *= 1.22
+      if (Math.abs(center - central) > 32) cost *= 1.22
       if (cost < best) {
         best = cost
-        selected = Math.abs(lum(c) - central) < 14 ? c : donor
+        selected = Math.abs(center - central) < 14 ? c : donor
       }
     }
     if (selected < 0) return false
+    if (donors && key >= 0 && donors.size < 65536) donors.set(key, selected)
     for (let k = 0; k < 3; k++) out[k] = data(selected + k) * (1 - local) + out[k] * local
     return true
   }

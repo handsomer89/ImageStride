@@ -23,8 +23,9 @@ import type { Crop, Photo } from '../../core/model'
 
 export type ViewCommand = 'in' | 'out' | 'fit' | 'actual'
 type ViewerProps = {
-  /** Only supplied while the visible frame is the current, committed edit. */
+  /** Committed source. A compatible portrait draft may reuse its inspection. */
   photo?: Photo
+  portraitDraft?: Photo['edit']
   displayEdge?: { current: number }
   precisionStatus?: string
   precisionWarning?: boolean
@@ -217,7 +218,8 @@ function Workspace(props: ViewerProps) {
     view: viewportKey,
     tile,
     ratio,
-    moving: panning || originalVisible,
+    moving: panning || originalVisible || !!props.portraitDraft,
+    portraitDraft: props.portraitDraft,
   })
   const session = useCrop({
     initial: props.crop,
@@ -522,6 +524,7 @@ function Workspace(props: ViewerProps) {
             {pixels ? (
               <PixelTile
                 source={pixels}
+                shape={useOriginal ? undefined : inspection.shape}
                 tile={tile}
                 dpr={dpr}
                 original={useOriginal ? before : undefined}
@@ -702,7 +705,7 @@ function Workspace(props: ViewerProps) {
                       ? tr('读取完整原片，按实际像素查看当前编辑与图层')
                       : tr('请结束当前操作，再检查完整原片')
                 }
-                disabled={!photo}
+                disabled={!photo || !!props.portraitDraft}
                 aria-pressed={inspection.active}
                 onClick={() => {
                   if (inspection.active) inspection.close()

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { blank, type Crop, type Photo } from '../../core/model'
+import { canShapeWindow } from '../../engine/portrait/shapeWindow'
 import { fullSize } from '../../engine/fullSize'
 import { preparePrecision } from '../../engine/precision/client'
 import { needsResidentRegion } from '../../engine/precision/previewInput'
@@ -67,18 +68,28 @@ type Options = {
   tile: PixelWindow
   ratio: number
   moving: boolean
+  portraitDraft?: Photo['edit']
 }
 
 export function usePixelInspection(current: Photo | undefined, options: Options) {
   const { revision, settings, view, tile, ratio, moving } = options
-  // Ratings and labels do not change pixels. A reload or compute change does.
-  const photo = useMemo(
-    () => current && { ...current },
-    [current?.id, current?.edit, current?.width, current?.height, current?.raw, current?.sample,
-      current?.precisionSource, current?.transparent, revision, settings],
-  )
   const [request, setRequest] = useState<Request>()
   const [check, setCheck] = useState<Check>()
+  // Keep the same native inspection through the gesture and its commit.
+  // Precision, cropped and already-deformed frames cannot act as byte plates.
+  const base = request?.photo
+  const target = options.portraitDraft ?? current?.edit
+  const shape = current && target && base && base.id === current.id && check?.frame && check.request === request && !check.region &&
+    !current.precisionSource && !current.transparent && !current.edit.rotation &&
+    tile.imageWidth === current.width && tile.imageHeight === current.height &&
+    canShapeWindow(base.edit, target) ? target : undefined
+  const edit = shape ? base!.edit : options.portraitDraft ? undefined : current?.edit
+  // Ratings and labels do not change pixels. A reload or compute change does.
+  const photo = useMemo(
+    () => current && edit && { ...current, edit },
+    [current?.id, edit, current?.width, current?.height, current?.raw, current?.sample,
+      current?.precisionSource, current?.transparent, revision, settings],
+  )
   const [pinned, setPinned] = useState(false)
   const [dismissed, setDismissed] = useState(false)
   const [visible, setVisible] = useState(!document.hidden)
@@ -360,6 +371,7 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
     loading: (manual || wanted) && !!result && !result.failed && (!result.frame || (!hit && !result.redraw)),
     frame: (manual || wanted) && hit ? result?.frame : undefined,
     region: result?.region,
+    shape,
     limited: needsDetail(ratio, false) && (!!result?.failed || !!limitsDetail(desktop)),
     failed: result?.failed,
     message: result?.message,

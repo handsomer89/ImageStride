@@ -26,7 +26,10 @@ export function alphaReader(map: Raster, width: number, height: number, bytes = 
 
 // Guard math uses RGBA channel offsets in the 0…255 domain. A packed
 // surface can provide fractional channel values without a full RGBA copy.
-export type GuardPlate = ImageData | { width: number; height: number; read: (i: number) => number }
+export type GuardPlate = ImageData | { width: number; height: number; read: (i: number) => number; byte?: boolean }
+export function fractional(input: GuardPlate) {
+  return 'read' in input && !input.byte
+}
 export function plateReader(input: GuardPlate) {
   return 'read' in input ? input.read : (i: number) => input.data[i]
 }

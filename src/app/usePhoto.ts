@@ -24,6 +24,7 @@ import { classicFor } from '../engine/develop/reference'
 import { decodeVariant, denoiseKey, type CameraInfo } from '../engine/develop/settings'
 import { needsCamera } from './rawMetadata'
 import { useDraftRender } from './useDraftRender'
+import { hasShape } from '../engine/portrait/warpBase'
 import { usePrecisionPhoto } from './usePrecisionPhoto'
 import { precisionFallbackReason } from '../engine/precision/policy'
 export type Comparison = 'repair' | 'tone' | 'noise' | 'baseline' | 'guard' | 'light' | null
@@ -385,7 +386,11 @@ export function usePhoto(
   // preferences alone don't guarantee an accelerated rendering context.
   const clearDraft = draft && clean && hardware && !economy && !overlay && !compare &&
     pointwise({ edit }) && gpuInfo().available
-  const draftEdge = Math.max(strip?.displayEdge?.current || edge,
+  // Even a proxy larger than the viewport can blur text when its sampling
+  // grid changes. Keep the settled source throughout a geometry gesture.
+  const shaping = draft && (edit.portrait !== current?.edit.portrait || edit.warps !== current?.edit.warps) &&
+    hasShape(edit)
+  const draftEdge = shaping ? Infinity : Math.max(strip?.displayEdge?.current || edge,
     clearDraft ? 2048 : hardware ? (desktop?.compact ? 1024 : 1536) : 860)
   // Allocate a reduced input only while dragging and only if it saves
   // pixels. Reuse it across events and release it when the edit settles.
@@ -460,8 +465,8 @@ export function usePhoto(
   // A private worker coalesces edits without replacing the stable frame
   // or joining the export queue. Overlays and both halves of a comparison
   // must remain synchronous with one another.
-  const offload = !!working && draft && visible && working.width * working.height >= 750_000 &&
-    (!hardware || !pointwise({ edit }) || !gpuInfo().available)
+  const offload = !!working && draft && visible && (shaping || (working.width * working.height >= 750_000 &&
+    (!hardware || !pointwise({ edit }) || !gpuInfo().available)))
   const processed = useDraftRender(working, !overlay && !compare && !waiting && !linear.active ? clean : null,
     edit, hardware, offload, draw)
   const comparisonSource = compare === 'baseline' ? noiseBase : compare === 'noise' ? original : null

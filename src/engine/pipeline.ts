@@ -49,12 +49,17 @@ function clipping(input: ImageData, mode: 'clipping' | 'shadows' | 'highlights')
   }
   return out
 }
-export function renderPixels(raw: ImageData, edit: Edit, overlay: Overlay = false) {
+function faceParams(p: Edit['portrait']) {
+  return p?.landmarks.faces.map((points, face) => ({ points, params: valuesFor(p, { face }) }))
+}
+export function renderPixels(
+  raw: ImageData, edit: Edit, overlay: Overlay = false, keepBase?: (base: ImageData) => void,
+) {
   const focus = typeof overlay === 'object' ? overlay.layer : undefined
   if (focus === 'edges') return detailPixels(raw, edit.develop ?? developDefaults, true)
   const developed = edit.develop ? detailPixels(raw, edit.develop) : raw
   const p = edit.portrait
-  const faces = p?.landmarks.faces.map((points, face) => ({ points, params: valuesFor(p, { face }) }))
+  const faces = faceParams(p)
   const repaired = faces ? retouchSkin(developed, faces, edit.repair) : developed
   const source = edit.complexion ? applyComplexion(repaired, edit.complexion) : repaired
   // Keep tiny thumbnails on CPU to avoid readback overhead.
@@ -80,12 +85,24 @@ export function renderPixels(raw: ImageData, edit: Edit, overlay: Overlay = fals
     if (focus === 'focus' || focus === 'depth') return showFocus(result, edit.lens, focus === 'depth')
     result = blurLens(result, edit.lens)
   }
+  keepBase?.(result)
+  return renderShape(result, edit, overlay, faces, keepBase ? result : raw, !!keepBase)
+}
+
+// All displacements, including overlapping faces, read the same unwarped
+// pixels. If the last stroke is reset, a spot must not modify that source.
+export function renderShape(
+  result: ImageData, edit: Edit, overlay: Overlay = false,
+  faces = faceParams(edit.portrait), readonlySource = result, reuse = true,
+) {
+  const focus = typeof overlay === 'object' ? overlay.layer : undefined
+  const p = edit.portrait
   const bodies = p?.landmarks.bodies.map((points, body) => ({ points, params: valuesFor(p, { body }) })) ?? []
   const plate =
     (hasLighting(edit.lighting) || edit.lens?.enabled) && edit.background?.mode !== 'transparent'
       ? undefined
       : edit.background
-  const warped = reshape(result, faces ?? [], bodies, edit.warps, edit.guard, plate)
+  const warped = reshape(result, faces ?? [], bodies, edit.warps, edit.guard, plate, reuse)
   const finish = (pixels: ImageData) => {
     const warning = focus === 'clipping' || focus === 'shadows' || focus === 'highlights'
     if (overlay && !warning) return pixels
@@ -98,7 +115,7 @@ export function renderPixels(raw: ImageData, edit: Edit, overlay: Overlay = fals
   }
   if (!edit.spots.length) return finish(warped)
   const target =
-    warped === raw ? new ImageData(new Uint8ClampedArray(raw.data), raw.width, raw.height) : warped
+    warped === readonlySource ? new ImageData(new Uint8ClampedArray(warped.data), warped.width, warped.height) : warped
   for (const spot of edit.spots) heal(target, spot)
   return finish(target)
 }
