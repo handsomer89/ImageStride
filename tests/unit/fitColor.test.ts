@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { blank, type Photo } from '../../src/core/model.ts'
+import { developDefaults } from '../../src/engine/develop/settings.ts'
+import { parseCube } from '../../src/engine/lut.ts'
+import { renderCpu } from '../../src/engine/precision/cpu.ts'
+import { makeProxy } from '../../src/engine/precision/proxy.ts'
+import { fitColorCandidate, fitColorDelay, fitColorEdge, fitsColorBudget, pointwise } from '../../src/features/editor/previewQuality.ts'
+
+test('适屏校色和自动高清共用系统预留，余量下降或读数缺失时放弃', () => {
+  const pixels = 24_000_000
+  assert.ok(fitsColorBudget({ ramGiB: 16, availableGiB: 6 }, pixels))
+  assert.ok(!fitsColorBudget({ ramGiB: 16, availableGiB: 4 }, pixels))
+  assert.ok(!fitsColorBudget({ ramGiB: 8, availableGiB: 7 }, pixels))
+  assert.ok(!fitsColorBudget(undefined, pixels))
+})
+
+function photo(): Photo {
+  return { id: 'fit', name: 'fit', width: 6000, height: 4000, raw: true, precisionSource: 'raw',
+    edit: blank(), thumb: '', exported: false }
+}
+const grid = { width: 2048, height: 1365 }
+
+test('适屏校色保留线性光面积平均，白色先剪切再缩小', () => {
+  const raw = photo()
+  raw.width = raw.height = 320
+  raw.edit.softExposure = false
+  raw.edit.values.exposure = 1
+  const data = Uint16Array.from({ length: 320 * 320 * 3 }, (_, i) => Math.floor(i / 3) % 2 ? 65535 : 0)
+  const input = { ...raw, data, scale: 1 as const }
+  const proxy = makeProxy(input, 160)
+  const edge = fitColorEdge(raw, proxy)
+  assert.equal(edge, 160)
+  assert.equal(renderCpu(proxy, raw.edit, 0).data[0], 65535)
+  const output = renderCpu(input, raw.edit, edge!)
+  const full = renderCpu(input, raw.edit, 0)
+  const reference = makeProxy({ ...full, transfer: 'srgb', scale: 1 }, 160)
+  assert.equal(Math.round(output.data[0] / 257), 188)
+  assert.deepEqual(output.data, reference.data)
+})
+
+test('只校正非线性调色，不放宽拖动与 1:1 的网格条件', () => {
+  const raw = photo(), { edit } = raw
+  assert.equal(fitColorEdge(raw, grid), undefined)
+  edit.values.exposure = -1
+  edit.softExposure = false
+  assert.equal(fitColorEdge(raw, grid), undefined)
+  edit.softExposure = true
+  assert.equal(fitColorEdge(raw, grid), 2048)
+  edit.values.exposure = 0
+  edit.develop = { ...developDefaults, recover: true }
+  assert.equal(fitColorEdge(raw, grid), 2048)
+  edit.develop = undefined
+  edit.lut = parseCube('LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 0.8 1')
+  assert.equal(fitColorEdge(raw, grid), 2048)
+  edit.mixer = [{ hue: 15, lum: 0, sat: -10 }]
+  edit.curves = { rgb: [[0, 0], [127, 185], [255, 255]] }
+  assert.equal(fitColorEdge(raw, grid), 2048)
+  assert.equal(pointwise(raw), false)
+  edit.rotation = 1
+  edit.mirror = true
+  assert.equal(fitColorEdge(raw, grid), undefined)
+  assert.equal(fitColorEdge(raw, { width: 1365, height: 2048 }), 2048)
+  edit.crop = { x: 0.2, y: 0.1, w: 0.5, h: 0.5 }
+  assert.equal(fitColorEdge(raw, { width: 683, height: 1024 }), 1024)
+  assert.equal(fitColorEdge(raw, { width: 682, height: 1024 }), undefined)
+  edit.crop.x += 0.0001
+  assert.equal(fitColorEdge(raw, { width: 683, height: 1024 }), undefined)
+})
+
+test('不对普通图、原像素、超预算图、降噪或空间效果另起调色计算', () => {
+  const raw = photo()
+  raw.edit.values.exposure = 1
+  assert.equal(fitColorEdge(raw, raw), undefined)
+  assert.equal(fitColorEdge({ ...raw, precisionSource: undefined }, grid), undefined)
+  assert.equal(fitColorEdge({ ...raw, width: 9000, height: 6000 }, grid), undefined)
+  for (const change of [
+    { develop: { ...developDefaults, luminance: 35 } },
+    { develop: { ...developDefaults, neural: 0.2 } },
+    { develop: { ...developDefaults, clarity: 10 } },
+    { values: { ...raw.edit.values, grain: 12 } },
+    { spots: [{ x: 0.2, y: 0.2, r: 0.05 }] },
+    { futureFilter: true },
+  ]) assert.equal(fitColorEdge({ ...raw, edit: { ...raw.edit, ...change } }, grid), undefined)
+})
+
+test('适屏校色沿用自动全图上限，大图按实际后端等待并检查实时预算', () => {
+  const raw = photo()
+  raw.edit.values.exposure = 1
+  assert.equal(fitColorDelay(raw), 1500)
+  const nikon = { ...raw, width: 8280, height: 5520 }
+  const pixels = nikon.width * nikon.height
+  assert.ok(fitColorCandidate(nikon))
+  assert.ok(fitColorDelay(nikon) > fitColorDelay(nikon, true))
+  assert.ok(fitsColorBudget({ ramGiB: 16, availableGiB: 10 }, pixels))
+  assert.ok(!fitsColorBudget({ ramGiB: 16, availableGiB: 6 }, pixels))
+  for (const size of [{ width: 2048, height: 1365 }, { width: 3008, height: 2005 }])
+    assert.equal(fitColorEdge(nikon, size), size.width)
+  assert.ok(fitColorCandidate({ ...raw, width: 8000, height: 6000 }))
+  assert.ok(!fitColorCandidate({ ...raw, width: 8001, height: 6000 }))
+})

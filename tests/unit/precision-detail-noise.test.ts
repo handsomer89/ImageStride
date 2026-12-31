@@ -118,7 +118,9 @@ test('自动高清改对比度复用未调色 AI 像素。模型、强度、设�
     }
   }
   try {
+    assert.equal(input.canRefineColor(photo), true)
     assert.deepEqual(await run(), { neural: 60, contrast: 0, pixel: 123 })
+    assert.equal(input.canRefineColor(photo), false)
     photo.edit.values.contrast = 15
     assert.deepEqual(await run(), { neural: 0, contrast: 15, pixel: 456 })
     develop.neural = 30

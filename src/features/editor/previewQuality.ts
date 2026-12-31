@@ -4,6 +4,9 @@ import { previewHeadroom } from '../../engine/previewMemory.ts'
 import { directPreview } from '../../engine/fullSize.ts'
 import { canComposite } from '../../engine/generation/geometry.ts'
 import { pointwise } from '../../engine/pointwise.ts'
+import { hasMicro, hasNoise } from '../../engine/develop/settings.ts'
+import { hasFinish } from '../../engine/finishing/settings.ts'
+import { outputGeometry } from '../../engine/precision/geometry.ts'
 import { maxLinearBytes } from '../../../desktop/raw/linear-limit.mjs'
 import {
   automaticPixels, automaticRegion, needsResidentRegion, residentRegion,
@@ -43,6 +46,51 @@ function linearRaw(photo: Candidate) {
     photo.width * photo.height * 6 <= maxLinearBytes && Math.max(photo.width, photo.height) <= 16384
 }
 
+// Stay within the existing automatic full-frame route. The live memory
+// budget is checked before starting, and while the render is in progress.
+export function fitColorCandidate(photo: Candidate) {
+  return photo.width * photo.height <= automaticPixels && linearRaw(photo)
+}
+
+// Give longer CPU passes more quiet time. Use the actual committed preview
+// backend, not the hardware preference (WebGPU can fall back to CPU).
+export function fitColorDelay(photo: Size, gpu = false) {
+  const load = photo.width * photo.height / automaticPixels
+  return Math.round(1500 * Math.max(1, gpu ? load : 2 * load))
+}
+
+// Only the idle colour pass can accept these extra point operations. Do not
+// broaden pointwise() for gestures, byte windows or the 1:1 region renderer.
+export function fitColorEdge(photo: Photo, canvas: Size) {
+  if (!fitColorCandidate(photo)) return
+  const { edit } = photo
+  const { develop, curves, mixer, lut, finish, values } = edit
+  if (develop && (hasNoise(develop) || hasMicro(develop) || develop.neural || develop.blotches)) return
+  if (!pointwise({ sample: photo.sample, edit: {
+    ...edit, rotation: 0, mirror: false, crop: null, develop: undefined,
+    mixer: undefined, manualMixer: undefined, curves: undefined, manualCurves: undefined,
+    finish: undefined, lut: undefined, syncedEffects: undefined,
+  } })) return
+  // Linear attenuation without clipping commutes with area reduction.
+  if (!develop?.recover && !develop?.profile?.amount && !hasFinish(finish) &&
+      !(lut?.enabled && lut.strength) && !mixer?.some(m => m && (m.hue || m.sat || m.lum)) &&
+      !Object.values(curves ?? {}).some(points => points?.length) &&
+      !Object.entries(values).some(([key, value]) => value && (key !== 'exposure' || edit.softExposure || value > 0)))
+    return
+  const edge = Math.max(canvas.width, canvas.height)
+  const grid = outputGeometry(photo, edit, edge)
+  // Fractional crops already resample the native output. Reducing it a
+  // second time is not equivalent to the single area pass below.
+  if (edit.crop) {
+    const native = outputGeometry(photo, edit, 0)
+    if (!Number.isInteger(native.left) || !Number.isInteger(native.top) || native.stepX !== 1 || native.stepY !== 1)
+      return
+  }
+  // Do not stretch a mismatched grid, even by one pixel.
+  if (grid.width === canvas.width && grid.height === canvas.height && Math.max(grid.stepX, grid.stepY) > 1)
+    return edge
+}
+
 export function usefulRegion(photo: Photo, view: PixelWindow, linear = false, resident = false) {
   const pixels = photo.width * photo.height
   if (pixels < 6_000_000 || (!linear && directPreview(photo)) || !pointwise(photo)) return
@@ -59,6 +107,17 @@ export function usefulRegion(photo: Photo, view: PixelWindow, linear = false, re
 
 export function limitsDetail(device?: Device) {
   return device?.limitDetail || (device?.compact && device.memoryProfile !== 'auto')
+}
+
+// Share the automatic composite budget with optional fit colour. Charge
+// native RGB16 processing even when the destination is a small viewport.
+function previewRoom(memory: Memory, pixels: number, area: number) {
+  if (memory.ramGiB < 8 || (memory.ramGiB < 14 && pixels > 12_000_000)) return 0
+  return previewHeadroom(memory, pixels * 48 + area * 32 + 256 * 1024 ** 2)
+}
+
+export function fitsColorBudget(memory: Memory | undefined, pixels: number) {
+  return !!memory && pixels > 0 && previewRoom(memory, pixels, 0) >= 2 * pixels * 48
 }
 
 export async function previewPlan(
@@ -91,14 +150,9 @@ export async function previewPlan(
   if (!device) return pixels <= (browserGiB && browserGiB < 8 ? 12_000_000 : 25_000_000) && (area ? 'region' : 'full')
   const memory = await device.previewMemory()
   const { ramGiB } = memory
-  if (ramGiB < 8 || (ramGiB < 14 && pixels > 12_000_000) || (device.compact && pixels > 25_000_000))
-    return false
-
-  // Charge a whole decode at the RGB16 pipeline's 48 bytes/pixel even
-  // when displaying a small crop. Include viewport copies and 256 MiB for
-  // worker/driver allocations in addition to the shared system reserve.
+  if (device.compact && pixels > 25_000_000) return false
   const sensor = pixels * 48
-  const headroom = previewHeadroom(memory, sensor + area * 32 + 256 * 1024 ** 2)
+  const headroom = previewRoom(memory, pixels, area)
   if (!headroom) return false
   if (area || (input && directPreview(input))) {
     // Large sensors can overlap another full transfer. Optionally fill

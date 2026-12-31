@@ -65,9 +65,74 @@ async function open(page: Page, mode: Parameters<Window['inspectTest']['mount']>
   await page.addStyleTag({ content: style })
   await page.addScriptTag({ content: script })
   await page.evaluate(mode => window.inspectTest.mount(mode), mode)
-  await page.getByRole('button', { name: '100%', exact: true }).click()
+  if (mode !== 'color') await page.getByRole('button', { name: '100%', exact: true }).click()
   return reads
 }
+
+test('Idle RAW grade uses the native grid without changing fit resolution or claiming 1:1', async ({ page }) => {
+  const reads = await open(page, 'color')
+  const canvas = page.locator('.isv-photo canvas')
+  const sample = () => canvas.evaluate((c: HTMLCanvasElement) =>
+    [c.width, c.height, ...c.getContext('2d')!.getImageData(0, 0, 1, 1).data])
+  expect(await sample()).toEqual([1024, 672, 255, 255, 255, 255])
+  await expect(canvas).toHaveAttribute('data-color-fit', 'true')
+  expect(await sample()).toEqual([1024, 672, 188, 188, 188, 255])
+  await expect(page.locator('.isv-viewer')).toHaveAttribute('data-preview', 'proxy')
+  expect(await page.evaluate(() => window.returnedFrames.map(f => f.width))).toEqual([0])
+  expect(await page.evaluate(() => window.inspectTest.resident())).toBe(true)
+  expect(reads).toEqual([])
+})
+
+test('A stale revision after the fit render cannot overwrite the proxy or decode another RAW', async ({ page }) => {
+  const reads = await open(page, 'color')
+  let revisions = 0
+  await page.route(url + 'linear-revision/grid', route => route.fulfill({ body: ++revisions === 1 ? 'cached' : 'new' }))
+  await expect.poll(() => revisions).toBe(2)
+  await expect.poll(() => page.evaluate(() => window.returnedFrames.map(f => f.width))).toEqual([0])
+  await expect(page.locator('.isv-photo canvas')).not.toHaveAttribute('data-color-fit', 'true')
+  expect(reads).toEqual([])
+})
+
+test('A new gesture preempts idle colour work before the sensor copy', async ({ page }) => {
+  const reads = await open(page, 'color')
+  let resume!: () => void
+  const hold = new Promise<void>(resolve => { resume = resolve })
+  const request = page.waitForRequest(url + 'linear-revision/grid')
+  await page.route(url + 'linear-revision/grid', async route => {
+    await hold
+    await route.fulfill({ body: 'cached' })
+  })
+  await request
+  await page.mouse.down()
+  resume()
+  await page.mouse.up()
+  await page.waitForTimeout(900)
+  expect(await page.evaluate(() => window.returnedFrames.length)).toBe(0)
+  expect(await page.evaluate(() => window.inspectTest.resident())).toBe(true)
+  // This click did not change the edit. The same view should still settle.
+  await expect(page.locator('.isv-photo canvas')).toHaveAttribute('data-color-fit', 'true')
+  expect(await page.evaluate(() => window.returnedFrames.map(f => f.width))).toEqual([0])
+  expect(reads).toEqual([])
+})
+
+test('Low memory leaves the fit canvas and the only RAW buffer untouched', async ({ page }) => {
+  const reads = await open(page, 'color')
+  let checks = 0
+  await page.route(url + 'linear-revision/grid', route => { checks++; return route.fulfill({ body: 'cached' }) })
+  await page.evaluate(() => {
+    window.memoryReads = 0
+    Object.assign((window as Window & { imageStride: object }).imageStride, { async previewMemory() {
+      window.memoryReads++
+      return { ramGiB: 16, availableGiB: 2 }
+    } })
+  })
+  await expect.poll(() => page.evaluate(() => window.memoryReads)).toBeGreaterThan(0)
+  expect(await page.evaluate(() => window.inspectTest.resident())).toBe(true)
+  expect(await page.evaluate(() => window.returnedFrames.length)).toBe(0)
+  expect(checks).toBe(0)
+  expect(reads).toEqual([])
+  await expect(page.locator('.isv-photo canvas')).not.toHaveAttribute('data-color-fit', 'true')
+})
 
 const tile = '.isv-pixel-tile[data-side=edited]'
 async function manual(page: Page) {
@@ -137,3 +202,33 @@ for (const mode of ['cold', 'stale', 'large'] as const) {
     expect(reads).toEqual([mode === 'large' ? '/photo/grid' : '/linear/grid'])
   })
 }
+
+test('Busy fit colour worker is terminated on pointerdown without consuming the resident sensor', async ({ page }) => {
+  const reads = await open(page, 'color')
+  await page.evaluate(() => {
+    const send = Worker.prototype.postMessage, terminate = Worker.prototype.terminate
+    const mark = document.body.dataset
+    let rendering: Worker | undefined
+    Worker.prototype.postMessage = function (job, ...rest) {
+      if (job.source?.data instanceof ArrayBuffer && job.maxEdge === 1024 && !job.returnInput) {
+        rendering = this
+        const buffer = job.source.data
+        const sent = Reflect.apply(send, this, [job, ...rest])
+        mark.fitDispatched = String(buffer.byteLength === 0)
+        document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+        return sent
+      }
+      return Reflect.apply(send, this, [job, ...rest])
+    }
+    Worker.prototype.terminate = function () {
+      if (rendering === this) mark.fitTerminated = 'true'
+      return Reflect.apply(terminate, this, [])
+    }
+  })
+  await expect(page.locator('body')).toHaveAttribute('data-fit-dispatched', 'true')
+  await expect(page.locator('body')).toHaveAttribute('data-fit-terminated', 'true')
+  expect(await page.evaluate(() => window.inspectTest.resident())).toBe(true)
+  expect(await page.evaluate(() => window.returnedFrames.length)).toBe(0)
+  await expect(page.locator('.isv-photo canvas')).not.toHaveAttribute('data-color-fit', 'true')
+  expect(reads).toEqual([])
+})

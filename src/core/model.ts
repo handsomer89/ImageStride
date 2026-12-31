@@ -86,7 +86,14 @@ export const groups: { title: string; keys: Key[] }[] = [
   { title: '质感', keys: ['sharpness', 'vignette', 'grain'] },
   { title: '人像美化', keys: ['smooth', 'even', 'brighten'] },
 ]
-export type Spot = { x: number; y: number; r: number }
+// Missing source preserves legacy interpolation. Null records an unsuccessful search.
+export type Spot = {
+  x: number
+  y: number
+  r: number
+  source?: { x: number; y: number } | null
+  tight?: boolean
+}
 type Skin = Pick<Adjustments, 'smooth' | 'even' | 'brighten'>
 const effectGroups = [
   'crop',
@@ -479,7 +486,7 @@ export function transform(photo: Photo, rotate: boolean): Edit {
     ...(e.portrait ? { portrait: transformPortrait(e.portrait, point) } : {}),
     rotation: rotate ? (e.rotation + (e.mirror ? 3 : 1)) % 4 : e.rotation,
     mirror: rotate ? e.mirror : !e.mirror,
-    spots: e.spots.map((p) => ({ ...point(p), r: p.r * scale })),
+    spots: e.spots.map((p) => ({ ...p, ...point(p), r: p.r * scale, ...(p.source && { source: point(p.source) }) })),
     warps: e.warps.map((p) => ({
       ...point(p),
       dx: rotate ? -p.dy : -p.dx,

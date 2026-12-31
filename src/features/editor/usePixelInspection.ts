@@ -367,6 +367,7 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
   return {
     start,
     close,
+    canRefine: eligible && !moving && !request && !wanted,
     active: !!active && manual,
     loading: (manual || wanted) && !!result && !result.failed && (!result.frame || (!hit && !result.redraw)),
     frame: (manual || wanted) && hit ? result?.frame : undefined,

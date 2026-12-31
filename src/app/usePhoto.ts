@@ -18,7 +18,9 @@ import { preferredAdapter } from '../platform/models'
 import { sourceFor, renderPixels, read, resize, pixelsCanvas } from '../engine/render'
 import { renderLook } from '../engine/workerClient'
 import type { Overlay } from '../engine/masks/semantic'
-import type { Edit, Photo } from '../core/model'
+import type { Edit, Photo, Spot } from '../core/model'
+import { planSpot } from '../engine/healing/spot'
+import { appendSpot } from '../engine/healing/spotPreview'
 import { classicToneEdit } from '../engine/portrait/toneMode'
 import { classicFor } from '../engine/develop/reference'
 import { decodeVariant, denoiseKey, type CameraInfo } from '../engine/develop/settings'
@@ -468,12 +470,15 @@ export function usePhoto(
       setFrame({ edit: target, clean: output, rendered })
     }
   }
+  // Dropping an obsolete prepared frame after undo must not invalidate
+  // the replacement we just rendered for the same edit and input.
+  const readyFrame = !draft && !overlay && frame?.edit === edit && frame.clean === clean ? frame.rendered : undefined
   const draw = useCallback(() => {
-    if (!draft && !overlay && frame?.edit === edit && frame.clean === clean) return frame.rendered
+    if (readyFrame) return readyFrame
     if (!working || !original) return null
     const data = renderPixels(working, edit, overlay)
     return data === pixels ? original : pixelsCanvas(data)
-  }, [edit, clean, pixels, working, draft, original, hardware, overlay, frame])
+  }, [edit, clean, pixels, working, draft, original, hardware, overlay, readyFrame])
   // Large CPU drafts can exceed a refresh interval several times over.
   // A private worker coalesces edits without replacing the stable frame
   // or joining the export queue. Overlays and both halves of a comparison
@@ -528,6 +533,7 @@ export function usePhoto(
       processed: frame?.processed ?? null,
       precisionStatus: linear.status, precisionWarning: linear.warning,
       precisionPending: linear.waiting,
+      fitGpu: frame?.backend.kind === 'webgpu',
       onFit: !draft && !linear.waiting && !linear.noiseFailure ? linear.onFit : undefined,
       precisionFailed: false,
       prepareFrame,
@@ -555,6 +561,19 @@ export function usePhoto(
     previewSource,
     before,
     processed,
+    // An appended spot is local when nothing follows it. Reuse the existing
+    // prepared-frame slot, never mutating a source, history or comparison.
+    prepareSpot: (point: Spot) => {
+      if (!processed || !clean || draft || overlay || compare || current?.transparent ||
+        edit !== current?.edit || edit.healing?.length || edit.finish) return
+      let rendered: HTMLCanvasElement | undefined
+      const spot = planSpot(processed, point, edit.spots, (patch, x, y) => {
+        rendered = appendSpot(processed, patch, x, y)
+      })
+      const next = { ...edit, spots: [...edit.spots, spot] }
+      if (rendered) setFrame({ edit: next, clean, rendered })
+      return next
+    },
     // Manual retouching works on the frame *before* the new strokes and
     // the independent finishing pass. Keep the existing neural noise result.
     healingInput: () =>

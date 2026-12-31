@@ -249,6 +249,12 @@ export function hasResident(photo: Photo) {
     current.source.data.byteLength === photo.width * photo.height * 6
 }
 
+// A speculative colour-only read would evict the previous native denoise
+// in openInput. Leave that result available for a quick undo/redo instead.
+export function canRefineColor(photo: Photo) {
+  return hasResident(photo) && !current?.noise.bytes
+}
+
 // On cameras without a small index, use the linear decode itself to build
 // the contact sheet. Only the first selected RAW may warm the workspace.
 // Reserve against the maximum frame before its dimensions are known.

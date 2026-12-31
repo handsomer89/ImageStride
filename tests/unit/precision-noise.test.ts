@@ -113,6 +113,87 @@ test('preview caches one developed proxy across grading and re-applies changed d
   await assert.rejects(networkInput(input, { ...edit, develop: { ...detail, neural: 64 } }), /模型中心/)
 })
 
+test('classic release moves the completed RGB16 draft into history and still renders the final grade', async () => {
+  const { renderCpu } = await import('../../src/engine/precision/cpu.ts')
+  const source = frame(57, 39)
+  const prepare = previewNoise()
+  const a = { ...blank(), develop: { ...developDefaults, luminance: 35, colorNoise: 75 } }
+  const b = { ...a, develop: { ...a.develop, luminance: 36 } }
+  const drag = await prepare(source, a, false, true)
+  const final = { ...a, values: { ...a.values, exposure: 0.7 } }
+  const commit = await prepare(source, final, false, false)
+  assert.equal(commit.input, drag.input)
+  assert.deepEqual(renderCpu(commit.input, commit.edit, 0), renderCpu(source, final, 0))
+  assert.equal(prepare.bytes(), source.data.byteLength)
+  assert.equal(prepare.denoised(), undefined)
+  const next = await prepare(source, b, false, true)
+  assert.equal((await prepare(source, b, false, false)).input, next.input)
+  assert.equal((await prepare(source, a, false, true)).input, drag.input)
+  assert.equal((await prepare(source, a, false, false)).input, drag.input)
+  assert.equal((await prepare(source, b, false, false)).input, next.input)
+  assert.equal(prepare.bytes(), 2 * source.data.byteLength)
+  // A committed history hit in the middle of a drag must not evict its draft.
+  const c = { ...a, develop: { ...a.develop, luminance: 37 } }
+  const pending = await prepare(source, c, false, true)
+  assert.equal((await prepare(source, b, false, true)).input, next.input)
+  assert.equal((await prepare(source, c, false, true)).input, pending.input)
+  assert.equal((await prepare(source, c, false, false)).input, pending.input)
+})
+
+test('classic release misses on a different source, grid, decode, filter, discarded or evicted draft', async () => {
+  const source = frame(47, 33)
+  const edit = { ...blank(), develop: { ...developDefaults, luminance: 35, colorNoise: 75 } }
+  const check = async (input: LinearSurface, develop = edit.develop, discard?: 'evict' | 'reset') => {
+    const prepare = previewNoise()
+    const drag = await prepare(source, edit, false, true)
+    if (discard === 'evict') {
+      prepare.resize(0)
+      assert.equal(prepare.bytes(), 0)
+      prepare.resize(source.data.byteLength)
+    }
+    if (discard === 'reset') await prepare(source, blank(), false, true)
+    const next = await prepare(input, { ...edit, develop }, false, false)
+    assert.notEqual(next.input, drag.input)
+    assert.deepEqual(next.input, developPrecision(input, develop))
+    assert.equal(prepare.bytes(), input.data.byteLength)
+  }
+  await check(frame(47, 33, 123))
+  await check(frame(95, 67))
+  await check({ ...source, transfer: 'srgb' })
+  await check({ ...source, scale: 2, protect: true })
+  for (const key of ['fbdd', 'luminance', 'luminanceDetail', 'luminanceContrast',
+    'colorNoise', 'colorDetail', 'colorSmoothness'] as const) {
+    await check(source, { ...edit.develop, [key]: edit.develop[key] + 1 })
+  }
+  await check(source, edit.develop, 'evict')
+  await check(source, edit.develop, 'reset')
+})
+
+test('release never promotes a sharpened, texture or AI-assisted draft', async () => {
+  const source = frame(47, 33)
+  const { port1, port2 } = new MessageChannel()
+  let calls = 0
+  port1.onmessage = ({ data }) => {
+    data.rgb16.fill(++calls * 1000)
+    port1.postMessage(data.rgb16, [data.rgb16.buffer])
+  }
+  try {
+    for (const settings of [{ amount: 20 }, { luminance: 35, texture: 10 }, { luminance: 35, neural: 60 }]) {
+      const edit = { ...blank(), develop: { ...developDefaults, ...settings } }
+      const prepare = previewNoise()
+      const run = (draft: boolean) => prepare(source, edit, false, draft, { port: port2, compact: true })
+      const drag = await run(true)
+      const commit = await run(false)
+      assert.notEqual(commit.input, drag.input)
+      if (edit.develop.neural) assert.equal(commit.input.data[0], 2000)
+    }
+    assert.equal(calls, 2)
+  } finally {
+    port1.close()
+    port2.close()
+  }
+})
+
 test('RGB16 inference windows preserve every code without byte conversion and validate packet geometry', async () => {
   const input = frame(2481, 94)
   for (let i = 0; i < input.data.length; i++) input.data[i] = i & 65535

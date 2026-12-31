@@ -1,7 +1,7 @@
 import { sameEdit } from '../../core/equality.ts'
 import { blank, type Edit } from '../../core/model.ts'
 import { validProfile } from '../develop/profile.ts'
-import { heal } from '../healing/pixels.ts'
+import { replaySpot } from '../healing/spot.ts'
 import { validHealing } from '../healing/stroke.ts'
 import { replayStroke } from '../healing/replay.ts'
 import { validFinish } from '../finishing/settings.ts'
@@ -186,7 +186,7 @@ export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, til
       }
       oriented.data = displaced
     }
-    for (const spot of edit.spots) heal(oriented, spot)
+    for (const spot of edit.spots) replaySpot(oriented, spot)
     for (const stroke of edit.healing ?? []) replayStroke(oriented, stroke)
   }
   for (let top = cropTop; top < cropBottom; top += rows) {

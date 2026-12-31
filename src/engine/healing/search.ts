@@ -12,6 +12,7 @@ export function findHealingSource(
   stroke: HealingStroke,
   avoid?: HealingPoint | HealingPoint[],
   mask = brushMask(image, stroke),
+  local?: { range: number; penalty: (dx: number, dy: number) => number },
 ): HealingPoint | undefined {
   const { width, height } = image
   const { r, w, h, ink } = mask
@@ -37,6 +38,7 @@ export function findHealingSource(
   const excluded = (Array.isArray(avoid) ? avoid : avoid ? [avoid] : []).map((p) => ({
     x: (p.x - anchor.x) * width,
     y: (p.y - anchor.y) * height,
+    clearance: local && 'r' in p && typeof p.r === 'number' ? r + p.r * width : Math.max(3, r),
   }))
   const high = [0, 0, 0],
     low = [255, 255, 255]
@@ -73,8 +75,9 @@ export function findHealingSource(
   function test(shiftX: number, shiftY: number) {
     const dx = Math.round(shiftX),
       dy = Math.round(shiftY)
+    if (local && dx * dx + dy * dy > local.range ** 2) return
     if (dx < x0 || dx > x1 || dy < y0 || dy > y1 || dx * dx + dy * dy < (2 * r + 1) ** 2) return
-    if (excluded.some((p) => Math.hypot(dx - p.x, dy - p.y) < Math.max(3, r))) return
+    if (excluded.some((p) => Math.hypot(dx - p.x, dy - p.y) < p.clearance)) return
     const key = dy * width * 2 + dx
     if (tried.has(key)) return
     tried.add(key)
@@ -137,7 +140,8 @@ export function findHealingSource(
   }
   // Final exact check covers thin diagonal paths and transparent cutouts
   // between the sparse probes. A failed search falls back to interpolation.
-  candidates: for (const { dx, dy } of choices.sort(compare).slice(0, 16)) {
+  let best: HealingPoint | undefined, cost = Infinity
+  candidates: for (const { dx, dy, score } of choices.sort(compare).slice(0, 16)) {
     for (let y = 0, k = 0; y < h; y++) {
       const start = (mask.y + y + dy) * width + mask.x + dx
       for (let x = 0; x < w; x++, k++) {
@@ -145,8 +149,13 @@ export function findHealingSource(
         if (!read(image, (start + x) * 4 + 3) || marked(mask, mask.x + x + dx, mask.y + y + dy)) continue candidates
       }
     }
+    const total = score + (local?.penalty(dx, dy) ?? 0)
+    if (total >= cost) continue
+    cost = total
     const x = anchor.x + dx / width,
       y = anchor.y + dy / height
-    return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) }
+    best = { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) }
+    if (!local) break
   }
+  return best
 }

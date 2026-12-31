@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { paintSpot } from '../../engine/healing/spotPreview'
 import { monitor } from '../../app/previewMonitor'
 import { displayDemand } from '../../engine/displayDemand'
 import { inspectionLabel } from './toolLabels'
@@ -17,6 +18,7 @@ import { hitLayer, paintWhenReady, renderLayers, reuseLayerImage, type Layer } f
 import { layerPoint } from '../../engine/layerGeometry'
 import { decodeVariant } from '../../engine/develop/settings'
 import { useOriginalPatch, usePixelInspection } from './usePixelInspection'
+import { refineFitColor } from './fitColor'
 import { originalWindow, visiblePixels } from './pixelWindow'
 import PixelTile from './PixelTile'
 
@@ -29,6 +31,7 @@ type ViewerProps = {
   portraitDraft?: Photo['edit']
   displayEdge?: { current: number }
   onFit?: (edge: number, controller: AbortController) => void
+  fitGpu?: boolean
   precisionStatus?: string
   precisionWarning?: boolean
   precisionPending?: boolean
@@ -111,13 +114,18 @@ function Preview({
   crop,
   revision,
   layers,
+  fitPhoto,
+  fitGpu,
 }: {
   image: HTMLCanvasElement
   crop: Crop
   revision: number
   layers?: Layer[]
+  fitPhoto?: Photo
+  fitGpu?: boolean
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
+  const last = useRef<HTMLCanvasElement | null>(null)
   const { x, y, w, h } = crop
   useLayoutEffect(() => {
     const canvas = ref.current!
@@ -125,6 +133,11 @@ function Preview({
     const ih = image.height
     if (!iw || !ih) return
     return paintWhenReady(layers, () => {
+      // A local patch is valid only on the exact ungraded working frame.
+      const previous = canvas.dataset.colorFit ? null : last.current
+      last.current = !layers?.length && !x && !y && w === 1 && h === 1 ? image : null
+      if (previous && last.current && paintSpot(canvas, image, previous)) return
+      if (canvas.dataset.colorFit) delete canvas.dataset.colorFit
       canvas.width = Math.max(1, Math.round(iw * w))
       canvas.height = Math.max(1, Math.round(ih * h))
       // A readback can otherwise switch Chromium's resampling backend between
@@ -135,6 +148,9 @@ function Preview({
       if (layers?.length) renderLayers(canvas, layers, crop)
     })
   }, [image, x, y, w, h, revision, layers])
+  useLayoutEffect(() => {
+    if (fitPhoto && !layers?.length) return refineFitColor(fitPhoto, ref.current!, fitGpu)
+  }, [fitPhoto, fitGpu, image, x, y, w, h, revision, layers])
   return <canvas ref={ref} />
 }
 
@@ -560,6 +576,9 @@ function Workspace(props: ViewerProps) {
             ) : (
               <Preview
                 image={image}
+                fitGpu={props.fitGpu}
+                fitPhoto={primary && !useOriginal && props.onFit && view.zoom === 1 && !view.physical &&
+                  ratio <= 1 && inspection.canRefine ? photo : undefined}
                 revision={revision}
                 crop={isRef ? full : crop}
                 layers={!useOriginal && !cropping ? props.layers : undefined}
