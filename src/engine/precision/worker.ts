@@ -7,6 +7,8 @@ import type { Edit } from '../../core/model.ts'
 import { fromPrecisionSource, type PrecisionSource, type Rgb16 } from './surface.ts'
 import { readPng16 } from './png.ts'
 import { renderPrecision } from './pipeline.ts'
+import { createGpuSession, gpuSupports, type GpuSession } from './webgpu.ts'
+import type { GpuBlock } from './gpuBudget.ts'
 import { displayCanvas } from './display.ts'
 import { embedJpegSrgb, encodeRgb16 } from './encode.ts'
 
@@ -17,6 +19,8 @@ export type Job = {
   height: number
   maxEdge: number
   hardware: boolean
+  blocked?: GpuBlock
+  probe?: boolean
   returnInput?: boolean
   saveNoise?: boolean
   background?: Blob
@@ -28,7 +32,10 @@ export type Compression = { format: 'image/png' | 'image/jpeg' | 'image/tiff'; q
 // subsequent proof formats. No input or full floating-point raster is pinned.
 let output: Rgb16 | undefined
 let jpeg: OffscreenCanvas | undefined
-async function prepare({ source, edit, width, height, maxEdge, hardware, background, noise, saveNoise }: Job) {
+let session: GpuSession | undefined
+let revoked = false
+let cancelled = false
+async function prepare({ source, edit, width, height, maxEdge, hardware, background, noise, saveNoise, blocked, probe }: Job) {
   const input = source instanceof Blob ? await readPng16(source, width, height) : fromPrecisionSource(source)
   if (input.width !== width || input.height !== height) throw Error('原片尺寸已变化')
   const ready = await networkInput(input, edit, noise)
@@ -38,9 +45,22 @@ async function prepare({ source, edit, width, height, maxEdge, hardware, backgro
   // A stack with classical detail is always graded on CPU. Keep that
   // choice even after the parallel pass has consumed the filter settings.
   const next = parallel ?? ready
-  const { image, backend } = await withBackgroundMaster(next.edit.background, background, () =>
-    renderPrecision(next.input, next.edit, maxEdge, hardware && !parallel))
-  if (hardware && parallel && backend.kind === 'cpu') backend.reason = 'effects'
+  const { image, backend } = await withBackgroundMaster(next.edit.background, background, async () => {
+    if (cancelled) throw Error('已取消')
+    const gpu = hardware && !parallel && !blocked && !revoked
+    if (gpu) session = createGpuSession(undefined, probe)
+    try {
+      return await renderPrecision(next.input, next.edit, maxEdge, gpu, session)
+    } finally {
+      session?.dispose()
+      session = undefined
+    }
+  })
+  if (cancelled) throw Error('已取消')
+  if (hardware && backend.kind === 'cpu') {
+    if (parallel || !gpuSupports(next.edit)) backend.reason = 'effects'
+    else if (revoked || blocked) backend.reason = blocked ?? 'memory'
+  }
   output = image
   // networkInput creates a new packed array only after all model windows
   // have succeeded. Downstream passes read it and write separate surfaces.
@@ -59,7 +79,13 @@ async function compress({ format, quality }: Compression) {
   return encodeRgb16(output, format === 'image/png' ? 'png' : 'tiff')
 }
 
-self.onmessage = async ({ data }: { data: Job | LayerPatch | Compression | { display: true } }) => {
+self.onmessage = async ({ data }: { data: Job | LayerPatch | Compression | { display: true } | { revoke: 'cancel' | 'memory' } }) => {
+  if ('revoke' in data) {
+    revoked = true
+    cancelled = data.revoke === 'cancel'
+    session?.dispose()
+    return
+  }
   const original = 'source' in data && data.returnInput && !(data.source instanceof Blob) ? data.source : undefined
   try {
     if ('patch' in data) {

@@ -1,6 +1,8 @@
 import type { Memory } from './analysisSize.ts'
 
 const GiB = 1024 ** 3
+export const effectStep = 8 * 1024 ** 2
+export const sampleInterval = 2000
 
 // Account for other applications and the next operation before spending
 // any memory on optional previews. Never treat an unknown sample as free RAM.
@@ -97,7 +99,7 @@ export function effectBudget(memory: Memory | undefined, working: number, backgr
   const MiB = 1024 ** 2
   return {
     layers: Math.floor(Math.min(96 * MiB, room * 0.015)),
-    effects: Math.floor(Math.min(192 * MiB, room * 0.05) / (8 * MiB)) * 8 * MiB,
+    effects: Math.floor(Math.min(192 * MiB, room * 0.05) / effectStep) * effectStep,
   }
 }
 
@@ -123,7 +125,7 @@ export function memoryMonitor(read: () => Promise<Memory>) {
     if (clients.size === 1) {
       stop = observePreviewPressure(publish)
       void sample()
-      timer = setInterval(sample, 2000)
+      timer = setInterval(sample, sampleInterval)
     } else client(memory, working, background)
     return () => {
       clients.delete(client)

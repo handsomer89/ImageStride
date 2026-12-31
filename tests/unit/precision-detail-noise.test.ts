@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { effectBudget } from '../../src/engine/previewMemory.ts'
+import { tileBytes } from '../../src/engine/precision/gpuBudget.ts'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
@@ -155,7 +157,7 @@ test('自动高清改对比度复用未调色 AI 像素。模型、强度、设�
 
 function loadClient(Worker: object, revision: () => string, hardwareEnabled = () => false, preferredAdapter = () => 'auto') {
   const deps = {
-    default: Worker, fullSize, rasters, DetailNoise, fitsDetailNoise, precisionBudget,
+    default: Worker, tileBytes, effectBudget, fullSize, rasters, DetailNoise, fitsDetailNoise, precisionBudget,
     previewInput, denoiseKey, decodeVariant, preferredAdapter, hardwareEnabled,
     desktop: { compact: false, previewMemory: async () => ({ ramGiB: 32, availableGiB: 12 }) },
     checkDimensions() {}, checkNoiseModel() {}, unsupportedEdit() {}, paintLayers() {}, reportOutputError() {},

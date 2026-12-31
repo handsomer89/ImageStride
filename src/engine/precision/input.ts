@@ -1,3 +1,4 @@
+import { effectBudget } from '../previewMemory'
 import { rasters } from '../rasterBudget'
 import type { Crop, Photo } from '../../core/model.ts'
 import { fromRawFrame, type RawLinearFrame, type PrecisionSource } from './surface.ts'
@@ -70,7 +71,13 @@ type Source = Blob | PrecisionSource
 type Resident = { key: string; revision: string; source?: PrecisionSource }
 let current: (Resident & { unpin?: () => void; noise: DetailNoise }) | undefined
 
-let recent: Pick<WorkspaceHistory, 'peek' | 'borrow'> | undefined
+let recent: (Pick<WorkspaceHistory, 'peek' | 'borrow'> & Partial<Pick<WorkspaceHistory, 'gpu' | 'initialEffects'>>) | undefined
+export function outputGpu(memory: import('../analysisSize').Memory | undefined, bytes: number, revoke: () => void) {
+  if (!recent?.gpu) return desktop?.previewMemory && effectBudget(memory, 0, false).effects < bytes
+    ? 'memory' as const : undefined
+  recent.initialEffects?.(memory)
+  return recent.gpu.request(bytes, revoke)
+}
 export function bindExportHistory(history: NonNullable<typeof recent>) {
   recent = history
   return () => { if (recent === history) recent = undefined }

@@ -127,6 +127,7 @@ function backendLabel(backend: PrecisionBackend) {
   if (backend.kind === 'webgpu') return 'WebGPU · ' + tr('16F 纹理与精度补偿')
   const reasons: Record<string, string> = {
     disabled: '已关闭硬件加速',
+    memory: '可用内存不足',
     software: '仅有软件适配器',
     limits: '显卡资源或能力不足',
     effects: '由 CPU 处理所选效果',

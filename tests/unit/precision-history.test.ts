@@ -7,6 +7,7 @@ import ts from 'typescript'
 import { blank, type Edit, type Photo } from '../../src/core/model.ts'
 import { rasters } from '../../src/engine/rasterBudget.ts'
 import { effectBudget } from '../../src/engine/previewMemory.ts'
+import { GpuBudget, tileBytes } from '../../src/engine/precision/gpuBudget.ts'
 import { RecentRaw, recentRawBudget } from '../../src/engine/precision/recent.ts'
 import { displayDemand, workingEdge } from '../../src/engine/displayDemand.ts'
 import { sameEdit } from '../../src/core/equality.ts'
@@ -19,7 +20,7 @@ function loadWorkspace(inputs: object) {
   })
   const api = {} as typeof import('../../src/engine/precision/workspace.ts')
   const globals = { window: globalThis, document: { createElement: () => ({ getContext: () => ({ drawImage() {} }) }) } }
-  compileFunction(outputText, ['require', 'exports'], { contextExtensions: [globals] })(() => inputs, api)
+  compileFunction(outputText, ['require', 'exports'], { contextExtensions: [globals] })(() => ({ ...inputs, GpuBudget, tileBytes }), api)
   return api
 }
 
@@ -191,6 +192,10 @@ test('浏览器没有内存采样时复用高精度设备探测，桌面明确�
   for (const draft of [false, true, false]) assert.equal(await render(draft), 0)
   assert.equal(attempts, 1)
   await send({ effects: 0 })
+  for (const draft of [true, false, true, false]) assert.equal(await render(draft), 0)
+  await send({ effects: tileBytes(stable.width, stable.height) - 1 })
+  await render(false)
+  assert.equal(attempts, 1)
   await send({ effects: history.initialEffects({ ramGiB: 16, availableGiB: 12 }) })
   assert.equal(await render(false), stable.data.byteLength)
   assert.equal(attempts, 2)
@@ -298,6 +303,19 @@ test('高精度降噪撤回时取消过期任务，超时后同一工作区可�
     jobs.shift()!.reply(success)
     await setImmediate()
     assert.deepEqual(frames, [original, shadows, original])
+
+    const changed = { ...original, values: { ...original.values, exposure: 1 } }
+    workspace.render(changed, false, true)
+    workspace.pressure(memory, 0, true)
+    let discarded = 0
+    jobs.shift()!.reply({ edited: { ...bitmap, close() { discarded++ } }, backend: { kind: 'webgpu' } })
+    await setImmediate()
+    assert.equal(discarded, 1)
+    assert.equal(frames.at(-1), original, '已撤销的 GPU 回包不能发布')
+    assert.equal(jobs.length, 1)
+    jobs.shift()!.reply({ edited: bitmap, backend: { kind: 'cpu', reason: 'memory' } })
+    await setImmediate()
+    assert.equal(frames.at(-1), changed)
   } finally {
     workspace.dispose()
   }

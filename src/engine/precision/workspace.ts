@@ -1,4 +1,5 @@
 import { workingEdge, windowDemand } from '../displayDemand'
+import { GpuBudget, tileBytes, type GpuLease } from './gpuBudget'
 import { effectBudget } from '../previewMemory'
 import { rasters } from '../rasterBudget'
 import { sameEdit } from '../../core/equality'
@@ -26,7 +27,7 @@ export type Preview = {
   hardware: boolean
   adapter?: string
 }
-type Bitmaps = { hasSelected: boolean; retained?: number; original?: ImageBitmap; edited: ImageBitmap; backend: PrecisionBackend }
+type Bitmaps = { gpu?: boolean; hasSelected: boolean; retained?: number; original?: ImageBitmap; edited: ImageBitmap; backend: PrecisionBackend }
 type Request = Pick<Preview, 'edit' | 'draft' | 'hardware' | 'adapter'> & { display?: number }
 type InFlight = { key: string; draft: boolean; noise?: ReturnType<typeof connectNoise>; cancelled?: boolean }
 type OnError = (error: unknown, noiseKey?: string) => void
@@ -75,6 +76,7 @@ function park(worker: Worker, rendering: boolean): SavedProxy {
 }
 
 export class WorkspaceHistory extends RecentRaw<Parked> {
+  readonly gpu = new GpuBudget()
   private working = 0
   background = false
   private monitored?: Memory
@@ -87,12 +89,14 @@ export class WorkspaceHistory extends RecentRaw<Parked> {
     this.background = background
     this.monitored = memory
     this.sample(memory)
+    this.gpu.update(effectBudget(memory, working, background).effects)
   }
   initialEffects(memory?: Memory) {
     // Browsers have no desktop pressure monitor. Disable optional caches
     // there without asking the worker to tear down its GPU every frame.
     if (!memory && !desktop?.previewMemory) return
-    return effectBudget(memory, this.working, this.background).effects
+    this.gpu.tighten(effectBudget(memory, this.working, this.background).effects)
+    return this.gpu.allowance()
   }
   sample(memory?: Memory) {
     // An unsmoothed reading on a quick switch may tighten the allowance,
@@ -107,9 +111,14 @@ export class WorkspaceHistory extends RecentRaw<Parked> {
   }
 }
 
-function proxySize(width: number, height: number, edge: number) {
+function proxyGrid(width: number, height: number, edge: number) {
   const scale = Math.min(1, edge / Math.max(width, height))
-  return Math.max(1, Math.round(width * scale)) * Math.max(1, Math.round(height * scale)) * 6
+  return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))] as const
+}
+
+function proxySize(width: number, height: number, edge: number) {
+  const [w, h] = proxyGrid(width, height, edge)
+  return w * h * 6
 }
 
 function canvasFor(bitmap: ImageBitmap) {
@@ -141,6 +150,24 @@ export class PrecisionWorkspace {
   private controller = new AbortController()
   private releaseProxy?: () => void
   private effects?: number
+  private lease?: GpuLease
+  private get tile() {
+    return tileBytes(...proxyGrid(this.photo.width, this.photo.height, this.edge))
+  }
+  private dropGpu() {
+    this.lease?.release()
+    this.lease = undefined
+  }
+  private allowance = (effects?: number) => {
+    if (effects === this.effects) return
+    this.effects = effects
+    if (effects !== undefined && effects < this.tile) {
+      this.dropGpu()
+      this.trimFrames(0)
+    }
+    this.worker?.postMessage({ effects } satisfies PreviewJob)
+    if (effects !== undefined && this.retained > effects) this.account(effects)
+  }
   private retained = 0
   private releaseEffects?: () => void
   private releaseNoise?: () => void
@@ -162,6 +189,7 @@ export class PrecisionWorkspace {
     onRead?: () => void, fitDemand = 0) {
     this.photo = photo
     this.recent = recent
+    recent.gpu.preview = this.allowance
     this.onFrame = onFrame
     this.onError = onError
     this.key = sourceKey(photo)
@@ -215,7 +243,7 @@ export class PrecisionWorkspace {
         revision = input.revision
         // Pressure can arrive while the decoder still owns the source.
         // A new worker has seen no budget yet, even when the value is unchanged.
-        this.effects ??= recent.initialEffects(memory)
+        this.effects = recent.initialEffects(memory)
         this.worker = new PreviewWorker()
         this.worker.postMessage({ effects: this.effects } satisfies PreviewJob)
         const loaded = await this.request<{ original?: PrecisionSource; noise: NoiseMeasurement }>({
@@ -233,7 +261,7 @@ export class PrecisionWorkspace {
     if (hit?.display && pixelsInMemory && budget) {
       const { cache, memory, draft } = budget
       recent.sample(memory)
-      this.effects ??= recent.initialEffects(memory)
+      this.effects = recent.initialEffects(memory)
       this.edge = hit.display.edge
       this.draftEdge = draft
       this.paused = pixelsInMemory
@@ -361,6 +389,7 @@ export class PrecisionWorkspace {
         }
         if (stale() || !hasResident(photo)) return
         worker.postMessage({ effects: this.effects } satisfies PreviewJob)
+        this.dropGpu()
         this.worker?.terminate()
         this.worker = worker
         this.paused = undefined
@@ -393,6 +422,11 @@ export class PrecisionWorkspace {
 
   render(edit: Edit, draft: boolean, hardware: boolean, adapter?: string, display?: number) {
     this.next = { edit, draft, hardware, adapter, display }
+    if (!hardware && this.lease) {
+      if (this.active) this.active.cancelled = true
+      this.worker?.postMessage({ cancel: true } satisfies PreviewJob)
+      this.dropGpu()
+    }
     const current = this.active
     // A history jump can remove or replace the model. Colour-only changes
     // share an in-flight pass, just as they share a completed denoise.
@@ -405,6 +439,10 @@ export class PrecisionWorkspace {
 
   suspend() {
     this.next = undefined
+    if (this.lease) {
+      this.worker?.postMessage({ cancel: true } satisfies PreviewJob)
+      this.dropGpu()
+    }
     if (this.active) {
       this.active.cancelled = true
       this.active.noise?.close()
@@ -462,7 +500,10 @@ export class PrecisionWorkspace {
     // neither clone its bitmap into the worker nor reprocess the photograph.
     const previewEdit = (edit: Edit) => ({ ...edit, layers: undefined, crop: null })
     const edit = previewEdit(job.edit)
-    if (last && (!job.draft || Math.max(last.processed.width, last.processed.height) >= (job.display ?? 0)) &&
+    const blocked = job.hardware && !this.lease ? this.recent.gpu.blocked(this.tile) : undefined
+    const reusable = (backend?: PrecisionBackend) => !job.hardware || (backend?.kind === 'webgpu' ? !blocked :
+      !['memory', 'device', 'unavailable'].includes(backend?.reason ?? '') || backend?.reason === blocked)
+    if (last && reusable(last.backend) && (!job.draft || Math.max(last.processed.width, last.processed.height) >= (job.display ?? 0)) &&
       last.draft === job.draft && last.hardware === job.hardware && last.adapter === job.adapter &&
       (last.edit === job.edit || sameEdit(previewEdit(last.edit), edit))) {
       this.last = { ...last, ...job }
@@ -471,7 +512,7 @@ export class PrecisionWorkspace {
       return
     }
     if (last && !base && !last.draft && !job.draft && last.hardware === job.hardware && last.adapter === job.adapter) {
-      const index = this.frames.findIndex(item => item.edit.has(job.edit))
+      const index = this.frames.findIndex(item => item.edit.has(job.edit) && reusable(item.backend))
       if (index >= 0) {
         const [hit] = this.frames.splice(index, 1)
         hit.release()
@@ -483,7 +524,21 @@ export class PrecisionWorkspace {
     const current: InFlight = { key: denoiseKey(job.edit, job.hardware, job.adapter), draft: job.draft }
     this.active = current
     if (current.key) this.releaseNoise ??= rasters.retain(this.proxyBytes)
-    void this.request<Bitmaps>({ ...job, edit, base }).then(({ original, edited, backend, retained, hasSelected }) => {
+    const grant = job.hardware ? this.lease ?? this.recent.gpu.request(this.tile) : undefined
+    const reason = typeof grant === 'string' ? grant : undefined
+    const lease = typeof grant === 'object' ? grant : undefined
+    this.lease = lease
+    const request = { ...job, edit, base, blocked: reason, probe: lease?.probe }
+    void this.request<Bitmaps>(request).then(({ original, edited, backend, gpu, retained, hasSelected }) => {
+      const revoked = lease && this.lease !== lease
+      if (lease && !revoked) {
+        lease.result(backend)
+        if (!gpu) this.dropGpu()
+      }
+      if (revoked && backend.kind === 'webgpu' && !current.cancelled && !this.controller.signal.aborted) {
+        this.next ??= job
+        current.cancelled = true
+      }
       if (!this.controller.signal.aborted) this.account(Math.min(retained ?? 0, this.effects ?? 0))
       this.active = undefined
       if (!hasSelected) {
@@ -512,6 +567,7 @@ export class PrecisionWorkspace {
       this.tryFit()
     }).catch((error) => {
       this.active = undefined
+      if (lease && this.lease === lease) this.dropGpu()
       if (this.controller.signal.aborted) return
       if (current.key && error instanceof Error && error.message === 'AI 降噪失败') {
         // Closing the per-request port also wakes the waiting worker. A
@@ -533,12 +589,7 @@ export class PrecisionWorkspace {
     if (this.controller.signal.aborted) return
     this.trimFrames()
     if (background) this.fitting?.abort()
-    const { effects } = effectBudget(memory, working, background)
-    if (this.effects !== effects) {
-      this.effects = effects
-      this.worker?.postMessage({ effects } satisfies PreviewJob)
-      if (this.retained > effects) this.account(effects)
-    }
+    this.recent.gpu.update(effectBudget(memory, working, background).effects)
     if (!this.resident) return
     if (!memory || (background && (desktop?.limitDetail || desktop?.memoryProfile === 'compact'))) {
       this.returning = undefined
@@ -557,6 +608,9 @@ export class PrecisionWorkspace {
   dispose(recent?: RecentRaw<Parked>) {
     if (this.controller.signal.aborted) return
     this.controller.abort()
+    if (this.recent.gpu.preview === this.allowance) this.recent.gpu.preview = undefined
+    if (this.lease && this.fail) this.worker?.postMessage({ cancel: true } satisfies PreviewJob)
+    this.dropGpu()
     this.fitting?.abort()
     this.desired = undefined
     this.fail?.(this.controller.signal.reason)

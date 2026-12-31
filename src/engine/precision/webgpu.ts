@@ -1,5 +1,7 @@
 /// <reference types="@webgpu/types" />
 import type { Edit } from '../../core/model.ts'
+import { sampleInterval } from '../previewMemory.ts'
+import { tileEdge as edge } from './gpuBudget.ts'
 import { floatCurve, orderedPoints } from '../curveSpline.ts'
 import { lumaCurve } from '../luma.ts'
 import { hasFinish } from '../finishing/settings.ts'
@@ -29,7 +31,7 @@ function activeLocal({ local }: Edit) {
 
 // Do not partially accelerate a stack. The caller replays the whole edit on
 // CPU if even one enabled operator is not represented in the shader.
-function supported(edit: Edit) {
+export function gpuSupports(edit: Edit) {
   const local = activeLocal(edit)
   // A hard edge can flip a whole pixel when two backends differ by one
   // ULP. The UI's smallest nonzero feather is 1%. Use CPU below that.
@@ -47,9 +49,6 @@ function supported(edit: Edit) {
   )
 }
 
-// At most 70 MiB of GPU allocations (including staging) plus one <14 MiB
-// CPU upload tile. A 45 MP frame need never fit a single GPU buffer.
-const edge = 1536
 // Frame ends in a scalar table offset, rounded to the WGSL struct's
 // 16-byte alignment. The combined curve and 33³ Cube table stays <2 MiB.
 const frameWords = 44
@@ -268,7 +267,7 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
   const low = buffer('low', w * h * 4, usage.STORAGE)
   const high = resources.high
   if (!high || high.width < w || high.height < h) {
-    const size = [Math.max(w, high?.width ?? 0), Math.max(h, high?.height ?? 0)]
+    const size = [w, h]
     high?.destroy()
     resources.high = device.createTexture({
       format: 'rgba16float', size,
@@ -311,7 +310,7 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
   const reverse = reuse && last.atEnd
   resources.resident = undefined
   let scratch: Uint16Array<ArrayBuffer> | undefined
-  const target = screen ? displayTarget(resources, width, height) : undefined
+  const target = screen ? resources.display! : undefined
   const texture = target?.context.getCurrentTexture()
   const data = screen ? undefined : new Uint16Array(width * height * 3)
   for (let row = 0; row < height; row += rows) {
@@ -374,11 +373,11 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
 }
 
 // A workspace owns a single serial session, never a process-wide pool.
-// Loss or an allocation/validation error disables this session. Reopening
-// the photo starts a fresh one without retrying a failed device per slider.
+// Loss or an allocation/validation error disables this session. Only a
+// new admission can replace it after the workspace's retry interval.
 // Ordinary callers may mutate their pixels between renders. Opt in only
 // for the stable worker-owned proxy, never a generic input or export.
-export function createGpuSession(stablePreview?: LinearSurface) {
+export function createGpuSession(stablePreview?: LinearSurface, probe = false) {
   const preview = stablePreview && new WeakRef(stablePreview.data)
   let current: Resources | undefined
   let busy = false
@@ -400,6 +399,29 @@ export function createGpuSession(stablePreview?: LinearSurface) {
     resource.device.destroy()
   }
 
+  // Once a recovery attempt expires, blocked also invalidates a late adapter
+  // or device. Only initialization is timed, never a full-size render.
+  async function open(allowSoftware: boolean) {
+    const adapter = await globalThis.navigator?.gpu?.requestAdapter({ powerPreference: 'high-performance' })
+    if (!adapter) return unavailable('unavailable')
+    const info = adapter.info
+    const name = [info.vendor, info.architecture, info.description].filter(Boolean).join(' ')
+    const software = !!info.isFallbackAdapter ||
+      /swiftshader|llvmpipe|softpipe|warp\b|software|basic render|lavapipe/i.test(name)
+    if (software && !allowSoftware) return unavailable('software')
+    if (!adapter.features.has('core-features-and-limits') || !fits(adapter.limits))
+      return unavailable('limits')
+    if (blocked) return blocked
+    const device = await adapter.requestDevice()
+    if (blocked || !fits(device.limits)) {
+      device.destroy()
+      return unavailable('limits')
+    }
+    current = { device, name, software, preview, buffers: new Map() }
+    void device.lost.then(dispose)
+    device.addEventListener('uncapturederror', dispose, { once: true })
+  }
+
   function run(input: LinearSurface, edit: Edit, maxEdge: number, allowSoftware: boolean): Promise<Rendered | Fallback>
   function run(input: LinearSurface, edit: Edit, maxEdge: 0, allowSoftware: false, screen: true): Promise<Presented | Fallback>
   async function run(
@@ -409,7 +431,7 @@ export function createGpuSession(stablePreview?: LinearSurface) {
     // Legacy projects can omit newer slider values. Keep a missing
     // softExposure flag unchanged so those edits still use linear EV.
     edit = { ...edit, values: { ...defaults, ...edit.values } }
-    if (!supported(edit)) return { reason: 'effects' }
+    if (!gpuSupports(edit)) return { reason: 'effects' }
     if (edit.curves?.luma?.length) {
       // Very steep transitions magnify small differences in GPU sRGB pow()
       // and dot(). Keep those graphs on the high-depth CPU transfer tables.
@@ -434,24 +456,14 @@ export function createGpuSession(stablePreview?: LinearSurface) {
     busy = true
     try {
       if (!current) {
-        const adapter = await globalThis.navigator?.gpu?.requestAdapter({ powerPreference: 'high-performance' })
-        if (!adapter) return unavailable('unavailable')
-        const info = adapter.info
-        const name = [info.vendor, info.architecture, info.description].filter(Boolean).join(' ')
-        const software = !!info.isFallbackAdapter ||
-          /swiftshader|llvmpipe|softpipe|warp\b|software|basic render|lavapipe/i.test(name)
-        if (software && !allowSoftware) return unavailable('software')
-        if (!adapter.features.has('core-features-and-limits') || !fits(adapter.limits))
-          return unavailable('limits')
-        if (blocked) return blocked
-        const device = await adapter.requestDevice()
-        if (blocked || !fits(device.limits)) {
-          device.destroy()
-          return unavailable('limits')
-        }
-        current = { device, name, software, preview, buffers: new Map() }
-        void device.lost.then(dispose)
-        device.addEventListener('uncapturederror', dispose, { once: true })
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          const failure = probe ? await Promise.race([open(allowSoftware), new Promise<Fallback>(resolve => {
+            timer = setTimeout(() => resolve(unavailable('device')), sampleInterval)
+          })]) : await open(allowSoftware)
+          if (failure) return failure
+          if (!current) return unavailable('device')
+        } finally { clearTimeout(timer) }
       }
       // Explicit test permission applies to this invocation only.
       if (current.software && !allowSoftware) return { reason: 'software' }
@@ -459,6 +471,12 @@ export function createGpuSession(stablePreview?: LinearSurface) {
       if (screen && (!current.present || preview?.deref() !== input.data || maxEdge || edit.crop ||
         g.width * g.height > 8 * 1024 ** 2 || Math.max(g.width, g.height) > device.limits.maxTextureDimension2D))
         return { reason: 'limits' }
+      if (screen) {
+        try { displayTarget(current, g.width, g.height) } catch {
+          current.present = undefined
+          return { reason: 'limits' }
+        }
+      }
       for (const filter of ['internal', 'out-of-memory', 'validation'] as const) device.pushErrorScope(filter)
       const image = await draw(current, input, edit, g, screen).finally(async () => {
         const errors = await Promise.all([device.popErrorScope(), device.popErrorScope(), device.popErrorScope()])
@@ -502,6 +520,7 @@ export function createGpuSession(stablePreview?: LinearSurface) {
   }
   return {
     run, dispose, prepareDisplay, displayReady: () => !!current?.present,
+    allocated: () => busy || !!current, presenting: () => !!current?.display,
     releaseDisplay: () => { if (!busy) releaseDisplay(current) },
   }
 }

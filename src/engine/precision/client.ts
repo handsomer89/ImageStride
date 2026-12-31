@@ -18,7 +18,8 @@ import { unsupportedEdit } from './cpu'
 import { fullSize } from '../fullSize'
 import { hardwareEnabled } from '../pipeline'
 import { tr } from '../../i18n/index'
-import { withPrecisionBudget, openInput, type originalLoan } from './input'
+import { tileBytes } from './gpuBudget'
+import { withPrecisionBudget, openInput, outputGpu, type originalLoan } from './input'
 import { effectLabels, usesByteAssets } from './policy'
 
 export type PrecisionFrame = {
@@ -129,14 +130,22 @@ export function preparePrecision(
           }
         }).finally(() => teardown())
       }
+      const hardware = hardwareEnabled()
+      const w = area?.w ?? width
+      const h = area?.h ?? height
+      const grant = hardware ? outputGpu(memory, tileBytes(w, h),
+        () => worker.postMessage({ revoke: 'memory' })) : undefined
+      const lease = typeof grant === 'object' ? grant : undefined
       try {
         // A hit supplies the network's exact linear output. Keep every
         // subsequent filter, grade, geometry and layer in its original order.
         const develop = denoised && edit.develop ? { ...edit.develop, neural: 0 } : edit.develop
         const info = await send<Pick<PrecisionFrame, 'width' | 'height' | 'backend'>>(
-          { source, edit: { ...edit, develop, layers: undefined }, background, width: area?.w ?? width, saveNoise: !!saveNoise,
-            height: area?.h ?? height, maxEdge, returnInput: !!restore, hardware: hardwareEnabled() }, signal,
+          { source, edit: { ...edit, develop, layers: undefined }, background, width: w, height: h, saveNoise: !!saveNoise,
+            maxEdge, returnInput: !!restore, hardware, probe: lease?.probe, blocked: typeof grant === 'string' ? grant : undefined }, signal,
         )
+        lease?.result(info.backend)
+        lease?.release()
         if (usesByteAssets(edit)) info.backend.byteAssets = true
         await paintLayers(edit, info.width, info.height, signal, patch => send<void>(patch, signal))
         const unpin = rasters.retain(info.width * info.height * 6)
@@ -149,12 +158,15 @@ export function preparePrecision(
         if (restore && !(source instanceof Blob) && !source.data.byteLength && signal.aborted) {
           // Notify the caller now, but keep both reservations until the worker exits.
           cancel(error)
+          if (lease) worker.postMessage({ revoke: 'cancel' })
           await reclaim(worker, restore)
         } else {
           release()
           restore?.(!(source instanceof Blob) && source.data.byteLength ? source : undefined)
         }
         throw error
+      } finally {
+        lease?.release()
       }
     })
   }, photo.width * photo.height * 48)
