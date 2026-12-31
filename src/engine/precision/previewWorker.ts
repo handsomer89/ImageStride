@@ -6,7 +6,8 @@ import { checkSurface, fromRawFrame, type LinearSurface, type RawLinearFrame } f
 import { readPng16 } from './png.ts'
 import { makeProxy } from './proxy.ts'
 import { interactivePreview } from './interactive.ts'
-import type { SkinCache } from './cpu.ts'
+import type { SkinCache, ManualWarpCache } from './cpu.ts'
+import { manualLiquifyPreview } from '../liquifyPreview.ts'
 import { renderPrecision } from './pipeline.ts'
 import { displayCanvas } from './display.ts'
 import { createGpuSession, type GpuSession } from './webgpu.ts'
@@ -25,6 +26,7 @@ export type PreviewJob = Init | { effects: number | undefined } | { park: true }
 
 let prepareNoise = previewNoise()
 let skin: SkinCache[] = [{}, {}]
+const manual: ManualWarpCache = { limit: 0 }
 let effects: number | undefined
 let rendering = false
 const MiB = 1024 ** 2
@@ -33,12 +35,18 @@ function trimEffects() {
   if (budget < 80 * MiB) skin[1] = {}
   if (budget < 40 * MiB) skin[0] = {}
   const used = skin.reduce((n, item) => n + (item.last?.result.data.byteLength ?? 0), 0)
-  prepareNoise.resize(Math.max(0, budget - used))
+  let warpBytes = manual.entry ? manual.entry.base.byteLength + manual.entry.image.data.byteLength : 0
+  if (used + warpBytes > budget) {
+    manual.entry = undefined
+    warpBytes = 0
+  }
+  prepareNoise.resize(Math.max(0, budget - used - warpBytes))
+  manual.limit = Math.max(0, budget - used - prepareNoise.bytes())
   if (effects === 0 && !rendering) {
     session?.dispose()
     session = undefined
   }
-  return used + prepareNoise.bytes()
+  return used + warpBytes + prepareNoise.bytes()
 }
 let session: GpuSession | undefined
 let stable: LinearSurface
@@ -69,6 +77,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
       const denoised = prepareNoise.denoised()
       prepareNoise = previewNoise()
       skin = [{}, {}]
+      manual.entry = undefined
       const transfer: Transferable[] = [stable.data.buffer]
       if (denoised) transfer.push(denoised.input.data.buffer)
       self.postMessage({ stable, denoised } satisfies SavedPixels, { transfer })
@@ -76,6 +85,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     }
     // The next edit follows on this same message queue and owns the reply.
     if ('resume' in data) {
+      manual.entry = undefined
       checkSurface(data.resume.stable)
       stable = data.resume.stable
       prepareNoise = previewNoise(data.resume.denoised)
@@ -84,6 +94,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
       return
     }
     if ('source' in data) {
+      manual.entry = undefined
       trimEffects()
       const { original, noise } = await load(data)
       self.postMessage({ original, noise }, { transfer: original ? [original.data] : [] })
@@ -96,6 +107,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     // A gesture on the stable grid shares its committed slot, including on release.
     const slot = input === stable ? 0 : 1
     if (!slot) skin[1] = {}
+    if (slot || !manualLiquifyPreview(edit)) manual.entry = undefined
     if (hardware) session ??= createGpuSession()
     else if (session) {
       session.dispose()
@@ -109,9 +121,10 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     )).image).transferToImageBitmap() : undefined
     const start = performance.now()
     const ready = await prepareNoise(input, edit, hardware, draft, data.noise)
+    trimEffects()
     const { image, backend } = await renderPrecision(
       ready.input, { ...ready.edit, crop: null, layers: undefined }, 0, hardware && input === stable,
-      session, (effects ?? 0) >= (slot ? 80 : 40) * MiB ? skin[slot] : undefined,
+      session, (effects ?? 0) >= (slot ? 80 : 40) * MiB ? skin[slot] : undefined, !slot ? manual : undefined,
     )
     const edited = displayCanvas(image).transferToImageBitmap()
     interactive.record(draft, input, backend.kind === 'webgpu', performance.now() - start)
@@ -119,6 +132,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
       { transfer: original ? [original, edited] : [edited] })
   } catch (error) {
     original?.close()
+    manual.entry = undefined
     const message = error instanceof Error ? error.message : ''
     const safe = ['不支持此 PNG 的色彩信息，请使用普通导出', '可用内存不足', 'AI 降噪失败']
     self.postMessage({ error: safe.includes(message) ? message : '无法读取或处理高精度原片' })

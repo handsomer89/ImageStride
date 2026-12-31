@@ -6,6 +6,7 @@ import { effectBudget } from '../engine/previewMemory'
 import { hasShape, portraitBytes, warpBaseKey } from '../engine/portrait/warpBase'
 import DraftWorker from '../engine/exportWorker?worker&inline'
 import { rasters } from '../engine/rasterBudget'
+import { manualLiquifyPreview } from '../engine/liquifyPreview'
 
 type Frame = { key: object; canvas: HTMLCanvasElement | null }
 
@@ -21,6 +22,7 @@ export function draftSession(
   let base: ReturnType<typeof warpBaseKey> | undefined
   let timer: number, idle: number
   let budget = 0
+  let cache: 'portrait' | 'liquify' | undefined
   let stop: (() => void) | undefined
   let unpin: (() => void) | undefined
   let serial = 0, pending = 0
@@ -65,8 +67,10 @@ export function draftSession(
       window.clearTimeout(idle)
       if (first && hasShape(edit)) {
         base = warpBaseKey(edit)
-        if (hardware && edit.portrait && !edit.warps.length) {
-          const needed = portraitBytes(input)
+        cache = hardware && edit.portrait && !edit.warps.length ? 'portrait' :
+          edit.warps.length && manualLiquifyPreview(edit) ? 'liquify' : undefined
+        if (cache) {
+          const needed = cache === 'portrait' ? portraitBytes(input) : input.data.byteLength
           stop = monitor?.((memory, working, background) => {
             budget = effectBudget(memory, working, background).effects >= needed ? needed : 0
             if (!budget) trim()
@@ -83,13 +87,15 @@ export function draftSession(
       }
       // Do not make the first visible result (or a single click) wait
       // for a cold context, shader compilation and the texture upload.
-      const portraitBudget = first ? 0 : budget
-      if (portraitBudget) {
+      const portraitBudget = cache === 'portrait' && !first ? budget : 0
+      const liquifyBudget = cache === 'liquify' ? budget : 0
+      const cacheBudget = Math.max(portraitBudget, liquifyBudget)
+      if (cacheBudget) {
         pending = 0
-        unpin ??= rasters.retain(portraitBudget)
+        unpin ??= rasters.retain(cacheBudget)
       }
       worker.postMessage({
-        draft: true, hardware, input: first || reset ? input : undefined, shape: !!base, portraitBudget,
+        draft: true, hardware, input: first || reset ? input : undefined, shape: !!base, portraitBudget, liquifyBudget,
         edit: edit.layers?.length ? { ...edit, layers: undefined } : edit,
       })
       first = false
@@ -109,7 +115,7 @@ export function draftSession(
       if (!image || image.width !== input.width || image.height !== input.height) return fail()
       window.clearTimeout(timer)
       busy = false
-      if (data.portrait === false) dropBudget()
+      if (data.portrait === false || data.liquify === false) dropBudget()
       const canvas = document.createElement('canvas')
       canvas.width = input.width
       canvas.height = input.height

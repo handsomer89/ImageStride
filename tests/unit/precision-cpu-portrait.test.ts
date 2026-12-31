@@ -7,7 +7,7 @@ import { liquify } from '../../src/engine/liquify.ts'
 import { sculpt } from '../../src/engine/portrait/shape.ts'
 import { transformPortrait, valuesFor } from '../../src/engine/portrait/settings.ts'
 import { skinKeys, type Point, type PortraitEdit, type PortraitPatch } from '../../src/engine/portrait/types.ts'
-import { renderCpu, unsupportedEdit, type SkinCache } from '../../src/engine/precision/cpu.ts'
+import { renderCpu, unsupportedEdit, type SkinCache, type ManualWarpCache } from '../../src/engine/precision/cpu.ts'
 import type { LinearSurface } from '../../src/engine/precision/surface.ts'
 import { mesh } from '../fixtures/portrait.ts'
 
@@ -190,4 +190,65 @@ test('skin can accompany shape while unknown controls, missing subjects and inva
   assert.equal(unsupportedEdit({ ...edit, guard }), 'guard')
   assert.throws(() => renderCpu(grid(), { ...edit, guard }, 0), /guard/)
   assert.equal(unsupportedEdit({ ...edit, guard: { ...guard, enabled: false } }), undefined)
+})
+
+test('RGB16 preview increments only the same immutable source, parameters and grid; release, changed effects and reordering match full render', () => {
+  const source = grid(157, 91)
+  const frame = source.data.slice()
+  const slot: ManualWarpCache = { limit: frame.byteLength * 2 }
+  const initial = { ...blank(), rotation: 1, mirror: true } as Edit
+  initial.values.exposure = 0.4
+  const warps: Edit['warps'] = []
+  let seed = 19
+  const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32)
+  const compare = (input: LinearSurface, edit: Edit, edge = 0, rows = 19) => {
+    const got = renderCpu(input, edit, edge, rows, undefined, slot)
+    assert.deepEqual(got, renderCpu(input, edit, edge, rows))
+    return got
+  }
+  let base: Uint16Array | undefined, image: ReturnType<typeof compare> | undefined
+  for (let i = 0; i < 36; i++) {
+    warps.push({ x: .1 + random() * .8, y: .1 + random() * .8, dx: random() * .3 - .15,
+      dy: random() * .3 - .15, r: .08 + random() * .1 })
+    const result = compare(source, { ...initial, warps: warps.slice() })
+    assert.ok(slot.entry)
+    if (base) {
+      assert.equal(slot.entry.base, base)
+      assert.equal(result, image)
+    }
+    base = slot.entry.base
+    image = result
+  }
+  const shortened = { ...initial, warps: warps.slice(0, 7) }
+  const beforeUndo = image
+  assert.notEqual(compare(source, shortened), beforeUndo)
+  assert.equal(slot.entry?.base, base)
+  compare(source, { ...shortened, warps: warps.slice(0, 10).reverse() })
+  const changed = { ...shortened, values: { ...initial.values, exposure: -0.2 } }
+  compare(source, changed)
+  assert.notEqual(slot.entry?.base, base)
+  const mask = pack(1, 1, 1, Uint8Array.of(255))
+  const frozen = { ...shortened, guard: { ...guardDefaults, matte: mask, freeze: mask } }
+  compare(source, frozen)
+  assert.ok(slot.entry)
+  const frozenBase = slot.entry?.base
+  compare(source, { ...frozen, warps: warps.slice(0, 10) })
+  assert.equal(slot.entry?.base, frozenBase)
+  compare(source, { ...shortened, portrait: portrait({ slimFace: 23 }) })
+  assert.equal(slot.entry, undefined)
+  compare(source, { ...shortened, spots: [{ x: .5, y: .5, r: .04 }] })
+  assert.equal(slot.entry, undefined)
+  compare(source, { ...shortened, crop: { x: .1, y: .2, w: .8, h: .7 } })
+  assert.equal(slot.entry, undefined)
+  compare(source, shortened, 130)
+  assert.equal(slot.entry, undefined)
+  slot.limit = 0
+  compare(source, shortened)
+  assert.equal(slot.entry, undefined)
+  slot.limit = frame.byteLength * 2
+  compare(source, shortened)
+  const previous = slot.entry?.base
+  compare({ ...source, data: source.data.map(x => 65535 - x) }, shortened)
+  assert.notEqual(slot.entry?.base, previous)
+  assert.deepEqual(source.data, frame)
 })

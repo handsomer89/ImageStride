@@ -39,6 +39,13 @@ export function previewGuard(input: ImageData, guard: GuardEdit, background?: Ba
   return current
 }
 
+// A pure manual pass has no tracked/moved portrait coverage. The same
+// sampler is valid on independently restored rows of the original plate.
+export function manualWarpSampler(input: ImageData, guard?: GuardEdit, background?: BackgroundEdit) {
+  return guard?.enabled && guard.strength > 0 && guard.manual
+    ? imagePasses(input, guard, false, background).manual : undefined
+}
+
 /** Preserve the original deformation fields. Separate the movement of the
  * foreground from that of the background at the inverse sampling stage. */
 export function reshape(

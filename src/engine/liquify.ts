@@ -1,3 +1,5 @@
+import { sameEdit } from '../core/equality.ts'
+
 /** 起点和位移分别以完整画布宽、高为单位，半径以画布宽度为单位。 */
 export type Warp = { x: number; y: number; dx: number; dy: number; r: number }
 type Stamp = Warp & { radius2: number; shift2: number }
@@ -65,11 +67,70 @@ export function liquify(source: ImageData, warps: Warp[], resample = sample): Im
   return output
 }
 
+const fieldTile = 32
+
+// The inverse field visits newly appended stamps first. An output coordinate
+// outside all their circles is therefore unchanged, even when older strokes
+// subsequently trace across those circles. Align to the original row tiles
+// so the spatial culling and sampling arithmetic remain identical.
+export function appendedWarpRows(width: number, height: number, previous: Warp[], next: Warp[], rows = fieldTile) {
+  if (previous.length > next.length || !previous.every((p, i) => {
+    const q = next[i]
+    return p.x === q.x && p.y === q.y && p.dx === q.dx && p.dy === q.dy && p.r === q.r
+  })) return
+  let first = height, end = 0
+  for (const stamp of stamps(width, height, next.slice(previous.length))) {
+    first = Math.min(first, Math.floor((stamp.y - stamp.r) / rows) * rows)
+    end = Math.max(end, Math.ceil((stamp.y + stamp.r) / rows) * rows)
+  }
+  return end > first ? [Math.max(0, first), Math.min(height, end)] as const : [0, 0] as const
+}
+
+// Owned only by a private draft worker. The published bitmap is a snapshot;
+// the cache is never transferred or handed to downstream in-place edits.
+export function previewLiquify() {
+  let source: ImageData | undefined, output: ImageData | undefined, previous: Warp[] = [], state: unknown
+  function clear() { source = output = undefined; previous = []; state = undefined }
+  return {
+    clear,
+    // The first ordinary render already owns a correct frame. If a memory
+    // sample is available, retain it rather than calculating it a second time.
+    remember(input: ImageData, warps: Warp[], frame: ImageData, key?: unknown) {
+      if (frame === input) { clear(); return }
+      source = input
+      output = frame
+      previous = warps.map(stroke => ({ ...stroke }))
+      state = key
+    },
+    render(input: ImageData, warps: Warp[], resample = sample, key?: unknown) {
+      const { width, height } = input
+      const dirty = source === input && output && sameEdit(state, key) ? appendedWarpRows(width, height, previous, warps) : undefined
+      if (!dirty) {
+        const frame = liquify(input, warps, resample)
+        if (frame === input) { clear(); return frame }
+        source = input
+        output = frame
+      } else if (dirty[1] > dirty[0]) {
+        const first = dirty[0] * width * 4, end = dirty[1] * width * 4
+        // Reset the overwritten rows to the unwarped source, then replay
+        // every relevant stroke. Never sample from the cached deformation.
+        output!.data.set(input.data.subarray(first, end), first)
+        warpField(width, height, warps)?.(dirty[0], dirty[1], (pixel, x, y) =>
+          resample(input, output!.data, pixel * 4, x, y))
+      }
+      previous = warps.map(stroke => ({ ...stroke }))
+      state = key
+      return output!
+    },
+    get bytes() { return output?.data.byteLength ?? 0 },
+  }
+}
+
 // Trace the same inverse field for packed RGB16 stripes and legacy RGBA.
 export function warpField(width: number, height: number, warps: Warp[]) {
   const strokes = stamps(width, height, warps).reverse()
   if (!strokes.length) return
-  const tile = 32
+  const tile = fieldTile
   const active: Stamp[] = []
   return (start: number, end: number, resample: (pixel: number, sx: number, sy: number) => void) => {
     for (let ty = start; ty < end; ty += tile) {
