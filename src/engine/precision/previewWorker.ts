@@ -96,7 +96,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     // A gesture on the stable grid shares its committed slot, including on release.
     const slot = input === stable ? 0 : 1
     if (!slot) skin[1] = {}
-    if (hardware) session ??= createGpuSession()
+    if (hardware) session ??= createGpuSession(stable)
     else if (session) {
       session.dispose()
       session = undefined

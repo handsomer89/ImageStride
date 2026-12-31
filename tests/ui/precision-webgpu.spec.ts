@@ -312,6 +312,69 @@ test('WebGPU · Luma keeps one uploaded table until knots, allocation or layout 
   expect(uploads).toEqual([1, 1, 2, 3, 4])
 })
 
+test('WebGPU workspace · only a stable preview can reuse the last RGB16 source tile', async ({ page }) => {
+  const writes = await page.evaluate(async allowSoftware => {
+    const { createGpuSession, blank, renderWebGpu } = window.precisionTest
+    const original = GPUQueue.prototype.writeBuffer
+    const bytes: number[] = []
+    GPUQueue.prototype.writeBuffer = function (...args) {
+      if (args[2] instanceof Uint16Array) bytes.push(args[2].byteLength)
+      return original.apply(this, args)
+    }
+    async function check(width: number) {
+      const stable: LinearSurface = {
+        width, height: 9, scale: 1, protect: true,
+        data: Uint16Array.from({ length: width * 9 * 3 }, (_, i) => i * 1301),
+      }
+      const session = createGpuSession(stable)
+      const reference = createGpuSession()
+      const edit = blank()
+      const uploads: number[][] = []
+      async function render(input = stable, edge = 0) {
+        const expected = await renderWebGpu(input, edit, edge, { session: reference, allowSoftware })
+        bytes.length = 0
+        const result = await renderWebGpu(input, edit, edge, { session, allowSoftware })
+        if ('reason' in result || 'reason' in expected) throw Error('Unexpected CPU fallback')
+        if (result.image.width !== expected.image.width || result.image.height !== expected.image.height ||
+          !result.image.data.every((v, i) => v === expected.image.data[i])) throw Error('Stale RGB16 tile')
+        uploads.push(bytes.slice())
+      }
+      try {
+        await render()
+        edit.values.exposure = -.7
+        await render()
+        edit.values.temp = 14
+        await render()
+        await render({ ...stable, data: stable.data.slice().reverse() })
+        await render()
+        edit.mirror = true
+        await render()
+        edit.rotation = 1
+        await render()
+        await render()
+        edit.crop = { x: .1, y: .1, w: .7, h: .7 }
+        await render(stable, 131)
+        edit.crop = null
+        await render()
+        return uploads
+      } finally {
+        session.dispose()
+        reference.dispose()
+      }
+    }
+    try {
+      return [await check(41), await check(1541)]
+    } finally {
+      GPUQueue.prototype.writeBuffer = original
+    }
+  }, software)
+  expect(writes[0].map(frame => frame.length)).toEqual([1, 0, 0, 1, 1, 1, 1, 0, 1, 1])
+  expect(writes[1].map(frame => frame.length)).toEqual([2, 1, 1, 2, 2, 2, 2, 1, 1, 2])
+  const [first, last] = writes[1][0]
+  expect(first).toBeGreaterThan(last)
+  expect(writes[1].slice(1, 3)).toEqual([[first], [last]])
+})
+
 test('WebGPU workspace · reuse, resized crops, software policy, loss and memory errors', async ({ page }) => {
   const report = await page.evaluate(async allowSoftware => {
     const { createGpuSession, renderWebGpu, renderCpu, blank } = window.precisionTest
