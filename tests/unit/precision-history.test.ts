@@ -5,6 +5,7 @@ import test from 'node:test'
 import { compileFunction } from 'node:vm'
 import ts from 'typescript'
 import { blank, type Edit, type Photo } from '../../src/core/model.ts'
+import { rasters } from '../../src/engine/rasterBudget.ts'
 import { effectBudget } from '../../src/engine/previewMemory.ts'
 import { RecentRaw, recentRawBudget } from '../../src/engine/precision/recent.ts'
 import { displayDemand, workingEdge } from '../../src/engine/displayDemand.ts'
@@ -27,6 +28,7 @@ test('同一稳定网格撤销重做直接复用画布，草稿、不同设备�
   const budget = { memory, edge: 2048, draft: 512, cache: true }
   const sensor = { data: new ArrayBuffer(6) }
   const rendered: number[] = []
+  let backend: import('../../src/engine/precision/pipeline.ts').PrecisionBackend = { kind: 'cpu', reason: 'disabled' }
   let reads = 0, parked = 0, trimmed = 0, edge = 0, deny = false
   class Worker {
     onmessage!: (event: object) => void
@@ -38,7 +40,7 @@ test('同一稳定网格撤销重做直接复用画布，草稿、不同设备�
       } else if (job.edit) {
         rendered.push(job.edit.values.exposure)
         const bitmap = { width: job.draft ? 512 : edge, height: 1000, close() {} }
-        this.onmessage({ data: { original: job.base ? bitmap : undefined, edited: bitmap, backend: { kind: 'cpu' } } })
+        this.onmessage({ data: { original: job.base ? bitmap : undefined, edited: bitmap, backend } })
       }
     }
     terminate() {}
@@ -101,6 +103,22 @@ test('同一稳定网格撤销重做直接复用画布，草稿、不同设备�
     assert.ok(history.undoBytes > allowance)
     await show(a, false, true)
     assert.deepEqual(rendered, [0, 0.5, 1, 0.5, 0, 0.5, 0])
+    backend = { kind: 'webgpu', adapter: 'A', intermediate: 'buffer' }
+    const gpu = await show(b, false, true)
+    backend = { ...backend, adapter: 'B' }
+    await show(c, false, true)
+    const other = await show(b, false, true)
+    assert.notEqual(other, gpu, '更换适配器不能复用原设备画布')
+    backend = { kind: 'cpu', reason: 'device' }
+    await show(c, true, true)
+    await show(c, false, true)
+    assert.notEqual(await show(b, false, true), other, '设备丢失后不能复用 GPU 撤销帧')
+    backend = { kind: 'webgpu', adapter: 'B', intermediate: 'buffer' }
+    const beforeLoss = await show(a, false, true)
+    await show(b, false, true)
+    backend = { kind: 'cpu', reason: 'device' }
+    ws.render(c, false, true)
+    assert.notEqual(await show(a, false, true), beforeLoss, '被抢占的任务报告设备丢失也必须重算')
     ws.dispose()
     assert.equal(parked, 0)
 
@@ -108,9 +126,15 @@ test('同一稳定网格撤销重做直接复用画布，草稿、不同设备�
     const park = () => history.store('raw', { revision: 'r', source: sensor, display: { edge: 2048, bytes: 6,
       frame: { edit: a, processed: first, original: first, draft: false, hardware: false },
       proxy: { ready: Promise.resolve({ stable: { data: new Uint16Array(3) } }) } } }, 6)
+    const spare = rasters.spare(memory)
     park()
+    ws = open(1600)
+    assert.equal(rasters.spare(memory), spare - 12, '校验修订期间继续计入底片和工作图')
+    ws.dispose(history)
+    assert.equal(rasters.spare(memory), spare - 12, '取消切入仅归还一份缓存')
     ws = open(3200)
     assert.equal((await show(a)).width, 3200)
+    assert.equal(rasters.spare(memory), spare)
     ws.dispose()
     park()
     deny = true

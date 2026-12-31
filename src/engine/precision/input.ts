@@ -251,8 +251,10 @@ export function hasResident(photo: Photo) {
 
 // A speculative colour-only read would evict the previous native denoise
 // in openInput. Leave that result available for a quick undo/redo instead.
-export function canRefineColor(photo: Photo) {
-  return hasResident(photo) && !current?.noise.bytes
+export function canRefineColor(photo: Photo, allowLoan = false) {
+  // An outstanding loan may schedule a retry, never a read or a restore.
+  return !current?.noise.bytes && (hasResident(photo) ||
+    (allowLoan && !!current?.unpin && !current.source && canReadDetail(photo)))
 }
 
 // On cameras without a small index, use the linear decode itself to build

@@ -100,7 +100,8 @@ async function draw(photo: Photo, canvas: HTMLCanvasElement, controller: AbortCo
   if (document.hidden || !document.hasFocus() || document.querySelector('dialog[open]') || fullSize.busy())
     return 'defer'
   const edge = fitColorEdge(photo, canvas)
-  if (!edge || !canRefineColor(photo)) return
+  if (!edge) return
+  if (!canRefineColor(photo)) return canRefineColor(photo, true) ? 'defer' : undefined
   const current = residentRevision(photo)
   const { memory, cache } = await budgetFor(photo)
   const pixels = photo.width * photo.height
@@ -131,7 +132,7 @@ async function draw(photo: Photo, canvas: HTMLCanvasElement, controller: AbortCo
 
 export function refineFitColor(photo: Photo, canvas: HTMLCanvasElement, surface: FitSurface, gpu?: boolean) {
   if (canvas.dataset.colorFit || !fitColorCandidate(photo) || limitsDetail(desktop) ||
-      !canRefineColor(photo) || precisionRoute(photo) !== 'auto') return
+      !canRefineColor(photo, true) || precisionRoute(photo) !== 'auto') return
   const listeners = new AbortController()
   let timer = 0, running: AbortController | undefined
   const pause = () => {

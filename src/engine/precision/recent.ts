@@ -81,12 +81,13 @@ export class RecentRaw<T extends { source?: { data: ArrayBuffer }; returning?: R
       } else if (!entry.bytes) this.drop(key)
     } }
   }
-  take(key: string) {
+  take(key: string, handoff?: (unpin: () => void) => void) {
     const entry = this.entries.get(key)
     if (!entry) return
     this.entries.delete(key)
     this.used -= entry.bytes
-    entry.unpin()
+    if (handoff) handoff(entry.unpin)
+    else entry.unpin()
     return entry.value
   }
   private drop(key: string) {

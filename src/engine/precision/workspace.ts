@@ -165,7 +165,8 @@ export class PrecisionWorkspace {
     this.onFrame = onFrame
     this.onError = onError
     this.key = sourceKey(photo)
-    this.pending = recent.take(this.key)
+    // Keep the existing reservation while revision and worker handoff await.
+    this.pending = recent.take(this.key, unpin => { this.releaseProxy = unpin })
     const warm = this.pending?.display && (!this.pending.source || fitDemand <= this.pending.display.edge)
     void fullSize.run(this.controller.signal, () => this.open(photo, recent, fitDemand, onRead),
       warm ? 0 : photo.width * photo.height * 48).catch(error => this.failed(error))
@@ -246,6 +247,7 @@ export class PrecisionWorkspace {
     }
     this.pending = undefined
     this.proxyBytes = this.paused?.stable.data.byteLength ?? proxySize(width, height, this.edge)
+    const releasePending = this.releaseProxy
     this.releaseProxy = rasters.retain(this.proxyBytes * 2)
     if (this.paused?.denoised) this.releaseNoise = rasters.retain(this.paused.denoised.input.data.byteLength)
     if (photo.raw && revision) {
@@ -255,6 +257,7 @@ export class PrecisionWorkspace {
         this.tryFit()
       })
     }
+    releasePending?.()
     this.ready = true
     this.flush()
   }
@@ -424,7 +427,15 @@ export class PrecisionWorkspace {
       const index = this.frames.findIndex(item => item.edit.has(frame.edit))
       if (index >= 0) this.frames.splice(index, 1)[0].release()
     }
-    if (!last || frame.original !== last.original || frame.hardware !== last.hardware ||
+    // Small drafts can deliberately run on CPU. Compare committed grids
+    // across a gesture so a device loss cannot replay an old GPU canvas.
+    const prior = last?.draft ? this.frames.at(-1) : last
+    const backend = frame.backend
+    const changed = !frame.draft && prior && (prior.processed.width !== frame.processed.width ||
+      prior.processed.height !== frame.processed.height || prior.backend?.kind !== backend?.kind ||
+      (prior.backend?.kind === 'webgpu' && backend?.kind === 'webgpu' &&
+        (prior.backend.adapter !== backend.adapter || prior.backend.intermediate !== backend.intermediate)))
+    if (!last || changed || frame.original !== last.original || frame.hardware !== last.hardware ||
         frame.adapter !== last.adapter || frame.edit.develop?.neural || last.edit.develop?.neural) {
       this.trimFrames(0)
     } else if (!last.draft && last.processed !== frame.processed) {
@@ -480,6 +491,11 @@ export class PrecisionWorkspace {
         this.releaseNoise = undefined
       }
       if (this.controller.signal.aborted || current.cancelled || (this.next && !this.next.draft)) {
+        // A superseded reply can still report that the GPU session died.
+        if (backend?.kind === 'cpu' && backend.reason === 'device' && last?.backend?.kind === 'webgpu') {
+          this.trimFrames(0)
+          this.last = undefined
+        }
         original?.close()
         edited.close()
         this.flush()

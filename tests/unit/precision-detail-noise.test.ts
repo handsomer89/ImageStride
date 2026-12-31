@@ -118,6 +118,11 @@ test('自动高清改对比度复用未调色 AI 像素。模型、强度、设�
     }
   }
   try {
+    const loan = resident.borrow()!
+    assert.equal(input.canRefineColor(photo), false)
+    assert.equal(input.canRefineColor(photo, true), true, '借出时只允许排队重试')
+    assert.equal(input.canRefineColor({ ...photo, id: 'other' }, true), false)
+    loan.restore(loan.source)
     assert.equal(input.canRefineColor(photo), true)
     assert.deepEqual(await run(), { neural: 60, contrast: 0, pixel: 123 })
     assert.equal(input.canRefineColor(photo), false)
@@ -141,6 +146,7 @@ test('自动高清改对比度复用未调色 AI 像素。模型、强度、设�
     revision = 'replaced'
     await assert.rejects(run(), /当前资源不足/)
     assert.equal(input.hasResident(photo), false)
+    assert.equal(input.canRefineColor(photo, true), false)
     assert.equal(data[0], 123)
   } finally {
     resident.release()

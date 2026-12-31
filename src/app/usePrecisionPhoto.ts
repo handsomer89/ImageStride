@@ -46,7 +46,7 @@ export function usePrecisionPhoto(
   // Hold the neutral display only, not a second sensor frame, across a
   // highlight/FBDD switch. A different photo or orientation cannot use it.
   const neutral = useRef<{ id: string; canvas: HTMLCanvasElement } | undefined>(undefined)
-  const orientation = JSON.stringify([photo?.id, edit.rotation, edit.mirror, reload])
+  const orientation = JSON.stringify([photo?.id, edit.rotation, edit.mirror, reload, project])
   useLayoutEffect(() => recent.select(active ? source : undefined), [recent, source, active])
   useEffect(() => {
     setFailed(undefined)
