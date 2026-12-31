@@ -7,6 +7,7 @@ declare global {
   interface Window {
     inspectTest: typeof import('../fixtures/precision-inspection')
     memoryReads: number
+    stallFitRead?: boolean
     fitBudgetReads: number
     fitFreeGiB: number
     returnedFrames: ImageBitmap[]
@@ -34,7 +35,7 @@ test.beforeAll(async () => {
 })
 
 const url = 'https://imagestride.invalid/'
-async function open(page: Page, mode: Parameters<Window['inspectTest']['mount']>[0], revision = 'cached') {
+async function open(page: Page, mode: Parameters<Window['inspectTest']['mount']>[0] | 'output', revision = 'cached') {
   const reads: string[] = []
   await page.route(url, route => route.fulfill({ contentType: 'text/html',
     body: '<!doctype html><body style="height:100vh;margin:0">' }))
@@ -53,6 +54,7 @@ async function open(page: Page, mode: Parameters<Window['inspectTest']['mount']>
     window.returnedFrames = []
     Object.assign(window, { imageStride: { compact: false, async previewMemory() {
       window.memoryReads++
+      if (window.stallFitRead) return new Promise<never>(() => {})
       // Test the bounded region cache independently of the idle full frame.
       return { ramGiB: 16, availableGiB: window.fitFreeGiB ?? 6 }
     } } })
@@ -66,6 +68,10 @@ async function open(page: Page, mode: Parameters<Window['inspectTest']['mount']>
   })
   await page.addStyleTag({ content: style })
   await page.addScriptTag({ content: script })
+  if (mode === 'output') {
+    await page.evaluate(() => window.inspectTest.mountOutput())
+    return reads
+  }
   await page.evaluate(mode => window.inspectTest.mount(mode), mode)
   if (mode !== 'color') await page.getByRole('button', { name: '100%', exact: true }).click()
   return reads
@@ -419,3 +425,46 @@ test('A slow but current file revision preserves calibrated fit before the first
   resume()
   await expect.poll(() => readFit(page)).toEqual([1024, 672, 188])
 })
+
+test('an opaque PNG export updates fit and histogram in linear light without decoding a source', async ({ page }) => {
+  const reads = await open(page, 'output')
+  await expect.poll(() => page.evaluate(() => window.inspectTest.offerFrame(true))).toBe(true)
+  await page.evaluate(() => window.inspectTest.deliver())
+  expect(await readFit(page)).toEqual([1024, 672, 255])
+  await page.evaluate(async () => { await window.inspectTest.offerFrame(); await window.inspectTest.deliver() })
+  expect(await readFit(page)).toEqual([1024, 672, 188])
+  expect(await page.evaluate(() => window.inspectTest.statistic())).toEqual([1024, 672, 188])
+  await page.evaluate(() => window.inspectTest.change('edit'))
+  await expect.poll(() => readFit(page)).toEqual([1024, 672, 255])
+  expect(await page.evaluate(() => window.inspectTest.statistic())).toBeNull()
+  expect(reads).toEqual([])
+})
+
+test('PNG output cancellation releases a reader stalled in the memory check', async ({ page }) => {
+  await open(page, 'output')
+  await expect.poll(() => page.evaluate(() => window.inspectTest.offerFrame(true))).toBe(true)
+  await page.evaluate(() => window.inspectTest.deliver())
+  await page.evaluate(() => { window.stallFitRead = true; window.memoryReads = 0 })
+  const pending = page.evaluate(() => window.inspectTest.offerFrame())
+  await expect.poll(() => page.evaluate(() => window.memoryReads)).toBeGreaterThan(0)
+  await page.evaluate(() => window.inspectTest.cancelDelivery())
+  expect(await pending).toBe(true)
+  await page.evaluate(() => window.inspectTest.deliver())
+  expect(await readFit(page)).toEqual([1024, 672, 255])
+})
+
+for (const failure of ['cancel', 'edit', 'revision', 'budget', 'failed write'] as const)
+  test('PNG output does not replace the display on ' + failure, async ({ page }) => {
+    await open(page, 'output')
+    if (failure === 'budget') await page.evaluate(() => { window.fitFreeGiB = 0.3 })
+    await expect.poll(() => page.evaluate(() => window.inspectTest.offerFrame())).toBe(true)
+    if (failure === 'cancel') await page.evaluate(() => window.inspectTest.cancelDelivery())
+    if (failure === 'revision') await page.route(url + 'linear-revision/grid', route => route.fulfill({ body: 'changed' }))
+    if (failure === 'edit') {
+      await page.evaluate(() => window.inspectTest.change('edit'))
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    }
+    await page.evaluate(written => window.inspectTest.deliver(written), failure !== 'failed write')
+    expect(await readFit(page)).toEqual([1024, 672, 255])
+    expect(await page.evaluate(() => window.inspectTest.statistic())).toBeNull()
+  })

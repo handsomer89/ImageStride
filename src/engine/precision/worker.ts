@@ -7,6 +7,7 @@ import type { Edit } from '../../core/model.ts'
 import { fromRawFrame, type RawLinearFrame, type Rgb16 } from './surface.ts'
 import { readPng16 } from './png.ts'
 import { renderPrecision } from './pipeline.ts'
+import { makeProxy } from './proxy.ts'
 import { displayCanvas } from './display.ts'
 import { embedJpegSrgb, encodeRgb16 } from './encode.ts'
 
@@ -22,6 +23,7 @@ export type Job = {
   background?: Blob
   noise?: NoiseLink
 }
+export type Display = { display: true; edge?: number }
 export type Compression = { format: 'image/png' | 'image/jpeg' | 'image/tiff'; quality: number }
 
 // One worker per active output frame. Keep only the packed RGB16 result for
@@ -59,7 +61,7 @@ async function compress({ format, quality }: Compression) {
   return encodeRgb16(output, format === 'image/png' ? 'png' : 'tiff')
 }
 
-self.onmessage = async ({ data }: { data: Job | LayerPatch | Compression | { display: true } }) => {
+self.onmessage = async ({ data }: { data: Job | LayerPatch | Compression | Display }) => {
   const original = 'source' in data && data.returnInput && !(data.source instanceof Blob) ? data.source : undefined
   try {
     if ('patch' in data) {
@@ -68,7 +70,9 @@ self.onmessage = async ({ data }: { data: Job | LayerPatch | Compression | { dis
       self.postMessage({ result: true })
     } else if ('display' in data) {
       if (!output) throw Error('高精度像素格式无效')
-      const result = displayCanvas(output).transferToImageBitmap()
+      // This is the final, output-referred image, including layer patches.
+      const image = data.edge ? makeProxy({ ...output, scale: 1, transfer: 'srgb' }, data.edge) : output
+      const result = displayCanvas(image).transferToImageBitmap()
       self.postMessage({ result }, { transfer: [result] })
     } else if ('source' in data) {
       const { result, denoised } = await prepare(data)

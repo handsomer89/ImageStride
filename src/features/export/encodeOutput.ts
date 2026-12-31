@@ -42,8 +42,9 @@ export type EncodedPhoto = {
   quality?: number
   warnings?: string[]
 }
+export type OutputRaster = HTMLCanvasElement | (Omit<PrecisionFrame, 'display'> & Partial<Pick<PrecisionFrame, 'display'>>)
 type Frame = {
-  raster: HTMLCanvasElement | Omit<PrecisionFrame, 'display'>
+  raster: OutputRaster
   // Keep the resolved edit for a possible codec retry. Never pin the analysis canvas.
   prepared: Pick<PreparedPhoto, 'photo' | 'warnings'>
   fallback?: string
@@ -226,6 +227,7 @@ export class OutputEncoder {
     signal: AbortSignal,
     report: Progress,
     trial = false,
+    inspect?: (raster: OutputRaster) => Promise<void>,
   ): Promise<EncodedPhoto> {
     signal.throwIfAborted()
     const { photo, format } = request
@@ -249,9 +251,18 @@ export class OutputEncoder {
     if (retained) this.frame = undefined // transfer ownership without terminating its worker
     if (trial || retained || this.frame?.photo === photo || this.proof?.photo === photo) this.clear()
     const finish = async (frame: Frame) => {
+      let reading: Promise<void> | undefined
       try {
         const value = await encodeFrame(frame, request, signal, report)
         signal.throwIfAborted()
+        // A failed display pass must never turn a successful high-depth
+        // encode into a second render on the ordinary path.
+        if (inspect && !trial && !retained && !frame.fallback && !request.look && !request.detail &&
+            !request.maxEdge && format === 'image/png') {
+          // Let the file write proceed immediately. Only the optional reader
+          // extends the raster lifetime, never a second render or encoding.
+          reading = Promise.resolve().then(() => inspect(frame.raster)).catch(() => {})
+        }
         if (trial) {
           this.frame = { photo, key: frameKey, value: frame }
           this.proof = { photo, key, value }
@@ -264,7 +275,8 @@ export class OutputEncoder {
         }
         throw error
       } finally {
-        if (this.frame?.value !== frame) releaseFrame(frame)
+        if (reading) void reading.then(() => releaseFrame(frame))
+        else if (this.frame?.value !== frame) releaseFrame(frame)
       }
     }
     if (retained && !('encode' in retained.raster)) return finish(retained)

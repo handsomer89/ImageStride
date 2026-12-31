@@ -1,4 +1,5 @@
 import { slices, writeBlob } from './writeBlob'
+import type { OutputFit } from '../editor/outputFit'
 import { prepareOutput } from '../../engine/precision/client'
 import { exportResidentRevision, revisionOf } from '../../engine/precision/input'
 import { exportController } from '../../platform/storage'
@@ -78,6 +79,7 @@ type Props = {
   projectName: string
   onTask: (task: ExportTask | null) => void
   onMinimize: () => void
+  outputFit?: OutputFit
   render: RenderPhoto
   previewSource?: (photo: Photo, decoded?: HTMLCanvasElement, signal?: AbortSignal) => Promise<HTMLCanvasElement>
   onModels?: (id: ModelId) => void
@@ -150,6 +152,7 @@ function download(blob: Blob, name: string) {
 
 export default function ExportDialog({
   items: selection,
+  outputFit,
   presets,
   accelerated,
   foreground = false,
@@ -598,6 +601,7 @@ export default function ExportDialog({
         await new Promise((resolve) => setTimeout(resolve, 0))
         if (signal.aborted) break
         let blob: Blob | undefined
+        const display = !background && count === 1 ? outputFit?.begin(request, signal) : undefined
         try {
           // A cached size trial can outlive its removable drive. Never export
           // a missing original from a previously encoded preview.
@@ -607,7 +611,7 @@ export default function ExportDialog({
           const file = await encoder.prepare(request, render, signal, (stage, ratio) => {
             advance(ratio)
             networkStage(tr(stage) + ' · ')
-          })
+          }, false, display?.inspect)
           ahead.current?.consumed()
           if (signal.aborted) break
           blob = file.blob
@@ -643,6 +647,8 @@ export default function ExportDialog({
           blob = undefined
           const reason = err instanceof Error ? err.message : '处理失败'
           errors.set(id, reason.replace(/^Error invoking remote method .*?: Error: /, ''))
+        } finally {
+          void display?.complete(saved.has(id)).catch(() => {})
         }
         if (zip) {
           try {

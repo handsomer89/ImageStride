@@ -9,7 +9,7 @@ import { denoiseKey } from '../develop/settings'
 import { fitsDetailNoise } from './detailNoise'
 import { checkNoiseModel, connectNoise } from './noiseBridge'
 import PrecisionWorker from './worker?worker&inline'
-import type { Job, Compression } from './worker'
+import type { Job, Compression, Display } from './worker'
 import type { Crop, Photo } from '../../core/model'
 import { pointwise } from '../pointwise'
 import type { PrecisionBackend } from './pipeline'
@@ -26,7 +26,7 @@ export type PrecisionFrame = {
   height: number
   backend: PrecisionBackend
   encode: (format: Compression['format'], quality: number, signal: AbortSignal) => Promise<Blob>
-  display: (signal: AbortSignal) => Promise<ImageBitmap>
+  display: (signal: AbortSignal, edge?: number) => Promise<ImageBitmap>
   release: () => void
 }
 
@@ -90,7 +90,7 @@ export function preparePrecision(
         throw error
       }
       const release = () => worker.terminate()
-      function send<T>(data: Job | LayerPatch | Compression | { display: true }, signal: AbortSignal): Promise<T> {
+      function send<T>(data: Job | LayerPatch | Compression | Display, signal: AbortSignal): Promise<T> {
         let teardown: () => void = () => {}
         return new Promise<T>((resolve, reject) => {
           signal.throwIfAborted()
@@ -142,7 +142,7 @@ export function preparePrecision(
         const unpin = rasters.retain(info.width * info.height * 6)
         return {
           ...info, release: () => { release(); unpin() },
-          display: (nextSignal) => send<ImageBitmap>({ display: true }, nextSignal),
+          display: (nextSignal, edge) => send<ImageBitmap>({ display: true, edge }, nextSignal),
           encode: (format, quality, nextSignal) => send<Blob>({ format, quality }, nextSignal),
         }
       } catch (error) {

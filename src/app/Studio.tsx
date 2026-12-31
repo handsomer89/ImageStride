@@ -4,6 +4,7 @@ import { useEffect, useState, useRef, useMemo, useLayoutEffect } from 'react'
 import { useLookApplication } from './useLookApplication'
 import PanelRail from '../features/editor/PanelRail'
 import { Help, Popup } from './Help'
+import { useOutputFit } from '../features/editor/outputFit'
 import { usePhoto, type Comparison } from './usePhoto'
 import DevelopFolds from '../features/develop/DevelopFolds'
 import DevelopPanel from '../features/develop/DevelopPanel'
@@ -267,6 +268,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const [reportedFit, setFitHistogram] = useState<HTMLCanvasElement>()
   const fitHistogram = reportedFit?.width && reportedFit.height ? reportedFit : undefined
   const [reload, setReload] = useState(0)
+  const outputFit = useOutputFit(current, reload, setFitHistogram)
   const [comparison, setComparison] = useState<Comparison>(null)
   function compare(which: Comparison, active: boolean) {
     setMode(active ? 'compare' : 'single')
@@ -1698,6 +1700,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     onFit={onFit}
                     fitGpu={fitGpu}
                     onFitHistogram={setFitHistogram}
+                    outputFit={!draft && preview === current.edit && !precisionPending && !precisionFailed &&
+                      !overlay && !comparing && !notice && !home && !s.importing ? outputFit : undefined}
                     key={current.id}
                     original={before ?? original}
                     edited={processed}
@@ -2387,6 +2391,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       )}
       {(modal === 'export' || exportTask) && (
         <ExportDialog
+          outputFit={outputFit}
           items={batch}
           activeId={current?.id}
           foreground={!!(draft || dragging || panelBusy || busy.current || autoGuard.pending || precisionPending ||

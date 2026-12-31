@@ -298,3 +298,48 @@ test('automatic export respects the actual output size over a stored enlargement
   }, signal, noop)
   assert.equal(doubled.fallback, '放大 2 倍')
 })
+
+test('only a fresh full PNG may inspect the finished raster, independent of codec success', async () => {
+  const calls: string[] = []
+  const input = { ...request, precision: undefined, photo: { ...photo, precisionSource: 'png16' as const } }
+  const encoder = new OutputEncoder(async () => ({
+    width: 2, height: 5, backend: { kind: 'cpu', reason: 'software' },
+    encode: async type => { calls.push('encode'); return new Blob(['pixels'], { type }) },
+    release: () => { calls.push('release') },
+  }))
+  const inspect = async () => { calls.push('inspect'); throw Error('optional readback failed') }
+  const file = await encoder.prepare(input, neverCanvas, signal, noop, false, inspect)
+  assert.equal(await file.blob.text(), 'pixels')
+  assert.equal(file.fallback, undefined)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(calls.splice(0), ['encode', 'inspect', 'release'])
+  for (const item of [
+    { ...input, maxEdge: 4 },
+    { ...input, format: 'image/jpeg' as const },
+    { ...input, look: { key: 'temporary', prepare: async () => ({ photo: input.photo }) } },
+  ]) {
+    await encoder.prepare(item, neverCanvas, signal, noop, false, inspect)
+    assert.deepEqual(calls.splice(0), ['encode', 'release'])
+  }
+  await encoder.prepare(input, neverCanvas, signal, noop, true, inspect)
+  encoder.clear()
+  assert.deepEqual(calls, ['encode', 'release'])
+})
+
+test('file delivery can start while the output reader owns the finished PNG raster', async () => {
+  let released = 0
+  const encoder = new OutputEncoder(async () => ({
+    width: 2, height: 5, backend: { kind: 'cpu', reason: 'software' },
+    encode: async type => new Blob(['ready'], { type }),
+    release: () => { released++ },
+  }))
+  let resume!: () => void
+  const gate = new Promise<void>(resolve => { resume = resolve })
+  const file = await encoder.prepare(request, neverCanvas, signal, noop, false, () => gate)
+  assert.equal(await file.blob.text(), 'ready')
+  assert.equal(released, 0)
+  encoder.clear()
+  resume()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(released, 1)
+})

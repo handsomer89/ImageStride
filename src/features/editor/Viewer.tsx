@@ -19,6 +19,7 @@ import { layerPoint } from '../../engine/layerGeometry'
 import { decodeVariant } from '../../engine/develop/settings'
 import { useOriginalPatch, usePixelInspection } from './usePixelInspection'
 import { fitColorCandidate, fitColorEdge } from './previewQuality'
+import type { OutputFit } from './outputFit'
 import { fitSurface, refineFitColor, type FitSurface } from './fitColor'
 import { originalWindow, visiblePixels } from './pixelWindow'
 import PixelTile from './PixelTile'
@@ -32,6 +33,7 @@ type ViewerProps = {
   portraitDraft?: Photo['edit']
   displayEdge?: { current: number }
   onFit?: (edge: number, controller: AbortController) => void
+  outputFit?: OutputFit
   onFitHistogram?: (image?: HTMLCanvasElement) => void
   fitGpu?: boolean
   precisionStatus?: string
@@ -118,6 +120,7 @@ function Preview({
   layers,
   fitPhoto,
   surface,
+  outputFit,
   atFit,
   fitGpu,
 }: {
@@ -127,6 +130,7 @@ function Preview({
   layers?: Layer[]
   fitPhoto?: Photo
   surface?: FitSurface
+  outputFit?: OutputFit
   atFit: boolean
   fitGpu?: boolean
 }) {
@@ -154,7 +158,8 @@ function Preview({
         .drawImage(image, x * iw, y * ih, w * iw, h * ih, 0, 0, canvas.width, canvas.height)
       if (layers?.length) renderLayers(canvas, layers, crop)
     })
-  }, [image, x, y, w, h, revision, layers, surface])
+  }, [image, x, y, w, h, revision, layers, surface, outputFit])
+  useLayoutEffect(() => outputFit?.bind(ref.current!), [image, revision, layers, outputFit])
   useLayoutEffect(() => {
     const canvas = ref.current!
     return () => surface?.park(canvas)
@@ -609,6 +614,8 @@ function Workspace(props: ViewerProps) {
               <Preview
                 image={image}
                 surface={surface}
+                outputFit={primary && tool === 'hand' && !painting && !useOriginal && !props.pin &&
+                  !props.alternative && mode === 'single' && atFit && ratio > 0 ? props.outputFit : undefined}
                 atFit={atFit}
                 fitGpu={props.fitGpu}
                 fitPhoto={primary && !useOriginal && props.onFit && view.zoom === 1 && !view.physical &&

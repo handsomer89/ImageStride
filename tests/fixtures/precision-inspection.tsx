@@ -5,6 +5,7 @@ import { blank, type Photo } from '../../src/core/model'
 import { setHardware } from '../../src/engine/render'
 import { fullSize } from '../../src/engine/fullSize'
 import { hasResident, rememberRaw } from '../../src/engine/precision/input'
+import { useOutputFit, type OutputFit } from '../../src/features/editor/outputFit'
 import Viewer from '../../src/features/editor/Viewer'
 
 const root = createRoot(document.body)
@@ -87,4 +88,46 @@ export function measure(tile: HTMLCanvasElement) {
     }
   }
   return { x, y, error }
+}
+
+let fit: OutputFit | undefined
+let delivery: ReturnType<OutputFit['begin']> | undefined
+const parent = new AbortController()
+export function cancelDelivery() { parent.abort() }
+export function mountOutput() {
+  const edit = blank()
+  edit.values.exposure = 1
+  photo = { id: 'grid', name: 'grid.png', width: 2048, height: 1344, thumb: '', exported: false, edit }
+  const image = document.createElement('canvas')
+  image.width = 1024
+  image.height = 672
+  const ctx = image.getContext('2d')!
+  ctx.fillStyle = 'white'
+  ctx.fillRect(0, 0, 1024, 672)
+  const noop = () => {}
+  function Display() {
+    fit = useOutputFit(photo, revision, onFitHistogram)
+    return <Viewer width={photo.width} height={photo.height} original={image} edited={image} outputFit={fit}
+      crop={null} filename={photo.name} mode="single" tool="hand" showOriginal={false} onWarp={noop}
+      onCrop={noop} onCancel={noop} onHeal={noop} onPickReference={noop} revision={revision} />
+  }
+  draw = () => root.render(<Display />)
+  draw()
+}
+export async function offerFrame(partial = false) {
+  delivery = fit?.begin({ photo, maxEdge: 0, format: 'image/png', quality: 100 }, parent.signal)
+  if (!delivery) return false
+  const output = document.createElement('canvas')
+  output.width = partial ? 1024 : photo.width
+  output.height = photo.height
+  const ctx = output.getContext('2d')!
+  ctx.fillRect(0, 0, output.width, output.height)
+  ctx.fillStyle = 'white'
+  for (let x = 0; x < output.width; x += 2) ctx.fillRect(x, 0, 1, output.height)
+  await delivery.inspect(output)
+  output.width = output.height = 0
+  return true
+}
+export async function deliver(written = true) {
+  await delivery?.complete(written)
 }
