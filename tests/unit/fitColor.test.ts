@@ -5,7 +5,7 @@ import { developDefaults } from '../../src/engine/develop/settings.ts'
 import { parseCube } from '../../src/engine/lut.ts'
 import { renderCpu } from '../../src/engine/precision/cpu.ts'
 import { makeProxy } from '../../src/engine/precision/proxy.ts'
-import { fitColorEdge, pointwise } from '../../src/features/editor/previewQuality.ts'
+import { fitColorCandidate, fitColorEdge, pointwise } from '../../src/features/editor/previewQuality.ts'
 
 function photo(): Photo {
   return { id: 'fit', name: 'fit', width: 6000, height: 4000, raw: true, precisionSource: 'raw',
@@ -74,4 +74,17 @@ test('不对普通图、原像素、超预算图、降噪或空间效果另起�
     { spots: [{ x: 0.2, y: 0.2, r: 0.05 }] },
     { futureFilter: true },
   ]) assert.equal(fitColorEdge({ ...raw, edit: { ...raw.edit, ...change } }, grid), undefined)
+})
+
+test('适屏后台调色只接受 2500 万像素以内的 RAW，不改变大图高清检查', () => {
+  const raw = photo()
+  raw.edit.values.exposure = 1
+  const square = { ...raw, width: 5000, height: 5000 }
+  assert.equal(fitColorCandidate(square), true)
+  assert.equal(fitColorEdge(square, { width: 2048, height: 2048 }), 2048)
+  assert.equal(fitColorCandidate({ ...square, width: 5001 }), false)
+  const nikon = { ...raw, width: 8280, height: 5520 }
+  assert.equal(fitColorCandidate(nikon), false)
+  for (const size of [{ width: 2048, height: 1365 }, { width: 3008, height: 2005 }])
+    assert.equal(fitColorEdge(nikon, size), undefined)
 })

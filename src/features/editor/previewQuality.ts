@@ -46,10 +46,16 @@ function linearRaw(photo: Candidate) {
     photo.width * photo.height * 6 <= maxLinearBytes && Math.max(photo.width, photo.height) <= 16384
 }
 
+// A native copy for a 45 MP RAW showed longer gesture tails on a 4K
+// display. Keep the existing 25 MP small-sensor budget for this pass only.
+export function fitColorCandidate(photo: Candidate) {
+  return photo.width * photo.height <= 25_000_000 && linearRaw(photo)
+}
+
 // Only the idle colour pass can accept these extra point operations. Do not
 // broaden pointwise() for gestures, byte windows or the 1:1 region renderer.
 export function fitColorEdge(photo: Photo, canvas: Size) {
-  if (!linearRaw(photo) || photo.width * photo.height > automaticPixels) return
+  if (!fitColorCandidate(photo)) return
   const { edit } = photo
   const { develop, curves, mixer, lut, finish, values } = edit
   if (develop && (hasNoise(develop) || hasMicro(develop) || develop.neural || develop.blotches)) return

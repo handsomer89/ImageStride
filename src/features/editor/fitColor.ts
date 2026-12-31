@@ -6,7 +6,7 @@ import { budgetFor, canRefineColor, residentRevision } from '../../engine/precis
 import { precisionRoute } from '../../engine/precision/policy'
 import { rasters } from '../../engine/rasterBudget'
 import { desktop } from '../../platform/desktop'
-import { fitColorEdge, limitsDetail } from './previewQuality'
+import { fitColorCandidate, fitColorEdge, limitsDetail } from './previewQuality'
 
 // An optional pass on the display canvas. Do not replace the workspace's
 // input, inference surfaces, gesture worker or native inspection frame.
@@ -43,7 +43,8 @@ async function draw(photo: Photo, canvas: HTMLCanvasElement, controller: AbortCo
 }
 
 export function refineFitColor(photo: Photo, canvas: HTMLCanvasElement) {
-  if (canvas.dataset.colorFit || limitsDetail(desktop) || !canRefineColor(photo) || precisionRoute(photo) !== 'auto') return
+  if (canvas.dataset.colorFit || !fitColorCandidate(photo) || limitsDetail(desktop) ||
+      !canRefineColor(photo) || precisionRoute(photo) !== 'auto') return
   const listeners = new AbortController()
   let timer = 0, running: AbortController | undefined
   const pause = () => {
