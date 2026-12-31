@@ -149,6 +149,8 @@ type Resources = {
   name: string
   software: boolean
   buffers: Map<string, GPUBuffer>
+  preview?: WeakRef<Uint16Array>
+  resident?: { buffer: GPUBuffer; grid: string; atEnd: boolean }
   luma?: { table: Float32Array; offset: number; buffer: GPUBuffer }
   high?: GPUTexture
   pipelines?: GPUComputePipeline[]
@@ -156,8 +158,7 @@ type Resources = {
 }
 
 // At most one buffer per binding and one high plane, even when switching
-// between draft and full previews. Rewrite input pixels on every dispatch.
-// Only the immutable, knot-keyed Luma table can reuse its uploaded range.
+// between draft and full previews. Never reuse a developed or resized tile.
 async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: Geometry): Promise<Rgb16> {
   const { device, buffers } = resources
   if (!resources.pipelines) {
@@ -271,21 +272,34 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
     red * input.scale, green * input.scale, blue * input.scale, softGain,
     1 + a.saturation / 100, a.vibrance / 100, a.vignette * 0.0065, Number(hasTone),
   ])
-  const scratch = new Uint16Array(align(w * h * 6) / 2)
+  // Only the worker's immutable, uncropped proxy may still be in 'source'.
+  // Start at the last tile of the previous traversal. Every edit still runs
+  // both passes, including on a hit. A different upload evicts that tile.
+  const grid = resources.preview?.deref() === input.data && !edit.crop && stepX === 1 && stepY === 1
+    ? [width, height, edit.rotation, edit.mirror].join('/') : undefined
+  const last = resources.resident
+  const reuse = last && last.grid === grid && last.buffer === source
+  const reverse = reuse && last.atEnd
+  resources.resident = undefined
+  let scratch: Uint16Array<ArrayBuffer> | undefined
   const data = new Uint16Array(width * height * 3)
-  for (let y = 0; y < height; y += rows) {
+  for (let row = 0; row < height; row += rows) {
+    const y = reverse ? Math.floor((height - 1) / rows) * rows - row : row
     const dy = Math.min(rows, height - y)
-    for (let x = 0; x < width; x += cols) {
+    for (let col = 0; col < width; col += cols) {
+      const x = reverse ? Math.floor((width - 1) / cols) * cols - col : col
       const dx = Math.min(cols, width - x)
       const a = axis(table, 0, x, dx, g.left, stepX, fullWidth)
       const b = axis(table, dx * 4, y, dy, g.top, stepY, fullHeight)
       if (spatial) projectMask(table, (dx + dy) * 4, spatial, fullWidth, fullHeight, a, b)
-      const tile = upload(input, edit, scratch, a.start, b.start, a.length, b.length)
       info.set([a.length, b.length, dx, dy])
       info.set([a.start, b.start, fullWidth, fullHeight], 16)
       device.queue.writeBuffer(params, 0, info)
       device.queue.writeBuffer(axes, 0, table)
-      device.queue.writeBuffer(source, 0, tile)
+      if (!reuse || row || col) {
+        scratch ??= new Uint16Array(align(w * h * 6) / 2)
+        device.queue.writeBuffer(source, 0, upload(input, edit, scratch, a.start, b.start, a.length, b.length))
+      }
       const commands = device.createCommandEncoder()
       const run = (pipeline: GPUComputePipeline, bindings: GPUBindGroup, count: number) => {
         const pass = commands.beginComputePass()
@@ -309,13 +323,17 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
       }
     }
   }
+  if (grid) resources.resident = { buffer: source, grid, atEnd: !reverse }
   return { width, height, data }
 }
 
 // A workspace owns a single serial session, never a process-wide pool.
 // Loss or an allocation/validation error disables this session. Reopening
 // the photo starts a fresh one without retrying a failed device per slider.
-export function createGpuSession() {
+// Ordinary callers may mutate their pixels between renders. Opt in only
+// for the stable worker-owned proxy, never a generic input or export.
+export function createGpuSession(stablePreview?: LinearSurface) {
+  const preview = stablePreview && new WeakRef(stablePreview.data)
   let current: Resources | undefined
   let busy = false
   let blocked: Fallback | undefined
@@ -382,7 +400,7 @@ export function createGpuSession() {
           device.destroy()
           return unavailable('limits')
         }
-        current = { device, name, software, buffers: new Map() }
+        current = { device, name, software, preview, buffers: new Map() }
         void device.lost.then(dispose)
         device.addEventListener('uncapturederror', dispose, { once: true })
       }

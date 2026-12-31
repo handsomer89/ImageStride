@@ -88,6 +88,8 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     }
     // The next edit follows on this same message queue and owns the reply.
     if ('resume' in data) {
+      session?.dispose()
+      session = undefined
       manual.entry = undefined
       checkSurface(data.resume.stable)
       stable = data.resume.stable
@@ -97,6 +99,8 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
       return
     }
     if ('source' in data) {
+      session?.dispose()
+      session = undefined
       manual.entry = undefined
       trimEffects()
       const { original, noise } = await load(data)
@@ -111,7 +115,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     const slot = input === stable ? 0 : 1
     if (!slot) skin[1] = {}
     if (slot || !manualLiquifyPreview(edit)) manual.entry = undefined
-    if (hardware) session ??= createGpuSession()
+    if (hardware) session ??= createGpuSession(stable)
     else if (session) {
       session.dispose()
       session = undefined
