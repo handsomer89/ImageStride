@@ -5,7 +5,7 @@ import { developDefaults } from '../../src/engine/develop/settings.ts'
 import { parseCube } from '../../src/engine/lut.ts'
 import { renderCpu } from '../../src/engine/precision/cpu.ts'
 import { makeProxy } from '../../src/engine/precision/proxy.ts'
-import { fitColorCandidate, fitColorDelay, fitColorEdge, fitsColorBudget, pointwise } from '../../src/features/editor/previewQuality.ts'
+import { fitColorCandidate, fitColorDelay, fitColorEdge, fitGrid, fitsColorBudget, pointwise } from '../../src/features/editor/previewQuality.ts'
 
 test('适屏校色和自动高清共用系统预留，余量下降或读数缺失时放弃', () => {
   const pixels = 24_000_000
@@ -39,12 +39,12 @@ test('适屏校色保留线性光面积平均，白色先剪切再缩小', () =>
   assert.deepEqual(output.data, reference.data)
 })
 
-test('只校正非线性调色，不放宽拖动与 1:1 的网格条件', () => {
+test('物理适屏缩样包含未调色原片，不放宽拖动与 1:1 的网格条件', () => {
   const raw = photo(), { edit } = raw
-  assert.equal(fitColorEdge(raw, grid), undefined)
+  assert.equal(fitColorEdge(raw, grid), 2048)
   edit.values.exposure = -1
   edit.softExposure = false
-  assert.equal(fitColorEdge(raw, grid), undefined)
+  assert.equal(fitColorEdge(raw, grid), 2048)
   edit.softExposure = true
   assert.equal(fitColorEdge(raw, grid), 2048)
   edit.values.exposure = 0
@@ -68,20 +68,33 @@ test('只校正非线性调色，不放宽拖动与 1:1 的网格条件', () => 
   assert.equal(fitColorEdge(raw, { width: 683, height: 1024 }), undefined)
 })
 
-test('不对普通图、原像素、超预算图、降噪或空间效果另起调色计算', () => {
+test('原像素、不可用原片、超预算、AI 或未知算子不做适屏合成', () => {
   const raw = photo()
   raw.edit.values.exposure = 1
   assert.equal(fitColorEdge(raw, raw), undefined)
   assert.equal(fitColorEdge({ ...raw, precisionSource: undefined }, grid), undefined)
   assert.equal(fitColorEdge({ ...raw, width: 9000, height: 6000 }, grid), undefined)
   for (const change of [
-    { develop: { ...developDefaults, luminance: 35 } },
     { develop: { ...developDefaults, neural: 0.2 } },
+    { futureFilter: true },
+  ]) assert.equal(fitColorEdge({ ...raw, edit: { ...raw.edit, ...change } }, grid), undefined)
+})
+
+test('空间效果按完整原片合成，不下放到逐像素窗口。DPR 只改变输出尺寸', () => {
+  const raw = photo()
+  for (const change of [
+    { develop: { ...developDefaults, luminance: 35 } },
     { develop: { ...developDefaults, clarity: 10 } },
     { values: { ...raw.edit.values, grain: 12 } },
     { spots: [{ x: 0.2, y: 0.2, r: 0.05 }] },
-    { futureFilter: true },
-  ]) assert.equal(fitColorEdge({ ...raw, edit: { ...raw.edit, ...change } }, grid), undefined)
+    { warps: [{ x: .2, y: .5, dx: .01, dy: -.01, r: .1 }] },
+  ]) {
+    const input = { ...raw, edit: { ...raw.edit, ...change } }
+    assert.equal(pointwise(input), false)
+    for (const dpr of [1, 2]) assert.deepEqual(fitGrid(input, 1800 * dpr),
+      { width: 1800 * dpr, height: 1200 * dpr })
+    assert.equal(fitGrid(input, 5200), undefined)
+  }
 })
 
 test('适屏校色沿用自动全图上限，大图按实际后端等待并检查实时预算', () => {

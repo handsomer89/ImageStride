@@ -156,29 +156,6 @@ test('导出借用最近的 RAW 只保留显示图计费，切回或内存收紧
   assert.deepEqual(cache.take('A'), frame('new'))
 })
 
-test('适屏借出时切图，归还只进入同一缓存，替换与压力回收不可复活旧底片', () => {
-  const budget = { bytes: 200, count: 2, sensorBytes: 100 }
-  const sensor = frame('A', 100).source!
-  const ticket = () => ({ bytes: 100, restore(_frame?: typeof sensor) { assert.fail() } })
-  const cache = new RecentRaw<{ source?: typeof sensor; returning?: ReturnType<typeof ticket> }>(() => {})
-  cache.resize(budget)
-  const first = ticket()
-  cache.store('A', { returning: first }, 50)
-  assert.equal(cache.bytes, 150)
-  first.restore(sensor)
-  assert.equal(cache.take('A')?.source, sensor)
-  const replaced = ticket(), current = ticket()
-  cache.store('A', { returning: replaced }, 50)
-  cache.store('A', { returning: current }, 50)
-  replaced.restore(sensor)
-  assert.equal(cache.peek('A')?.source, undefined)
-  cache.resize({ ...budget, sensorBytes: 0 })
-  cache.resize(budget)
-  current.restore(sensor)
-  assert.equal(cache.bytes, 50)
-  assert.equal(cache.take('A')?.source, undefined)
-})
-
 test('高清逐像素窗口与完整 RGB16 显影一致，转移与取消不分离驻留底片', async () => {
   const width = 101, height = 73
   const raw: RawLinearFrame = {

@@ -1,7 +1,6 @@
 import { monitor } from '../../app/previewMonitor'
 import { sizeOf, type Photo } from '../../core/model'
 import { byteCandidate, canReadByte, byteRevision, readByte } from '../../engine/byteResident'
-import { orient } from '../../engine/sourcePixels'
 import { canvas as makeCanvas } from '../../engine/render'
 import { renderExport } from '../../engine/workerClient'
 import { fullSize } from '../../engine/fullSize'
@@ -11,14 +10,14 @@ import { precisionRoute } from '../../engine/precision/policy'
 import { rasters } from '../../engine/rasterBudget'
 import { desktop } from '../../platform/desktop'
 import { clearFrame } from './inspectionQueue'
-import { fitColorCandidate, fitColorDelay, fitColorEdge, fitsColorBudget, limitsDetail } from './previewQuality'
+import { fitColorDelay, fitsColorBudget, limitsDetail } from './previewQuality'
 
 // One displayed surface per committed working frame. PixelTile unmounts
 // Preview at 1:1. Keep that canvas itself only while it is off screen.
 const hasSource = (photo: Photo, warm = false) => byteCandidate(photo)
   ? canReadByte(photo, warm) : canRefineColor(photo, warm)
 
-export function fitSurface(photo: Photo, report?: (image?: HTMLCanvasElement) => void) {
+export function fitSurface(photo: Photo, grid: { width: number; height: number }, report?: (image?: HTMLCanvasElement) => void) {
   let saved: HTMLCanvasElement | undefined
   let unpin: (() => void) | undefined
   let check: ReturnType<typeof residentRevision> | undefined
@@ -43,8 +42,8 @@ export function fitSurface(photo: Photo, report?: (image?: HTMLCanvasElement) =>
     report?.(canvas)
   }
   return {
-    publish,
-    get calibrated() { return !!check && (!saved || verified) },
+    grid, publish,
+    get available() { return !!check || hasSource(photo, true) },
     watch() {
       const stop = monitor?.((memory, working, background) => {
         if (saved && (background || working || !fitsColorBudget(memory, photo.width * photo.height))) drop()
@@ -85,10 +84,12 @@ export function fitSurface(photo: Photo, report?: (image?: HTMLCanvasElement) =>
         report?.()
         return false
       }
-      if (saved.width !== canvas.width || saved.height !== canvas.height || !hasSource(photo)) {
+      if (saved.width !== grid.width || saved.height !== grid.height || !hasSource(photo)) {
         drop()
         return false
       }
+      canvas.width = grid.width
+      canvas.height = grid.height
       canvas.getContext('2d', { willReadFrequently: true })!.drawImage(saved, 0, 0)
       release()
       publish(canvas, check)
@@ -106,8 +107,8 @@ async function draw(photo: Photo, canvas: HTMLCanvasElement, controller: AbortCo
   if (!canvas.isConnected || canvas.dataset.colorFit) return
   if (document.hidden || !document.hasFocus() || document.querySelector('dialog[open]') || fullSize.busy())
     return 'defer'
-  const edge = fitColorEdge(photo, canvas)
-  if (!edge) return
+  const { width, height } = surface.grid
+  const edge = Math.max(width, height)
   if (!hasSource(photo, true)) return
   const byte = byteCandidate(photo)
   if (!byte && !hasSource(photo)) return 'defer'
@@ -133,10 +134,7 @@ async function draw(photo: Photo, canvas: HTMLCanvasElement, controller: AbortCo
         const { width, height } = sizeOf(photo, false)
         const original = makeCanvas(width, height)
         try {
-          const ctx = original.getContext('2d', { willReadFrequently: true })!
-          const { w, h } = orient(ctx, width, height, photo.edit)
-          ctx.drawImage(input, -w / 2, -h / 2, w, h)
-          const rendered = await renderExport(original, photo.edit, signal, { untouched: false, fitEdge: edge })
+          const rendered = await renderExport(original, photo.edit, signal, { file: input, untouched: false, fitEdge: edge })
           if (!('close' in rendered)) throw Error('无法读取高清区域')
           return rendered
         } finally { original.width = original.height = 0 }
@@ -144,12 +142,15 @@ async function draw(photo: Photo, canvas: HTMLCanvasElement, controller: AbortCo
     } else {
       const frame = await preparePrecision(photo, edge, signal, { idle: true })
       try {
-        if (frame.width !== canvas.width || frame.height !== canvas.height) return
+        if (frame.width !== width || frame.height !== height) return
         bitmap = await frame.display(signal)
       } finally { frame.release() }
     }
-    if (bitmap.width !== canvas.width || bitmap.height !== canvas.height) return
+    if (bitmap.width !== width || bitmap.height !== height) return
     if (await current(signal) && !signal.aborted && canvas.isConnected) {
+      // Commit size and pixels together only after validating this source.
+      canvas.width = width
+      canvas.height = height
       canvas.getContext('2d')!.drawImage(bitmap, 0, 0)
       surface.publish(canvas, current)
     }
@@ -160,8 +161,10 @@ async function draw(photo: Photo, canvas: HTMLCanvasElement, controller: AbortCo
 }
 
 export function refineFitColor(photo: Photo, canvas: HTMLCanvasElement, surface: FitSurface, gpu?: boolean) {
-  if (canvas.dataset.colorFit || !fitColorCandidate(photo) || limitsDetail(desktop) ||
-      !hasSource(photo, true) || (!byteCandidate(photo) && precisionRoute(photo) !== 'auto')) return
+  // On a warm switch the parent binds the selected bitmap after this
+  // layout effect. Check availability in draw, just before admission.
+  if (canvas.dataset.colorFit || limitsDetail(desktop) ||
+      (!byteCandidate(photo) && precisionRoute(photo) !== 'auto')) return
   const listeners = new AbortController()
   let timer = 0, running: AbortController | undefined
   const pause = () => {

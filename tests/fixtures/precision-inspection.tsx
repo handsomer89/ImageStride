@@ -68,7 +68,7 @@ export function mount(mode: 'raw' | 'cold' | 'png16' | 'png16-cold' | 'large' | 
   const noop = () => {}
   original = photo
   draw = () => root.render(
-    <Viewer photo={photo} width={width} height={height} original={proxy} edited={proxy} onFit={color ? noop : undefined}
+    <Viewer photo={photo} width={width} height={height} original={proxy} edited={proxy} fitColorReady={color}
       crop={photo.edit.crop} onFitHistogram={onFitHistogram} filename={photo.name} mode="single" tool="hand" showOriginal={false}
       onWarp={noop} onCrop={noop} onCancel={noop} onHeal={noop} onPickReference={noop} revision={revision} />,
   )

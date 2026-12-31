@@ -19,7 +19,7 @@ import { fullSize } from '../fullSize'
 import { hardwareEnabled } from '../pipeline'
 import { tr } from '../../i18n/index'
 import { tileBytes } from './gpuBudget'
-import { withPrecisionBudget, openInput, outputGpu, type originalLoan } from './input'
+import { withPrecisionBudget, hasResident, openInput, outputGpu, type originalLoan } from './input'
 import { effectLabels, usesByteAssets } from './policy'
 
 export type PrecisionFrame = {
@@ -55,7 +55,8 @@ export function preparePrecision(
 ): Promise<PrecisionFrame> {
   const run = (cancel: (reason: unknown) => void) => fullSize.run<PrecisionFrame>(signal, async () => {
     const { width, height } = photo
-    if (area && (!fullSize.automatic(signal) || !photo.raw || !pointwise(photo))) throw Error('当前资源不足')
+    if (area && (!fullSize.automatic(signal) || !pointwise(photo) ||
+        (!photo.raw && (photo.precisionSource !== 'png16' || !hasResident(photo))))) throw Error('当前资源不足')
     // Output size overrides per-photo enlargement. Active enlargement is
     // rejected in the output encoder before this point.
     const edit = photo.edit.detail ? { ...photo.edit, detail: undefined } : photo.edit

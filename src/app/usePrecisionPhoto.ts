@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Edit, Photo } from '../core/model'
 import { decodeVariant, denoiseKey } from '../engine/develop/settings'
 import { noiseMode, reportBlocked, reportPrecision } from '../engine/precision/diagnostics'
@@ -6,7 +6,6 @@ import { bindExportHistory, sourceKey } from '../engine/precision/input'
 import { usesByteAssets, observePrecision, precisionEnabled, precisionFallbackReason, precisionRoute } from '../engine/precision/policy'
 import { PrecisionWorkspace, WorkspaceHistory, type Preview } from '../engine/precision/workspace'
 import { monitor } from './previewMonitor'
-import { rawFitDemand } from '../engine/displayDemand'
 import { preferredAdapter } from '../platform/models'
 import { denoiseFailure } from '../platform/inferenceError'
 import { tr } from '../i18n/index'
@@ -14,7 +13,6 @@ import { tr } from '../i18n/index'
 export function usePrecisionPhoto(
   current: Photo | undefined, edit: Edit, draft: boolean, hardware: boolean,
   reload: number, visible: boolean, comparison: boolean, missingModel: boolean, project?: string, displayEdge?: { current: number },
-  stage?: { current: HTMLElement | null },
 ) {
   const enabled = useSyncExternalStore(observePrecision, precisionEnabled)
   const [recent] = useState(() => new WorkspaceHistory())
@@ -36,9 +34,6 @@ export function usePrecisionPhoto(
     ? noiseError.message : undefined
   useEffect(() => setNoiseError(undefined), [key, pass, missingModel])
   const session = useRef<PrecisionWorkspace | null>(null)
-  const onFit = useCallback((edge: number, controller: AbortController) => {
-    session.current?.fit(edge, controller)
-  }, [key])
   const [result, setResult] = useState<{ key: string; frame: Preview }>()
   const frame = active && result?.key === key && result.frame.edit.rotation === edit.rotation &&
     result.frame.edit.mirror === edit.mirror ? result.frame : undefined
@@ -103,10 +98,8 @@ export function usePrecisionPhoto(
     }
     try {
       if (!session.current) {
-        const pane = stage?.current
-        const demand = pane ? rawFitDemand(photo, pane.clientWidth, pane.clientHeight, window.devicePixelRatio || 1) : 0
         session.current = new PrecisionWorkspace(photo, recent, (frame) => setResult({ key, frame }), fail,
-          () => setOpening({ key, reading: true }), demand)
+          () => setOpening({ key, reading: true }))
       }
       session.current.render(edit, draft, hardware, adapter, displayEdge?.current)
     } catch (error) {
@@ -156,7 +149,7 @@ export function usePrecisionPhoto(
       : 'AI 降噪失败，预览仅显示其他调整'
     : noiseFailure
   return {
-    active, status, frame, noiseFailure: notice, restoring, onFit,
+    active, status, frame, noiseFailure: notice, restoring,
     reading: opening?.key === key && opening.reading,
     retryNoise: noiseFailure ? () => setNoiseError(undefined) : undefined,
     warning: !!blocked,

@@ -11,7 +11,6 @@ import type { LinearSurface } from './surface.ts'
 export function interactivePreview(stable: LinearSurface, draftEdge: number, edge: number) {
   let fast: LinearSurface | undefined
   let accelerated = false
-  let slow = 0
   // Here the protected RAW has already been decoded and is tagged as such.
   // The reduced edit below is solely for classification, never for rendering.
   function recoveredOnly(edit: Edit) {
@@ -19,7 +18,7 @@ export function interactivePreview(stable: LinearSurface, draftEdge: number, edg
       edit.develop?.recover === true && sameEdit(edit.develop, { ...developDefaults, recover: true }) &&
       pointwise({ edit: { ...edit, develop: undefined } })
   }
-  function select(edit: Edit, hardware: boolean, display = 0, ready = false) {
+  function select(edit: Edit, hardware: boolean, display = 0) {
     // A second reduction before displacement changes the sampling grid,
     // even when the smaller image still fills every screen pixel.
     if (hasShape(edit)) {
@@ -28,22 +27,19 @@ export function interactivePreview(stable: LinearSurface, draftEdge: number, edg
     }
     const target = Math.max(draftEdge, display)
     if (Math.max(stable.width, stable.height) <= target) return stable
+    // The optional presentation surface and frame time do not determine
+    // whether a supported grade can reuse the verified GPU input.
+    if (hardware && accelerated && (pointwise({ edit }) || recoveredOnly(edit))) return stable
     if (fast && Math.max(fast.width, fast.height) >= target) return fast
-    if (edge > 2048 && hardware && accelerated && slow < 2 &&
-        (pointwise({ edit }) || (ready && recoveredOnly(edit)))) return stable
     return fast = makeProxy(stable, target)
   }
 
-  // Only a completed WebGPU pass qualifies. Two slow frames or a single
-  // long stall switch the rest of this gesture to the smaller input.
-  function record(draft: boolean, input: LinearSurface, webgpu: boolean, ms: number) {
-    if (draft && input === fast) return
-    accelerated = webgpu
-    if (draft) slow = ms > 80 ? 2 : ms > 40 ? slow + 1 : 0
+  // A temporary CPU-only input tells us nothing about GPU availability.
+  function record(input: LinearSurface, webgpu: boolean) {
+    if (input === stable) accelerated = webgpu
   }
   function finish() {
     fast = undefined
-    slow = 0
   }
   function reset() {
     finish()

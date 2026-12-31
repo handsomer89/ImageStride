@@ -127,8 +127,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     const ticket = generation
     const permitted = () => hardware && !blocked && ticket === generation && (effects === undefined || effects >= tile)
     if (!draft) interactive.finish()
-    const input = draft ? interactive.select(edit, permitted(), data.display,
-      canDisplay() && session?.displayReady()) : stable
+    const input = draft ? interactive.select(edit, permitted(), data.display) : stable
     // A gesture on the stable grid shares its committed slot, including on release.
     const slot = input === stable ? 0 : 1
     if (!slot) skin[1] = {}
@@ -139,7 +138,6 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     original = base ? displayCanvas((await renderPrecision(
       stable, { ...blank(), rotation, mirror }, 0, false,
     )).image).transferToImageBitmap() : undefined
-    const start = performance.now()
     const ready = await prepareNoise(input, edit, hardware, draft, data.noise)
     const grade = { ...ready.edit, crop: null, layers: undefined }
     // A pressure message can interrupt noise preparation, adapter/device
@@ -170,7 +168,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
       if (effects !== undefined && (backend.reason === 'device' || backend.reason === 'unavailable')) resetGpu()
     }
     const edited = 'close' in image ? image : displayCanvas(image).transferToImageBitmap()
-    interactive.record(draft, input, backend.kind === 'webgpu', performance.now() - start)
+    interactive.record(input, backend.kind === 'webgpu')
     if (!draft && backend.kind === 'webgpu' && input === ready.input && canDisplay() && interactive.canPresent(input, edit))
       session?.prepareDisplay()
     self.postMessage({ original, edited, backend, gpu: !!session?.allocated(), retained: trimEffects(), hasSelected: !!prepareNoise.denoised() },

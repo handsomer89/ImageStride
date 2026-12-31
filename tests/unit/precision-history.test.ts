@@ -9,7 +9,6 @@ import { rasters } from '../../src/engine/rasterBudget.ts'
 import { effectBudget } from '../../src/engine/previewMemory.ts'
 import { GpuBudget, tileBytes } from '../../src/engine/precision/gpuBudget.ts'
 import { RecentRaw, recentRawBudget } from '../../src/engine/precision/recent.ts'
-import { displayDemand, workingEdge } from '../../src/engine/displayDemand.ts'
 import { sameEdit } from '../../src/core/equality.ts'
 import { denoiseKey, developDefaults } from '../../src/engine/develop/settings.ts'
 
@@ -47,8 +46,8 @@ test('同一稳定网格撤销重做直接复用画布，草稿、不同设备�
     terminate() {}
   }
   const api = loadWorkspace({
-    default: Worker, RecentRaw, recentRawBudget, sameEdit, denoiseKey, workingEdge, effectBudget,
-    desktop: { compact: true, memoryProfile: 'auto' }, windowDemand: () => 0,
+    default: Worker, RecentRaw, recentRawBudget, sameEdit, denoiseKey, effectBudget,
+    desktop: { compact: true, memoryProfile: 'auto' },
     sourceKey: () => 'raw', revisionOf: async () => 'r', connectNoise: () => undefined,
     fullSize: { run: (_: unknown, task: () => unknown) => task() },
     rasters: { retain(bytes: number) { parked += bytes; return () => { parked -= bytes } } },
@@ -67,8 +66,8 @@ test('同一稳定网格撤销重做直接复用画布，草稿、不同设备�
   const photo = { width: 6024, height: 4024, raw: true, edit: a } as Photo
   const history = new api.WorkspaceHistory()
   let canvas!: HTMLCanvasElement
-  const open = (target: number) => new api.PrecisionWorkspace(photo, history, f => { canvas = f.processed }, assert.fail, undefined, target)
-  let ws = open(1600)
+  const open = () => new api.PrecisionWorkspace(photo, history, f => { canvas = f.processed }, assert.fail)
+  let ws = open()
   const show = async (edit: Edit, draft = false, hardware = false) => {
     ws.render(edit, draft, hardware)
     await setImmediate()
@@ -123,24 +122,31 @@ test('同一稳定网格撤销重做直接复用画布，草稿、不同设备�
     ws.dispose()
     assert.equal(parked, 0)
 
-    // A switch after a DPR change must not publish the saved smaller frame.
+    // A returning view keeps its working grid even if the display demand changed.
     const park = () => history.store('raw', { revision: 'r', source: sensor, display: { edge: 2048, bytes: 6,
       frame: { edit: a, processed: first, original: first, draft: false, hardware: false },
       proxy: { ready: Promise.resolve({ stable: { data: new Uint16Array(3) } }) } } }, 6)
     const spare = rasters.spare(memory)
     park()
-    ws = open(1600)
+    ws = open()
     assert.equal(rasters.spare(memory), spare - 12, '校验修订期间继续计入底片和工作图')
     ws.dispose(history)
     assert.equal(rasters.spare(memory), spare - 12, '取消切入仅归还一份缓存')
-    ws = open(3200)
-    assert.equal((await show(a)).width, 3200)
+    ws = open()
+    assert.equal(await show(a), first)
+    const count = rendered.length
+    for (const display of [3200, 6024, 640, 4096]) {
+      ws.render(a, false, false, undefined, display)
+      await setImmediate()
+      assert.equal(canvas, first)
+    }
+    assert.equal(rendered.length, count, '倍率与屏幕像素变化不重建工作图或重放调色')
     assert.equal(rasters.spare(memory), spare)
     ws.dispose()
     park()
     deny = true
-    ws = open(3200)
-    assert.equal(await show(a), first, '排队期间失去扩容预算，仍可显示原高精度工作图')
+    ws = open()
+    assert.equal(await show(a), first, '无新原片预算时仍复用已验证的工作图')
     assert.equal(reads, 1)
   } finally {
     ws.dispose()
@@ -243,7 +249,6 @@ test('高精度降噪撤回时取消过期任务，超时后同一工作区可�
   const inputs = {
     default: PreviewWorker, sameEdit, denoiseKey, effectBudget,
     RecentRaw: class { take() {} resize() {} }, recentRawBudget: () => 0,
-    workingEdge: (n: number) => n, windowDemand: () => 0,
     fullSize: { run: (_: unknown, task: () => unknown) => task() },
     rasters: { retain: () => () => {} },
     sourceKey: () => 'photo',
@@ -333,97 +338,4 @@ test('高精度降噪撤回时取消过期任务，超时后同一工作区可�
   } finally {
     background.dispose()
   }
-})
-
-// No large fixture: the mock transfers only an identity token, the workspace
-// still performs revision checks, admission, candidate adoption and rendering.
-test('适屏扩容只借驻留原片，过期请求归还后不替换工作图', async () => {
-  let reads = 0, returns = 0, revision = 'r1', available = true
-  const edges: number[] = [], frames: number[] = []
-  const memory = { ramGiB: 16, availableGiB: 14 }
-  let release!: () => void
-  const sensor = { data: new ArrayBuffer(6) }
-  class Worker {
-    edge = 0
-    onmessage!: (event: object) => void
-    postMessage(job: { edge?: number; edit?: Edit; source?: object; effects?: number }) {
-      if (job.effects !== undefined) return
-      const reply = (data: object) => this.onmessage({ data })
-      if (job.edit) {
-        const bitmap = { width: this.edge, height: 1, close() {} }
-        return reply({ original: bitmap, edited: bitmap })
-      }
-      this.edge = job.edge!
-      edges.push(this.edge)
-      if (edges.length === 1) return reply({ original: sensor })
-      assert.equal(job.source, sensor)
-      release = () => reply({ original: sensor })
-    }
-    terminate() {}
-  }
-  const api = loadWorkspace({
-    default: Worker, sameEdit, denoiseKey, workingEdge, windowDemand: () => 0, effectBudget,
-    RecentRaw: class { take() {} resize() {} }, recentRawBudget: () => 0,
-    sourceKey: () => 'raw', revisionOf: async () => revision, connectNoise: () => undefined,
-    fullSize: { reserve: () => true, run: (_: unknown, task: () => unknown) => task() },
-    rasters: { retain: () => () => {} },
-    withPrecisionBudget: async (_: unknown, _signal: unknown, task: (options: object) => unknown) =>
-      task({ cache: available, memory: { ramGiB: 16, availableGiB: 14 }, edge: 2048, draft: 512 }),
-    openInput: async () => { reads++; return { source: sensor, revision } },
-    hasResident: () => returns === edges.length - 1,
-    budgetFromSample: () => ({ cache: available }),
-    rememberRaw: () => ({ release() {}, borrow: () => ({
-      source: sensor, restore(frame: unknown) { assert.equal(frame, sensor); returns++ },
-    }) }),
-  })
-  const edit = blank()
-  const photo = { width: 8256, height: 5504, raw: true, edit } as Photo
-  const ws = new api.PrecisionWorkspace(photo, new api.WorkspaceHistory(), f => frames.push(f.processed.width), assert.fail)
-  const target = displayDemand(2476.5, 1651)
-  try {
-    ws.render(edit, false, false)
-    await setImmediate()
-    revision = 'r2'
-    ws.fit(target, new AbortController())
-    await setImmediate()
-    revision = 'r1'
-    available = false
-    ws.fit(target, new AbortController())
-    await setImmediate()
-    assert.deepEqual(edges, [2048])
-    available = true
-    const stop = new AbortController()
-    ws.fit(target, stop)
-    await setImmediate()
-    stop.abort()
-    const latest = displayDemand(2731.5, 1821)
-    ws.fit(latest, new AbortController())
-    release()
-    await setImmediate()
-    assert.deepEqual(frames, [2048])
-    assert.deepEqual(edges, [2048, 2496, 2752], '原片归还后只补发最新目标')
-    ws.render({ ...edit, values: { ...edit.values, exposure: 0.35 } }, false, false)
-    await setImmediate()
-    release()
-    await setImmediate()
-    assert.deepEqual(edges, [2048, 2496, 2752, 2752], '扩容中修改曝光，旧回包不能覆盖新编辑')
-    release()
-    await setImmediate()
-    assert.deepEqual(frames, [2048, 2048, 2752])
-    available = false
-    ws.fit(2880, new AbortController())
-    await setImmediate()
-    assert.equal(edges.length, 4)
-    available = true
-    ws.pressure(memory, 0, false)
-    await setImmediate()
-    assert.equal(edges[4], 2880)
-    release()
-    await setImmediate()
-    ws.pressure(memory, 0, false)
-    await setImmediate()
-    assert.deepEqual(frames, [2048, 2048, 2752, 2880])
-    assert.equal(returns, 4)
-    assert.equal(reads, 1)
-  } finally { ws.dispose() }
 })

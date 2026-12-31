@@ -12,7 +12,6 @@ import { fullSize } from '../fullSize'
 import { precisionBudget, precisionEnabled } from './policy'
 import { needsResidentRegion, previewInput } from './previewInput'
 import { DetailNoise, fitsDetailNoise } from './detailNoise'
-import type { Returning } from './recent'
 import type { WorkspaceHistory } from './workspace'
 
 // PNG16 is retained after its first lossless decode in the preview worker.
@@ -99,14 +98,12 @@ export async function revisionOf(photo: Photo, signal: AbortSignal) {
 }
 
 // Only return a loan to the workspace and reservation that issued it.
-export function rememberRaw(photo: Photo, source: PrecisionSource | undefined, revision: string,
-  returning?: Returning<PrecisionSource>, onReturn?: () => void) {
+export function rememberRaw(photo: Photo, source: PrecisionSource | undefined, revision: string) {
   current?.noise.dispose()
   const bytes = photo.width * photo.height * 6
   const entry = { key: sourceKey(photo), source, revision, noise: new DetailNoise(),
-    unpin: source || returning ? rasters.retain(bytes) : undefined }
+    unpin: source ? rasters.retain(bytes) : undefined }
   current = entry
-  if (returning) returning.restore = receive(entry, bytes, onReturn)
   function trim() {
     entry.noise.dispose()
     entry.unpin?.()
@@ -119,19 +116,18 @@ export function rememberRaw(photo: Photo, source: PrecisionSource | undefined, r
     trim()
     return saved
   }
-  return { trim, release, borrow: () => borrowSensor(entry, bytes, onReturn) }
+  return { trim, release, borrow: () => borrowSensor(entry, bytes) }
 }
 
-// A fit-size upgrade can only use the current, validated full-resolution
-// RGB16 source. A miss never triggers a fresh speculative decode.
-function borrowSensor(entry: NonNullable<typeof current>, bytes: number, onReturn?: () => void) {
+// Only an explicit foreground request can take ownership of the source.
+function borrowSensor(entry: NonNullable<typeof current>, bytes: number) {
   const { source } = entry
   if (current !== entry || !entry.unpin || source?.data.byteLength !== bytes) return
   entry.source = undefined
-  return { source, bytes, restore: receive(entry, bytes, onReturn) }
+  return { source, bytes, restore: receive(entry, bytes) }
 }
 
-function receive(entry: NonNullable<typeof current>, bytes: number, onReturn?: () => void) {
+function receive(entry: NonNullable<typeof current>, bytes: number) {
   const pin = entry.unpin!
   return (frame?: PrecisionSource) => {
     if (entry !== current || entry.unpin !== pin || entry.source) return
@@ -140,7 +136,6 @@ function receive(entry: NonNullable<typeof current>, bytes: number, onReturn?: (
       entry.unpin = undefined
       pin()
     }
-    onReturn?.()
   }
 }
 

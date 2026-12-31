@@ -1,6 +1,8 @@
 import type { Crop, Edit } from '../core/model'
 
-export type EncodedSource = { file: Blob; width: number; height: number; untouched: boolean }
+// A transferred bitmap is a disposable snapshot of the selected decode.
+// The renderer never transfers its own resident bitmap into this worker.
+export type EncodedSource = { file: Blob | ImageBitmap; width: number; height: number; untouched: boolean }
 
 // Both the export canvas and the worker use oriented, uncropped sRGB pixels.
 export function orient(
@@ -19,7 +21,7 @@ export function orient(
 // Keep the automatic decode, draw and full RGBA readback off the UI thread.
 // A Blob is shared by structured clone and the worker can be terminated.
 export async function decodePixels({ file, width, height, untouched }: EncodedSource, edit: Edit) {
-  const image = await createImageBitmap(file)
+  const image = file instanceof Blob ? await createImageBitmap(file) : file
   const turn = edit.rotation % 2
   if (image.width !== (turn ? height : width) || image.height !== (turn ? width : height)) {
     image.close()
@@ -41,13 +43,13 @@ export async function decodePixels({ file, width, height, untouched }: EncodedSo
 
 // A dedicated preview worker owns exactly one immutable decode. Neighboring
 // requests borrow it, never crop the last processed patch or decode again.
-export type RegionSource = { file?: Blob; width: number; height: number; region: Crop }
+export type RegionSource = { file?: Blob | ImageBitmap; width: number; height: number; region: Crop }
 export function regionReader() {
   let image: ImageBitmap | undefined
   return async ({ file, width, height, region: { x, y, w, h } }: RegionSource) => {
     if (file) {
       image?.close()
-      image = await createImageBitmap(file)
+      image = file instanceof Blob ? await createImageBitmap(file) : file
     }
     if (!image || image.width !== width || image.height !== height) throw Error('原片尺寸已变化')
     const canvas = new OffscreenCanvas(w, h)

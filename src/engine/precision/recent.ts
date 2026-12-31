@@ -23,14 +23,11 @@ export function recentRawBudget(
   }
 }
 
-// A fit worker can still own the sensor as its photo moves into history.
-// Move its return address together with the display, never by photo id alone.
-export type Returning<F> = { bytes: number; restore(frame?: F): void }
 type Entry<T> = { value: T; bytes: number; unpin: () => void; loan?: number }
 
 // Preserve the ready view ahead of its much larger sensor buffer. Taking an
 // entry hands the worker and any retained RAW back to the active workspace.
-export class RecentRaw<T extends { source?: { data: ArrayBuffer }; returning?: Returning<T['source']> }> {
+export class RecentRaw<T extends { source?: { data: ArrayBuffer } }> {
   private entries = new Map<string, Entry<T>>()
   private budget = recentRawBudget(undefined, false, false)
   private release: (value: T) => void
@@ -92,29 +89,15 @@ export class RecentRaw<T extends { source?: { data: ArrayBuffer }; returning?: R
   }
   private drop(key: string) {
     const value = this.take(key)
-    if (value) {
-      if (value.returning) value.returning.restore = () => {}
-      this.release(value)
-    }
+    if (value) this.release(value)
   }
   store(key: string, value: T, display: number) {
     this.drop(key)
-    const pending = value.returning
-    const bytes = display + (value.source?.data.byteLength ?? pending?.bytes ?? 0)
-    if (!Number.isSafeInteger(bytes) || bytes <= 0 || display > this.budget.bytes || !this.budget.count) {
-      if (pending) pending.restore = () => {}
+    const bytes = display + (value.source?.data.byteLength ?? 0)
+    if (!Number.isSafeInteger(bytes) || bytes <= 0 || display > this.budget.bytes || !this.budget.count)
       return this.release(value)
-    }
     const entry = { value, bytes, unpin: rasters.retain(bytes) }
     this.entries.set(key, entry)
-    // Charge the same sensor once, including during A → B → A. After take()
-    // the new workspace owns value while it validates the saved revision.
-    if (pending) pending.restore = frame => {
-      if (value.returning !== pending) return
-      value.returning = undefined
-      if (frame?.data.byteLength === pending.bytes) value.source = frame
-      else if (this.entries.get(key) === entry) this.adjust(entry, -pending.bytes)
-    }
     this.used += bytes
     this.trim(this.selected)
   }
@@ -122,7 +105,7 @@ export class RecentRaw<T extends { source?: { data: ArrayBuffer }; returning?: R
     const keys = [...this.entries.keys()].filter(key => key !== destination)
     const limit = this.budget.bytes + (destination ? this.entries.get(destination)?.bytes ?? 0 : 0)
     while (keys.length > this.budget.count) this.drop(keys.shift()!)
-    const sizeOf = ({ source, returning }: T) => source?.data.byteLength ?? returning?.bytes ?? 0
+    const sizeOf = ({ source }: T) => source?.data.byteLength ?? 0
     const originals = keys.filter(key => sizeOf(this.entries.get(key)!.value))
     let sensors = originals.reduce((n, key) => n + sizeOf(this.entries.get(key)!.value), 0)
     const newest = this.entries.get(keys.at(-1)!)
@@ -134,10 +117,6 @@ export class RecentRaw<T extends { source?: { data: ArrayBuffer }; returning?: R
       // below half the allowance. An oversized pair can still shed its RAW.
       const keep = newest && newest.bytes <= this.budget.bytes && sensors - size < this.budget.bytes / 2
       if (sensors <= this.budget.sensorBytes && (this.used <= limit || keep)) break
-      if (entry.value.returning) {
-        entry.value.returning.restore = () => {}
-        entry.value.returning = undefined
-      }
       entry.value.source = undefined
       sensors -= size
       this.adjust(entry, -size)

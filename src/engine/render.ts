@@ -1,5 +1,5 @@
 import { rasters } from './rasterBudget'
-import { beginByte, readByte, noteBytePreview, currentByteRevision, byteCandidate } from './byteResident'
+import { beginByte, canReadByte, readByte, noteBytePreview, currentByteRevision, byteCandidate } from './byteResident'
 import type { Edit, Photo } from '../core/model'
 import { sizeOf, blank } from '../core/model'
 import { renderPixels } from './pipeline'
@@ -102,6 +102,15 @@ export function originalFile(photo: Photo, signal?: AbortSignal) {
     : loadFile(photo.id, raw?.fbdd, raw?.recover, signal)
 }
 
+// A warm original serves both a native window and a full composite.
+// A revision mismatch or eviction during validation must not mix sources.
+export async function inspectionFile(photo: Photo, signal: AbortSignal) {
+  if (!canReadByte(photo)) return originalFile(photo, signal)
+  const source = await readByte(photo, signal)
+  if (!source) throw Error('当前资源不足')
+  return source
+}
+
 async function decodeSource(photo: Photo, edge: number, signal?: AbortSignal) {
   signal?.throwIfAborted()
   const { rotation, mirror } = photo.edit
@@ -199,7 +208,7 @@ async function renderOutput(
   // Neural denoise streams from an oriented canvas. Other automatic jobs
   // can pass the encoded source straight to the same full-image worker.
   const file = automatic && !photo.edit.develop?.neural && photo.sample === undefined && !decoded
-    ? await originalFile(photo, signal)
+    ? await inspectionFile(photo, signal!)
     : undefined
   const { width, height } = sizeOf(photo, false)
   let surface = decoded ?? (file ? canvas(width, height) : await decodeSource(photo, preview ? maxEdge : 0, signal))

@@ -11,7 +11,7 @@ const stable: LinearSurface = {
   width: 2560, height: 16, scale: 1,
   data: Uint16Array.from({ length: 2560 * 16 * 3 }, (_, i) => i * 179),
 }
-test('基础调色通过实际加速验证后直接复用稳定源，CPU 和节省模式按需缩小', () => {
+test('基础调色通过实际加速验证后直接复用稳定源，标准与紧凑模式仅在需要时生成 CPU 草稿', () => {
   const edit = blank()
   edit.manual.push('exposure')
   edit.values.exposure = 0.25
@@ -19,15 +19,15 @@ test('基础调色通过实际加速验证后直接复用稳定源，CPU 和节�
   const compact = interactivePreview(stable, 512, 2048)
   assert.equal(standard.select(edit, true).width, 640)
   standard.finish()
-  for (const policy of [standard, compact]) policy.record(false, stable, true, 90)
-  assert.equal(compact.select(edit, true).width, 512)
+  for (const policy of [standard, compact]) policy.record(stable, true)
+  assert.equal(compact.select(edit, true), stable)
   assert.equal(standard.select(edit, true), stable)
   edit.values.temp = 10
   assert.equal(standard.select(edit, true), stable)
   edit.values.sharpness = 10
   const fast = standard.select(edit, true)
   assert.deepEqual(fast, makeProxy(stable, 640))
-  standard.record(true, fast, false, 120)
+  standard.record(fast, false)
   assert.equal(standard.select(edit, true), fast)
   standard.finish()
   assert.notEqual(standard.select(edit, true), fast)
@@ -43,17 +43,18 @@ test('稳定 RAW 草稿只在原工作图上直接显示，保护标记与解码
   const protectedRaw = { ...stable, protect: true }
   const policy = interactivePreview(protectedRaw, 640, 3072)
   assert(!policy.canPresent(protectedRaw, edit))
-  policy.record(false, protectedRaw, true, 75)
-  assert.equal(policy.select(edit, true, 1024, true), protectedRaw)
+  policy.record(protectedRaw, true)
+  assert.equal(policy.select(edit, true, 1024), protectedRaw)
   assert(policy.canPresent(protectedRaw, edit))
   assert(!policy.canPresent({ ...protectedRaw }, edit))
-  assert.equal(policy.select(edit, true, 1024, false).width, 1024)
+  // The presentation budget does not determine the computation grid.
+  assert.equal(policy.select(edit, true, 640), protectedRaw)
   for (const extra of [{ fbdd: 1 as const }, { neural: 25 }, { clarity: 1 }, { luminance: 1 }])
     assert(!policy.canPresent(protectedRaw, { ...edit, develop: { ...edit.develop, ...extra } }))
   assert(!policy.canPresent(protectedRaw, { ...edit, values: { ...edit.values, grain: 1 } }))
   for (const source of [stable, { ...protectedRaw, scale: 2 as const }, { ...stable, transfer: 'srgb' as const }]) {
     const p = interactivePreview(source, 640, 3072)
-    p.record(false, source, true, 1)
+    p.record(source, true)
     assert(!p.canPresent(source, edit))
     if (source.transfer) assert(!p.canPresent(source, blank()))
   }
@@ -75,7 +76,7 @@ test('人像滑杆回到零和手动液化沿用稳定网格，不复用先前�
     edit.portrait = { landmarks: { faces: [], bodies: [] }, values: { slimFace: 40 },
       manual: ['slimFace'], people: {}, bodies: {} }
     assert.equal(policy.select(edit, hardware, 1280), stable)
-    policy.record(true, stable, false, 120)
+    policy.record(stable, false)
     edit.portrait.values = {}
     assert.equal(policy.select(edit, hardware, 1280), stable)
     delete edit.portrait
@@ -97,20 +98,22 @@ test('闲置照片释放临时图，恢复后重新确认 GPU；小图不再另�
   assert.equal(interactivePreview(next, 640, 3072).select(edit, false), next)
 })
 
-test('连续两帧慢、单次明显卡顿或 GPU 回退时同一轮降档，松手后可恢复', () => {
+test('GPU 只按真实后端和资源准入切换，临时 CPU 图不覆盖已验证的 GPU', () => {
   const policy = interactivePreview(stable, 640, 3072)
   const edit = blank()
-  for (const timings of [[55, 15, 42, 60], [90], [0]]) {
-    policy.record(false, stable, true, 90)
-    for (const elapsed of timings) {
-      assert.equal(policy.select(edit, true), stable)
-      policy.record(true, stable, !!elapsed, elapsed)
-    }
-    const fast = policy.select(edit, true)
-    assert.equal(fast.width, 640)
-    assert.equal(policy.select(edit, true), fast)
-    policy.finish()
+  policy.record(stable, true)
+  for (const edge of [1280, 1024, 2500, 4000, 640]) {
+    assert.equal(policy.select(edit, true, edge), stable)
+    policy.record(stable, true)
   }
+  const fast = policy.select(edit, false)
+  assert.equal(fast.width, 640)
+  policy.record(fast, false)
+  assert.equal(policy.select(edit, true), stable)
+  policy.record(stable, false)
+  assert.equal(policy.select(edit, true), fast)
+  policy.reset()
+  assert.notEqual(policy.select(edit, true), fast)
 })
 
 test('结束交互后清除去噪草稿，保留已完成的稳定推理', async () => {
@@ -148,8 +151,8 @@ test('slow CPU and WebGPU gestures never drop below the requested display or dec
   assert.deepEqual(b, makeProxy(stable, 1920))
   assert.equal(policy.select(edit, false, 3840), stable)
   policy.finish()
-  policy.record(true, stable, true, 125)
-  assert.equal(policy.select(edit, true, 2048).width, 2048)
+  policy.record(stable, true)
+  assert.equal(policy.select(edit, true, 2048), stable)
   policy.finish()
   assert.equal(policy.select(edit, true, 2048), stable)
 })

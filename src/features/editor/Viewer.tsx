@@ -18,7 +18,7 @@ import { hitLayer, paintWhenReady, renderLayers, reuseLayerImage, type Layer } f
 import { layerPoint } from '../../engine/layerGeometry'
 import { decodeVariant } from '../../engine/develop/settings'
 import { useOriginalPatch, usePixelInspection } from './usePixelInspection'
-import { fitColorCandidate, fitColorEdge } from './previewQuality'
+import { fitGrid } from './previewQuality'
 import { fitSurface, refineFitColor, type FitSurface } from './fitColor'
 import { originalWindow, visiblePixels } from './pixelWindow'
 import PixelTile from './PixelTile'
@@ -31,7 +31,6 @@ type ViewerProps = {
   photo?: Photo
   portraitDraft?: Photo['edit']
   displayEdge?: { current: number }
-  onFit?: (edge: number, controller: AbortController) => void
   onFitHistogram?: (image?: HTMLCanvasElement) => void
   fitGpu?: boolean
   fitColorReady?: boolean
@@ -147,7 +146,7 @@ function Preview({
       if (canvas.dataset.colorFit) delete canvas.dataset.colorFit
       canvas.width = Math.max(1, Math.round(iw * w))
       canvas.height = Math.max(1, Math.round(ih * h))
-      if (surface?.restore(canvas)) return
+      if (atFit && surface?.restore(canvas)) return
       // A readback can otherwise switch Chromium's resampling backend between
       // two revisions of the same translucent layer, diverging from PNG export.
       canvas
@@ -244,33 +243,22 @@ function Workspace(props: ViewerProps) {
         tile.imageHeight / Math.max(1, Math.round(edited.height * crop.h)),
       )
     : 0
-  // A larger pane or a new DPR can outgrow an already decoded fit image.
-  // Magnification still belongs to pixel inspection, never a zoom-sized proxy.
-  const fitTarget = photo && props.onFit && ratio > 1 && view.zoom === 1 && !view.physical && !props.portraitDraft &&
-    !originalVisible && !panning ? displayDemand(tile.imageWidth, tile.imageHeight, crop.w, crop.h) : 0
-  useLayoutEffect(() => {
-    const fit = props.onFit
-    if (!fit || !fitTarget) return
-    const controller = new AbortController()
-    const timer = window.setTimeout(() => fit(fitTarget, controller), 220)
-    return () => { window.clearTimeout(timer); controller.abort() }
-  }, [fitTarget, props.onFit])
-  // A change to the working image, computed edit, crop or backend invalidates
-  // the parked display even if a later undo restores the same edit object.
-  const atFit = view.zoom === 1 && !view.physical && ratio <= 1
+  // Only a presentation surface depends on the fitted physical size.
+  // Keep its identity through 100% inspection. Never replace the worker.
+  const atFit = view.zoom === 1 && !view.physical
   const source = mode === 'single' && !originalVisible && !props.layers?.length &&
-    !props.portraitDraft && (props.fitColorReady ?? !!props.onFit) ? photo : undefined
+    !props.portraitDraft && props.fitColorReady ? photo : undefined
+  const fitEdge = area.w && area.h ? Math.round(Math.max(size.w, size.h) * base * dpr) : 0
   const surface = useMemo(() => {
-    if (!source || !fitColorCandidate(source) || !fitColorEdge(source, {
-      width: Math.round(edited.width * crop.w), height: Math.round(edited.height * crop.h),
-    })) return
-    return fitSurface(source, props.onFitHistogram)
+    const grid = source && fitGrid(source, fitEdge)
+    if (source && grid) return fitSurface(source, grid, props.onFitHistogram)
   }, [source?.id, source?.edit, source?.precisionSource, source?.width, source?.height, source?.raw,
     source?.sample, source?.transparent, edited, props.fitGpu,
-    revision, props.renderSettings, props.onFitHistogram, crop.x, crop.y, crop.w, crop.h, dpr])
+    revision, props.renderSettings, props.onFitHistogram, fitEdge])
   useLayoutEffect(() => surface?.watch(), [surface])
   const inspection = usePixelInspection(photo, {
-    preferFit: !!surface?.calibrated && atFit,
+    preferFit: atFit && surface?.available,
+    actual: view.physical === 1,
     revision,
     settings: props.renderSettings,
     view: viewportKey,
@@ -355,9 +343,9 @@ function Workspace(props: ViewerProps) {
       if (area.dpr !== dpr) setArea(prev => ({ ...prev, dpr }))
     }
     scale.addEventListener('change', update)
-    const stop = props.onFit && monitor?.(update)
+    const stop = monitor?.(update)
     return () => { stop?.(); scale.removeEventListener('change', update) }
-  }, [area.dpr, props.onFit])
+  }, [area.dpr])
 
   function zoom(factor: number, point: Point = view) {
     const next = limit(view.zoom * factor, Math.min(actual, 1) / 4, Math.max(8 * actual, 2))
@@ -406,11 +394,12 @@ function Workspace(props: ViewerProps) {
     const healing = primary && (tool === 'heal' || warping || painting) && !originalVisible
     const frame = frameAt(pane, isRef && image ? { w: image.width, h: image.height } : size, view)
     const pixels = inspection.frame && !isRef && (useOriginal ? before && beforeSource : inspection.frame)
-    if (pixels) {
+    if (pixels || (surface && atFit)) {
       frame.x = Math.round(frame.x * dpr) / dpr
       frame.y = Math.round(frame.y * dpr) / dpr
-      frame.w = tile.imageWidth / dpr
-      frame.h = tile.imageHeight / dpr
+      const grid = !pixels && atFit && surface?.grid
+      frame.w = (grid ? grid.width : tile.imageWidth) / dpr
+      frame.h = (grid ? grid.height : tile.imageHeight) / dpr
     } else if (mode !== 'single') {
       frame.x = Math.round(frame.x)
       frame.y = Math.round(frame.y)
@@ -608,12 +597,12 @@ function Workspace(props: ViewerProps) {
               />
             ) : (
               <Preview
+                key={atFit ? 'fit' : 'working'}
                 image={image}
                 surface={surface}
                 atFit={atFit}
                 fitGpu={props.fitGpu}
-                fitPhoto={primary && !useOriginal && (props.fitColorReady ?? !!props.onFit) && view.zoom === 1 && !view.physical &&
-                  ratio <= 1 && inspection.canRefine ? photo : undefined}
+                fitPhoto={primary && !useOriginal && atFit && inspection.canRefine ? source : undefined}
                 revision={revision}
                 crop={isRef ? full : crop}
                 layers={!useOriginal && !cropping ? props.layers : undefined}

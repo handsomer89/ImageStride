@@ -71,14 +71,26 @@ async function open(page: Page, mode: Parameters<Window['inspectTest']['mount']>
   return reads
 }
 
-test('Idle RAW grade uses the native grid without changing fit resolution or claiming 1:1', async ({ page }) => {
+// Independent area integral of the alternating columns after +1 EV clips
+// the white columns. A fractional footprint need not average to 50%.
+async function calibratedSample(page: Page, nativeWidth = 2048) {
+  const width = await page.locator('.isv-photo').evaluate(el =>
+    Math.round(el.getBoundingClientRect().width * devicePixelRatio))
+  const end = nativeWidth / width
+  const white = Math.floor(end / 2) + Math.max(0, end % 2 - 1)
+  const value = Math.round(255 * (1.055 * (white / end) ** (1 / 2.4) - .055))
+  return [width, Math.round(width * 1344 / 2048), value]
+}
+
+test('Idle RAW grade reduces the native result to the physical fit grid without claiming 1:1', async ({ page }) => {
   const reads = await open(page, 'color')
   const canvas = page.locator('.isv-photo canvas')
   const sample = () => canvas.evaluate((c: HTMLCanvasElement) =>
     [c.width, c.height, ...c.getContext('2d')!.getImageData(0, 0, 1, 1).data])
   expect(await sample()).toEqual([1024, 672, 255, 255, 255, 255])
   await expect(canvas).toHaveAttribute('data-color-fit', 'true')
-  expect(await sample()).toEqual([1024, 672, 188, 188, 188, 255])
+  const [w, h, value] = await calibratedSample(page)
+  expect(await sample()).toEqual([w, h, value, value, value, 255])
   await expect(page.locator('.isv-viewer')).toHaveAttribute('data-preview', 'proxy')
   expect(await page.evaluate(() => window.returnedFrames.map(f => f.width))).toEqual([0])
   expect(await page.evaluate(() => window.inspectTest.resident())).toBe(true)
@@ -172,7 +184,8 @@ for (const cause of ['memory', 'slot'] as const) {
       else window.inspectTest.releasePreview()
     }, cause)
     await page.clock.fastForward(3200)
-    await expect.poll(sample).toEqual([true, 1024, 672, 188, 188, 188, 255])
+    const [w, h, value] = await calibratedSample(page)
+    await expect.poll(sample).toEqual([true, w, h, value, value, value, 255])
     expect(await page.evaluate(() => window.returnedFrames.map(f => f.width))).toEqual([0])
     expect(await page.evaluate(() => window.inspectTest.resident())).toBe(true)
     expect(reads).toEqual([])
@@ -317,10 +330,11 @@ test('Busy fit colour worker is terminated on pointerdown without consuming the 
 
 async function calibratedTile(page: Page) {
   const reads = await open(page, 'color')
-  await expect.poll(() => page.evaluate(() => window.inspectTest.statistic())).toEqual([1024, 672, 188])
+  const expected = await calibratedSample(page)
+  await expect.poll(() => page.evaluate(() => window.inspectTest.statistic())).toEqual(expected)
   await page.getByRole('button', { name: '100%', exact: true }).click()
   await expect(page.locator(tile)).toBeVisible()
-  return reads
+  return { reads, expected }
 }
 
 const fitAgain = (page: Page) => page.getByRole('button', { name: '适应', exact: true }).click()
@@ -330,7 +344,7 @@ const readFit = (page: Page) => page.locator('.isv-photo canvas').evaluate((c: H
 test('Return to calibrated fit uses the first visible grid without another worker', async ({ page }) => {
   // Fit ratio just above the warm native inspection threshold of 0.95.
   await page.setViewportSize({ width: 1024, height: 734 })
-  const reads = await calibratedTile(page)
+  const { reads, expected } = await calibratedTile(page)
   const before = await page.evaluate(() => window.returnedFrames.length)
   await page.evaluate(() => {
     const view = document.querySelector('.isv-photo')!
@@ -343,15 +357,15 @@ test('Return to calibrated fit uses the first visible grid without another worke
     observer.observe(view, { childList: true })
   })
   await fitAgain(page)
-  await expect(page.locator('.isv-photo')).toHaveAttribute('data-first', '188')
-  expect(await readFit(page)).toEqual([1024, 672, 188])
-  expect(await page.evaluate(() => window.inspectTest.statistic())).toEqual([1024, 672, 188])
+  await expect(page.locator('.isv-photo')).toHaveAttribute('data-first', String(expected[2]))
+  expect(await readFit(page)).toEqual(expected)
+  expect(await page.evaluate(() => window.inspectTest.statistic())).toEqual(expected)
   expect(await page.evaluate(() => window.returnedFrames.length)).toBe(before)
   expect(reads).toEqual([])
 })
 
 test('Return to calibrated fit rejects changed sensor on disk', async ({ page }) => {
-  const reads = await calibratedTile(page)
+  const { reads } = await calibratedTile(page)
   await page.route(url + 'linear-revision/grid', route => route.fulfill({ body: 'replaced' }))
   await fitAgain(page)
   await expect(page.locator(tile)).toHaveCount(0)
@@ -370,18 +384,18 @@ test('Return to calibrated fit drops the parked canvas under pressure', async ({
 })
 
 test('Return to calibrated fit invalidates on edit, undo, crop, reload and switch', async ({ page }) => {
-  await calibratedTile(page)
+  const { expected } = await calibratedTile(page)
   await page.evaluate(() => window.inspectTest.change('edit'))
   await expect.poll(() => page.evaluate(() => window.inspectTest.statistic())).toBeNull()
   await fitAgain(page)
   expect(await readFit(page)).toEqual([1024, 672, 255])
   await page.evaluate(() => window.inspectTest.change('undo'))
-  await expect.poll(() => page.evaluate(() => window.inspectTest.statistic())).toEqual([1024, 672, 188])
+  await expect.poll(() => page.evaluate(() => window.inspectTest.statistic())).toEqual(expected)
   // At the previous pane size the cropped proxy would need upscaling.
   await page.setViewportSize({ width: 500, height: 340 })
   await page.evaluate(() => window.inspectTest.change('crop'))
   await expect.poll(() => readFit(page)).toEqual([512, 336, 255])
-  await expect.poll(() => page.evaluate(() => window.inspectTest.statistic())).toEqual([512, 336, 188])
+  await expect.poll(() => page.evaluate(() => window.inspectTest.statistic())).toEqual(await calibratedSample(page, 1024))
   await page.evaluate(() => window.inspectTest.change('reload'))
   await expect.poll(() => readFit(page)).toEqual([512, 336, 255])
   await page.evaluate(() => window.inspectTest.mount('cold', 'other'))
@@ -390,7 +404,7 @@ test('Return to calibrated fit invalidates on edit, undo, crop, reload and switc
 })
 
 test('A later gesture cancels pending fit validation and keeps the active tile', async ({ page }) => {
-  await calibratedTile(page)
+  const { expected } = await calibratedTile(page)
   let resume!: () => void
   const held = new Promise<void>(resolve => { resume = resolve })
   await page.clock.install()
@@ -409,11 +423,11 @@ test('A later gesture cancels pending fit validation and keeps the active tile',
   await page.mouse.up()
   await expect(page.locator(tile)).toBeVisible()
   await fitAgain(page)
-  await expect.poll(() => readFit(page)).toEqual([1024, 672, 188])
+  await expect.poll(() => readFit(page)).toEqual(expected)
 })
 
 test('A slow but current file revision preserves calibrated fit before the first paint', async ({ page }) => {
-  await calibratedTile(page)
+  const { expected } = await calibratedTile(page)
   await page.clock.install()
   await page.clock.pauseAt(new Date(Date.now() + 2000))
   let resume!: () => void
@@ -428,7 +442,7 @@ test('A slow but current file revision preserves calibrated fit before the first
   await page.clock.fastForward(350)
   await expect(page.locator(tile)).toBeVisible()
   resume()
-  await expect.poll(() => readFit(page)).toEqual([1024, 672, 188])
+  await expect.poll(() => readFit(page)).toEqual(expected)
 })
 
 import { PNG } from 'pngjs'
@@ -483,14 +497,22 @@ for (const kind of ['png8', 'png16', 'jpeg'] as const) {
     await expect(canvas).toHaveAttribute('data-color-fit', 'true', { timeout: 45_000 })
     const comparison = await canvas.evaluate((c: HTMLCanvasElement) => {
       const data = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data
+      const reference = Array.from({ length: c.width }, (_, x) => {
+        const integral = (t: number) => Math.floor(t / 2) + Math.max(0, t % 2 - 1)
+        const step = 6144 / c.width
+        const white = (integral((x + 1) * step) - integral(x * step)) / step
+        return Math.round(255 * (1.055 * white ** (1 / 2.4) - .055))
+      })
       let max = 0
-      for (let i = 0; i < data.length; i += 4)
-        max = Math.max(max, Math.abs(data[i] - 188), Math.abs(data[i + 1] - 188),
-          Math.abs(data[i + 2] - 188), Math.abs(data[i + 3] - 255))
+      for (let i = 0; i < data.length; i += 4) {
+        const expected = reference[(i / 4) % c.width]
+        max = Math.max(max, Math.abs(data[i] - expected), Math.abs(data[i + 1] - expected),
+          Math.abs(data[i + 2] - expected), Math.abs(data[i + 3] - 255))
+      }
       return { value: data[0], width: c.width, height: c.height, max }
     })
-    // Independent reference: each destination footprint contains equal
-    // black/white area; clipped +1 EV followed by linear averaging is 188.
+    expect(comparison.width).toBe(await canvas.evaluate(c =>
+      Math.round(c.getBoundingClientRect().width * devicePixelRatio)))
     expect(comparison.max).toBeLessThanOrEqual(kind === 'jpeg' ? 4 : 1)
     console.log('corrected', kind, comparison, reads.length)
     expect(reads).toEqual(['original'])
@@ -526,8 +548,9 @@ test('Unified PNG16 resumes fit colour after temporary competing work without re
   expect(reads).toBe(1)
   await page.evaluate(() => window.inspectTest.releasePreview())
   await expect(canvas).toHaveAttribute('data-color-fit', 'true', { timeout: 30_000 })
+  const [, , value] = await calibratedSample(page, 6144)
   expect(await canvas.evaluate((c: HTMLCanvasElement) =>
-    Array.from(c.getContext('2d')!.getImageData(0, 0, 1, 1).data))).toEqual([188, 188, 188, 255])
+    Array.from(c.getContext('2d')!.getImageData(0, 0, 1, 1).data))).toEqual([value, value, value, 255])
   expect(await page.evaluate(() => window.inspectTest.unifiedResident())).toBe(true)
   expect(reads).toBe(1)
 })

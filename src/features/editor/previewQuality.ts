@@ -4,8 +4,6 @@ import { previewHeadroom } from '../../engine/previewMemory.ts'
 import { directPreview } from '../../engine/fullSize.ts'
 import { canComposite } from '../../engine/generation/geometry.ts'
 import { pointwise } from '../../engine/pointwise.ts'
-import { hasMicro, hasNoise } from '../../engine/develop/settings.ts'
-import { hasFinish } from '../../engine/finishing/settings.ts'
 import { byteCandidate } from '../../engine/byteSourceKind.ts'
 import { outputGeometry } from '../../engine/precision/geometry.ts'
 import { maxLinearBytes } from '../../../desktop/raw/linear-limit.mjs'
@@ -27,8 +25,9 @@ type Device = {
 
 // imageWidth/Height already include the actual display DPR and the crop.
 // Require a little extra detail to enter, and keep a warm frame near 1:1.
-export function needsDetail(ratio: number, active: boolean) {
-  return ratio > (active ? 0.95 : 1.06)
+export function needsDetail(ratio: number, active: boolean, actual = false) {
+  // Explicit 100% must not stretch a proxy even within the wheel dead band.
+  return ratio > (actual ? 1 : active ? 0.95 : 1.06)
 }
 
 // The entire display is sampled from one native-pixel rectangle. Overscan
@@ -62,26 +61,21 @@ export function fitColorDelay(photo: Size, gpu = false) {
   return Math.round(1500 * Math.max(1, gpu ? load : 2 * load))
 }
 
-// Only the idle colour pass can accept these extra point operations. Do not
-// broaden pointwise() for gestures, byte windows or the 1:1 region renderer.
+// Only the idle output renderer sees these spatial effects. It runs the
+// full dependency chain at native size before reducing the result. Never
+// use this classification for partial windows or interactive GPU selection.
 export function fitColorEdge(photo: Photo, canvas: Size) {
   if (!fitColorCandidate(photo)) return
   const { edit } = photo
-  if (byteCandidate(photo) && edit.crop) return
-  const { develop, curves, mixer, lut, finish, values } = edit
-  if (develop && (hasNoise(develop) || hasMicro(develop) || develop.neural || develop.blotches)) return
+  if ((byteCandidate(photo) && edit.crop) || edit.develop?.neural) return
   if (!pointwise({ sample: photo.sample, edit: {
     ...edit, rotation: 0, mirror: false, crop: null, develop: undefined,
     mixer: undefined, manualMixer: undefined, curves: undefined, manualCurves: undefined,
-    finish: undefined, lut: undefined, syncedEffects: undefined,
+    finish: undefined, lut: undefined, syncedEffects: undefined, warps: [], spots: [],
+    values: { ...edit.values, grain: 0, sharpness: 0, vignette: 0 },
   } })) return
-  // Linear attenuation without clipping commutes with area reduction.
-  if (!develop?.recover && !develop?.profile?.amount && !hasFinish(finish) &&
-      !(lut?.enabled && lut.strength) && !mixer?.some(m => m && (m.hue || m.sat || m.lum)) &&
-      !Object.values(curves ?? {}).some(points => points?.length) &&
-      !Object.entries(values).some(([key, value]) => value && (key !== 'exposure' || !photo.raw || edit.softExposure || value > 0)))
-    return
   const edge = Math.max(canvas.width, canvas.height)
+  if (!Number.isSafeInteger(edge) || edge < 1 || edge > 6144 || canvas.width * canvas.height > 16_000_000) return
   const grid = outputGeometry(photo, edit, edge)
   // Fractional crops already resample the native output. Reducing it a
   // second time is not equivalent to the single area pass below.
@@ -95,13 +89,22 @@ export function fitColorEdge(photo: Photo, canvas: Size) {
     return edge
 }
 
+// Derive the output grid from Fit, independent of the current zoom, worker
+// proxy and CSS rounding. Match the output renderer on both dimensions.
+export function fitGrid(photo: Photo, edge: number) {
+  if (!Number.isSafeInteger(edge) || edge <= 0) return
+  const { width, height } = outputGeometry(photo, photo.edit, edge)
+  if (fitColorEdge(photo, { width, height })) return { width, height }
+}
+
 export function usefulRegion(photo: Photo, view: PixelWindow, linear = false, resident = false) {
   const pixels = photo.width * photo.height
   if (pixels < 6_000_000 || (!linear && directPreview(photo)) || !pointwise(photo)) return
   // A 4K physical viewport already exceeds 8 MP. Shrink only the margin;
   // never subsample the visible pixels or drop the coverage test's two pixels.
   const warm = linear && resident && linearRaw(photo)
-  for (const pad of warm ? [320, 128, 64, 16, 2] : [320]) {
+  const margins = warm || (linear && resident && photo.precisionSource === 'png16')
+  for (const pad of margins ? [320, 128, 64, 16, 2] : [320]) {
     const area = detailRegion(view, photo, pad)
     const size = area.w * area.h
     if (size >= 100_000 && size <= (warm ? residentRegion : automaticRegion) && size < pixels / 2)

@@ -4,8 +4,7 @@ import { PhotoSources, sourceBytes } from './photoSources'
 import { preloadNeighbors, previewCacheBudget, previewNeighbors, previewPrefix } from './previewNeighbors'
 import { fullSize } from '../engine/fullSize'
 import { byteCandidate, selectByte, trimByte, bindBytePreview } from '../engine/byteResident'
-import { windowDemand, workingEdge } from '../engine/displayDemand'
-import { previewEdge, type Memory } from '../engine/analysisSize'
+import { previewEdge } from '../engine/analysisSize'
 import { monitor } from './previewMonitor'
 import { resizeLayerCache } from '../engine/layers'
 import { effectBudget, rawDecodeBudget } from '../engine/previewMemory'
@@ -48,7 +47,6 @@ export function usePhoto(
   visible = true,
   strip?: {
     displayEdge?: { current: number }
-    stage?: { current: HTMLElement | null }
     photos: Photo[]
     visibleIds: { current: string[] }
     project: string
@@ -66,13 +64,9 @@ export function usePhoto(
     return new PhotoSources<HTMLCanvasElement>(desktop ? bytes : 0, limit)
   })
   const variant = current?.raw ? decodeVariant(edit.develop) : 0
-  const latestMemory = useRef<Memory | undefined>(undefined)
-  // Reuse the same size for speculative neighbors and the selection they
-  // become. A memory sample must not cause a second decode of a live image.
-  const edgeFor = (photo?: Photo) => workingEdge(previewEdge(compact), windowDemand(),
-    photo?.width ?? 0, photo?.height ?? 0, !!desktop && economy, latestMemory.current)
-  const edge = useMemo(() => edgeFor(current), [compact, economy, reload, strip?.project, id, current?.width, current?.height])
-  const prefix = previewPrefix(current, reload, compact, undefined, strip?.project, edge)
+  // Navigation, preloading and edits share one decode size per memory profile.
+  const edge = previewEdge(compact)
+  const prefix = previewPrefix(current, reload, compact, undefined, strip?.project)
   const key = prefix + variant
   const [base, setBase] = useState<{ prefix: string; c?: HTMLCanvasElement }>()
   const [recovered, setRecovered] = useState<{ prefix: string; c?: HTMLCanvasElement }>()
@@ -81,7 +75,7 @@ export function usePhoto(
   const algorithm = edit.develop?.model ?? 'denoise'
   const prepared = models.state[algorithm]?.state === 'ready'
   const linear = usePrecisionPhoto(current, edit, draft, hardware, reload, visible, !!overlay || !!compare,
-    !!neural && !prepared, strip?.project, strip?.displayEdge, strip?.stage)
+    !!neural && !prepared, strip?.project, strip?.displayEdge)
   // On a hit the first paint already has the correct unedited source.
   // The normal focus effect still adopts it and pins it for this selection.
   const hit = visible && !linear.active && loaded?.key !== key ? cache.peek(key) : undefined
@@ -305,7 +299,6 @@ export function usePhoto(
   }, [])
   const lastRawBudget = useRef<number | undefined>(undefined)
   useEffect(() => monitor?.((memory, workingBytes, background) => {
-    latestMemory.current = memory
     trimByte(memory, workingBytes, background)
     const state = pressure.current
     if (state.workingBytes !== workingBytes || state.background !== background) {
@@ -336,7 +329,7 @@ export function usePhoto(
         pressure.current === snapshot && !snapshot.background && !snapshot.workingBytes &&
         !fullSize.busy() && !document.querySelector('dialog[open]')
       if (!active()) return
-      const neighbors = previewNeighbors(strip.photos, strip.visibleIds.current, id, reload, compact, strip.project, edgeFor)
+      const neighbors = previewNeighbors(strip.photos, strip.visibleIds.current, id, reload, compact, strip.project)
       cache.retainNeighbors(neighbors.map(entry => entry.key))
       const pending = neighbors.filter((entry) => !tried.has(entry.key))
       if (!pending.length && cache.bytes <= sourceBytes(original)) return
@@ -410,8 +403,7 @@ export function usePhoto(
     pointwise({ edit }) && gpuInfo().available
   // Even a proxy larger than the viewport can blur text when its sampling
   // grid changes. Keep the settled source throughout a geometry gesture.
-  const shaping = draft && (edit.portrait !== current?.edit.portrait || edit.warps !== current?.edit.warps) &&
-    hasShape(edit)
+  const shaping = draft && hasShape(edit)
   const draftEdge = shaping ? Infinity : Math.max(strip?.displayEdge?.current || edge,
     clearDraft ? 2048 : hardware ? (desktop?.compact ? 1024 : 1536) : 860)
   // Allocate a reduced input only while dragging and only if it saves
@@ -542,7 +534,6 @@ export function usePhoto(
       precisionPending: linear.waiting,
       fitGpu: frame?.backend.kind === 'webgpu',
       fitColorReady: !draft && !linear.waiting && !linear.noiseFailure,
-      onFit: !draft && !linear.waiting && !linear.noiseFailure ? linear.onFit : undefined,
       precisionFailed: false,
       prepareFrame,
       previewSource: (target: Edit) => frame && target.rotation === edit.rotation &&

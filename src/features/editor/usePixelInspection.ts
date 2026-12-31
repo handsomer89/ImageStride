@@ -7,7 +7,8 @@ import { needsResidentRegion } from '../../engine/precision/previewInput'
 import { canReadDetail, hasResident, originalLoan, residentRevision } from '../../engine/precision/input'
 import { precisionFallbackReason, precisionRoute } from '../../engine/precision/policy'
 import { windowRenderer } from '../../engine/workerClient'
-import { originalFile, outputFor, sourceFor } from '../../engine/render'
+import { inspectionFile, outputFor, sourceFor } from '../../engine/render'
+import { byteRevision } from '../../engine/byteResident'
 import { desktop } from '../../platform/desktop'
 import { loadFile } from '../../platform/storage'
 import { clearFrame, InspectionQueue, RecentRegions } from './inspectionQueue'
@@ -39,15 +40,14 @@ function precisionInspection(photo: Photo) {
 
 function inspectionRegion(photo: Photo, tile: PixelWindow) {
   const linear = precisionInspection(photo)
-  // PNG has no resident decoded raster. Never reinflate a whole file per pan.
-  if (linear && !photo.raw) return
+  // PNG16 regions only use the already decoded sRGB raster.
+  if (linear && !photo.raw && !hasResident(photo)) return
   return usefulRegion(photo, tile, linear, linear && hasResident(photo))
 }
 
 async function inspectPrecision(photo: Photo, automatic: boolean, signal: AbortSignal, area?: Crop, idle = false) {
-  // The selected RAW workspace controls whether a parked proxy can refill
-  // its source. Bound speculative PNG inflation to 25 MP.
-  if (automatic && (photo.raw ? !canReadDetail(photo) : photo.width * photo.height > 25_000_000))
+  // A parked RAW may qualify for a refill. Never inflate a PNG16 on pan.
+  if (automatic && !(photo.raw ? canReadDetail(photo) : hasResident(photo)))
     throw Error('当前资源不足')
   const frame = await preparePrecision(photo, 0, signal, { area, idle })
   try {
@@ -68,6 +68,7 @@ type Options = {
   tile: PixelWindow
   ratio: number
   preferFit?: boolean
+  actual?: boolean
   moving: boolean
   portraitDraft?: Photo['edit']
 }
@@ -98,8 +99,8 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
   const manual = !!request && (!request.automatic || pinned)
   const valid = request && request.photo === photo
   const eligible = visible && !busy && !limitsDetail(desktop) && ratio > 0
-  // A calibrated fit grid already covers every physical display pixel.
-  const wanted = eligible && needsDetail(ratio, !!valid && !options.preferFit)
+  // Fit has its own native output pass. A competing 1:1 job would evict it.
+  const wanted = eligible && !options.preferFit && needsDetail(ratio, !!valid, options.actual)
   const failed = check?.request === request && check?.failed
   // Once admitted, a render belongs to the photo and edit, not the gesture.
   // Reuse the same job even through a brief zoom-out. The
@@ -162,7 +163,7 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
     const { signal } = controller
     const recent = new RecentRegions<Frame>((desktop?.compact === false ? 32 : 16) * 1024 ** 2, release)
     let lastArea: Crop | undefined
-    const rawRevision = photo.raw && linear ? residentRevision(photo) : undefined
+    let validSource = linear ? residentRevision(photo) : undefined
     const regionOnly = region && needsResidentRegion(photo, region.w * region.h)
     const planFor = (area?: Crop) => {
       const resident = linear && hasResident(photo)
@@ -171,7 +172,7 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
     }
     let owned: Frame | undefined
     let upgrade = false
-    let file: Blob | undefined
+    let file: Blob | ImageBitmap | undefined
     let reader: ReturnType<typeof windowRenderer> | undefined
     let readerController: AbortController | undefined
     const closeReader = () => {
@@ -213,7 +214,10 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
         report('加载高清…')
         if (region) {
           upgrade = plan === 'full'
-          if (!linear) file = await originalFile(photo, signal)
+          if (!linear) {
+            file = await inspectionFile(photo, signal)
+            if (!(file instanceof Blob)) validSource = byteRevision(photo)
+          }
           return render(region)
         }
       }
@@ -290,7 +294,7 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
         const cached = recent.take(next)
         if (!cached) return render(next)
         try {
-          if (rawRevision && !await rawRevision(signal)) throw Error('当前资源不足')
+          if (validSource && !await validSource(signal)) throw Error('当前资源不足')
           return cached
         } catch (error) {
           release(cached)
@@ -325,9 +329,10 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
 
   useEffect(() => {
     if (!active || manual || wanted) return
+    if (options.preferFit) return setRequest(undefined)
     const timer = window.setTimeout(() => setRequest(undefined), 8000)
     return () => window.clearTimeout(timer)
-  }, [active, manual, wanted])
+  }, [active, manual, wanted, options.preferFit])
   useEffect(() => {
     // A foreground operation may still be returning its buffers. Recheck
     // the budget once, never poll or retry an offline master on a timer.
@@ -369,13 +374,13 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
   return {
     start,
     close,
-    canRefine: eligible && !moving && !request && !wanted,
+    canRefine: visible && !busy && !moving && !request && !wanted,
     active: !!active && manual,
     loading: (manual || wanted) && !!result && !result.failed && (!result.frame || (!hit && !result.redraw)),
     frame: (manual || wanted) && hit ? result?.frame : undefined,
     region: result?.region,
     shape,
-    limited: needsDetail(ratio, false) && (!!result?.failed || !!limitsDetail(desktop)),
+    limited: needsDetail(ratio, false, options.actual) && (!!result?.failed || !!limitsDetail(desktop)),
     failed: result?.failed,
     message: result?.message,
   }
