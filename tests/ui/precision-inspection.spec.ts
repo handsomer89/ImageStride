@@ -303,9 +303,11 @@ test('Busy fit colour worker is terminated on pointerdown without consuming the 
   await page.evaluate(() => {
     const send = Worker.prototype.postMessage, terminate = Worker.prototype.terminate
     const mark = document.body.dataset
+    const bounds = document.querySelector('.isv-photo')!.getBoundingClientRect()
+    const physicalEdge = Math.round(Math.max(bounds.width, bounds.height) * devicePixelRatio)
     let rendering: Worker | undefined
     Worker.prototype.postMessage = function (job, ...rest) {
-      if (job.source?.data instanceof ArrayBuffer && job.maxEdge === 1024 && !job.returnInput) {
+      if (job.source?.data instanceof ArrayBuffer && job.maxEdge === physicalEdge && !job.returnInput) {
         rendering = this
         const buffer = job.source.data
         const sent = Reflect.apply(send, this, [job, ...rest])
@@ -360,6 +362,9 @@ test('Return to calibrated fit uses the first visible grid without another worke
   await expect(page.locator('.isv-photo')).toHaveAttribute('data-first', String(expected[2]))
   expect(await readFit(page)).toEqual(expected)
   expect(await page.evaluate(() => window.inspectTest.statistic())).toEqual(expected)
+  await page.getByRole('button', { name: '100%', exact: true }).click()
+  await expect(page.locator(tile)).toBeVisible()
+  expect(await page.evaluate(() => window.inspectTest.statistic())).toBeNull()
   expect(await page.evaluate(() => window.returnedFrames.length)).toBe(before)
   expect(reads).toEqual([])
 })
@@ -376,8 +381,8 @@ test('Return to calibrated fit rejects changed sensor on disk', async ({ page })
 
 test('Return to calibrated fit drops the parked canvas under pressure', async ({ page }) => {
   await calibratedTile(page)
-  await page.evaluate(() => { window.fitFreeGiB = 2 })
-  await expect.poll(() => page.evaluate(() => window.inspectTest.statistic())).toBeNull()
+  const reads = await page.evaluate(() => { window.fitFreeGiB = 2; return window.memoryReads })
+  await expect.poll(() => page.evaluate(() => window.memoryReads)).toBeGreaterThan(reads)
   await fitAgain(page)
   await expect(page.locator(tile)).toHaveCount(0)
   expect(await readFit(page)).toEqual([1024, 672, 255])
@@ -555,8 +560,8 @@ test('Unified PNG16 resumes fit colour after temporary competing work without re
   expect(reads).toBe(1)
 })
 
-for (const cause of ['revision', 'pressure'] as const) {
-  test('Unified byte source never rereads or publishes stale fit after ' + cause, async ({ page }) => {
+for (const cause of ['revision', 'pressure', 'limited fit budget'] as const) {
+  test('Unified byte source uses only verified pixels after ' + cause, async ({ page }) => {
     const width = 2048, height = 1344
     const png = new PNG({ width, height })
     for (let i = 0; i < png.data.length; i += 4) {
@@ -572,15 +577,23 @@ for (const cause of ['revision', 'pressure'] as const) {
       reads++
       return route.fulfill({ contentType: 'image/png', body: bytes })
     })
-    await page.clock.install()
+    if (cause === 'limited fit budget') await page.setViewportSize({ width: 1440, height: 1000 })
+    else await page.clock.install()
     await page.goto(url)
     await page.evaluate(() => Object.assign(window, { imageStride: {
-      compact: false, memoryProfile: 'auto', async previewMemory() { return { ramGiB: 16, availableGiB: 12 } },
+      compact: false, memoryProfile: 'auto', async previewMemory() { return { ramGiB: 16, availableGiB: window.fitFreeGiB ?? 12 } },
     } }))
     await page.addStyleTag({ content: style })
     await page.addScriptTag({ content: script })
     await page.evaluate(({ width, height }) => window.inspectTest.mountUnified('png8', width, height), { width, height })
     expect(await page.evaluate(() => window.inspectTest.unifiedResident())).toBe(true)
+    if (cause === 'limited fit budget') {
+      // The cache admission requires 3 GiB, this small native output needs less.
+      await page.evaluate(() => { window.fitFreeGiB = 2.8 })
+      await expect(page.locator(tile)).toBeVisible({ timeout: 30_000 })
+      expect(reads).toBe(1)
+      return
+    }
     if (cause === 'revision') revision = 'changed'
     else await page.evaluate(() => window.inspectTest.unifiedTrim())
     await page.clock.runFor(10_000)

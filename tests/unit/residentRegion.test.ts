@@ -9,6 +9,9 @@ import { DetailNoise } from '../../src/engine/precision/detailNoise.ts'
 import { needsResidentRegion, previewInput } from '../../src/engine/precision/previewInput.ts'
 import { FullSizeJobs } from '../../src/engine/fullSize.ts'
 import { RasterBudget } from '../../src/engine/rasterBudget.ts'
+import { byteCandidate } from '../../src/engine/byteSourceKind.ts'
+import { previewHeadroom } from '../../src/engine/previewMemory.ts'
+import { precisionBudget } from '../../src/engine/precision/policy.ts'
 import { covers, visiblePixels } from '../../src/features/editor/pixelWindow.ts'
 import { detailRegion, previewPlan, usefulRegion } from '../../src/features/editor/previewQuality.ts'
 
@@ -17,6 +20,53 @@ const raw = (width = 10000, height = 5000) => ({
 }) as Photo
 const device = (availableGiB = 12, ramGiB = 32) => ({
   compact: false, previewMemory: async () => ({ availableGiB, ramGiB }),
+})
+
+test('普通图原寸检查绑定工作图版本，回收后允许同版本重读，换源不重试或混用', async () => {
+  let revision = 'A', reads = 0, closed = 0, replace = false
+  const deps = {
+    desktop: device(), rasters: new RasterBudget(), byteCandidate, previewHeadroom, precisionBudget,
+    revisionOf: async () => revision,
+    loadFile: async () => { reads++; if (replace) revision = 'B'; return new Blob([revision]) },
+  }
+  const bytes = {} as typeof import('../../src/engine/byteResident.ts')
+  const render = {} as typeof import('../../src/engine/render.ts')
+  for (const [name, api] of [['byteResident', bytes], ['render', render]] as const) {
+    const source = new URL('../../src/engine/' + name + '.ts', import.meta.url)
+    const { outputText } = ts.transpileModule(readFileSync(source, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    })
+    compileFunction(outputText, ['require', 'exports'])((id: string) => id === './byteResident' ? bytes : deps, api)
+  }
+  const photo = { id: 'jpeg', width: 64, height: 48, edit: blank() } as Photo
+  const { signal } = new AbortController()
+  const inspect = () => render.inspectionFile(photo, signal)
+  const bitmap = { width: 64, height: 48, close: () => closed++ } as ImageBitmap
+  bytes.selectByte(photo)
+  bytes.noteBytePreview(photo, {} as HTMLCanvasElement, revision)
+  const ticket = await bytes.beginByte(photo, signal)
+  assert.ok(ticket && await ticket.retain(bitmap))
+  ticket.finish()
+  const valid = bytes.inspectionRevision(photo)!
+  assert.equal(await inspect(), bitmap)
+  revision = 'B'
+  await assert.rejects(inspect(), /原片已变化/)
+  assert.equal(closed, 1)
+  await assert.rejects(inspect(), /原片已变化/)
+  assert.equal(reads, 0)
+  assert.equal(await valid(signal), false)
+  revision = 'A'
+  assert.ok(await valid(signal))
+  const same = await inspect()
+  assert.ok(same instanceof Blob && await same.text() === 'A')
+  replace = true
+  await assert.rejects(inspect(), /原片已变化/)
+  assert.equal(reads, 2)
+  // Explicit original reads still use the normal catalog access checks.
+  assert.equal(await (await render.originalFile(photo, signal)).text(), 'B')
+  revision = 'A'
+  bytes.selectByte(photo)
+  assert.equal(await valid(signal), false)
 })
 
 test('驻留 50MP 和 96MP RAW 按物理像素覆盖 4K，收紧外扩但不缩小视区或自动补整图', async () => {

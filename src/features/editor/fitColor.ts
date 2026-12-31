@@ -17,7 +17,8 @@ import { fitColorDelay, fitsColorBudget, limitsDetail } from './previewQuality'
 const hasSource = (photo: Photo, warm = false) => byteCandidate(photo)
   ? canReadByte(photo, warm) : canRefineColor(photo, warm)
 
-export function fitSurface(photo: Photo, grid: { width: number; height: number }, report?: (image?: HTMLCanvasElement) => void) {
+type Grid = { width: number; height: number }
+export function fitSurface(photo: Photo, grid: Grid, fallback: (grid: Grid) => void, report?: (image?: HTMLCanvasElement) => void) {
   let saved: HTMLCanvasElement | undefined
   let unpin: (() => void) | undefined
   let check: ReturnType<typeof residentRevision> | undefined
@@ -43,7 +44,11 @@ export function fitSurface(photo: Photo, grid: { width: number; height: number }
   }
   return {
     grid, publish,
-    get available() { return !!check || hasSource(photo, true) },
+    fallback: () => fallback(grid),
+    preference(unavailable?: Grid) {
+      if (check && (!saved || verified)) return 'ready' as const
+      return grid !== unavailable && hasSource(photo, true) && 'pending' as const
+    },
     watch() {
       const stop = monitor?.((memory, working, background) => {
         if (saved && (background || working || !fitsColorBudget(memory, photo.width * photo.height))) drop()
@@ -53,6 +58,7 @@ export function fitSurface(photo: Photo, grid: { width: number; height: number }
     park(canvas: HTMLCanvasElement) {
       if (!check || !canvas.dataset.colorFit || saved) return
       saved = canvas
+      report?.()
       unpin = rasters.retain(canvas.width * canvas.height * 4)
     },
     // Check the actual file revision, not just its project id. A later
@@ -78,12 +84,7 @@ export function fitSurface(photo: Photo, grid: { width: number; height: number }
     },
     restore(canvas: HTMLCanvasElement) {
       if (!saved || !check) return false
-      // Panning out of a native rectangle can show the proxy again before
-      // the user requests Fit. Its histogram must follow the visible image.
-      if (!verified) {
-        report?.()
-        return false
-      }
+      if (!verified) return false
       if (saved.width !== grid.width || saved.height !== grid.height || !hasSource(photo)) {
         drop()
         return false
@@ -115,8 +116,14 @@ async function draw(photo: Photo, canvas: HTMLCanvasElement, controller: AbortCo
   let current = byte ? byteRevision(photo) : residentRevision(photo)
   const { memory, cache } = await budgetFor(photo)
   const pixels = photo.width * photo.height
-  if (signal.aborted || !cache || !fitsColorBudget(memory, pixels) ||
-      rasters.spare(memory) < pixels * 48 || !fullSize.reserve(controller)) return 'defer'
+  signal.throwIfAborted()
+  if (!cache || !fitsColorBudget(memory, pixels) || rasters.spare(memory) < pixels * 48) {
+    // Direct display and bounded regions can fit even when a native
+    // composite would exceed the budget. Let inspection check its own limit.
+    surface.fallback()
+    return 'defer'
+  }
+  if (!fullSize.reserve(controller)) return 'defer'
   // Automatic + idle copies a resident RGB16 source or borrows the
   // selected immutable byte bitmap. A preloaded ordinary proxy may admit
   // one verified original read; pressure eviction never restarts decoding.
@@ -183,6 +190,7 @@ export function refineFitColor(photo: Photo, canvas: HTMLCanvasElement, surface:
       pass.abort()
       if (running !== pass) return
       running = undefined
+      if (!canvas.dataset.colorFit && (!deferred || attempt === 2)) surface.fallback()
       if (!deferred || canvas.dataset.colorFit) listeners.abort()
       else if (attempt < 2) queue(attempt + 1)
     }, delay * 2 ** attempt)

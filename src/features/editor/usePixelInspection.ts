@@ -8,7 +8,7 @@ import { canReadDetail, hasResident, originalLoan, residentRevision } from '../.
 import { precisionFallbackReason, precisionRoute } from '../../engine/precision/policy'
 import { windowRenderer } from '../../engine/workerClient'
 import { inspectionFile, outputFor, sourceFor } from '../../engine/render'
-import { byteRevision } from '../../engine/byteResident'
+import { inspectionRevision } from '../../engine/byteResident'
 import { desktop } from '../../platform/desktop'
 import { loadFile } from '../../platform/storage'
 import { clearFrame, InspectionQueue, RecentRegions } from './inspectionQueue'
@@ -67,7 +67,7 @@ type Options = {
   view: object
   tile: PixelWindow
   ratio: number
-  preferFit?: boolean
+  preferFit?: false | 'pending' | 'ready'
   actual?: boolean
   moving: boolean
   portraitDraft?: Photo['edit']
@@ -163,7 +163,16 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
     const { signal } = controller
     const recent = new RecentRegions<Frame>((desktop?.compact === false ? 32 : 16) * 1024 ** 2, release)
     let lastArea: Crop | undefined
-    let validSource = linear ? residentRevision(photo) : undefined
+    const validSource = linear ? residentRevision(photo) : inspectionRevision(photo)
+    const verified = async (frame: Frame) => {
+      try {
+        if (validSource && !await validSource(signal)) throw Error('原片已变化')
+        return frame
+      } catch (error) {
+        release(frame)
+        throw error
+      }
+    }
     const regionOnly = region && needsResidentRegion(photo, region.w * region.h)
     const planFor = (area?: Crop) => {
       const resident = linear && hasResident(photo)
@@ -216,13 +225,13 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
           upgrade = plan === 'full'
           if (!linear) {
             file = await inspectionFile(photo, signal)
-            if (!(file instanceof Blob)) validSource = byteRevision(photo)
+            return verified(await render(region))
           }
           return render(region)
         }
       }
       if (linear) return inspectPrecision(photo, automatic, signal)
-      if (automatic) return outputFor(photo, 0, false, undefined, { signal })
+      if (automatic) return verified(await outputFor(photo, 0, false, undefined, { signal }))
       const source = await sourceFor(photo, 0, signal)
       report(photo.edit.develop?.neural ? '正在原尺寸降噪' : '正在合成原尺寸画面')
       return outputFor(
@@ -290,16 +299,10 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
         if (idleView && (latest.current.idle !== idleView || plan !== 'full' || document.hidden ||
           document.querySelector('dialog[open]') || (linear && !hasResident(photo)))) return
         if (!plan) throw Error('当前资源不足')
-        if (!next) return render(undefined, !!idleView)
-        const cached = recent.take(next)
-        if (!cached) return render(next)
-        try {
-          if (validSource && !await validSource(signal)) throw Error('当前资源不足')
-          return cached
-        } catch (error) {
-          release(cached)
-          throw error
-        }
+        const cached = next && recent.take(next)
+        if (cached) return verified(cached)
+        const frame = await render(next, !!idleView)
+        return linear ? frame : verified(frame)
       }, frame => { if (frame) release(frame) }).then(
         frame => {
           if (frame) return accept(frame, next)
@@ -329,7 +332,9 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
 
   useEffect(() => {
     if (!active || manual || wanted) return
-    if (options.preferFit) return setRequest(undefined)
+    // A verified fit restores synchronously. Keep the native window warm
+    // unless a new fit render actually needs the shared preview slot.
+    if (options.preferFit === 'pending') return setRequest(undefined)
     const timer = window.setTimeout(() => setRequest(undefined), 8000)
     return () => window.clearTimeout(timer)
   }, [active, manual, wanted, options.preferFit])

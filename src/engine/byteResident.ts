@@ -45,6 +45,17 @@ export function byteRevision(photo: Photo) {
   return async (signal: AbortSignal) => !!saved && saved === entry &&
     await revisionOf(photo, signal) === saved.revision && saved === entry && !signal.aborted
 }
+// An inspection worker owns a snapshot. Evicting the bitmap does not
+// invalidate it, but replacing the file or reselecting the photo does.
+export function inspectionRevision(photo: Photo) {
+  const choice = matches(photo) ? selected : undefined
+  if (!choice) return
+  const expected = choice.expected ?? entry?.revision
+  if (!expected) return
+  return async (signal: AbortSignal) => choice === selected &&
+    expected === await revisionOf(photo, signal) && choice === selected &&
+    (!choice.expected || choice.expected === expected) && !signal.aborted
+}
 export function currentByteRevision(photo: Photo) {
   return matches(photo) ? entry?.revision : undefined
 }
@@ -99,7 +110,7 @@ export async function readByte(photo: Photo, signal: AbortSignal, warm = false) 
     if (existing !== entry || !matches(photo)) return
     if (valid) return existing.image
     drop()
-    return
+    throw Error('原片已变化')
   }
   if (!warm || !selected?.expected) return
   const ticket = await beginByte(photo, signal)

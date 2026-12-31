@@ -249,15 +249,16 @@ function Workspace(props: ViewerProps) {
   const source = mode === 'single' && !originalVisible && !props.layers?.length &&
     !props.portraitDraft && props.fitColorReady ? photo : undefined
   const fitEdge = area.w && area.h ? Math.round(Math.max(size.w, size.h) * base * dpr) : 0
+  const [unavailable, permitDetail] = useState<FitSurface['grid']>()
   const surface = useMemo(() => {
     const grid = source && fitGrid(source, fitEdge)
-    if (source && grid) return fitSurface(source, grid, props.onFitHistogram)
+    if (source && grid) return fitSurface(source, grid, permitDetail, props.onFitHistogram)
   }, [source?.id, source?.edit, source?.precisionSource, source?.width, source?.height, source?.raw,
     source?.sample, source?.transparent, edited, props.fitGpu,
     revision, props.renderSettings, props.onFitHistogram, fitEdge])
   useLayoutEffect(() => surface?.watch(), [surface])
   const inspection = usePixelInspection(photo, {
-    preferFit: atFit && surface?.available,
+    preferFit: atFit && surface?.preference(unavailable),
     actual: view.physical === 1,
     revision,
     settings: props.renderSettings,

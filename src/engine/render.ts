@@ -1,5 +1,7 @@
 import { rasters } from './rasterBudget'
-import { beginByte, canReadByte, readByte, noteBytePreview, currentByteRevision, byteCandidate } from './byteResident'
+import {
+  beginByte, canReadByte, readByte, noteBytePreview, currentByteRevision, byteCandidate, inspectionRevision,
+} from './byteResident'
 import type { Edit, Photo } from '../core/model'
 import { sizeOf, blank } from '../core/model'
 import { renderPixels } from './pipeline'
@@ -105,9 +107,15 @@ export function originalFile(photo: Photo, signal?: AbortSignal) {
 // A warm original serves both a native window and a full composite.
 // A revision mismatch or eviction during validation must not mix sources.
 export async function inspectionFile(photo: Photo, signal: AbortSignal) {
-  if (!canReadByte(photo)) return originalFile(photo, signal)
-  const source = await readByte(photo, signal)
-  if (!source) throw Error('当前资源不足')
+  if (canReadByte(photo)) {
+    const source = await readByte(photo, signal)
+    if (!source) throw Error('当前资源不足')
+    return source
+  }
+  const valid = inspectionRevision(photo)
+  if (valid && !await valid(signal)) throw Error('原片已变化')
+  const source = await originalFile(photo, signal)
+  if (valid && !await valid(signal)) throw Error('原片已变化')
   return source
 }
 
