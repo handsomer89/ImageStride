@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronRight, Heart, ScanFace, ScanSearch, Settings2, X } from 'lucide-react'
 import { sizeOf, type Photo } from '../../core/model'
 import { measure, recommend, type Measurement } from '../../engine/culling'
+import { portraitEdge } from '../../engine/analysisSize'
 import { sourceFor, read } from '../../engine/render'
 import { hardwareEnabled } from '../../engine/pipeline'
 import { analyze } from '../../engine/portrait/detect'
@@ -61,7 +62,7 @@ function inGroup(status: PortraitFilter, result?: Summary) {
 // Reuse saved meshes but measure the unedited photo. Do not retain any canvas
 // or set of landmarks in this dialog after the current frame has been read.
 async function inspect(photo: Photo, signal: AbortSignal): Promise<Scan> {
-  const image = await sourceFor(photo, 960).catch(() => null)
+  const image = await sourceFor(photo, portraitEdge).catch(() => null)
   if (!image) return { faces: [], error: '原片读取失败' }
   try {
     if (signal.aborted) return { faces: [] }

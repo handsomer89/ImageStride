@@ -28,7 +28,7 @@ ImageStride 由 Electron 管理本机文件、窗口和计算进程，React 工�
 | [预加载](../desktop/preload.cjs)与[接口类型](../src/platform/desktop.ts) | 协议页只收到确认接口。编辑器在隔离沙箱内按功能调用授权操作，主进程检查窗口、主框架与文档地址。页面禁止外部导航和直接 HTTP、HTTPS、WebSocket 请求。帮助入口打开随包的 `help/index.html`。[构建时写入版本](../scripts/help-version.mjs)，打包验收时核对应用元数据，离线阅读不请求版本接口。关于、协议与许可直接显示在帮助窗口。项目主页与共享库主页使用固定地址。 |
 | [工作区](../src/app/Studio.tsx)与[项目状态](../src/app/useStudio.ts) | 图库、批量预设、AI 生成与图层共用当前项目、照片和选择。草稿先预览，确认后提交到会话历史和保存队列。 |
 | [RAW 解码](../desktop/raw/decode.cjs) | Node Worker 调用独立的 [LibRaw 多线程进程](native-raw.md)，缺失或失败时由 WebAssembly 接手。新导入的兼容 RAW 自动读取线性 RGB16，普通路径保留 8 位 sRGB PNG。单张任务结束后释放解码器。 |
-| [人像识别](../src/engine/portrait/detect.ts)与[识别线程](../src/engine/portrait/visionWorker.ts) | 串行运行 MediaPipe，按画布与识别方案复用结果。普通定位、合照增强、智能分区的输入长边上限分别为 1280、1600、512 像素。识别线程会[确认 WebGL 2 渲染设备](../src/engine/portrait/visionDevice.ts)，无法确认或使用软件渲染时本次会话采用 CPU。GPU 运行失败时重建线程并以 CPU 重试，遇到错误的任务类型 15 分钟内不再反复尝试 GPU。标准模式在人像、姿态和分区之间复用已载入的网络，更换体态模型或计算设备时重建，空闲 60 秒释放。节省模式在姿态和分区之间切换即释放旧线程，空闲 20 秒释放。 |
+| [人像识别](../src/engine/portrait/detect.ts)与[识别线程](../src/engine/portrait/visionWorker.ts) | 串行运行 MediaPipe，按画布与识别方案复用结果。人脸、姿态和合照增强（含 YuNet 候选）的输入画幅长边上限统一为 1600 像素，小图不放大。智能分区仍单独限制在 512 像素。模型内部按各自的张量尺寸采样。识别线程会[确认 WebGL 2 渲染设备](../src/engine/portrait/visionDevice.ts)，无法确认或使用软件渲染时本次会话采用 CPU。GPU 运行失败时重建线程并以 CPU 重试，遇到错误的任务类型 15 分钟内不再反复尝试 GPU。标准模式在人像、姿态和分区之间复用已载入的网络，更换体态模型或计算设备时重建，空闲 60 秒释放。节省模式在姿态和分区之间切换即释放旧线程，空闲 20 秒释放。 |
 | [原生推理](../desktop/ai/client.cjs) | Electron utilityProcess 隔离 ONNX Runtime，按任务检查输入和模型。主进程只传入已探测的 DirectML 索引、Core ML 或已校验的 CUDA 设备。普通会话空闲时标准模式 60 秒、节省模式 20 秒后释放。 |
 | [生成服务](../desktop/generation/service.cjs) | 管理专用生成引擎、千问权重、设备兼容性和资源策略。通过管道调用独立 Python 进程，支持设备、运行库和量化算子检查。 |
 
@@ -195,7 +195,7 @@ ImageStride 由 Electron 管理本机文件、窗口和计算进程，React 工�
 
 [成片检查](../src/features/export/OutputProof.tsx)直接解码本张预览的 JPEG、PNG 或本应用的固定布局 TIFF，只按可见区域绘制画布。100% 使用显示器像素，返回或异步结果过期时关闭位图。预览缓存以照片和输出参数为准，不把命名或目录纳入像素键。
 
-含祛瑕或 AI 匀肤的配方先用[分析画布](../src/engine/analysisSize.ts)定位，标准模式长边 3072，节省模式 2048。[原片人脸取样](../src/engine/portrait/source.ts)按归一化关键点映射到原片，逆转手动镜像和旋转，针对符合条件的脸读取局部像素。临时导出预设复用已解码的整图，已保存的补片仍按原有参数应用。无需这两类补片时，另行读取的分析图仍限制在 1600 像素。
+含祛瑕或 AI 匀肤的配方保留较大的[分析画布](../src/engine/analysisSize.ts)用于修补取样，标准模式长边上限 3072，节省模式 2048。定位仍按 1600 像素上限另取输入。[原片人脸取样](../src/engine/portrait/source.ts)按归一化关键点映射到原片，逆转手动镜像和旋转，针对符合条件的脸读取局部像素。临时导出预设复用已解码的整图，已保存的补片仍按原有参数应用。无需这两类补片时，另行读取的分析图仍限制在 1600 像素。
 
 [导出窗口](../src/features/export/ExportDialog.tsx)的「放大 2 倍」统一指定本批的经典或 AI 放大方式。「按照片设置」读取各张的超清参数。「原尺寸」「限制长边」不启用放大。尺寸预估与实际放大都以最终裁剪尺寸为准。
 

@@ -3,6 +3,7 @@ import { registerHooks } from 'node:module'
 import test from 'node:test'
 
 const sessions: Vision[] = []
+const inputs: number[][] = []
 let software = false
 const timers = new Map<number, { fn: () => void; delay: number }>()
 let serial = 0
@@ -34,7 +35,10 @@ class Vision {
 Object.assign(globalThis, {
   Vision,
   desktop,
-  createImageBitmap: async () => ({}),
+  createImageBitmap: async (_: unknown, { resizeWidth, resizeHeight }: ImageBitmapOptions) => {
+    inputs.push([resizeWidth!, resizeHeight!])
+    return {}
+  },
   window: {
     setTimeout(fn: () => void, delay: number) {
       timers.set(++serial, { fn, delay })
@@ -108,6 +112,25 @@ test('节省内存模式不同时保留体态和分割模型，空闲 20 秒释�
   assert.equal(sessions.length, n + 2)
   expire(20000)
   assert.equal(sessions.at(-1)?.stopped, true)
+})
+
+test('人脸、姿态统一限制长边 1600，小图不放大，智能选区保持独立，缓存只在主动刷新时重算', async () => {
+  for (const compact of [false, true]) {
+    desktop.compact = compact
+    inputs.length = 0
+    const image = photo()
+    const saved = await analyze(image, false)
+    assert.equal(await analyze(image, false), saved)
+    await analyze(image, false, { refresh: true })
+    await analyze(image, false, { facesOnly: true })
+    await analyze({ width: 2048, height: 3072 } as HTMLCanvasElement, false, {
+      plan: { face: false, group: false, pose: 'pose-lite' },
+    })
+    await analyze({ width: 480, height: 640 } as HTMLCanvasElement, false)
+    await segment(image, false)
+    assert.deepEqual(inputs, [[1600, 1067], [1600, 1067], [1600, 1067], [1067, 1600], [480, 640], [512, 341]])
+    expire(compact ? 20000 : 60000)
+  }
 })
 
 test('软件 WebGL 只检测一次，直接回退 CPU 且不再重试显卡', async () => {

@@ -8,6 +8,7 @@ import type { Landmarks, Point } from '../../src/engine/portrait/types.ts'
 type Plan = { face: boolean; group: boolean; pose?: string }
 const defaults = Object.freeze({ face: true, group: false, pose: 'pose-heavy' })
 const requests: Plan[] = []
+const sizes: number[][] = []
 const dots: number[][] = []
 let points: Landmarks = { faces: [], bodies: [] }
 let failGroup = false
@@ -45,7 +46,10 @@ Object.assign(globalThis, {
       }
     },
   },
-  createImageBitmap: async () => ({}),
+  createImageBitmap: async (_: unknown, { resizeWidth, resizeHeight }: ImageBitmapOptions) => {
+    sizes.push([resizeWidth!, resizeHeight!])
+    return {}
+  },
   fakeVision: class {
     onmessage!: (event: { data: Landmarks }) => void
     postMessage({ plan }: { plan: Plan }) {
@@ -58,7 +62,8 @@ Object.assign(globalThis, {
     currentPlan: () => defaults,
     installed: () => true,
     initModels() {},
-    async infer() {
+    async infer(_: unknown, { width, height }: ImageData) {
+      sizes.push([width, height])
       if (failGroup) throw Error('test')
       return { boxes: [] }
     },
@@ -166,4 +171,12 @@ test('增强失败不可冒充成功，下次可重新计算。空图和用户�
     name: 'AbortError',
   })
   assert.equal(requests.length, count)
+})
+
+test('合照候选与关键点共用相同的画幅尺寸，小图保持原尺寸', async () => {
+  sizes.length = 0
+  const plan = { face: true, group: true, pose: undefined }
+  await analyze({ width: 4500, height: 6000 } as HTMLCanvasElement, false, { plan })
+  await analyze(source(), false, { plan })
+  assert.deepEqual(sizes, [[1200, 1600], [1200, 1600], [400, 400], [400, 400]])
 })
