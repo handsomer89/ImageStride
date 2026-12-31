@@ -14,6 +14,22 @@ export const resident = () => hasResident(photo)
 const otherPreview = new AbortController()
 export const holdPreview = () => fullSize.reserve(otherPreview)
 export const releasePreview = () => otherPreview.abort()
+let histogram: HTMLCanvasElement | undefined
+const onFitHistogram = (display?: HTMLCanvasElement) => { histogram = display }
+export function statistic() {
+  return histogram?.width ? [histogram.width, histogram.height,
+    histogram.getContext('2d')!.getImageData(0, 0, 1, 1).data[0]] : null
+}
+let draw: () => void
+let original: Photo
+export function change(action: 'edit' | 'crop' | 'undo' | 'reload') {
+  if (action === 'undo') photo = original
+  else if (action === 'reload') revision++
+  else if (action === 'crop') photo = { ...photo, edit: { ...photo.edit, crop: { x: 0, y: 0, w: 0.5, h: 0.5 } } }
+  else photo = { ...photo, edit: { ...photo.edit, values: { ...photo.edit.values, exposure: 0 } } }
+  draw()
+}
+let revision = 1
 const sample = (i: number) => (i * 577 + 113) & 65535
 export function mount(mode: 'raw' | 'cold' | 'png16' | 'large' | 'color', id = 'grid') {
   setHardware(false)
@@ -45,11 +61,13 @@ export function mount(mode: 'raw' | 'cold' | 'png16' | 'large' | 'color', id = '
     ctx.fillRect(0, 0, proxy.width, proxy.height)
   }
   const noop = () => {}
-  root.render(
+  original = photo
+  draw = () => root.render(
     <Viewer photo={photo} width={width} height={height} original={proxy} edited={proxy} onFit={color ? noop : undefined}
-      crop={null} filename={photo.name} mode="single" tool="hand" showOriginal={false}
-      onWarp={noop} onCrop={noop} onCancel={noop} onHeal={noop} onPickReference={noop} revision={1} />,
+      crop={photo.edit.crop} onFitHistogram={onFitHistogram} filename={photo.name} mode="single" tool="hand" showOriginal={false}
+      onWarp={noop} onCrop={noop} onCancel={noop} onHeal={noop} onPickReference={noop} revision={revision} />,
   )
+  draw()
 }
 
 export function measure(tile: HTMLCanvasElement) {

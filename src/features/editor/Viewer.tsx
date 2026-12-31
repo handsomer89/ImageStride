@@ -18,7 +18,8 @@ import { hitLayer, paintWhenReady, renderLayers, reuseLayerImage, type Layer } f
 import { layerPoint } from '../../engine/layerGeometry'
 import { decodeVariant } from '../../engine/develop/settings'
 import { useOriginalPatch, usePixelInspection } from './usePixelInspection'
-import { refineFitColor } from './fitColor'
+import { fitColorCandidate, fitColorEdge } from './previewQuality'
+import { fitSurface, refineFitColor, type FitSurface } from './fitColor'
 import { originalWindow, visiblePixels } from './pixelWindow'
 import PixelTile from './PixelTile'
 
@@ -31,6 +32,7 @@ type ViewerProps = {
   portraitDraft?: Photo['edit']
   displayEdge?: { current: number }
   onFit?: (edge: number, controller: AbortController) => void
+  onFitHistogram?: (image?: HTMLCanvasElement) => void
   fitGpu?: boolean
   precisionStatus?: string
   precisionWarning?: boolean
@@ -115,6 +117,8 @@ function Preview({
   revision,
   layers,
   fitPhoto,
+  surface,
+  atFit,
   fitGpu,
 }: {
   image: HTMLCanvasElement
@@ -122,6 +126,8 @@ function Preview({
   revision: number
   layers?: Layer[]
   fitPhoto?: Photo
+  surface?: FitSurface
+  atFit: boolean
   fitGpu?: boolean
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
@@ -140,6 +146,7 @@ function Preview({
       if (canvas.dataset.colorFit) delete canvas.dataset.colorFit
       canvas.width = Math.max(1, Math.round(iw * w))
       canvas.height = Math.max(1, Math.round(ih * h))
+      if (surface?.restore(canvas)) return
       // A readback can otherwise switch Chromium's resampling backend between
       // two revisions of the same translucent layer, diverging from PNG export.
       canvas
@@ -147,10 +154,16 @@ function Preview({
         .drawImage(image, x * iw, y * ih, w * iw, h * ih, 0, 0, canvas.width, canvas.height)
       if (layers?.length) renderLayers(canvas, layers, crop)
     })
-  }, [image, x, y, w, h, revision, layers])
+  }, [image, x, y, w, h, revision, layers, surface])
   useLayoutEffect(() => {
-    if (fitPhoto && !layers?.length) return refineFitColor(fitPhoto, ref.current!, fitGpu)
-  }, [fitPhoto, fitGpu, image, x, y, w, h, revision, layers])
+    const canvas = ref.current!
+    return () => surface?.park(canvas)
+  }, [surface])
+  useLayoutEffect(() => {
+    // A pan outside the inspection tile may have remounted the proxy already.
+    if (atFit && surface?.restore(ref.current!)) return
+    if (fitPhoto && surface) return refineFitColor(fitPhoto, ref.current!, surface, fitGpu)
+  }, [fitPhoto, surface, atFit, fitGpu, image, x, y, w, h, revision, layers])
   return <canvas ref={ref} />
 }
 
@@ -241,7 +254,22 @@ function Workspace(props: ViewerProps) {
     const timer = window.setTimeout(() => fit(fitTarget, controller), 220)
     return () => { window.clearTimeout(timer); controller.abort() }
   }, [fitTarget, props.onFit])
+  // A change to the working image, computed edit, crop or backend invalidates
+  // the parked display even if a later undo restores the same edit object.
+  const atFit = view.zoom === 1 && !view.physical && ratio <= 1
+  const source = mode === 'single' && !originalVisible && !props.layers?.length &&
+    !props.portraitDraft && props.onFit ? photo : undefined
+  const surface = useMemo(() => {
+    if (!source || !fitColorCandidate(source) || !fitColorEdge(source, {
+      width: Math.round(edited.width * crop.w), height: Math.round(edited.height * crop.h),
+    })) return
+    return fitSurface(source, props.onFitHistogram)
+  }, [source?.id, source?.edit, source?.precisionSource, source?.width, source?.height, source?.raw,
+    source?.sample, source?.transparent, edited, props.fitGpu,
+    revision, props.renderSettings, props.onFitHistogram, crop.x, crop.y, crop.w, crop.h, dpr])
+  useLayoutEffect(() => surface?.watch(), [surface])
   const inspection = usePixelInspection(photo, {
+    preferFit: !!surface?.calibrated && atFit,
     revision,
     settings: props.renderSettings,
     view: viewportKey,
@@ -338,8 +366,12 @@ function Workspace(props: ViewerProps) {
     setView({ ...zoomAt(view, actual, anchor), physical: 1 })
   }
   function fitWindow() {
-    if (inspection.active) inspection.close()
-    setView(fit)
+    const show = () => {
+      if (inspection.active) inspection.close()
+      setView(fit)
+    }
+    if (surface) surface.returnToFit(show)
+    else show()
   }
   useLayoutEffect(() => {
     const handle = props.zoomCommand
@@ -576,6 +608,8 @@ function Workspace(props: ViewerProps) {
             ) : (
               <Preview
                 image={image}
+                surface={surface}
+                atFit={atFit}
                 fitGpu={props.fitGpu}
                 fitPhoto={primary && !useOriginal && props.onFit && view.zoom === 1 && !view.physical &&
                   ratio <= 1 && inspection.canRefine ? photo : undefined}

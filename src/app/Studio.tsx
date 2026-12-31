@@ -262,6 +262,10 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const [zen, setZen] = useState(false)
   const [guides, setGuides] = useState(false)
   const [cropGuides, setCropGuides] = useState(true)
+  // The calibrated surface is already cropped. It is read-only and only
+  // drives display statistics. The white-balance picker samples the original.
+  const [reportedFit, setFitHistogram] = useState<HTMLCanvasElement>()
+  const fitHistogram = reportedFit?.width && reportedFit.height ? reportedFit : undefined
   const [reload, setReload] = useState(0)
   const [comparison, setComparison] = useState<Comparison>(null)
   function compare(which: Comparison, active: boolean) {
@@ -1300,7 +1304,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               revealTerm={revealTerm && !/lut|滤镜|cube/i.test(revealTerm) ? revealTerm : undefined}
               onRevealTerm={() => setRevealTerm(undefined)}
               photo={current}
-              processed={processed}
+              processed={fitHistogram ?? processed}
               sampling={placing === 'white'}
               onLight={(tab) => {
                 setLightTab(tab)
@@ -1412,8 +1416,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         ) : panel === '曲线' ? (
           <CurvePanel
             curves={edit.curves}
-            preview={processed && (draft || precisionPending) ? undefined : processed}
-            crop={preview.crop}
+            preview={processed && (draft || precisionPending) ? undefined : fitHistogram ?? processed}
+            crop={fitHistogram ? null : preview.crop}
             onChange={(curves, commit) => {
               const e = { ...current.edit, curves, manualCurves: !!curves }
               if (commit) setEdit(e, '曲线')
@@ -1442,7 +1446,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         ) : canEdit && panel === '混色' ? (
           <MixPanel
             edit={edit}
-            processed={processed}
+            processed={fitHistogram ?? processed}
             onChange={(e, done) => (done ? setEdit(e, 'HSL 混色') : setDraft(e))}
           />
         ) : (
@@ -1450,7 +1454,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             <>
               <Adjust
                 original={original}
-                processed={processed}
+                processed={fitHistogram ?? processed}
                 edit={edit}
                 panel={panel}
                 drag={(v) => setDraft(adjust(current.edit, v))}
@@ -1693,6 +1697,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     displayEdge={displayEdge}
                     onFit={onFit}
                     fitGpu={fitGpu}
+                    onFitHistogram={setFitHistogram}
                     key={current.id}
                     original={before ?? original}
                     edited={processed}

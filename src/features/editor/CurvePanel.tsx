@@ -1,5 +1,5 @@
 import { locale, tr } from '../../i18n/index'
-import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
 import { RotateCcw, Trash2 } from 'lucide-react'
 import { full } from '../../core/cropGeometry.ts'
 import type { Crop } from '../../core/model.ts'
@@ -100,7 +100,7 @@ function lumaHistogram(image: HTMLCanvasElement, crop: Crop) {
 
 function LumaHistogram({ preview, crop }: Pick<Props, 'preview' | 'crop'>) {
   const [d, setPath] = useState<string>()
-  useEffect(() => {
+  useLayoutEffect(() => {
     // The parent omits transient drag frames. Keep the previous chart until
     // a stable preview arrives, but clear it while switching photographs.
     if (preview !== undefined) setPath(preview ? lumaHistogram(preview, crop ?? full) : undefined)

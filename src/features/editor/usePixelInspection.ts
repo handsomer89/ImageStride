@@ -67,6 +67,7 @@ type Options = {
   view: object
   tile: PixelWindow
   ratio: number
+  preferFit?: boolean
   moving: boolean
   portraitDraft?: Photo['edit']
 }
@@ -97,7 +98,8 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
   const manual = !!request && (!request.automatic || pinned)
   const valid = request && request.photo === photo
   const eligible = visible && !busy && !limitsDetail(desktop) && ratio > 0
-  const wanted = eligible && needsDetail(ratio, !!valid)
+  // A calibrated fit grid already covers every physical display pixel.
+  const wanted = eligible && needsDetail(ratio, !!valid && !options.preferFit)
   const failed = check?.request === request && check?.failed
   // Once admitted, a render belongs to the photo and edit, not the gesture.
   // Reuse the same job even through a brief zoom-out. The

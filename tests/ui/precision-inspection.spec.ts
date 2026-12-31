@@ -54,7 +54,7 @@ async function open(page: Page, mode: Parameters<Window['inspectTest']['mount']>
     Object.assign(window, { imageStride: { compact: false, async previewMemory() {
       window.memoryReads++
       // Test the bounded region cache independently of the idle full frame.
-      return { ramGiB: 16, availableGiB: 6 }
+      return { ramGiB: 16, availableGiB: window.fitFreeGiB ?? 6 }
     } } })
     const send = Worker.prototype.postMessage
     Worker.prototype.postMessage = function (message, ...args) {
@@ -302,4 +302,120 @@ test('Busy fit colour worker is terminated on pointerdown without consuming the 
   expect(await page.evaluate(() => window.returnedFrames.length)).toBe(0)
   await expect(page.locator('.isv-photo canvas')).not.toHaveAttribute('data-color-fit', 'true')
   expect(reads).toEqual([])
+})
+
+async function calibratedTile(page: Page) {
+  const reads = await open(page, 'color')
+  await expect.poll(() => page.evaluate(() => window.inspectTest.statistic())).toEqual([1024, 672, 188])
+  await page.getByRole('button', { name: '100%', exact: true }).click()
+  await expect(page.locator(tile)).toBeVisible()
+  return reads
+}
+
+const fitAgain = (page: Page) => page.getByRole('button', { name: '适应', exact: true }).click()
+const readFit = (page: Page) => page.locator('.isv-photo canvas').evaluate((c: HTMLCanvasElement) =>
+  [c.width, c.height, c.getContext('2d')!.getImageData(0, 0, 1, 1).data[0]])
+
+test('Return to calibrated fit uses the first visible grid without another worker', async ({ page }) => {
+  // Fit ratio just above the warm native inspection threshold of 0.95.
+  await page.setViewportSize({ width: 1024, height: 734 })
+  const reads = await calibratedTile(page)
+  const before = await page.evaluate(() => window.returnedFrames.length)
+  await page.evaluate(() => {
+    const view = document.querySelector('.isv-photo')!
+    const observer = new MutationObserver(() => {
+      const c = view.querySelector('canvas:not(.isv-pixel-tile)')
+      if (!(c instanceof HTMLCanvasElement)) return
+      view.setAttribute('data-first', String(c.getContext('2d')!.getImageData(0, 0, 1, 1).data[0]))
+      observer.disconnect()
+    })
+    observer.observe(view, { childList: true })
+  })
+  await fitAgain(page)
+  await expect(page.locator('.isv-photo')).toHaveAttribute('data-first', '188')
+  expect(await readFit(page)).toEqual([1024, 672, 188])
+  expect(await page.evaluate(() => window.inspectTest.statistic())).toEqual([1024, 672, 188])
+  expect(await page.evaluate(() => window.returnedFrames.length)).toBe(before)
+  expect(reads).toEqual([])
+})
+
+test('Return to calibrated fit rejects changed sensor on disk', async ({ page }) => {
+  const reads = await calibratedTile(page)
+  await page.route(url + 'linear-revision/grid', route => route.fulfill({ body: 'replaced' }))
+  await fitAgain(page)
+  await expect(page.locator(tile)).toHaveCount(0)
+  expect(await readFit(page)).toEqual([1024, 672, 255])
+  expect(await page.evaluate(() => window.inspectTest.statistic())).toBeNull()
+  expect(reads).toEqual([])
+})
+
+test('Return to calibrated fit drops the parked canvas under pressure', async ({ page }) => {
+  await calibratedTile(page)
+  await page.evaluate(() => { window.fitFreeGiB = 2 })
+  await expect.poll(() => page.evaluate(() => window.inspectTest.statistic())).toBeNull()
+  await fitAgain(page)
+  await expect(page.locator(tile)).toHaveCount(0)
+  expect(await readFit(page)).toEqual([1024, 672, 255])
+})
+
+test('Return to calibrated fit invalidates on edit, undo, crop, reload and switch', async ({ page }) => {
+  await calibratedTile(page)
+  await page.evaluate(() => window.inspectTest.change('edit'))
+  await expect.poll(() => page.evaluate(() => window.inspectTest.statistic())).toBeNull()
+  await fitAgain(page)
+  expect(await readFit(page)).toEqual([1024, 672, 255])
+  await page.evaluate(() => window.inspectTest.change('undo'))
+  await expect.poll(() => page.evaluate(() => window.inspectTest.statistic())).toEqual([1024, 672, 188])
+  // At the previous pane size the cropped proxy would need upscaling.
+  await page.setViewportSize({ width: 500, height: 340 })
+  await page.evaluate(() => window.inspectTest.change('crop'))
+  await expect.poll(() => readFit(page)).toEqual([512, 336, 255])
+  await expect.poll(() => page.evaluate(() => window.inspectTest.statistic())).toEqual([512, 336, 188])
+  await page.evaluate(() => window.inspectTest.change('reload'))
+  await expect.poll(() => readFit(page)).toEqual([512, 336, 255])
+  await page.evaluate(() => window.inspectTest.mount('cold', 'other'))
+  await expect(page.locator('.isv-photo canvas')).toHaveAttribute('height', '704')
+  expect(await page.evaluate(() => window.inspectTest.statistic())).toBeNull()
+})
+
+test('A later gesture cancels pending fit validation and keeps the active tile', async ({ page }) => {
+  await calibratedTile(page)
+  let resume!: () => void
+  const held = new Promise<void>(resolve => { resume = resolve })
+  await page.clock.install()
+  await page.clock.pauseAt(new Date(Date.now() + 2000))
+  const pending = page.waitForRequest(url + 'linear-revision/grid')
+  await page.route(url + 'linear-revision/grid', async route => {
+    await held
+    await route.fulfill({ body: 'cached' })
+  })
+  await fitAgain(page)
+  await pending
+  await page.mouse.move(100, 100)
+  await page.mouse.down()
+  resume()
+  await page.clock.fastForward(500)
+  await page.mouse.up()
+  await expect(page.locator(tile)).toBeVisible()
+  await fitAgain(page)
+  await expect.poll(() => readFit(page)).toEqual([1024, 672, 188])
+})
+
+test('A slow but current file revision preserves calibrated fit before the first paint', async ({ page }) => {
+  await calibratedTile(page)
+  await page.clock.install()
+  await page.clock.pauseAt(new Date(Date.now() + 2000))
+  let resume!: () => void
+  const held = new Promise<void>(resolve => { resume = resolve })
+  const pending = page.waitForRequest(url + 'linear-revision/grid')
+  await page.route(url + 'linear-revision/grid', async route => {
+    await held
+    await route.fulfill({ body: 'cached' })
+  })
+  await fitAgain(page)
+  await pending
+  await page.clock.fastForward(350)
+  await expect(page.locator(tile)).toBeVisible()
+  resume()
+  await expect.poll(() => readFit(page)).toEqual([1024, 672, 188])
 })
