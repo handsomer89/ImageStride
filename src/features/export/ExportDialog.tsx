@@ -574,14 +574,16 @@ export default function ExportDialog({
       if (zip && batch.length >= 65535) throw new Error('照片过多，请分批导出')
       if (desktop?.prepareExport && monitor && batch.length > 1)
         ahead.current = exportReadAhead(desktop.prepareExport, monitor, signal)
-      const queue = await exportQueue(batch, encoder, signal, desktop ? {
+      const queue = exportQueue(batch, encoder, signal, desktop ? {
         cachedExportRaws: desktop.cachedExportRaws, resident: exportResidentRevision, revision: revisionOf,
       } : undefined)
       // Only one proof can move ahead in the browser. Keep its Blob until
       // the original ZIP position, streaming all other files as before.
-      const moved = zip ? batch.indexOf(queue[0]) : 0
+      let moved = 0
       let deferred: Blob | undefined
-      for (const [position, request] of queue.entries()) {
+      for await (const item of queue) {
+        const { position, request } = item
+        if (zip && !position) moved = batch.indexOf(request)
         const { photo: entry, name, detail } = request
         if (signal.aborted) break
         const { id } = entry
@@ -616,7 +618,7 @@ export default function ExportDialog({
             networkStage(tr('正在写入 · '))
             // A write already in flight must finish and count towards the saved photos.
             const writing = writeBlob(desktop, folder, name, blob, signal)
-            const next = queue[position + 1]
+            const next = item.next
             if (next && ahead.current && !busy.current && !encoder.hasTrial(next.photo)) {
               try { ahead.current.prepare(next, blob.size) } catch { ahead.current.cancel() }
             }
@@ -649,7 +651,7 @@ export default function ExportDialog({
             if (position === 0 && moved) deferred = blob
             else if (blob) await zip.add(name, blob, signal)
             if (position === moved && deferred) {
-              await zip.add(queue[0].name, deferred, signal)
+              await zip.add(batch[moved].name, deferred, signal)
               deferred = undefined
             }
           } catch (err) {

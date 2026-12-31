@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { blank, type Photo } from '../../src/core/model.ts'
 import { exportQueue } from '../../src/features/export/exportQueue.ts'
+import { writeBlob } from '../../src/features/export/writeBlob.ts'
 import {
   fitJpeg,
   JpegSizeError,
@@ -147,6 +148,10 @@ function setup(revision?: () => Promise<string>) {
   return { request, codec, run, render, attempts, renders }
 }
 
+function ordered(...options: Parameters<typeof exportQueue>) {
+  return Array.fromAsync(exportQueue(...options), item => item.request)
+}
+
 test('导出优先复用同一修订的试算，改尺寸、换编辑或临写前替换原片都不能复用旧图', async () => {
   let version = 'v1'
   const { codec, request, run, renders } = setup(async () => version)
@@ -154,18 +159,92 @@ test('导出优先复用同一修订的试算，改尺寸、换编辑或临写�
   const b = { ...request, photo: { ...request.photo, id: 'b' }, name: 'IMG_002.jpg' }
   const batch = [a, b]
   const proof = await run(b)
-  assert.deepEqual(await exportQueue(batch, codec, signal), [b, a])
+  assert.deepEqual(await ordered(batch, codec, signal), [b, a])
   assert.deepEqual(batch, [a, b])
   version = 'v2'
   assert.notEqual((await run(b, false)).blob, proof.blob)
   assert.deepEqual(renders, ['b', 'b'])
   for (const changed of [{ ...b, maxEdge: 240 }, { ...b, photo: { ...b.photo, edit: blank() } }]) {
     await run(b)
-    assert.deepEqual(await exportQueue([a, changed], codec, signal), [a, changed])
+    assert.deepEqual(await ordered([a, changed], codec, signal), [a, changed])
   }
   await run(b)
   version = 'v3'
-  assert.deepEqual(await exportQueue(batch, codec, signal), batch)
+  assert.deepEqual(await ordered(batch, codec, signal), batch)
+})
+
+test('已编码成片先于驻留 RAW 写入，不等待其他原片查询；仅在后续顺序已知时预读', async () => {
+  const { codec, request, run, attempts, renders } = setup(async () => 'same')
+  const item = (id: string) => ({ ...request, name: id + '.jpg', route: 'off' as const,
+    photo: { ...request.photo, id, raw: true, edit: blank() } })
+  const a = item('A'), b = item('B'), c = item('C')
+  const proof = await run(c)
+  const count = attempts.length
+  const delayed = Promise.withResolvers<string[]>()
+  const inspected: string[] = []
+  const queue = exportQueue([a, b, c], codec, signal, {
+    resident: () => undefined, revision: async () => 'same',
+    cachedExportRaws: async requests => {
+      inspected.push(...requests.map(item => item.id))
+      return delayed.promise
+    },
+  })
+  const first = (await queue.next()).value!
+  assert.deepEqual(inspected, ['A', 'B'])
+  assert.equal(first.request, c)
+  assert.equal(first.next, undefined)
+  const file = await run(first.request, false)
+  assert.equal(file.blob, proof.blob)
+  assert.equal(attempts.length, count)
+  assert.deepEqual(renders, ['C'])
+  await writeBlob({ writeExport: async (_, name, bytes) => {
+    assert.equal(name, 'C.jpg')
+    assert.equal(bytes.length, proof.blob.size)
+    return name
+  } }, 'out', first.request.name, file.blob, signal)
+  delayed.resolve(['B'])
+  const rest = await Array.fromAsync(queue)
+  assert.equal(first.next, b)
+  assert.deepEqual(rest.map(row => [row.position, row.request, row.next]), [[1, b, a], [2, a, undefined]])
+})
+
+test('成片不会越过有命名冲突的 RAW，取消后不再发出后续请求', async () => {
+  const { codec, request, run } = setup()
+  const a = { ...request, name: 'A.jpg', photo: { ...request.photo, raw: true } }
+  const b = { ...request, name: 'B.jpg', photo: { ...request.photo, id: 'b' } }
+  const c = { ...request, name: 'C.jpg', photo: { ...request.photo, id: 'c' } }
+  const raw = { resident: () => undefined, revision: async () => 'v1', cachedExportRaws: async () => ['a'] }
+  for (const name of ['a_2.jpg', 'a.jpg', '图'.repeat(80) + '.jpg']) {
+    const trial = { ...b, name }
+    await run(trial)
+    assert.deepEqual(await ordered([a, trial, c], codec, signal, raw), [a, trial, c])
+    codec.clear()
+  }
+  const stop = new AbortController()
+  await run(b)
+  const queue = exportQueue([a, b, c], codec, stop.signal, raw)
+  assert.equal((await queue.next()).value!.request, b)
+  stop.abort()
+  assert.equal((await queue.next()).done, true)
+})
+
+test('RAW 缓存查询挂起不阻塞取消，超时按原顺序处理', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { codec, request } = setup()
+  const a = { ...request, name: 'A.jpg', photo: { ...request.photo, raw: true } }
+  const b = { ...request, name: 'B.jpg', photo: { ...request.photo, id: 'b' } }
+  for (const cancel of [false, true]) {
+    const checked = Promise.withResolvers<void>()
+    const controller = new AbortController()
+    const ranked = ordered([a, b], codec, controller.signal, {
+      resident: () => undefined, revision: async () => 'v1',
+      cachedExportRaws: () => { checked.resolve(); return new Promise(() => {}) },
+    })
+    await checked.promise
+    if (cancel) controller.abort()
+    else t.mock.timers.tick(250)
+    assert.deepEqual(await ranked, cancel ? [] : [a, b])
+  }
 })
 
 test('混排 RAW 只按可用输入稳定提前，保留同名追加编号的写入顺序', async () => {
@@ -183,7 +262,7 @@ test('混排 RAW 只按可用输入稳定提前，保留同名追加编号的写
     resident: () => 'v1',
     revision: async (photo: Photo) => photo.id === 'D' ? 'v1' : 'v2',
   }
-  const order = (x: typeof a, y: typeof a) => exportQueue([x, b, y, d], codec, signal, raw)
+  const order = (x: typeof a, y: typeof a) => ordered([x, b, y, d], codec, signal, raw)
   assert.deepEqual(await order(a, c), [c, d, a, b])
   const child = { ...c, name: 'a_2.jpg' }
   assert.deepEqual(await order(a, child), [d, a, b, child])
@@ -197,7 +276,7 @@ test('已知超限的试算不会因另有 RAW 缓存而抢先报错', async () 
   const b = { ...request, name: 'B.jpg', jpegLimit: bytes(1), photo: { ...request.photo, id: 'b', raw: true } }
   await assert.rejects(run(b), JpegSizeError)
   const batch = [a, b]
-  const queue = await exportQueue(batch, codec, signal, {
+  const queue = await ordered(batch, codec, signal, {
     resident: () => undefined, revision: async () => 'v1', cachedExportRaws: async () => ['b'],
   })
   assert.deepEqual(queue, batch)

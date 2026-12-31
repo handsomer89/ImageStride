@@ -18,6 +18,7 @@ const { updateBridge } = require('./update-bridge.cjs')
 const { setLanguage, tr } = require('./locale.cjs')
 const fs = require('node:fs')
 const os = require('node:os')
+const { previewMemory } = require('./performance.cjs')
 const { openWorkspace } = require('./projects/workspace.cjs')
 const { projectBridge } = require('./projects/bridge.cjs')
 let projectFiles
@@ -142,8 +143,7 @@ function bridge(setProfile, moveInspector, rawCache, cache) {
     setMemoryProfile: setProfile,
     resizeRawCache: catalog.resizeRawCache,
     previewMemory: () => {
-      const ramGiB = os.totalmem() / 1024 ** 3
-      const availableGiB = Math.min(ramGiB, os.freemem() / 1024 ** 3)
+      const { ramGiB, availableGiB } = previewMemory()
       // releaseIdle refuses to interrupt an active or queued inference.
       if (availableGiB <= Math.max(1.75, Math.min(5, ramGiB * 0.1))) models?.releaseIdle()
       return { ramGiB, availableGiB }
@@ -164,7 +164,7 @@ function bridge(setProfile, moveInspector, rawCache, cache) {
     prepareExport: (id, limit) => {
       // Recheck at admission. The current disk write is expected to be busy.
       if (id !== null && (models.busy || generation.busy || catalog.decoding ||
-          os.freemem() < 2 * 1024 ** 3 + limit)) return
+          previewMemory().availableGiB * 1024 ** 3 < 2 * 1024 ** 3 + limit)) return
       catalog.prepareExport(id, limit)
     },
     recordExports: catalog.recordExports,

@@ -20,7 +20,7 @@ function prioritize<T extends Request>(batch: T[], hits: Set<string>, desktop: b
     if (desktop && utf8.encode(item.name).length > 238) return batch // 255 minus "_"+16 digits
     const stem = item.name.slice(0, item.name.lastIndexOf('.')).normalize('NFC').toLowerCase()
     const parent = stem.replace(/_(?:[2-9]|[1-9]\d+)$/, '')
-    if (hits.has(item.photo.id) && (!desktop || (!parents.has(stem) && !waiting.has(parent)))) {
+    if (hits.has(item.photo.id) && (!desktop || (!waiting.has(stem) && !parents.has(stem) && !waiting.has(parent)))) {
       ready.push(item)
     } else {
       rest.push(item)
@@ -33,22 +33,28 @@ function prioritize<T extends Request>(batch: T[], hits: Set<string>, desktop: b
 
 // Hints never pin a frame, start a decode or replace the checks on the actual
 // read. In the browser only the single output proof can move ahead.
-export async function exportQueue<T extends Request>(
+export async function* exportQueue<T extends Request>(
   batch: T[], encoder: OutputEncoder, signal: AbortSignal, raw?: RawCache,
 ) {
   const trial = encoder.beginBatch(batch)
-  if (batch.length < 2) return batch
   const hits = new Set<string>()
-  const checked = trial && await encoder.checkRevision(trial.pending.photo, signal).catch(() => false)
+  const checked = batch.length > 1 && trial && await encoder.checkRevision(trial.pending.photo, signal).catch(() => false)
   if (checked && !trial.failed) hits.add(trial.pending.photo.id)
-  if (raw) {
+
+  // Release an exact encoded proof to the writer before waiting for RAW
+  // metadata. A conflicting name must stay in the ordinary stable queue.
+  const first = raw && checked && trial.exact && !trial.failed &&
+    prioritize(batch, hits, true)[0] === trial.pending ? trial.pending : undefined
+  const rest = first ? batch.filter(item => item !== first) : batch
+  async function rank(signal: AbortSignal) {
+    if (rest.length < 2 || !raw) return prioritize(rest, hits, !!raw)
     const standard = []
-    for (const request of batch) {
-      if (signal.aborted) return batch
+    for (const request of rest) {
+      if (signal.aborted) return rest
       const { photo } = request
       // An unresolved delivery preset can change the RAW decode and route.
       // An exact failed trial also consumes no RAW. Keep its original position.
-      if (!photo.raw || request.look || (checked && trial.pending === request)) continue
+      if (!photo.raw || request.look || (checked && trial?.pending === request)) continue
       if (usesLinearInput(request)) {
         const revision = raw.resident(photo)
         if (revision && revision === await raw.revision(photo, signal).catch(() => undefined) &&
@@ -62,6 +68,34 @@ export async function exportQueue<T extends Request>(
       const cached = await raw.cachedExportRaws(standard).catch(() => [])
       for (const id of cached) hits.add(id)
     }
+    return prioritize(rest, hits, true)
   }
-  return prioritize(batch, hits, !!raw)
+  let position = 0
+  let order: T[] | undefined
+  if (signal.aborted) return
+  // Only the scheduling hints are optional. A slow filesystem or IPC
+  // must not hold up a batch. Actual reads still verify every revision.
+  const hints = new AbortController()
+  const stop = () => hints.abort()
+  const fallback = new Promise<T[]>(resolve => {
+    hints.signal.addEventListener('abort', () => resolve(rest), { once: true })
+  })
+  signal.addEventListener('abort', stop, { once: true })
+  const timeout = setTimeout(stop, 250)
+  const pending = Promise.race([rank(hints.signal), fallback]).catch(() => rest).then(items => {
+    clearTimeout(timeout)
+    signal.removeEventListener('abort', stop)
+    return order = items
+  })
+  if (first) {
+    // The writer can prefetch only once the next file is known. It must
+    // never wait for a hint while holding a completed Blob.
+    yield { position: position++, request: first, get next() { return order?.[0] } }
+    if (signal.aborted) return
+  }
+  const items = await pending
+  for (const [i, request] of items.entries()) {
+    if (signal.aborted) return
+    yield { position: position++, request, next: items[i + 1] }
+  }
 }

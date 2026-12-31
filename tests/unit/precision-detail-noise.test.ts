@@ -211,7 +211,7 @@ test('前台导出抢占高清，取消和渲染失败后归还转移的 RAW，�
     reply()
     assert.equal(terminated, 1)
     assert.ok(input.hasResident(photo))
-    history.resize({ bytes: 1024, count: 1, originals: 1, sensorBytes: 768 })
+    history.resize({ bytes: 1024, count: 1, sensorBytes: 768 })
     history.store(input.sourceKey(photo), { revision: 'rev', source: active.release() }, 20)
     await assert.rejects(client.prepareOutput(photo, 0, new AbortController().signal), /渲染失败/)
     assert.equal(input.exportResidentRevision(photo), 'rev')
