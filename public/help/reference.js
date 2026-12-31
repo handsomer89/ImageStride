@@ -210,7 +210,7 @@ window.ImageStrideHelp.push(
       <p>原片可用三通道相机 RAW，或静态、非交错、无透明通道和 EXIF 的 16 位 RGB PNG。PNG 无标记时按 sRGB 处理，支持标准 sRGB 标记和本软件写出的 ICC。其他 ICC、广色域、HDR 标记、8 位照片和示例图请用普通处理。</p>
       <p>线性 RAW 不自动提亮。需要保留白纱或花瓣层次时，先试<a href="#raw">高光保护</a>，再调整曝光。普通处理与高精度处理的亮度可能不同，切换后请重新预览。</p>
       <ul>
-        <li><strong>WebGPU。</strong> 显卡、资源和所有编辑均适用时，使用 16F 纹理加精度补偿。支持旋转、翻转、裁剪、缩小、曝光、白平衡、曲线、Cube 滤镜及径向、线性和亮度范围局部调色。羽化为 0 时转 CPU。</li>
+        <li><strong>WebGPU。</strong> 显卡、资源和所有编辑均适用时，使用 16F 纹理加精度补偿。RAW 基础调色可直接更新工作图预览，只开启高光保护时也可以使用。导出仍从原片计算。支持旋转、翻转、裁剪、缩小、曝光、白平衡、曲线、Cube 滤镜及径向、线性和亮度范围局部调色。羽化为 0 时转 CPU。</li>
         <li><strong>CPU FP32。</strong> WebGPU 不可用或中断时仍可高精度计算。RAW 影调、基础锐化与颗粒、混色、蒙版笔刷、智能选区调色、五官和脸型调整、身体塑形、手动液化与后调色可由 CPU 处理。人像形变沿用已定位的关键点。不透明原背景可保留液化保护和冻结区域。</li>
         <li><strong>降噪、修饰和景深。</strong> 在「调色 → 细节 · 降噪」选择经典、AI 或混合。经典亮度和颜色降噪、锐化、美肤、肤色、衣物、发丝、补光、景深、背景模糊、污点修复和仿制都能保留底图精度。点「100% 对比」检查细纹，或点「原片检查」核对调整后的原尺寸画面。</li>
         <li><strong>局部素材。</strong> 图层、换入的背景照片和保存的模型修饰图仍用 8 位素材。即使输出 16 位，也无法增加这些素材自身的色阶。它们与高精度底图混合，未覆盖处保留底图精度。悬停照片尺寸或看导出预览中的「含 8 位局部素材或修饰图」。</li>
@@ -221,7 +221,7 @@ window.ImageStrideHelp.push(
         <h3 id="precision-english">Automatic precision · RAW, 16-bit PNG, TIFF and WebGPU</h3>
         <ol>
           <li><strong>Start with a new import.</strong> Compatible RAW and 16-bit RGB PNG files use high precision automatically. Existing photos keep their previous processing. To switch it off, open Settings → Advanced settings → Advanced · Image precision and clear Automatic precision. In a browser, skip Advanced settings.</li>
-          <li><strong>Check the canvas.</strong> Hover over the photo dimensions to see High precision · CPU or WebGPU. Basic color adjustments can use the full working preview on a fast GPU. More demanding edits may temporarily use a smaller preview. Inspect Original renders at full size when resources allow. The canvas and landmark previews use 8-bit images. Linear RAW skips automatic brightening. Try Develop → RAW tone → Protect highlights before adjusting exposure.</li>
+          <li><strong>Check the canvas.</strong> Hover over the photo dimensions to see High precision · CPU or WebGPU. Basic RAW adjustments can use the full working preview on a fast GPU, including when Protect highlights is the only RAW development setting. This keeps export precision unchanged. More demanding edits may temporarily use a smaller preview. Inspect Original renders at full size when resources allow. The canvas and landmark previews use 8-bit images. Linear RAW skips automatic brightening. Try Develop → RAW tone → Protect highlights before adjusting exposure.</li>
           <li><strong>Export.</strong> Press <kbd>Ctrl+E</kbd> and choose Original size or Limit long edge. High precision produces 16-bit PNG or 8-bit JPEG with an sRGB ICC profile. For uncompressed 16-bit TIFF or a strict requirement, select Advanced output → High-precision processing · No fallback. Incompatible photos stop with an error.</li>
           <li><strong>Verify.</strong> Select Preview photo or Estimate photo, then Zoom in. Check the backend and bit depth. Automatic mode uses standard 8-bit export for transparency, upscaling or insufficient resources. Check Precision fallback in the desktop export list.</li>
         </ol>

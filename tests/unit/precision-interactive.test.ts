@@ -36,6 +36,37 @@ test('基础调色通过实际加速验证后直接复用稳定源，CPU 和节�
   assert.equal(standard.select(edit, false).width, 640)
 })
 
+test('稳定 RAW 草稿只在原工作图上直接显示，保护标记与解码设置必须一致', () => {
+  const edit = { ...blank(), develop: { ...developDefaults, recover: true } }
+  Object.assign(edit.values, { exposure: .4, temp: 12, highlights: -30, shadows: 22, vibrance: 16 })
+  const reference = structuredClone(edit)
+  const protectedRaw = { ...stable, protect: true }
+  const policy = interactivePreview(protectedRaw, 640, 3072)
+  assert(!policy.canPresent(protectedRaw, edit))
+  policy.record(false, protectedRaw, true, 75)
+  assert.equal(policy.select(edit, true, 1024, true), protectedRaw)
+  assert(policy.canPresent(protectedRaw, edit))
+  assert(!policy.canPresent({ ...protectedRaw }, edit))
+  assert.equal(policy.select(edit, true, 1024, false).width, 1024)
+  for (const extra of [{ fbdd: 1 as const }, { neural: 25 }, { clarity: 1 }, { luminance: 1 }])
+    assert(!policy.canPresent(protectedRaw, { ...edit, develop: { ...edit.develop, ...extra } }))
+  assert(!policy.canPresent(protectedRaw, { ...edit, values: { ...edit.values, grain: 1 } }))
+  for (const source of [stable, { ...protectedRaw, scale: 2 as const }, { ...stable, transfer: 'srgb' as const }]) {
+    const p = interactivePreview(source, 640, 3072)
+    p.record(false, source, true, 1)
+    assert(!p.canPresent(source, edit))
+    if (source.transfer) assert(!p.canPresent(source, blank()))
+  }
+  policy.reset()
+  assert(!policy.canPresent(protectedRaw, edit))
+  assert.deepEqual(edit, reference)
+})
+
+test('GPU 草稿最后一步的整数舍入与 sRGB 画布覆盖全部 16 位码值', () => {
+  const pixels = Uint8ClampedArray.from({ length: 65536 }, (_, i) => i / 257)
+  for (let i = 0; i < pixels.length; i++) assert.equal(Math.floor((i + 128) / 257), pixels[i])
+})
+
 test('人像滑杆回到零和手动液化沿用稳定网格，不复用先前缩小的调色草稿', () => {
   for (const hardware of [false, true]) {
     const policy = interactivePreview(stable, 512, 2048)

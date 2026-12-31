@@ -15,10 +15,11 @@ import { unsupportedEdit } from './cpu.ts'
 import { colorParameters } from './color.ts'
 import { outputGeometry } from './geometry.ts'
 import { checkSurface, needsShoulder, type LinearSurface, type Rgb16 } from './surface.ts'
-import { precisionShader } from './webgpuShader.ts'
+import { precisionShader, displayShader } from './webgpuShader.ts'
 
 type Fallback = { reason: 'unavailable' | 'software' | 'limits' | 'effects' | 'device' }
 type Rendered = { image: Rgb16; adapter: string; intermediate: string }
+type Presented = Omit<Rendered, 'image'> & { bitmap: ImageBitmap }
 type Geometry = ReturnType<typeof outputGeometry>
 
 const maskKind = { radial: 1, linear: 2, luminance: 3 } as const
@@ -154,12 +155,38 @@ type Resources = {
   luma?: { table: Float32Array; offset: number; buffer: GPUBuffer }
   high?: GPUTexture
   pipelines?: GPUComputePipeline[]
+  display?: { canvas: OffscreenCanvas; context: GPUCanvasContext }
+  present?: GPUComputePipeline
+  prepared?: boolean
   released?: boolean
+}
+
+// The worker has at most one outstanding frame. Reuse one configured canvas
+// during a gesture. The transferred bitmap belongs to the recipient.
+function releaseDisplay(owner?: Resources) {
+  if (!owner?.display) return
+  const { context } = owner.display
+  owner.display = undefined
+  context.unconfigure()
+}
+
+function displayTarget(owner: Resources, width: number, height: number) {
+  const target = owner.display
+  if (target && target.canvas.width === width && target.canvas.height === height) return target
+  releaseDisplay(owner)
+  const canvas = new OffscreenCanvas(width, height)
+  const context = canvas.getContext('webgpu')
+  if (!context) throw Error('Preview surface unavailable')
+  context.configure({
+    device: owner.device, format: 'rgba8unorm', colorSpace: 'srgb', alphaMode: 'opaque',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST,
+  })
+  return owner.display = { canvas, context }
 }
 
 // At most one buffer per binding and one high plane, even when switching
 // between draft and full previews. Never reuse a developed or resized tile.
-async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: Geometry): Promise<Rgb16> {
+async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: Geometry, screen: boolean): Promise<Rgb16 | ImageBitmap> {
   const { device, buffers } = resources
   if (!resources.pipelines) {
     const module = device.createShaderModule({ code: precisionShader })
@@ -168,7 +195,8 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
     ))
     if (resources.released) throw Error('Device lost')
   }
-  const [develop, resize] = resources.pipelines
+  const [develop, regular] = resources.pipelines
+  const resize = screen ? resources.present! : regular
   const { width, height, fullWidth, fullHeight, stepX, stepY } = g
   // Leave room for partial pixels at both ends of a non-integral crop.
   const cols = Math.min(width, Math.floor((edge - 2) / Math.max(1, stepX)))
@@ -248,7 +276,8 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
     })
   }
   const view = resources.high!.createView()
-  const output = buffer('output', cols * rows * 6, usage.STORAGE | usage.COPY_SRC)
+  const pitch = (n: number) => Math.ceil(n / 64) * 256
+  const output = buffer('output', Math.max(cols * 6, screen ? pitch(cols) : 0) * rows, usage.STORAGE | usage.COPY_SRC)
   const readback = buffer('readback', cols * rows * 6, usage.COPY_DST | usage.MAP_READ)
   const first = device.createBindGroup({
     layout: develop.getBindGroupLayout(0),
@@ -282,7 +311,9 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
   const reverse = reuse && last.atEnd
   resources.resident = undefined
   let scratch: Uint16Array<ArrayBuffer> | undefined
-  const data = new Uint16Array(width * height * 3)
+  const target = screen ? displayTarget(resources, width, height) : undefined
+  const texture = target?.context.getCurrentTexture()
+  const data = screen ? undefined : new Uint16Array(width * height * 3)
   for (let row = 0; row < height; row += rows) {
     const y = reverse ? Math.floor((height - 1) / rows) * rows - row : row
     const dy = Math.min(rows, height - y)
@@ -309,6 +340,13 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
         pass.end()
       }
       run(develop, first, a.length * b.length)
+      if (texture) {
+        run(resize, second, dx * dy)
+        commands.copyBufferToTexture({ buffer: output, bytesPerRow: pitch(dx) },
+          { texture, origin: [x, y] }, [dx, dy])
+        device.queue.submit([commands.finish()])
+        continue
+      }
       run(resize, second, Math.ceil(dx * dy / 2))
       const size = align(dx * dy * 6)
       commands.copyBufferToBuffer(output, 0, readback, 0, size)
@@ -317,14 +355,22 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
       try {
         const result = new Uint16Array(readback.getMappedRange(0, size))
         for (let row = 0; row < dy; row++)
-          data.set(result.subarray(row * dx * 3, (row + 1) * dx * 3), ((y + row) * width + x) * 3)
+          data!.set(result.subarray(row * dx * 3, (row + 1) * dx * 3), ((y + row) * width + x) * 3)
       } finally {
         readback.unmap()
       }
     }
   }
   if (grid) resources.resident = { buffer: source, grid, atEnd: !reverse }
-  return { width, height, data }
+  if (!target) return { width, height, data: data! }
+  const bitmap = target.canvas.transferToImageBitmap()
+  try {
+    await device.queue.onSubmittedWorkDone()
+    return bitmap
+  } catch (error) {
+    bitmap.close()
+    throw error
+  }
 }
 
 // A workspace owns a single serial session, never a process-wide pool.
@@ -347,15 +393,18 @@ export function createGpuSession(stablePreview?: LinearSurface) {
     if (!resource) return
     current = undefined
     resource.released = true
+    releaseDisplay(resource)
     for (const buffer of resource.buffers.values()) buffer.destroy()
     resource.buffers.clear()
     resource.high?.destroy()
     resource.device.destroy()
   }
 
+  function run(input: LinearSurface, edit: Edit, maxEdge: number, allowSoftware: boolean): Promise<Rendered | Fallback>
+  function run(input: LinearSurface, edit: Edit, maxEdge: 0, allowSoftware: false, screen: true): Promise<Presented | Fallback>
   async function run(
-    input: LinearSurface, edit: Edit, maxEdge: number, allowSoftware: boolean,
-  ): Promise<Rendered | Fallback> {
+    input: LinearSurface, edit: Edit, maxEdge: number, allowSoftware: boolean, screen = false,
+  ): Promise<Rendered | Presented | Fallback> {
     checkSurface(input)
     // Legacy projects can omit newer slider values. Keep a missing
     // softExposure flag unchanged so those edits still use linear EV.
@@ -407,13 +456,20 @@ export function createGpuSession(stablePreview?: LinearSurface) {
       // Explicit test permission applies to this invocation only.
       if (current.software && !allowSoftware) return { reason: 'software' }
       const { device, name } = current
+      if (screen && (!current.present || preview?.deref() !== input.data || maxEdge || edit.crop ||
+        g.width * g.height > 8 * 1024 ** 2 || Math.max(g.width, g.height) > device.limits.maxTextureDimension2D))
+        return { reason: 'limits' }
       for (const filter of ['internal', 'out-of-memory', 'validation'] as const) device.pushErrorScope(filter)
-      const image = await draw(current, input, edit, g).finally(async () => {
+      const image = await draw(current, input, edit, g, screen).finally(async () => {
         const errors = await Promise.all([device.popErrorScope(), device.popErrorScope(), device.popErrorScope()])
         if (errors.some(Boolean)) dispose()
       })
-      if (!current) return { reason: 'device' }
-      return { image, adapter: name || 'WebGPU', intermediate: 'rgba16float + residual' }
+      if (!current) {
+        if ('close' in image) image.close()
+        return { reason: 'device' }
+      }
+      const backend = { adapter: name || 'WebGPU', intermediate: 'rgba16float + residual' }
+      return 'close' in image ? { bitmap: image, ...backend } : { image, ...backend }
     } catch {
       dispose()
       return { reason: 'device' }
@@ -421,7 +477,33 @@ export function createGpuSession(stablePreview?: LinearSurface) {
       busy = false
     }
   }
-  return { run, dispose }
+  // Optional preview pipeline. Compile outside pointer handling. If absent or
+  // still compiling, use the existing RGB16 path without delaying this frame.
+  function prepareDisplay() {
+    const owner = current
+    if (!owner || owner.prepared || !preview || owner.software || blocked || busy) return
+    owner.prepared = true
+    const { device } = owner
+    try {
+      if (typeof OffscreenCanvas === 'undefined' || !new OffscreenCanvas(1, 1).getContext('webgpu')) return
+      device.pushErrorScope('validation')
+    } catch { return }
+    try {
+      const module = device.createShaderModule({ code: precisionShader + displayShader })
+      const pipeline = device.createComputePipelineAsync({
+        layout: 'auto', compute: { module, entryPoint: 'display' },
+      })
+      void Promise.all([pipeline, device.popErrorScope()]).then(([value, error]) => {
+        if (!error && owner === current && !owner.released) owner.present = value
+      }).catch(() => {})
+    } catch {
+      void device.popErrorScope().catch(() => {})
+    }
+  }
+  return {
+    run, dispose, prepareDisplay, displayReady: () => !!current?.present,
+    releaseDisplay: () => { if (!busy) releaseDisplay(current) },
+  }
 }
 export type GpuSession = ReturnType<typeof createGpuSession>
 

@@ -215,3 +215,16 @@ fn resize(@builtin(global_invocation_id) id: vec3u) {
   } else { packedOut[j+1] = a.b; }
 }
 `
+
+// samplePixel returns the same rounded RGB16 code as resize(). The existing
+// opaque sRGB canvas rounds code / 257. No exact half is possible for 257.
+export const displayShader = /* wgsl */ `
+@compute @workgroup_size(64)
+fn display(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i >= p.size.z*p.size.w) { return; }
+  let pitch = ((p.size.z + 63u) / 64u) * 64u;
+  let c = (samplePixel(i) + vec3u(128u)) / vec3u(257u);
+  packedOut[(i/p.size.z)*pitch + i%p.size.z] = c.r | (c.g << 8u) | (c.b << 16u) | 0xff000000u;
+}
+`

@@ -110,7 +110,10 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     rendering = true
     const { edit, draft, base, hardware } = data
     if (!draft) interactive.finish()
-    const input = draft ? interactive.select(edit, hardware, data.display) : stable
+    const displayBudget = hardware && stable.width * stable.height <= 8 * 1024 ** 2 &&
+      (effects ?? 0) >= stable.width * stable.height * 4
+    const input = draft ? interactive.select(edit, hardware, data.display,
+      displayBudget && session?.displayReady()) : stable
     // A gesture on the stable grid shares its committed slot, including on release.
     const slot = input === stable ? 0 : 1
     if (!slot) skin[1] = {}
@@ -129,12 +132,22 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     const start = performance.now()
     const ready = await prepareNoise(input, edit, hardware, draft, data.noise)
     trimEffects()
-    const { image, backend } = await renderPrecision(
-      ready.input, { ...ready.edit, crop: null, layers: undefined }, 0, hardware && input === stable,
-      session, (effects ?? 0) >= (slot ? 80 : 40) * MiB ? skin[slot] : undefined, !slot ? manual : undefined,
-    )
-    const edited = displayCanvas(image).transferToImageBitmap()
+    const grade = { ...ready.edit, crop: null, layers: undefined }
+    // Only the existing final sRGB display quantisation moves to the GPU.
+    // Retain the regular RGB16 path for commits, export and unsupported editors.
+    const budget = displayBudget && input === ready.input
+    const target = draft && budget && session?.displayReady() && interactive.canPresent(input, edit)
+      ? await session.run(input, grade, 0, false, true) : undefined
+    if (!target || 'reason' in target) session?.releaseDisplay()
+    const { image, backend } = target && 'bitmap' in target
+      ? { image: target.bitmap, backend: { kind: 'webgpu' as const, adapter: target.adapter, intermediate: target.intermediate } }
+      : await renderPrecision(ready.input, grade, 0, !target && hardware && input === stable,
+        session, (effects ?? 0) >= (slot ? 80 : 40) * MiB ? skin[slot] : undefined, !slot ? manual : undefined)
+    if (target && 'reason' in target && backend.kind === 'cpu') backend.reason = target.reason
+    const edited = 'close' in image ? image : displayCanvas(image).transferToImageBitmap()
     interactive.record(draft, input, backend.kind === 'webgpu', performance.now() - start)
+    if (!draft && budget && backend.kind === 'webgpu' && interactive.canPresent(input, edit))
+      session?.prepareDisplay()
     self.postMessage({ original, edited, backend, retained: trimEffects(), hasSelected: !!prepareNoise.denoised() },
       { transfer: original ? [original, edited] : [edited] })
   } catch (error) {
