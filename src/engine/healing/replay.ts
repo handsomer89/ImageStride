@@ -6,7 +6,7 @@ import { boundaryField } from './field.ts'
 
 export type Area = { x: number; y: number; w: number; h: number }
 const snap = (n: number) => (Math.abs(n - Math.round(n)) < 1e-6 ? Math.round(n) : n)
-const nearest = (n: number) => Math.sign(n) * Math.floor(Math.abs(n) + 0.5 + 1e-8)
+export const nearest = (n: number) => Math.sign(n) * Math.floor(Math.abs(n) + 0.5 + 1e-8)
 
 // Sample in premultiplied alpha. Never read hidden colours from a cutout.
 function sample(image: HealingImage, x: number, y: number, out: Float32Array) {
@@ -42,10 +42,9 @@ function sample(image: HealingImage, x: number, y: number, out: Float32Array) {
   return sum / 255
 }
 
-export function replayStroke(image: HealingImage, stroke: HealingStroke): Area | undefined {
+export function replayStroke(image: HealingImage, stroke: HealingStroke, mask = brushMask(image, stroke)): Area | undefined {
   if (!stroke.opacity) return
   const { width, height } = image
-  const mask = brushMask(image, stroke)
   const source =
     stroke.source === undefined ? findHealingSource(image, stroke, undefined, mask) : stroke.source
   const anchor = stroke.points[0]

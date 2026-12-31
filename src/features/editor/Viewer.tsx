@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { paintSpot } from '../../engine/healing/spotPreview'
 import { monitor } from '../../app/previewMonitor'
 import { displayDemand } from '../../engine/displayDemand'
 import { inspectionLabel } from './toolLabels'
@@ -118,6 +119,7 @@ function Preview({
   layers?: Layer[]
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
+  const last = useRef<HTMLCanvasElement | null>(null)
   const { x, y, w, h } = crop
   useLayoutEffect(() => {
     const canvas = ref.current!
@@ -125,6 +127,9 @@ function Preview({
     const ih = image.height
     if (!iw || !ih) return
     return paintWhenReady(layers, () => {
+      const previous = last.current
+      last.current = !layers?.length && !x && !y && w === 1 && h === 1 ? image : null
+      if (previous && last.current && paintSpot(canvas, image, previous)) return
       canvas.width = Math.max(1, Math.round(iw * w))
       canvas.height = Math.max(1, Math.round(ih * h))
       // A readback can otherwise switch Chromium's resampling backend between

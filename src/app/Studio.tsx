@@ -13,6 +13,7 @@ import LensPanel from '../features/lighting/LensPanel'
 import MatchDialog from '../features/matching/MatchDialog'
 import FinishPanel from '../features/finishing/FinishPanel'
 import HarmonizeDialog from '../features/harmonize/HarmonizeDialog'
+import { planSpot } from '../engine/healing/spot'
 import HealingDialog from '../features/healing/HealingDialog'
 import type { HealingMode } from '../engine/healing/stroke'
 import { uniquePresetName } from '../core/presetFiles'
@@ -402,6 +403,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     onFit,
     precisionFailed,
     healingInput,
+    prepareSpot,
   } = usePhoto(
     current,
     preview,
@@ -1732,9 +1734,11 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                       const e = { ...current.edit, warps: [...current.edit.warps, ...path] }
                       autoGuard.apply(e, done ? '手动液化' : undefined)
                     }}
-                    onHeal={(x, y, r) =>
-                      setEdit({ ...edit, spots: [...edit.spots, { x, y, r }] }, '污点修复')
-                    }
+                    onHeal={(x, y, r) => {
+                      const point = { x, y, r: Math.max(r, 2 / sizeOf(current, false).width) }
+                      const next = prepareSpot?.(point) ?? { ...edit, spots: [...edit.spots, planSpot(processed, point, edit.spots)] }
+                      setEdit(next, '污点修复')
+                    }}
                     onPickReference={() => show('reference')}
                   />
                 ) : !error && current.thumb ? (

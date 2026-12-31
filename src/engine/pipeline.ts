@@ -20,7 +20,7 @@ import { applySemantic, type Overlay } from './masks/semantic'
 import { applyGarment } from './garment'
 import { applyBackdrop } from './masks/backdrop'
 import { applyLocal, localDefaults } from './localAdjust'
-import { heal } from './healing/pixels'
+import { replaySpot } from './healing/spot'
 let hardware = true
 export function setHardware(enabled: boolean) {
   hardware = enabled
@@ -116,7 +116,7 @@ export function renderShape(
   if (!edit.spots.length) return finish(warped)
   const target =
     warped === readonlySource ? new ImageData(new Uint8ClampedArray(warped.data), warped.width, warped.height) : warped
-  for (const spot of edit.spots) heal(target, spot)
+  for (const spot of edit.spots) replaySpot(target, spot)
   return finish(target)
 }
 export function hardwareEnabled() {

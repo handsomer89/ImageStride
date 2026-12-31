@@ -18,7 +18,9 @@ import { preferredAdapter } from '../platform/models'
 import { sourceFor, renderPixels, read, resize, pixelsCanvas } from '../engine/render'
 import { renderLook } from '../engine/workerClient'
 import type { Overlay } from '../engine/masks/semantic'
-import type { Edit, Photo } from '../core/model'
+import type { Edit, Photo, Spot } from '../core/model'
+import { planSpot } from '../engine/healing/spot'
+import { appendSpot } from '../engine/healing/spotPreview'
 import { classicToneEdit } from '../engine/portrait/toneMode'
 import { classicFor } from '../engine/develop/reference'
 import { decodeVariant, denoiseKey, type CameraInfo } from '../engine/develop/settings'
@@ -555,6 +557,19 @@ export function usePhoto(
     previewSource,
     before,
     processed,
+    // An appended spot is local when nothing follows it. Reuse the existing
+    // prepared-frame slot, never mutating a source, history or comparison.
+    prepareSpot: (point: Spot) => {
+      if (!processed || !clean || draft || overlay || compare || current?.transparent ||
+        edit !== current?.edit || edit.healing?.length || edit.finish) return
+      let rendered: HTMLCanvasElement | undefined
+      const spot = planSpot(processed, point, edit.spots, (patch, x, y) => {
+        rendered = appendSpot(processed, patch, x, y)
+      })
+      const next = { ...edit, spots: [...edit.spots, spot] }
+      if (rendered) setFrame({ edit: next, clean, rendered })
+      return next
+    },
     // Manual retouching works on the frame *before* the new strokes and
     // the independent finishing pass. Keep the existing neural noise result.
     healingInput: () =>
