@@ -6,6 +6,7 @@ import { compileFunction } from 'node:vm'
 import ts from 'typescript'
 import { blank, type Edit, type Photo } from '../../src/core/model.ts'
 import { effectBudget } from '../../src/engine/previewMemory.ts'
+import { RecentRaw, recentRawBudget } from '../../src/engine/precision/recent.ts'
 import { displayDemand, workingEdge } from '../../src/engine/displayDemand.ts'
 import { sameEdit } from '../../src/core/equality.ts'
 import { denoiseKey, developDefaults } from '../../src/engine/develop/settings.ts'
@@ -20,6 +21,108 @@ function loadWorkspace(inputs: object) {
   compileFunction(outputText, ['require', 'exports'], { contextExtensions: [globals] })(() => inputs, api)
   return api
 }
+
+test('同一稳定网格撤销重做直接复用画布，草稿、不同设备、压力与失焦分别处理', async () => {
+  const memory = { ramGiB: 16, availableGiB: 11 }
+  const budget = { memory, edge: 2048, draft: 512, cache: true }
+  const sensor = { data: new ArrayBuffer(6) }
+  const rendered: number[] = []
+  let reads = 0, parked = 0, trimmed = 0, edge = 0, deny = false
+  class Worker {
+    onmessage!: (event: object) => void
+    postMessage(job: { source?: object; edge?: number; edit?: Edit; base?: boolean; draft?: boolean }) {
+      if (job.source) {
+        assert.equal(job.source, sensor)
+        edge = job.edge!
+        this.onmessage({ data: { original: sensor } })
+      } else if (job.edit) {
+        rendered.push(job.edit.values.exposure)
+        const bitmap = { width: job.draft ? 512 : edge, height: 1000, close() {} }
+        this.onmessage({ data: { original: job.base ? bitmap : undefined, edited: bitmap, backend: { kind: 'cpu' } } })
+      }
+    }
+    terminate() {}
+  }
+  const api = loadWorkspace({
+    default: Worker, RecentRaw, recentRawBudget, sameEdit, denoiseKey, workingEdge, effectBudget,
+    desktop: { compact: true, memoryProfile: 'auto' }, windowDemand: () => 0,
+    sourceKey: () => 'raw', revisionOf: async () => 'r', connectNoise: () => undefined,
+    fullSize: { run: (_: unknown, task: () => unknown) => task() },
+    rasters: { retain(bytes: number) { parked += bytes; return () => { parked -= bytes } } },
+    budgetFor: async () => budget,
+    withPrecisionBudget: async (_: unknown, _signal: unknown, task: (budget: object) => unknown) => {
+      if (deny) throw Error('可用内存不足')
+      return task(budget)
+    },
+    openInput: async () => { reads++; return { source: sensor, revision: 'r' } },
+    budgetFromSample: (_: unknown, sample: typeof memory) => ({ cache: sample.availableGiB > 4 }),
+    rememberRaw: () => ({ release() {}, trim() { trimmed++ } }),
+  })
+  const a = blank(), b = blank(), c = blank()
+  b.values.exposure = 0.5
+  c.values.exposure = 1
+  const photo = { width: 6024, height: 4024, raw: true, edit: a } as Photo
+  const history = new api.WorkspaceHistory()
+  let canvas!: HTMLCanvasElement
+  const open = (target: number) => new api.PrecisionWorkspace(photo, history, f => { canvas = f.processed }, assert.fail, undefined, target)
+  let ws = open(1600)
+  const show = async (edit: Edit, draft = false, hardware = false) => {
+    ws.render(edit, draft, hardware)
+    await setImmediate()
+    return canvas
+  }
+  const pressure = (availableGiB: number, background: boolean) => {
+    const sample = { ...memory, availableGiB }
+    history.pressure(0, background, sample)
+    ws.pressure(sample, 0, background)
+  }
+  try {
+    const first = await show(a)
+    const draft = await show(b, true)
+    const second = await show(c)
+    assert.equal(await show(a), first)
+    assert.equal(await show(c), second)
+    assert.deepEqual(rendered, [0, 0.5, 1])
+    assert.notEqual(await show(b), draft)
+    assert.notEqual(await show(a, false, true), first)
+    const before = parked
+    pressure(11, true)
+    assert.equal(trimmed, 0)
+    pressure(11, false)
+    await show(b, false, true)
+    assert.ok(parked > before)
+    pressure(2, false)
+    assert.equal(parked, before)
+    assert.equal(trimmed, 1)
+    const allowance = history.undoBytes
+    history.sample(memory)
+    assert.equal(history.undoBytes, allowance, '切换照片的单次读数不能跳过渐进恢复')
+    pressure(11, false)
+    assert.ok(history.undoBytes > allowance)
+    await show(a, false, true)
+    assert.deepEqual(rendered, [0, 0.5, 1, 0.5, 0, 0.5, 0])
+    ws.dispose()
+    assert.equal(parked, 0)
+
+    // A switch after a DPR change must not publish the saved smaller frame.
+    const park = () => history.store('raw', { revision: 'r', source: sensor, display: { edge: 2048, bytes: 6,
+      frame: { edit: a, processed: first, original: first, draft: false, hardware: false },
+      proxy: { ready: Promise.resolve({ stable: { data: new Uint16Array(3) } }) } } }, 6)
+    park()
+    ws = open(3200)
+    assert.equal((await show(a)).width, 3200)
+    ws.dispose()
+    park()
+    deny = true
+    ws = open(3200)
+    assert.equal(await show(a), first, '排队期间失去扩容预算，仍可显示原高精度工作图')
+    assert.equal(reads, 1)
+  } finally {
+    ws.dispose()
+    history.clear()
+  }
+  assert.equal(parked, 0)
+})
 
 test('浏览器没有内存采样时复用高精度设备探测，桌面明确收紧预算后再释放', async t => {
   const { WorkspaceHistory } = loadWorkspace({ RecentRaw: class {}, effectBudget })

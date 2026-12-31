@@ -12,7 +12,7 @@ const MiB = 1024 ** 2
 test('RAW 按可用内存与档位控制闲置总量，低内存和明确节省时关闭', () => {
   const budget = (free: number, ram = 32, compact = false, auto = true) =>
     recentRawBudget({ ramGiB: ram, availableGiB: free }, compact, auto)
-  const off = { bytes: 0, count: 0, originals: 0, sensorBytes: 0 }
+  const off = { bytes: 0, count: 0, sensorBytes: 0 }
   assert.deepEqual(recentRawBudget(undefined, false, true), off)
   assert.deepEqual(budget(3.1), off)
   assert.deepEqual(budget(5, 5), off)
@@ -20,17 +20,17 @@ test('RAW 按可用内存与档位控制闲置总量，低内存和明确节省�
   assert.ok(budget(3.9, 16, true).bytes > 0)
   assert.ok(budget(4.1).bytes > budget(4).bytes && budget(4).bytes > budget(3.9).bytes)
   assert.ok(budget(4, 16, true).bytes > budget(4, 32).bytes)
-  assert.equal(budget(8, 16, true).bytes, 2048 * MiB)
+  assert.ok(budget(8, 16, true).bytes > 2048 * MiB)
   const roomy = budget(15)
   assert.ok(roomy.bytes > 5 * 1024 * MiB && roomy.bytes < 6 * 1024 * MiB)
-  assert.equal(roomy.count, 32)
-  assert.equal(roomy.originals, 16)
+  assert.ok(roomy.count > budget(8, 16, true).count)
   assert.equal(budget(28).bytes, 8192 * MiB)
+  assert.equal(budget(48, 64).bytes, 16384 * MiB)
   const host = { ramGiB: 32, availableGiB: 15 }
   const busy = recentRawBudget(host, false, true, 3 * 1024 * MiB)
   assert.ok(busy.bytes < roomy.bytes && busy.sensorBytes < roomy.sensorBytes)
   assert.deepEqual(recentRawBudget(host, false, true, 0, true),
-    { bytes: 256 * MiB, count: 2, originals: 0, sensorBytes: 0 })
+    { bytes: 256 * MiB, count: 8, sensorBytes: 0 })
   assert.equal(previewHeadroom({ ...host, availableGiB: NaN }), 0)
   assert.equal(previewHeadroom(host, Infinity), 0)
   assert.equal(previewHeadroom(host, 16 * 1024 * MiB), 0)
@@ -61,10 +61,33 @@ test('重任务开始前立即让出缓存预算，嵌套、失败和重复释�
 
 const frame = (id: string, bytes = 0) => ({ id, source: bytes ? { data: new ArrayBuffer(bytes) } : undefined })
 
+test('旧显示图不能挤掉最新可容纳的完整底片，内存紧张时再逐级让出，恢复不回填', () => {
+  const cache = new RecentRaw<ReturnType<typeof frame>>(() => {})
+  const budget = { bytes: 400, count: 12, sensorBytes: 300 }
+  cache.resize(budget)
+  for (let i = 0; i < 7; i++) cache.store(String(i), frame(String(i), 100), 50)
+  assert.equal(cache.bytes, 400)
+  assert.equal(cache.peek('0'), undefined)
+  assert.equal(cache.peek('5')?.source?.data.byteLength, 100)
+  assert.equal(cache.peek('6')?.source?.data.byteLength, 100)
+  cache.resize({ ...budget, bytes: 149 })
+  assert.equal(cache.bytes, 100)
+  assert.equal(cache.peek('6')?.source, undefined)
+  cache.resize(budget)
+  assert.equal(cache.bytes, 100)
+  cache.clear()
+  cache.store('small', frame('small', 70), 50)
+  cache.store('large', frame('large', 100), 120)
+  cache.resize({ ...budget, bytes: 200 })
+  assert.equal(cache.peek('large')?.id, 'large')
+  assert.equal(cache.peek('large')?.source, undefined)
+  cache.clear()
+})
+
 test('最近 RAW 交接不会挤掉刚要切回的照片，按字节和张数淘汰，释放恰好一次', () => {
   const disposed: string[] = []
   const cache = new RecentRaw<ReturnType<typeof frame>>(item => disposed.push(item.id))
-  cache.resize({ bytes: 135, count: 1, originals: 1, sensorBytes: 100 })
+  cache.resize({ bytes: 135, count: 1, sensorBytes: 100 })
   cache.store('A', frame('a'), 128)
   cache.select('A')
   cache.store('B', frame('b'), 128)
@@ -75,13 +98,13 @@ test('最近 RAW 交接不会挤掉刚要切回的照片，按字节和张数淘
   cache.store('A', frame('a2'), 128)
   cache.store('C', frame('oversize'), 136)
   assert.deepEqual(disposed, ['b', 'oversize'])
-  cache.resize({ bytes: 300, count: 2, originals: 1, sensorBytes: 100 })
+  cache.resize({ bytes: 300, count: 2, sensorBytes: 100 })
   cache.store('D', frame('d'), 110)
   cache.store('E', frame('e'), 130)
   assert.equal(cache.bytes, 240)
-  cache.resize({ bytes: 130, count: 2, originals: 0, sensorBytes: 0 })
+  cache.resize({ bytes: 130, count: 2, sensorBytes: 0 })
   assert.equal(cache.bytes, 130)
-  cache.resize({ bytes: 0, count: 0, originals: 0, sensorBytes: 0 })
+  cache.resize({ bytes: 0, count: 0, sensorBytes: 0 })
   cache.clear()
   assert.equal(cache.bytes, 0)
   assert.deepEqual(disposed, ['b', 'oversize', 'a2', 'd', 'e'])
@@ -89,29 +112,29 @@ test('最近 RAW 交接不会挤掉刚要切回的照片，按字节和张数淘
 
 test('预览优先于线性底片，先回收较早的 RAW，余量恢复时不主动重解码', () => {
   const cache = new RecentRaw<ReturnType<typeof frame>>(() => assert.fail('工作图仍应保留'))
-  cache.resize({ bytes: 400, count: 3, originals: 1, sensorBytes: 100 })
+  cache.resize({ bytes: 400, count: 3, sensorBytes: 100 })
   cache.store('A', frame('a', 100), 50)
   cache.store('B', frame('b', 100), 60)
   assert.equal(cache.bytes, 210)
   assert.deepEqual(cache.take('A'), frame('a'))
   assert.equal(cache.take('B')?.source?.data.byteLength, 100)
   cache.store('C', frame('c', 100), 50)
-  cache.resize({ bytes: 120, count: 2, originals: 1, sensorBytes: 100 })
+  cache.resize({ bytes: 120, count: 2, sensorBytes: 100 })
   assert.equal(cache.bytes, 50)
-  cache.resize({ bytes: 400, count: 3, originals: 2, sensorBytes: 200 })
+  cache.resize({ bytes: 400, count: 3, sensorBytes: 200 })
   assert.deepEqual(cache.take('C'), frame('c'))
   cache.store('D', frame('d', 90), 45)
   cache.store('E', frame('e', 95), 55)
   cache.store('F', frame('f', 85), 50)
   assert.equal(cache.bytes, 330)
-  cache.resize({ bytes: 400, count: 3, originals: 0, sensorBytes: 0 })
+  cache.resize({ bytes: 400, count: 3, sensorBytes: 0 })
   assert.equal(cache.bytes, 150)
   for (const key of ['D', 'E', 'F']) assert.deepEqual(cache.take(key), frame(key.toLowerCase()))
 })
 
 test('导出借用最近的 RAW 只保留显示图计费，切回或内存收紧后不回填旧底片', () => {
   const cache = new RecentRaw<ReturnType<typeof frame>>(() => {})
-  const budget = { bytes: 200, count: 2, originals: 1, sensorBytes: 100 }
+  const budget = { bytes: 200, count: 2, sensorBytes: 100 }
   cache.resize(budget)
   cache.store('A', frame('a', 100), 50)
   const first = cache.borrow('A')!
@@ -134,7 +157,7 @@ test('导出借用最近的 RAW 只保留显示图计费，切回或内存收紧
 })
 
 test('适屏借出时切图，归还只进入同一缓存，替换与压力回收不可复活旧底片', () => {
-  const budget = { bytes: 200, count: 2, originals: 1, sensorBytes: 100 }
+  const budget = { bytes: 200, count: 2, sensorBytes: 100 }
   const sensor = frame('A', 100).source!
   const ticket = () => ({ bytes: 100, restore(_frame?: typeof sensor) { assert.fail() } })
   const cache = new RecentRaw<{ source?: typeof sensor; returning?: ReturnType<typeof ticket> }>(() => {})

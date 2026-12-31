@@ -217,7 +217,7 @@ export class OutputEncoder {
     }
     const exact = this.proof?.key === outputKey(pending)
     if (exact) this.dropFrame()
-    return { pending, failed: exact && this.proof?.value instanceof JpegSizeError }
+    return { pending, exact, failed: exact && this.proof?.value instanceof JpegSizeError }
   }
 
   async prepare(

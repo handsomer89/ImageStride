@@ -11,14 +11,14 @@ export function recentRawBudget(
 ) {
   const room = previewHeadroom(memory, workingBytes)
   if (!room || !memory || (compact && !automatic))
-    return { bytes: 0, count: 0, originals: 0, sensorBytes: 0 }
-  const small = compact || memory.ramGiB < 14
-  const limit = Math.min(background ? 256 : small ? 2048 : 8192, memory.ramGiB * 256)
+    return { bytes: 0, count: 0, sensorBytes: 0 }
+  const limit = background ? 256 : memory.ramGiB * 256
   const bytes = Math.floor(Math.min(limit * MiB, room * (background ? 0.15 : 0.45)))
   return {
     bytes,
-    count: background ? 2 : small ? 12 : 32,
-    originals: background ? 0 : small ? 6 : 16,
+    // Bound unmeasured canvas/worker bookkeeping even for tiny proxies.
+    // A typical 2048 x 1365 RGB16 proxy + both canvases already costs 37 MiB.
+    count: Math.ceil(bytes / (32 * MiB)),
     sensorBytes: background ? 0 : Math.floor(bytes * 0.75),
   }
 }
@@ -124,27 +124,29 @@ export class RecentRaw<T extends { source?: { data: ArrayBuffer }; returning?: R
     const sizeOf = ({ source, returning }: T) => source?.data.byteLength ?? returning?.bytes ?? 0
     const originals = keys.filter(key => sizeOf(this.entries.get(key)!.value))
     let sensors = originals.reduce((n, key) => n + sizeOf(this.entries.get(key)!.value), 0)
-    let count = originals.length
+    const newest = this.entries.get(keys.at(-1)!)
     for (const key of originals) {
-      if (this.used <= limit && sensors <= this.budget.sensorBytes &&
-        count <= this.budget.originals) break
       const entry = this.entries.get(key)!
       const size = sizeOf(entry.value)
+      // Preserve a recent working set for fit colour and export. Prefer
+      // dropping stale displays if another eviction would take the sensors
+      // below half the allowance. An oversized pair can still shed its RAW.
+      const keep = newest && newest.bytes <= this.budget.bytes && sensors - size < this.budget.bytes / 2
+      if (sensors <= this.budget.sensorBytes && (this.used <= limit || keep)) break
       if (entry.value.returning) {
         entry.value.returning.restore = () => {}
         entry.value.returning = undefined
       }
       entry.value.source = undefined
       sensors -= size
-      count--
       this.adjust(entry, -size)
       if (!entry.bytes) this.drop(key)
     }
     for (const key of keys) {
       const entry = this.entries.get(key)
       if (!entry) continue
-      if (entry.loan && (this.used + entry.loan > limit || sensors + entry.loan > this.budget.sensorBytes ||
-        count >= this.budget.originals)) entry.loan = undefined
+      if (entry.loan && (this.used + entry.loan > limit || sensors + entry.loan > this.budget.sensorBytes))
+        entry.loan = undefined
       if (this.used > limit || (!entry.bytes && !entry.loan)) this.drop(key)
     }
   }

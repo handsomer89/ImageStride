@@ -76,13 +76,16 @@ function park(worker: Worker, rendering: boolean): SavedProxy {
 
 export class WorkspaceHistory extends RecentRaw<Parked> {
   private working = 0
-  private background = false
+  background = false
+  private monitored?: Memory
+  undoBytes = 0
   constructor() {
     super(entry => entry.display?.proxy.cancel?.())
   }
   pressure(working: number, background: boolean, memory?: Memory) {
     this.working = working
     this.background = background
+    this.monitored = memory
     this.sample(memory)
   }
   initialEffects(memory?: Memory) {
@@ -92,9 +95,21 @@ export class WorkspaceHistory extends RecentRaw<Parked> {
     return effectBudget(memory, this.working, this.background).effects
   }
   sample(memory?: Memory) {
-    this.resize(recentRawBudget(memory, desktop?.compact ?? true,
-      desktop?.memoryProfile === 'auto' && !desktop.limitDetail, this.working, this.background))
+    // An unsmoothed reading on a quick switch may tighten the allowance,
+    // but should not bypass the shared monitor's gradual recovery.
+    if (memory && this.monitored?.ramGiB === memory.ramGiB &&
+        this.monitored.availableGiB < memory.availableGiB) memory = this.monitored
+    const budget = recentRawBudget(memory, desktop?.compact ?? true,
+      desktop?.memoryProfile === 'auto' && !desktop.limitDetail, this.working, this.background)
+    // Reserve part of the existing allowance for the current edit trail.
+    this.undoBytes = this.background ? 0 : Math.min(128 * 1024 ** 2, Math.floor(budget.bytes / 16))
+    this.resize({ ...budget, bytes: budget.bytes - this.undoBytes })
   }
+}
+
+function proxySize(width: number, height: number, edge: number) {
+  const scale = Math.min(1, edge / Math.max(width, height))
+  return Math.max(1, Math.round(width * scale)) * Math.max(1, Math.round(height * scale)) * 6
 }
 
 function canvasFor(bitmap: ImageBitmap) {
@@ -113,6 +128,8 @@ function canvasFor(bitmap: ImageBitmap) {
 // One worker and at most one outstanding render per selected source. During
 // a drag replace the waiting request and still publish frames as they arrive.
 export class PrecisionWorkspace {
+  private recent: WorkspaceHistory
+  private frames: Array<Pick<Preview, 'processed' | 'backend'> & { edit: WeakSet<Edit>; release: () => void }> = []
   private worker?: Worker
   private paused?: SavedPixels
   private pending?: Parked
@@ -144,12 +161,14 @@ export class PrecisionWorkspace {
   constructor(photo: Photo, recent: WorkspaceHistory, onFrame: (frame: Preview) => void, onError: OnError,
     onRead?: () => void, fitDemand = 0) {
     this.photo = photo
+    this.recent = recent
     this.onFrame = onFrame
     this.onError = onError
     this.key = sourceKey(photo)
     this.pending = recent.take(this.key)
+    const warm = this.pending?.display && (!this.pending.source || fitDemand <= this.pending.display.edge)
     void fullSize.run(this.controller.signal, () => this.open(photo, recent, fitDemand, onRead),
-      this.pending?.display ? 0 : photo.width * photo.height * 48).catch(error => this.failed(error))
+      warm ? 0 : photo.width * photo.height * 48).catch(error => this.failed(error))
   }
 
   private async open(photo: Photo, recent: WorkspaceHistory, fitDemand: number, onRead?: () => void) {
@@ -160,31 +179,33 @@ export class PrecisionWorkspace {
     // make a warm hit wait behind a sensor-sized raster reservation.
     const hit = prior && prior.revision === await revisionOf(photo, signal) ? prior : undefined
     signal.throwIfAborted()
-    const pixelsInMemory = await hit?.display?.proxy.ready
+    const economy = !!desktop?.limitDetail || (!!desktop?.compact && desktop.memoryProfile !== 'auto')
+    let pixelsInMemory = await hit?.display?.proxy.ready
     signal.throwIfAborted()
+    let budget = pixelsInMemory && await budgetFor(photo)
+    signal.throwIfAborted()
+    // A larger pane or DPR may now require more samples. Rebuild directly
+    // from the validated resident sensor before publishing any smaller view.
+    const grow = hit?.source && hit.display && budget?.cache && budget.memory && !recent.background &&
+      workingEdge(hit.display.edge, fitDemand, width, height, economy, budget.memory) > hit.display.edge
     let original: RawLinearFrame | undefined, revision: string | undefined
-    if (hit?.display && pixelsInMemory) {
-      const { cache, memory, draft } = await budgetFor(photo)
-      signal.throwIfAborted()
-      recent.sample(memory)
-      this.effects ??= recent.initialEffects(memory)
-      this.edge = hit.display.edge
-      this.draftEdge = draft
-      this.paused = pixelsInMemory
-      this.last = hit.display.frame
-      this.measurement = hit.display.noise
-      if (cache) {
-        original = hit.source
-        this.returning = hit.returning
-      }
-      revision = hit.revision
-    } else {
-      this.pending = undefined
-      prior?.display?.proxy.cancel?.()
-      await withPrecisionBudget(photo, signal, async ({ cache, edge, draft, memory }) => {
+    if (!pixelsInMemory || grow) {
+      if (!grow) this.pending = undefined
+      await withPrecisionBudget(photo, signal, async live => {
+        const { cache, edge, draft, memory } = live
         recent.sample(memory)
-        this.edge = memory ? workingEdge(edge, fitDemand || windowDemand(), width, height,
-          !!desktop?.limitDetail || (!!desktop?.compact && desktop.memoryProfile !== 'auto'), memory) : edge
+        const target = memory ? workingEdge(edge, fitDemand || windowDemand(), width, height, economy, memory) : edge
+        // Recheck after waiting for a raster slot. Keep the validated
+        // RGB16 view intact until the larger grid is actually admitted.
+        if (grow && hit?.display && (!cache || recent.background || target <= hit.display.edge)) {
+          budget = live
+          return
+        }
+        this.pending = undefined
+        prior?.display?.proxy.cancel?.()
+        if (prior) prior.display = undefined
+        pixelsInMemory = undefined
+        this.edge = target
         this.draftEdge = draft
         if (!hit?.source) onRead?.()
         const input = hit?.source ? { source: hit.source, revision: hit.revision } :
@@ -202,14 +223,31 @@ export class PrecisionWorkspace {
         signal.throwIfAborted()
         original = loaded.original
         this.measurement = loaded.noise
-      }, true)
+      }, true).catch(error => {
+        if (!pixelsInMemory || !budget || !(error instanceof Error) || error.message !== '可用内存不足') throw error
+        budget = { ...budget, cache: false, memory: undefined }
+      })
     }
     signal.throwIfAborted()
+    if (hit?.display && pixelsInMemory && budget) {
+      const { cache, memory, draft } = budget
+      recent.sample(memory)
+      this.effects ??= recent.initialEffects(memory)
+      this.edge = hit.display.edge
+      this.draftEdge = draft
+      this.paused = pixelsInMemory
+      this.last = hit.display.frame
+      this.measurement = hit.display.noise
+      if (cache) {
+        original = hit.source
+        this.returning = hit.returning
+      }
+      revision = hit.revision
+    }
     this.pending = undefined
-    const pixels = (side: number) => width * height * Math.min(1, side / Math.max(width, height)) ** 2
-    this.proxyBytes = pixelsInMemory?.stable.data.byteLength ?? Math.ceil(6 * pixels(this.edge))
+    this.proxyBytes = this.paused?.stable.data.byteLength ?? proxySize(width, height, this.edge)
     this.releaseProxy = rasters.retain(this.proxyBytes * 2)
-    if (pixelsInMemory?.denoised) this.releaseNoise = rasters.retain(pixelsInMemory.denoised.input.data.byteLength)
+    if (this.paused?.denoised) this.releaseNoise = rasters.retain(this.paused.denoised.input.data.byteLength)
     if (photo.raw && revision) {
       this.revision = revision
       this.resident = rememberRaw(photo, original, revision, this.returning, () => {
@@ -280,7 +318,7 @@ export class PrecisionWorkspace {
 
   private tryFit() {
     const { photo, last, resident, desired } = this
-    if (!desired || desired.signal.aborted || this.controller.signal.aborted || this.fitting ||
+    if (this.recent.background || !desired || desired.signal.aborted || this.controller.signal.aborted || this.fitting ||
         !last || !resident || last.draft || this.active || desired.target <= this.edge ||
         desktop?.limitDetail || (desktop?.compact && desktop.memoryProfile !== 'auto') ||
         !hasResident(photo)) return
@@ -330,9 +368,9 @@ export class PrecisionWorkspace {
         this.desired = undefined
         this.edge = edge
         this.draftEdge = draft
-        const scale = Math.min(1, edge / Math.max(width, height))
-        this.proxyBytes = Math.round(width * scale) * Math.round(height * scale) * 6
+        this.proxyBytes = proxySize(width, height, edge)
         this.releaseProxy = rasters.retain(this.proxyBytes * 2)
+        this.trimFrames(0)
         this.last = undefined
         this.render(last.edit, false, last.hardware, last.adapter)
       } finally {
@@ -370,6 +408,39 @@ export class PrecisionWorkspace {
     }
   }
 
+  // All entries share the same original canvas and grid. Keep only
+  // committed workspace results, never Viewer overlays or draft pixels.
+  private trimFrames(budget = this.recent.undoBytes) {
+    const grid = this.frames[0]?.processed
+    if (!grid) return
+    const bytes = Math.max(grid.width * grid.height * 4, 1024 ** 2)
+    while (this.frames.length * bytes > budget) this.frames.shift()!.release()
+  }
+
+  private publish(frame: Preview) {
+    const last = this.last
+    if (last?.draft && !frame.draft) {
+      // Cancelling a gesture may recommit the same immutable edit.
+      const index = this.frames.findIndex(item => item.edit.has(frame.edit))
+      if (index >= 0) this.frames.splice(index, 1)[0].release()
+    }
+    if (!last || frame.original !== last.original || frame.hardware !== last.hardware ||
+        frame.adapter !== last.adapter || frame.edit.develop?.neural || last.edit.develop?.neural) {
+      this.trimFrames(0)
+    } else if (!last.draft && last.processed !== frame.processed) {
+      const { processed, backend } = last
+      const bytes = processed.width * processed.height * 4
+      if (bytes > 0 && this.recent.undoBytes >= bytes) {
+        // History replay restores the immutable edit object. Don't pin
+        // its masks or embedded assets after the undo stack releases it.
+        this.frames.push({ processed, backend, edit: new WeakSet([last.edit]), release: rasters.retain(bytes) })
+        this.trimFrames()
+      }
+    }
+    this.last = frame
+    this.onFrame(frame)
+  }
+
   private flush() {
     if (this.active || !this.ready || !this.next || this.controller.signal.aborted) return
     const job = this.next
@@ -387,6 +458,16 @@ export class PrecisionWorkspace {
       this.onFrame(this.last)
       this.tryFit()
       return
+    }
+    if (last && !base && !last.draft && !job.draft && last.hardware === job.hardware && last.adapter === job.adapter) {
+      const index = this.frames.findIndex(item => item.edit.has(job.edit))
+      if (index >= 0) {
+        const [hit] = this.frames.splice(index, 1)
+        hit.release()
+        this.publish({ ...job, original: last.original, processed: hit.processed, backend: hit.backend })
+        this.tryFit()
+        return
+      }
     }
     const current: InFlight = { key: denoiseKey(job.edit, job.hardware, job.adapter), draft: job.draft }
     this.active = current
@@ -410,8 +491,7 @@ export class PrecisionWorkspace {
         processed: canvasFor(edited),
       }
       if (original && this.measurement) rememberLinearNoise(frame.original, this.measurement, decodeVariant(job.edit.develop))
-      this.last = frame
-      this.onFrame(frame)
+      this.publish(frame)
       this.flush()
       this.tryFit()
     }).catch((error) => {
@@ -435,6 +515,8 @@ export class PrecisionWorkspace {
   }
   pressure(memory: Memory | undefined, working: number, background: boolean) {
     if (this.controller.signal.aborted) return
+    this.trimFrames()
+    if (background) this.fitting?.abort()
     const { effects } = effectBudget(memory, working, background)
     if (this.effects !== effects) {
       this.effects = effects
@@ -442,7 +524,7 @@ export class PrecisionWorkspace {
       if (this.retained > effects) this.account(effects)
     }
     if (!this.resident) return
-    if (!memory || background) {
+    if (!memory || (background && (desktop?.limitDetail || desktop?.memoryProfile === 'compact'))) {
       this.returning = undefined
       return this.resident.trim()
     }
@@ -450,8 +532,8 @@ export class PrecisionWorkspace {
     // the current sensor available to lend to that job if it still fits.
     const live = { ...memory, availableGiB: memory.availableGiB - working / 1024 ** 3 }
     if (budgetFromSample(this.photo, live).cache) {
-      if (!working) this.tryFit()
-    } else if (!working || live.availableGiB < 1.75) {
+      if (!working && !background) this.tryFit()
+    } else if (background || !working || live.availableGiB < 1.75) {
       this.returning = undefined
       this.resident.trim()
     }
@@ -464,6 +546,7 @@ export class PrecisionWorkspace {
     this.fail?.(this.controller.signal.reason)
     const source = this.resident?.release()
     this.resident = undefined
+    this.trimFrames(0)
     this.account(0)
     this.releaseProxy?.()
     this.releaseNoise?.()
