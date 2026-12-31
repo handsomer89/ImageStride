@@ -12,11 +12,13 @@ function dab(image: HealingImage, { x, y, r, source, tight }: Spot): HealingStro
   }
 }
 
+type DonorGuard = { filter?: (rgb: Float32Array) => void }
+
 // The general patch search matches borders. Check the *inside* of its finalists
 // too: a smooth donor can win a least-squares edge match on grainy skin, and
 // another mole can fit between the five probes. Measure local contrast in
 // display units without rounding the RGB16 samples.
-function judge(image: HealingImage, mask: BrushMask) {
+function judge(image: HealingImage, mask: BrushMask, guard?: DonorGuard) {
   const { width, height } = image
   const { x, y, w, h, ink } = mask
   const mean = [0, 0, 0]
@@ -57,12 +59,17 @@ function judge(image: HealingImage, mask: BrushMask) {
     }
     const aligned = spread > 24 && worst < 25
     if (!aligned && extent > tolerance) return Infinity
+    // During replay only, measure the selected donor at the actual pixel
+    // depth. A small mark can be invisible in the working preview.
+    const checkPeaks = spread < 24 ? guard : undefined
+    let dark = 255, bright = 0, sumLight = 0, sumSq = 0
     let count = 0, contrast = 0, diff = 0
     for (let v = 0, k = 0; v < h; v++) {
       let i = 4 * ((y + dy + v) * width + x + dx)
       for (let u = 0; u < w; u++, k++, i += 4) {
         if (!ink[k]) continue
         if (read(image, i + 3) < 250) return Infinity
+        let light = 0
         const j = i + (u + 1 < w ? 4 : -4)
         const k2 = i + (v + 1 < h ? 4 : -4) * width
         for (let c = 0; c < 3; c++) {
@@ -71,6 +78,13 @@ function judge(image: HealingImage, mask: BrushMask) {
           if (Math.abs(d) > (aligned ? extent + 15 : tolerance)) return Infinity
           contrast += (Math.abs(level - read(image, j + c)) + Math.abs(level - read(image, k2 + c))) / 2
           diff += d * d
+          if (checkPeaks) light += level * (c === 1 ? 0.5 : 0.25)
+        }
+        if (checkPeaks) {
+          dark = Math.min(dark, light)
+          bright = Math.max(bright, light)
+          sumLight += light
+          sumSq += light * light
         }
         count++
       }
@@ -79,6 +93,22 @@ function judge(image: HealingImage, mask: BrushMask) {
     contrast /= 3 * count
     const distance = Math.sqrt(diff / (3 * count))
     if (distance > spread + 22 || (!aligned && contrast > 2.5 * texture + 6)) return Infinity
+    if (checkPeaks) {
+      // Keep the ordinary grain and the RGB differences. Only suppress the
+      // anomalous tail, with a soft onset as lighting changes. Larger dabs
+      // naturally contain more extremes. Leave high-contrast edges alone.
+      const avg = sumLight / count
+      const variance = Math.max(0, sumSq / count - avg * avg)
+      const threshold = Math.max(30, Math.sqrt(Math.max(9, 2 * Math.log(count)) * variance))
+      const strength = (peak: number) => Math.min(0.85, Math.max(0, (peak - threshold + 4) / 6))
+      const light = strength(bright - avg), shadow = strength(avg - dark)
+      if (light || shadow) checkPeaks.filter = rgb => {
+        const delta = (rgb[0] + 2 * rgb[1] + rgb[2]) / 4 - avg
+        const tail = Math.min(1, Math.max(0, 2 * Math.abs(delta) / threshold - 1))
+        const adjust = delta * (delta > 0 ? light : shadow) * tail
+        for (let c = 0; c < 3; c++) rgb[c] -= adjust
+      }
+    }
     return 8 * (contrast - texture) ** 2 + 1.5 * (distance - spread) ** 2
   }
 }
@@ -166,13 +196,14 @@ export function replaySpot(image: HealingImage, spot: Spot) {
   if (spot.source === undefined) return heal(image, spot)
   const stroke = dab(image, spot)
   const mask = brushMask(image, stroke)
+  const guard: DonorGuard = {}
   if (spot.source) {
     // A proxy may hide a speck or transparency. Validate the actual donor
     // at this resolution. Never silently search again after a slider edit.
     const dx = nearest((spot.source.x - spot.x) * image.width)
     const dy = nearest((spot.source.y - spot.y) * image.height)
-    if (Math.hypot(dx, dy) < 2 * mask.r || !Number.isFinite(judge(image, mask)?.(dx, dy)))
+    if (Math.hypot(dx, dy) < 2 * mask.r || !Number.isFinite(judge(image, mask, guard)?.(dx, dy)))
       stroke.source = null
   }
-  replayStroke(image, stroke, mask)
+  replayStroke(image, stroke, mask, guard.filter)
 }

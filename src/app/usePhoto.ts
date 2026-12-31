@@ -470,12 +470,15 @@ export function usePhoto(
       setFrame({ edit: target, clean: output, rendered })
     }
   }
+  // Dropping an obsolete prepared frame after undo must not invalidate
+  // the replacement we just rendered for the same edit and input.
+  const readyFrame = !draft && !overlay && frame?.edit === edit && frame.clean === clean ? frame.rendered : undefined
   const draw = useCallback(() => {
-    if (!draft && !overlay && frame?.edit === edit && frame.clean === clean) return frame.rendered
+    if (readyFrame) return readyFrame
     if (!working || !original) return null
     const data = renderPixels(working, edit, overlay)
     return data === pixels ? original : pixelsCanvas(data)
-  }, [edit, clean, pixels, working, draft, original, hardware, overlay, frame])
+  }, [edit, clean, pixels, working, draft, original, hardware, overlay, readyFrame])
   // Large CPU drafts can exceed a refresh interval several times over.
   // A private worker coalesces edits without replacing the stable frame
   // or joining the export queue. Overlays and both halves of a comparison

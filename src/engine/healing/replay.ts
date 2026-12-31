@@ -42,7 +42,10 @@ function sample(image: HealingImage, x: number, y: number, out: Float32Array) {
   return sum / 255
 }
 
-export function replayStroke(image: HealingImage, stroke: HealingStroke, mask = brushMask(image, stroke)): Area | undefined {
+export function replayStroke(
+  image: HealingImage, stroke: HealingStroke, mask = brushMask(image, stroke),
+  guard?: (rgb: Float32Array) => void,
+): Area | undefined {
   if (!stroke.opacity) return
   const { width, height } = image
   const source =
@@ -74,6 +77,7 @@ export function replayStroke(image: HealingImage, stroke: HealingStroke, mask = 
       if (!read(image, i + 3)) continue
       const alpha = source ? sample(image, u + dx, v + dy, sampleRGB) : 1
       if (!alpha) continue
+      guard?.(sampleRGB)
       if (field) field(x, y, correction)
       const t = (stroke.opacity * alpha * ink) / 255
       for (let c = 0; c < 3; c++) {

@@ -145,3 +145,27 @@ test('RGB16 reads the chosen integer donor at original depth across CPU strips',
   assert.ok(full.data[i] > 130 * 257 && full.data.subarray(i, i + 3).some(n => n % 257))
   assert.deepEqual(original, data)
 })
+
+test('a faint speck hidden in the proxy does not replace a mole with another mark', () => {
+  // The persisted donor lies on matching grain. The native input reveals
+  // a small dark or bright outlier that passes the broad colour tolerance.
+  const spot = { ...target, r: 10 / 160, source: point(40, 64) }
+  for (const mark of [128, 210]) {
+    const input = sample((x, y) => x === 40 && y === 64 ? mark : noise(x, y))
+    const reference = sample(noise)
+    replaySpot(input, spot)
+    replaySpot(reference, spot)
+    assert.equal(at(input, 40, 64), mark)
+    assert.ok(Math.abs(at(input, 80, 64) - at(reference, 80, 64)) < 17)
+    for (let x = 74; x < 87; x++) if (x !== 80)
+      assert.equal(at(input, x, 64), at(reference, x, 64))
+    const high = Uint16Array.from({ length: 160 * 128 * 3 }, (_, i) => {
+      const x = Math.floor(i / 3) % 160, y = Math.floor(i / 480)
+      return (x === 40 && y === 64 ? mark : noise(x, y)) * 257 + (i % 127)
+    })
+    replaySpot({ data: high, width: 160, height: 128 }, spot)
+    const center = high[(64 * 160 + 80) * 3]
+    assert.ok(Math.abs(center / 257 - at(input, 80, 64)) < 2)
+    assert.notEqual(center % 257, 0)
+  }
+})
