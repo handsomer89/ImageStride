@@ -31,7 +31,7 @@ export function change(action: 'edit' | 'crop' | 'undo' | 'reload') {
 }
 let revision = 1
 const sample = (i: number) => (i * 577 + 113) & 65535
-export function mount(mode: 'raw' | 'cold' | 'png16' | 'large' | 'color', id = 'grid') {
+export function mount(mode: 'raw' | 'cold' | 'png16' | 'png16-cold' | 'large' | 'color', id = 'grid') {
   setHardware(false)
   const color = mode === 'color'
   const raw = mode === 'raw' || mode === 'cold' || color
@@ -50,6 +50,11 @@ export function mount(mode: 'raw' | 'cold' | 'png16' | 'large' | 'color', id = '
       transfer: 'linear', colorSpace: 'linear-srgb', format: 'rgb16', orientation: 1,
       blackLevel: 0, whiteLevel: 65535, variant: { decoder: 'libraw-native', version: 'fixture', fbdd: 0, recover: false },
     }, 'cached')
+  } else if (mode === 'png16') {
+    // Unified selected PNG16 is now decoded and reserved by its precision
+    // workspace before Viewer mounts; a cold source remains explicit.
+    const data = new Uint16Array(3 * width * height).fill(32768)
+    rememberRaw(photo, { width, height, data: data.buffer, transfer: 'srgb' }, 'cached')
   }
   const proxy = document.createElement('canvas')
   proxy.width = 1024

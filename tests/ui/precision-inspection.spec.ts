@@ -41,7 +41,7 @@ async function open(page: Page, mode: Parameters<Window['inspectTest']['mount']>
   await page.route(url + 'linear-revision/grid', route => route.fulfill({ body: revision }))
   await page.route(/\/(linear|photo)\/grid/, async route => {
     reads.push(new URL(route.request().url()).pathname)
-    if (mode !== 'png16') return route.fulfill({ status: 404 })
+    if (mode !== 'png16' && mode !== 'png16-cold') return route.fulfill({ status: 404 })
     const width = 1536, height = 960
     const data = new Uint16Array(width * height * 3).fill(32768)
     const png = encodeRgb16({ width, height, data }, 'png')
@@ -250,15 +250,26 @@ for (const mode of ['raw', 'png16'] as const) {
       expect(await page.evaluate(() => window.returnedFrames.map(frame => frame.width))).toEqual([0, 0, 3201])
     }
     expect((await inspect()).error).toBeLessThanOrEqual(1)
-    expect(await page.evaluate(() => window.inspectTest.resident())).toBe(mode === 'raw')
+    expect(await page.evaluate(() => window.inspectTest.resident())).toBe(true)
     await page.keyboard.press('Escape')
     await expect(page.locator(tile)).toHaveCount(0)
-    expect(reads).toEqual(mode === 'raw' ? [] : ['/photo/grid'])
+    expect(reads).toEqual([])
     const released = await page.evaluate(() => window.returnedFrames.map(frame => frame.width))
     expect(released.length).toBeGreaterThan(0)
     expect(released.every(width => !width)).toBe(true)
   })
 }
+
+test('Cold PNG16 avoids speculative decode but manual 1:1 still works', async ({ page }) => {
+  const reads = await open(page, 'png16-cold')
+  await expect(page.locator(tile)).toHaveCount(0)
+  expect(reads).toEqual([])
+  await manual(page)
+  await expect(page.locator('.isv-viewer')).toHaveAttribute('data-inspection', 'ready')
+  const result = await page.locator(tile).evaluate((canvas: HTMLCanvasElement) => window.inspectTest.measure(canvas))
+  expect(result.error).toBeLessThanOrEqual(1)
+  expect(reads).toEqual(['/photo/grid'])
+})
 
 for (const mode of ['cold', 'stale', 'large'] as const) {
   test('Automatic inspection avoids speculative decode · ' + mode, async ({ page }) => {
@@ -486,6 +497,40 @@ for (const kind of ['png8', 'png16', 'jpeg'] as const) {
     expect(await page.evaluate(() => window.inspectTest.unifiedResident())).toBe(true)
   })
 }
+
+test('Unified PNG16 resumes fit colour after temporary competing work without rereading', async ({ page }) => {
+  const width = 6144, height = 1024
+  const data = Uint16Array.from({ length: width * height * 3 }, (_, i) => Math.floor(i / 3) % 2 ? 65535 : 0)
+  const bytes = Buffer.from(await encodeRgb16({ width, height, data }, 'png').arrayBuffer())
+  let reads = 0
+  await page.route(url, route => route.fulfill({ contentType: 'text/html',
+    body: '<!doctype html><body style="height:100vh;margin:0">' }))
+  await page.route(url + 'linear-revision/grid', route => route.fulfill({ body: 'revision1' }))
+  await page.route(/\/photo\/grid(?:\?.*)?$/, route => {
+    reads++
+    return route.fulfill({ body: bytes, contentType: 'image/png' })
+  })
+  await page.goto(url)
+  await page.evaluate(() => Object.assign(window, { imageStride: {
+    compact: false, memoryProfile: 'auto', async previewMemory() { return { ramGiB: 16, availableGiB: 12 } },
+  } }))
+  await page.addStyleTag({ content: style })
+  await page.addScriptTag({ content: script })
+  await page.evaluate(({ width, height }) => window.inspectTest.mountUnified('png16', width, height), { width, height })
+  await expect(page.locator('.isv-photo canvas')).toBeVisible()
+  expect(await page.evaluate(() => window.inspectTest.unifiedResident())).toBe(true)
+  expect(await page.evaluate(() => window.inspectTest.holdPreview())).toBe(true)
+  const canvas = page.locator('.isv-photo canvas')
+  await page.waitForTimeout(1700)
+  await expect(canvas).not.toHaveAttribute('data-color-fit', 'true')
+  expect(reads).toBe(1)
+  await page.evaluate(() => window.inspectTest.releasePreview())
+  await expect(canvas).toHaveAttribute('data-color-fit', 'true', { timeout: 30_000 })
+  expect(await canvas.evaluate((c: HTMLCanvasElement) =>
+    Array.from(c.getContext('2d')!.getImageData(0, 0, 1, 1).data))).toEqual([188, 188, 188, 255])
+  expect(await page.evaluate(() => window.inspectTest.unifiedResident())).toBe(true)
+  expect(reads).toBe(1)
+})
 
 for (const cause of ['revision', 'pressure'] as const) {
   test('Unified byte source never rereads or publishes stale fit after ' + cause, async ({ page }) => {
