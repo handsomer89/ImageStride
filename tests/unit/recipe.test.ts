@@ -275,6 +275,8 @@ test('原片裁脸沿用创建该预览时的 RAW 解码、方向与镜像，不
     'engine/render',
     {
       './pipeline': {},
+      './byteResident': { readByte: async () => undefined, beginByte: async () => undefined, byteCandidate: () => false, currentByteRevision: () => undefined, noteBytePreview: () => {} },
+      './precision/input': { revisionOf: async () => '' },
       './detail': {},
       './develop/neural': {},
       './develop/reference': { rememberSourceNoise: () => {} },

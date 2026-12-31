@@ -5,9 +5,9 @@ import { renderCpu } from './cpu.ts'
 import { measureLinearNoise } from './noise.ts'
 import { networkInput, type NoiseLink } from './noiseNetwork.ts'
 import { readPng16 } from './png.ts'
-import { fromRawFrame, type LinearSurface, type RawLinearFrame } from './surface.ts'
+import { fromPrecisionSource, type LinearSurface, type PrecisionSource } from './surface.ts'
 
-type Load = { source: Blob | RawLinearFrame; width: number; height: number }
+type Load = { source: Blob | PrecisionSource; width: number; height: number }
 export type ReviewJob = {
   id: number
   rotation: number
@@ -18,7 +18,7 @@ export type ReviewJob = {
   prepared?: number
 }
 
-let source: RawLinearFrame | undefined
+let source: PrecisionSource | undefined
 let input: LinearSurface
 let latest = 0
 let prepared: { id: number; input: LinearSurface } | undefined
@@ -39,7 +39,7 @@ self.onmessage = async ({ data }: MessageEvent<Load | ReviewJob | { drop: number
       if (data.source instanceof Blob) input = await readPng16(data.source, data.width, data.height)
       else {
         source = data.source
-        input = fromRawFrame(source)
+        input = fromPrecisionSource(source)
       }
       if (input.width !== data.width || input.height !== data.height) throw Error('原片尺寸已变化')
       self.postMessage({ measurement: measureLinearNoise(input) })

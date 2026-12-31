@@ -6,6 +6,7 @@ import { canComposite } from '../../engine/generation/geometry.ts'
 import { pointwise } from '../../engine/pointwise.ts'
 import { hasMicro, hasNoise } from '../../engine/develop/settings.ts'
 import { hasFinish } from '../../engine/finishing/settings.ts'
+import { byteCandidate } from '../../engine/byteSourceKind.ts'
 import { outputGeometry } from '../../engine/precision/geometry.ts'
 import { maxLinearBytes } from '../../../desktop/raw/linear-limit.mjs'
 import {
@@ -49,7 +50,9 @@ function linearRaw(photo: Candidate) {
 // Stay within the existing automatic full-frame route. The live memory
 // budget is checked before starting, and while the render is in progress.
 export function fitColorCandidate(photo: Candidate) {
-  return photo.width * photo.height <= automaticPixels && linearRaw(photo)
+  return photo.width * photo.height <= automaticPixels && (linearRaw(photo) ||
+    (!photo.raw && (photo.precisionSource === 'png16' || byteCandidate(photo)) && !photo.transparent &&
+      photo.width * photo.height * 6 <= maxLinearBytes && Math.max(photo.width, photo.height) <= 16384))
 }
 
 // Give longer CPU passes more quiet time. Use the actual committed preview
@@ -64,6 +67,7 @@ export function fitColorDelay(photo: Size, gpu = false) {
 export function fitColorEdge(photo: Photo, canvas: Size) {
   if (!fitColorCandidate(photo)) return
   const { edit } = photo
+  if (byteCandidate(photo) && edit.crop) return
   const { develop, curves, mixer, lut, finish, values } = edit
   if (develop && (hasNoise(develop) || hasMicro(develop) || develop.neural || develop.blotches)) return
   if (!pointwise({ sample: photo.sample, edit: {
@@ -75,7 +79,7 @@ export function fitColorEdge(photo: Photo, canvas: Size) {
   if (!develop?.recover && !develop?.profile?.amount && !hasFinish(finish) &&
       !(lut?.enabled && lut.strength) && !mixer?.some(m => m && (m.hue || m.sat || m.lum)) &&
       !Object.values(curves ?? {}).some(points => points?.length) &&
-      !Object.entries(values).some(([key, value]) => value && (key !== 'exposure' || edit.softExposure || value > 0)))
+      !Object.entries(values).some(([key, value]) => value && (key !== 'exposure' || !photo.raw || edit.softExposure || value > 0)))
     return
   const edge = Math.max(canvas.width, canvas.height)
   const grid = outputGeometry(photo, edit, edge)

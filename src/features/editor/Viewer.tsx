@@ -34,6 +34,7 @@ type ViewerProps = {
   onFit?: (edge: number, controller: AbortController) => void
   onFitHistogram?: (image?: HTMLCanvasElement) => void
   fitGpu?: boolean
+  fitColorReady?: boolean
   precisionStatus?: string
   precisionWarning?: boolean
   precisionPending?: boolean
@@ -245,7 +246,7 @@ function Workspace(props: ViewerProps) {
     : 0
   // A larger pane or a new DPR can outgrow an already decoded fit image.
   // Magnification still belongs to pixel inspection, never a zoom-sized proxy.
-  const fitTarget = photo?.raw && ratio > 1 && view.zoom === 1 && !view.physical && !props.portraitDraft &&
+  const fitTarget = photo && props.onFit && ratio > 1 && view.zoom === 1 && !view.physical && !props.portraitDraft &&
     !originalVisible && !panning ? displayDemand(tile.imageWidth, tile.imageHeight, crop.w, crop.h) : 0
   useLayoutEffect(() => {
     const fit = props.onFit
@@ -258,7 +259,7 @@ function Workspace(props: ViewerProps) {
   // the parked display even if a later undo restores the same edit object.
   const atFit = view.zoom === 1 && !view.physical && ratio <= 1
   const source = mode === 'single' && !originalVisible && !props.layers?.length &&
-    !props.portraitDraft && props.onFit ? photo : undefined
+    !props.portraitDraft && (props.fitColorReady ?? !!props.onFit) ? photo : undefined
   const surface = useMemo(() => {
     if (!source || !fitColorCandidate(source) || !fitColorEdge(source, {
       width: Math.round(edited.width * crop.w), height: Math.round(edited.height * crop.h),
@@ -611,7 +612,7 @@ function Workspace(props: ViewerProps) {
                 surface={surface}
                 atFit={atFit}
                 fitGpu={props.fitGpu}
-                fitPhoto={primary && !useOriginal && props.onFit && view.zoom === 1 && !view.physical &&
+                fitPhoto={primary && !useOriginal && (props.fitColorReady ?? !!props.onFit) && view.zoom === 1 && !view.physical &&
                   ratio <= 1 && inspection.canRefine ? photo : undefined}
                 revision={revision}
                 crop={isRef ? full : crop}

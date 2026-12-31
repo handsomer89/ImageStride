@@ -99,3 +99,44 @@ test('适屏校色沿用自动全图上限，大图按实际后端等待并检�
   assert.ok(fitColorCandidate({ ...raw, width: 8000, height: 6000 }))
   assert.ok(!fitColorCandidate({ ...raw, width: 8001, height: 6000 }))
 })
+
+import { reduceDisplay } from '../../src/engine/precision/geometry.ts'
+import { fromPrecisionSource } from '../../src/engine/precision/surface.ts'
+import { previewInput } from '../../src/engine/precision/previewInput.ts'
+
+test('普通不透明图片、PNG16 与 RAW 使用同一物理网格和颜色校正条件', () => {
+  const raw = photo()
+  raw.edit.softExposure = false
+  raw.edit.values.exposure = 1
+  const png16 = { ...raw, raw: false, precisionSource: 'png16' as const }
+  const bytes = { ...raw, raw: false, precisionSource: undefined }
+  assert.equal(fitColorEdge(png16, grid), grid.width)
+  assert.equal(fitColorEdge(bytes, grid), grid.width)
+  assert.equal(fitColorEdge({ ...bytes, transparent: true }, grid), undefined)
+  assert.equal(fitColorEdge({ ...bytes, sample: 2 }, grid), undefined)
+  const image = { width: 2, height: 2, data: Uint8ClampedArray.of(
+    0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255,
+  ) } as ImageData
+  const actual = reduceDisplay(image, 1)
+  const input = Uint16Array.of(0, 0, 0, 65535, 65535, 65535, 0, 0, 0, 65535, 65535, 65535)
+  const reference = makeProxy({ width: 2, height: 2, data: input, transfer: 'srgb', scale: 1 }, 1)
+  assert.deepEqual(actual.data, reference.data)
+  assert.equal(Math.round(actual.data[0] / 257), 188)
+  const frame = { width: 2, height: 2, data: input.buffer, transfer: 'srgb' as const }
+  const restored = fromPrecisionSource(frame)
+  assert.equal(restored.transfer, 'srgb')
+  assert.deepEqual(restored.data, input)
+})
+
+test('PNG16驻留复制保留传递函数、原始码值和独立所有权', async () => {
+  const data = Uint16Array.from({ length: 4 * 3 * 3 }, (_, i) => 123 * i)
+  const frame = { width: 4, height: 3, transfer: 'srgb' as const, data: data.buffer }
+  const copy = await previewInput(frame, new AbortController().signal)
+  const surface = fromPrecisionSource(copy)
+  assert.equal(surface.transfer, 'srgb')
+  assert.deepEqual(surface.data, data)
+  assert.notEqual(copy.data, frame.data)
+  const crop = await previewInput(frame, new AbortController().signal, { x: 1, y: 1, w: 2, h: 1 })
+  assert.deepEqual([...fromPrecisionSource(crop).data], [...data.subarray(15, 21)])
+  assert.equal(data.byteLength, 72)
+})

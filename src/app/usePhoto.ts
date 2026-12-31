@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useState, useMemo, useRef, useCallback } fr
 import { PhotoSources, sourceBytes } from './photoSources'
 import { preloadNeighbors, previewCacheBudget, previewNeighbors, previewPrefix } from './previewNeighbors'
 import { fullSize } from '../engine/fullSize'
+import { byteCandidate, selectByte, trimByte, bindBytePreview } from '../engine/byteResident'
 import { windowDemand, workingEdge } from '../engine/displayDemand'
 import { previewEdge, type Memory } from '../engine/analysisSize'
 import { monitor } from './previewMonitor'
@@ -107,6 +108,8 @@ export function usePhoto(
   // Adopt a matching speculative read before the previous idle effect exits.
   useLayoutEffect(() => () => cache.clear(), [cache, strip?.project, reload])
   useLayoutEffect(() => cache.select(key), [key, cache])
+  useLayoutEffect(() => selectByte(current && visible && !linear.active ? current : undefined),
+    [id, reload, strip?.project, current?.width, current?.height, visible, linear.active])
   useEffect(() => {
     setFailedKey(undefined)
     if (!current || !visible || linear.active) {
@@ -151,6 +154,9 @@ export function usePhoto(
   // display the previous photo or orientation under another one's controls.
   const original = !linear.active && source?.key.startsWith(prefix) && !error ? source.c : null
   const waiting = source?.key !== key
+  useLayoutEffect(() => {
+    if (current && original && !waiting && !linear.active) bindBytePreview(current, original)
+  }, [id, original, waiting, linear.active])
   // The main process fills its metadata cache during RAW decoding. Query it
   // only once the correct preview is ready, without a second file read.
   const cameraReady = linear.active ? !!linear.frame : !!original && !waiting
@@ -300,6 +306,7 @@ export function usePhoto(
   const lastRawBudget = useRef<number | undefined>(undefined)
   useEffect(() => monitor?.((memory, workingBytes, background) => {
     latestMemory.current = memory
+    trimByte(memory, workingBytes, background)
     const state = pressure.current
     if (state.workingBytes !== workingBytes || state.background !== background) {
       pressure.current = { workingBytes, background }
@@ -534,6 +541,7 @@ export function usePhoto(
       precisionStatus: linear.status, precisionWarning: linear.warning,
       precisionPending: linear.waiting,
       fitGpu: frame?.backend.kind === 'webgpu',
+      fitColorReady: !draft && !linear.waiting && !linear.noiseFailure,
       onFit: !draft && !linear.waiting && !linear.noiseFailure ? linear.onFit : undefined,
       precisionFailed: false,
       prepareFrame,
@@ -555,6 +563,7 @@ export function usePhoto(
   return {
     precisionStatus: linear.status, precisionWarning: linear.warning,
     precisionPending: false,
+    fitColorReady: !!current && byteCandidate(current) && !draft && !overlay && !compare && !waiting && !notice && !!processed && edit === current.edit,
     precisionFailed: linear.failed,
     original,
     prepareFrame,

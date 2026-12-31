@@ -4,7 +4,7 @@ import { hardwareEnabled, renderPixels } from './pipeline'
 import { desktop } from '../platform/desktop'
 import { loadBackgroundMaster, withBackgroundMaster } from './masks/backgroundMaster'
 
-type Automatic = { file?: Blob; untouched: boolean; region?: Crop }
+type Automatic = { file?: Blob; untouched: boolean; region?: Crop; fitEdge?: number }
 type Background = Automatic & { backgroundPng?: Blob }
 type Result = ImageData | ImageBitmap
 type Slot = { worker?: Worker; coolDown?: number; available: Promise<void> }
@@ -142,6 +142,7 @@ async function renderOne(
           edit: edit.layers?.length ? { ...edit, layers: undefined } : edit,
           preview,
           automatic: !!automatic,
+          fitEdge: automatic?.fitEdge,
           backgroundPng,
           hardware: hardwareEnabled(),
         },

@@ -103,7 +103,7 @@ export function usePrecisionPhoto(
     }
     try {
       if (!session.current) {
-        const pane = photo.raw && stage?.current
+        const pane = stage?.current
         const demand = pane ? rawFitDemand(photo, pane.clientWidth, pane.clientHeight, window.devicePixelRatio || 1) : 0
         session.current = new PrecisionWorkspace(photo, recent, (frame) => setResult({ key, frame }), fail,
           () => setOpening({ key, reading: true }), demand)

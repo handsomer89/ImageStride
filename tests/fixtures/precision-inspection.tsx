@@ -88,3 +88,55 @@ export function measure(tile: HTMLCanvasElement) {
   }
   return { x, y, error }
 }
+
+// Actual selected-source and preview worker paths: the only difference
+// from Electron is the intercepted local-original and memory bridge.
+import { selectByte, canReadByte, trimByte } from '../../src/engine/byteResident'
+import { sourceFor, read, pixelsCanvas } from '../../src/engine/render'
+import { renderPixels } from '../../src/engine/pipeline'
+import { PrecisionWorkspace, WorkspaceHistory } from '../../src/engine/precision/workspace'
+let closeSelected: (() => void) | undefined
+let workspace: PrecisionWorkspace | undefined
+export async function mountUnified(kind: 'png16' | 'png8' | 'jpeg', width = 6144, height = 4000) {
+  closeSelected?.()
+  workspace?.dispose()
+  setHardware(false)
+  const edit = blank()
+  edit.softExposure = false
+  edit.values.exposure = 1
+  photo = { id: 'grid', name: kind, width, height, precisionSource: kind === 'png16' ? 'png16' : undefined,
+    transparent: false, thumb: '', exported: false, edit }
+  const selected = photo
+  closeSelected = selectByte(kind === 'png16' ? undefined : photo)
+  const paint = (base: HTMLCanvasElement, edited: HTMLCanvasElement) => {
+    const noop = () => {}
+    root.render(<Viewer photo={selected} width={width} height={height} original={base} edited={edited}
+      fitColorReady={true} crop={null} onFitHistogram={onFitHistogram} filename={selected.name}
+      mode="single" tool="hand" showOriginal={false} onWarp={noop} onCrop={noop}
+      onCancel={noop} onHeal={noop} onPickReference={noop} revision={revision} />)
+  }
+  if (kind === 'png16') {
+    const recent = new WorkspaceHistory()
+    await new Promise<void>((resolve, reject) => {
+      workspace = new PrecisionWorkspace(selected, recent, frame => {
+        paint(frame.original, frame.processed)
+        resolve()
+      }, reject)
+      workspace.render(edit, false, false)
+    })
+  } else {
+    const base = await sourceFor(selected, 1024)
+    paint(base, pixelsCanvas(renderPixels(read(base), edit)))
+  }
+}
+export function unifiedResident() { return hasResident(photo) || canReadByte(photo) }
+
+import { fitColorCandidate, fitColorEdge } from '../../src/features/editor/previewQuality'
+export function unifiedDebug() {
+  const c = document.querySelector<HTMLCanvasElement>('.isv-photo canvas')
+  return { color: !!c && fitColorCandidate(photo), edge: c && fitColorEdge(photo, c),
+    resident: unifiedResident(), warm: canReadByte(photo, true), focus: document.hasFocus(),
+    hidden: document.hidden, busy: fullSize.busy(), pixel: c?.getContext('2d')?.getImageData(0, 0, 1, 1).data[0] }
+}
+
+export const unifiedTrim = () => trimByte({ ramGiB: 16, availableGiB: 1.25 }, 0, false)

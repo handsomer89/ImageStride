@@ -1,5 +1,9 @@
 import { monitor } from '../../app/previewMonitor'
-import type { Photo } from '../../core/model'
+import { sizeOf, type Photo } from '../../core/model'
+import { byteCandidate, canReadByte, byteRevision, readByte } from '../../engine/byteResident'
+import { orient } from '../../engine/sourcePixels'
+import { canvas as makeCanvas } from '../../engine/render'
+import { renderExport } from '../../engine/workerClient'
 import { fullSize } from '../../engine/fullSize'
 import { preparePrecision } from '../../engine/precision/client'
 import { budgetFor, canRefineColor, residentRevision } from '../../engine/precision/input'
@@ -11,6 +15,9 @@ import { fitColorCandidate, fitColorDelay, fitColorEdge, fitsColorBudget, limits
 
 // One displayed surface per committed working frame. PixelTile unmounts
 // Preview at 1:1. Keep that canvas itself only while it is off screen.
+const hasSource = (photo: Photo, warm = false) => byteCandidate(photo)
+  ? canReadByte(photo, warm) : canRefineColor(photo, warm)
+
 export function fitSurface(photo: Photo, report?: (image?: HTMLCanvasElement) => void) {
   let saved: HTMLCanvasElement | undefined
   let unpin: (() => void) | undefined
@@ -78,7 +85,7 @@ export function fitSurface(photo: Photo, report?: (image?: HTMLCanvasElement) =>
         report?.()
         return false
       }
-      if (saved.width !== canvas.width || saved.height !== canvas.height || !canRefineColor(photo)) {
+      if (saved.width !== canvas.width || saved.height !== canvas.height || !hasSource(photo)) {
         drop()
         return false
       }
@@ -101,25 +108,47 @@ async function draw(photo: Photo, canvas: HTMLCanvasElement, controller: AbortCo
     return 'defer'
   const edge = fitColorEdge(photo, canvas)
   if (!edge) return
-  if (!canRefineColor(photo)) return canRefineColor(photo, true) ? 'defer' : undefined
-  const current = residentRevision(photo)
+  if (!hasSource(photo, true)) return
+  const byte = byteCandidate(photo)
+  if (!byte && !hasSource(photo)) return 'defer'
+  let current = byte ? byteRevision(photo) : residentRevision(photo)
   const { memory, cache } = await budgetFor(photo)
   const pixels = photo.width * photo.height
   if (signal.aborted || !cache || !fitsColorBudget(memory, pixels) ||
       rasters.spare(memory) < pixels * 48 || !fullSize.reserve(controller)) return 'defer'
-  // Automatic + idle requests an interruptible copy of the resident RAW.
-  // A miss cannot decode again or borrow the only sensor buffer.
+  // Automatic + idle copies a resident RGB16 source or borrows the
+  // selected immutable byte bitmap. A preloaded ordinary proxy may admit
+  // one verified original read; pressure eviction never restarts decoding.
   const stop = monitor?.((sample, working, background) => {
     if (working || background || !fitsColorBudget(sample, pixels)) controller.abort()
   })
   let bitmap: ImageBitmap | undefined
   try {
     signal.throwIfAborted()
-    const frame = await preparePrecision(photo, edge, signal, { idle: true })
-    try {
-      if (frame.width !== canvas.width || frame.height !== canvas.height) return
-      bitmap = await frame.display(signal)
-    } finally { frame.release() }
+    if (byte) {
+      const input = await readByte(photo, signal, true)
+      if (!input) return 'defer'
+      current = byteRevision(photo)
+      bitmap = await rasters.run(pixels * 48, memory, signal, async () => {
+        const { width, height } = sizeOf(photo, false)
+        const original = makeCanvas(width, height)
+        try {
+          const ctx = original.getContext('2d', { willReadFrequently: true })!
+          const { w, h } = orient(ctx, width, height, photo.edit)
+          ctx.drawImage(input, -w / 2, -h / 2, w, h)
+          const rendered = await renderExport(original, photo.edit, signal, { untouched: false, fitEdge: edge })
+          if (!('close' in rendered)) throw Error('无法读取高清区域')
+          return rendered
+        } finally { original.width = original.height = 0 }
+      }, false, true)
+    } else {
+      const frame = await preparePrecision(photo, edge, signal, { idle: true })
+      try {
+        if (frame.width !== canvas.width || frame.height !== canvas.height) return
+        bitmap = await frame.display(signal)
+      } finally { frame.release() }
+    }
+    if (bitmap.width !== canvas.width || bitmap.height !== canvas.height) return
     if (await current(signal) && !signal.aborted && canvas.isConnected) {
       canvas.getContext('2d')!.drawImage(bitmap, 0, 0)
       surface.publish(canvas, current)
@@ -132,7 +161,7 @@ async function draw(photo: Photo, canvas: HTMLCanvasElement, controller: AbortCo
 
 export function refineFitColor(photo: Photo, canvas: HTMLCanvasElement, surface: FitSurface, gpu?: boolean) {
   if (canvas.dataset.colorFit || !fitColorCandidate(photo) || limitsDetail(desktop) ||
-      !canRefineColor(photo, true) || precisionRoute(photo) !== 'auto') return
+      !hasSource(photo, true) || (!byteCandidate(photo) && precisionRoute(photo) !== 'auto')) return
   const listeners = new AbortController()
   let timer = 0, running: AbortController | undefined
   const pause = () => {

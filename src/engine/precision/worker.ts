@@ -4,14 +4,14 @@ import TileWorker from './noiseParallelWorker?worker&inline'
 import { parallelDevelop } from './noiseParallel.ts'
 import { networkInput, type NoiseLink } from './noiseNetwork.ts'
 import type { Edit } from '../../core/model.ts'
-import { fromRawFrame, type RawLinearFrame, type Rgb16 } from './surface.ts'
+import { fromPrecisionSource, type PrecisionSource, type Rgb16 } from './surface.ts'
 import { readPng16 } from './png.ts'
 import { renderPrecision } from './pipeline.ts'
 import { displayCanvas } from './display.ts'
 import { embedJpegSrgb, encodeRgb16 } from './encode.ts'
 
 export type Job = {
-  source: RawLinearFrame | Blob
+  source: PrecisionSource | Blob
   edit: Edit
   width: number
   height: number
@@ -29,7 +29,7 @@ export type Compression = { format: 'image/png' | 'image/jpeg' | 'image/tiff'; q
 let output: Rgb16 | undefined
 let jpeg: OffscreenCanvas | undefined
 async function prepare({ source, edit, width, height, maxEdge, hardware, background, noise, saveNoise }: Job) {
-  const input = source instanceof Blob ? await readPng16(source, width, height) : fromRawFrame(source)
+  const input = source instanceof Blob ? await readPng16(source, width, height) : fromPrecisionSource(source)
   if (input.width !== width || input.height !== height) throw Error('原片尺寸已变化')
   const ready = await networkInput(input, edit, noise)
   const parallel = import.meta.env.MODE === 'desktop' && typeof Worker === 'function'

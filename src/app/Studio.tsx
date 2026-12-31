@@ -406,6 +406,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     precisionPending,
     onFit,
     fitGpu,
+    fitColorReady,
     precisionFailed,
     healingInput,
     prepareSpot,
@@ -1697,6 +1698,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     displayEdge={displayEdge}
                     onFit={onFit}
                     fitGpu={fitGpu}
+                    fitColorReady={fitColorReady}
                     onFitHistogram={setFitHistogram}
                     key={current.id}
                     original={before ?? original}

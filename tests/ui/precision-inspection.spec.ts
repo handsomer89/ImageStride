@@ -419,3 +419,105 @@ test('A slow but current file revision preserves calibrated fit before the first
   resume()
   await expect.poll(() => readFit(page)).toEqual([1024, 672, 188])
 })
+
+import { PNG } from 'pngjs'
+for (const kind of ['png8', 'png16', 'jpeg'] as const) {
+  test('Unified selected source calibrates before export · ' + kind, async ({ page }) => {
+    const reads: string[] = []
+    const width = 6144, height = 4000
+    let bytes: Buffer
+    if (kind === 'png16') {
+      const data = Uint16Array.from({ length: width * height * 3 }, (_, i) => Math.floor(i / 3) % 2 ? 65535 : 0)
+      bytes = Buffer.from(await encodeRgb16({ width, height, data }, 'png').arrayBuffer())
+    } else {
+      const png = new PNG({ width, height })
+      for (let i = 0; i < png.data.length; i += 4) {
+        const v = (i / 4) % 2 ? 255 : 0
+        png.data.set([v, v, v, 255], i)
+      }
+      bytes = PNG.sync.write(png)
+    }
+    await page.route(url, route => route.fulfill({ contentType: 'text/html',
+      body: '<!doctype html><body style="height:100vh;margin:0">' }))
+    await page.route(url + 'linear-revision/grid', route => route.fulfill({ body: 'revision1' }))
+    await page.goto(url)
+    await page.evaluate(() => Object.assign(window, { imageStride: {
+      compact: false, memoryProfile: 'auto', async previewMemory() { return { ramGiB: 16, availableGiB: 12 } },
+    } }))
+    if (kind === 'jpeg') {
+      const encoded = await page.evaluate(async ({ width, height }) => {
+        const canvas = document.createElement('canvas')
+        canvas.width = width; canvas.height = height
+        const ctx = canvas.getContext('2d')!
+        ctx.fillStyle = '#000'; ctx.fillRect(0, 0, width, height)
+        ctx.fillStyle = '#fff'
+        for (let x = 1; x < width; x += 2) ctx.fillRect(x, 0, 1, height)
+        return canvas.toDataURL('image/jpeg', 1).split(',')[1]
+      }, { width, height })
+      bytes = Buffer.from(encoded, 'base64')
+    }
+    await page.route(/\/photo\/grid(?:\?.*)?$/, route => {
+      reads.push('original')
+      return route.fulfill({ body: bytes, contentType: kind === 'jpeg' ? 'image/jpeg' : 'image/png' })
+    })
+    await page.addStyleTag({ content: style })
+    await page.addScriptTag({ content: script })
+    page.on('console', message => console.log('browser:', message.text()))
+    page.on('pageerror', error => console.log('pageerror:', error.message))
+    await page.evaluate(kind => window.inspectTest.mountUnified(kind), kind)
+    const initial = await page.evaluate(() => window.inspectTest.unifiedDebug())
+    expect(initial.resident).toBe(true)
+    console.log('unified', kind, reads, initial)
+    const canvas = page.locator('.isv-photo canvas')
+    await expect(canvas).toHaveAttribute('data-color-fit', 'true', { timeout: 45_000 })
+    const comparison = await canvas.evaluate((c: HTMLCanvasElement) => {
+      const data = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data
+      let max = 0
+      for (let i = 0; i < data.length; i += 4)
+        max = Math.max(max, Math.abs(data[i] - 188), Math.abs(data[i + 1] - 188),
+          Math.abs(data[i + 2] - 188), Math.abs(data[i + 3] - 255))
+      return { value: data[0], width: c.width, height: c.height, max }
+    })
+    // Independent reference: each destination footprint contains equal
+    // black/white area; clipped +1 EV followed by linear averaging is 188.
+    expect(comparison.max).toBeLessThanOrEqual(kind === 'jpeg' ? 4 : 1)
+    console.log('corrected', kind, comparison, reads.length)
+    expect(reads).toEqual(['original'])
+    expect(await page.evaluate(() => window.inspectTest.unifiedResident())).toBe(true)
+  })
+}
+
+for (const cause of ['revision', 'pressure'] as const) {
+  test('Unified byte source never rereads or publishes stale fit after ' + cause, async ({ page }) => {
+    const width = 2048, height = 1344
+    const png = new PNG({ width, height })
+    for (let i = 0; i < png.data.length; i += 4) {
+      const v = (i / 4) % 2 ? 255 : 0
+      png.data.set([v, v, v, 255], i)
+    }
+    const bytes = PNG.sync.write(png)
+    let revision = 'before', reads = 0
+    await page.route(url, route => route.fulfill({ contentType: 'text/html',
+      body: '<!doctype html><body style="height:100vh;margin:0">' }))
+    await page.route(url + 'linear-revision/grid', route => route.fulfill({ body: revision }))
+    await page.route(/\/photo\/grid(?:\?.*)?$/, route => {
+      reads++
+      return route.fulfill({ contentType: 'image/png', body: bytes })
+    })
+    await page.clock.install()
+    await page.goto(url)
+    await page.evaluate(() => Object.assign(window, { imageStride: {
+      compact: false, memoryProfile: 'auto', async previewMemory() { return { ramGiB: 16, availableGiB: 12 } },
+    } }))
+    await page.addStyleTag({ content: style })
+    await page.addScriptTag({ content: script })
+    await page.evaluate(({ width, height }) => window.inspectTest.mountUnified('png8', width, height), { width, height })
+    expect(await page.evaluate(() => window.inspectTest.unifiedResident())).toBe(true)
+    if (cause === 'revision') revision = 'changed'
+    else await page.evaluate(() => window.inspectTest.unifiedTrim())
+    await page.clock.runFor(10_000)
+    await expect(page.locator('.isv-photo canvas')).not.toHaveAttribute('data-color-fit', 'true')
+    expect(await page.evaluate(() => window.inspectTest.unifiedResident())).toBe(false)
+    expect(reads).toBe(1)
+  })
+}

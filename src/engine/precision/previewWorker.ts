@@ -2,7 +2,7 @@ import { measureLinearNoise } from './noise.ts'
 import { previewNoise, type CachedNoise } from './noisePreview.ts'
 import type { NoiseLink } from './noiseNetwork.ts'
 import { blank, type Edit } from '../../core/model.ts'
-import { checkSurface, fromRawFrame, type LinearSurface, type RawLinearFrame } from './surface.ts'
+import { checkSurface, fromPrecisionSource, type LinearSurface, type PrecisionSource, type PngLinearFrame } from './surface.ts'
 import { readPng16 } from './png.ts'
 import { makeProxy } from './proxy.ts'
 import { interactivePreview } from './interactive.ts'
@@ -12,7 +12,7 @@ import { displayCanvas } from './display.ts'
 import { createGpuSession, type GpuSession } from './webgpu.ts'
 
 type Init = {
-  source: RawLinearFrame | Blob
+  source: PrecisionSource | Blob
   width: number
   height: number
   edge: number
@@ -44,11 +44,14 @@ let session: GpuSession | undefined
 let stable: LinearSurface
 let interactive: ReturnType<typeof interactivePreview>
 async function load({ source, width, height, edge, draft, retain }: Init) {
-  const input = source instanceof Blob ? await readPng16(source, width, height) : fromRawFrame(source)
+  const input = source instanceof Blob ? await readPng16(source, width, height) : fromPrecisionSource(source)
   if (input.width !== width || input.height !== height) throw Error('原片尺寸已变化')
   stable = makeProxy(input, edge)
   interactive = interactivePreview(stable, draft, edge)
-  return { original: retain && !(source instanceof Blob) ? source : undefined, noise: measureLinearNoise(input) }
+  const original: PrecisionSource | undefined = retain ? source instanceof Blob
+    ? { width, height, data: input.data.buffer as ArrayBuffer, transfer: 'srgb' } satisfies PngLinearFrame
+    : source : undefined
+  return { original, noise: measureLinearNoise(input) }
 }
 
 self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {

@@ -1,4 +1,5 @@
 import { rasters } from './rasterBudget'
+import { beginByte, readByte, noteBytePreview, currentByteRevision, byteCandidate } from './byteResident'
 import type { Edit, Photo } from '../core/model'
 import { sizeOf, blank } from '../core/model'
 import { renderPixels } from './pipeline'
@@ -14,6 +15,7 @@ export { renderPixels, setHardware } from './pipeline'
 import { prepareLayers, renderLayers } from './layers'
 import { renderOutputLayers } from './layerMasters'
 import { desktop } from '../platform/desktop'
+import { revisionOf } from './precision/input'
 import hero from '../assets/summer.png?inline'
 import series from '../assets/series.png?inline'
 import { loadFile } from '../platform/storage'
@@ -106,10 +108,20 @@ async function decodeSource(photo: Photo, edge: number, signal?: AbortSignal) {
   const { width, height } = sizeOf(photo, false)
   const raw = photo.raw ? photo.edit.develop : undefined
   const s = photo.sample !== undefined ? await sample(photo.sample) : undefined
-  const file = s ? undefined : await originalFile(photo, signal)
-  signal?.throwIfAborted()
-  const image = s ? undefined : await createImageBitmap(file!)
+  const borrowSignal = signal ?? new AbortController().signal
+  let retained = !s && !photo.raw ? await readByte(photo, borrowSignal).catch(() => undefined) : undefined
+  const ticket = !s && !retained && edge && !fullSize.speculative(signal) && !photo.raw
+    ? await beginByte(photo, borrowSignal).catch(() => undefined) : undefined
+  let file: Blob | undefined
+  let image: ImageBitmap | undefined
   try {
+    const revision = edge && desktop && byteCandidate(photo)
+      ? currentByteRevision(photo) ?? ticket?.revision ?? await revisionOf(photo, borrowSignal).catch(() => undefined)
+      : undefined
+    file = s || retained ? undefined : await originalFile(photo, signal)
+    signal?.throwIfAborted()
+    image = retained ?? (s ? undefined : await createImageBitmap(file!))
+    if (ticket && image && await ticket.retain(image).catch(() => false)) retained = image
     signal?.throwIfAborted()
     // Don't reserve a large backing store while a RAW decode is still pending.
     const out = fit(width, height, edge)
@@ -130,9 +142,13 @@ async function decodeSource(photo: Photo, edge: number, signal?: AbortSignal) {
           file,
         )
     }
+    if (revision && revision === await revisionOf(photo, borrowSignal).catch(() => undefined) && !borrowSignal.aborted)
+      noteBytePreview(photo, out, revision)
+    signal?.throwIfAborted()
     return out
   } finally {
-    image?.close()
+    if (!retained) image?.close()
+    ticket?.finish()
   }
 }
 

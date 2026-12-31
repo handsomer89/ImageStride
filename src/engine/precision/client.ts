@@ -13,7 +13,7 @@ import type { Job, Compression } from './worker'
 import type { Crop, Photo } from '../../core/model'
 import { pointwise } from '../pointwise'
 import type { PrecisionBackend } from './pipeline'
-import { checkDimensions, type RawLinearFrame } from './surface'
+import { checkDimensions, type PrecisionSource } from './surface'
 import { unsupportedEdit } from './cpu'
 import { fullSize } from '../fullSize'
 import { hardwareEnabled } from '../pipeline'
@@ -32,10 +32,10 @@ export type PrecisionFrame = {
 
 // Cancellation is immediate for the caller. Give a worker holding the only
 // sensor a short chance to return it, without retaining its rendered output.
-function reclaim(worker: Worker, restore: (frame?: RawLinearFrame) => void) {
+function reclaim(worker: Worker, restore: (frame?: PrecisionSource) => void) {
   return new Promise<void>(resolve => {
     const timer = window.setTimeout(() => finish(), 3000)
-    function finish(frame?: RawLinearFrame) {
+    function finish(frame?: PrecisionSource) {
       window.clearTimeout(timer)
       worker.onmessage = worker.onerror = worker.onmessageerror = null
       worker.terminate()

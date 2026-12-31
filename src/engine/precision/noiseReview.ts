@@ -1,7 +1,7 @@
 import { rasters } from '../rasterBudget'
 import NoiseWorker from './noiseReviewWorker?worker&inline'
 import type { ReviewJob } from './noiseReviewWorker'
-import type { RawLinearFrame } from './surface'
+import type { PrecisionSource } from './surface'
 import type { NoiseMeasurement } from '../develop/meter'
 import { decodeVariant, type DevelopSettings } from '../develop/settings'
 import type { Photo } from '../../core/model'
@@ -32,7 +32,7 @@ async function openFrame(photo: Photo, signal: AbortSignal) {
     // A failed transfer still owns the original here. After transfer, keep
     // the loan until the worker returns it or is definitively terminated.
     const timer = window.setTimeout(() => finish(), 5000)
-    const finish = (frame?: RawLinearFrame) => {
+    const finish = (frame?: PrecisionSource) => {
       window.clearTimeout(timer)
       worker.onmessage = worker.onerror = worker.onmessageerror = null
       worker.terminate()

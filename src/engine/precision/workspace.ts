@@ -10,7 +10,7 @@ import PreviewWorker from './previewWorker?worker&inline'
 import type { PreviewJob, SavedPixels } from './previewWorker'
 import type { Edit, Photo } from '../../core/model'
 import type { PrecisionBackend } from './pipeline'
-import type { RawLinearFrame } from './surface'
+import type { PrecisionSource } from './surface'
 import { fullSize } from '../fullSize'
 import { withPrecisionBudget, budgetFor, budgetFromSample, hasResident, openInput, rememberRaw, revisionOf, sourceKey } from './input'
 import { RecentRaw, recentRawBudget, type Returning } from './recent'
@@ -33,8 +33,8 @@ type OnError = (error: unknown, noiseKey?: string) => void
 
 type SavedProxy = { ready: Promise<SavedPixels | undefined>; cancel?: () => void }
 type Parked = {
-  source?: RawLinearFrame
-  returning?: Returning<RawLinearFrame>
+  source?: PrecisionSource
+  returning?: Returning<PrecisionSource>
   revision: string
   display?: { proxy: SavedProxy; bytes: number; edge: number; noise: NoiseMeasurement; frame?: Preview }
 }
@@ -145,7 +145,7 @@ export class PrecisionWorkspace {
   private releaseEffects?: () => void
   private releaseNoise?: () => void
   private resident?: ReturnType<typeof rememberRaw>
-  private returning?: Returning<RawLinearFrame>
+  private returning?: Returning<PrecisionSource>
   private desired?: { target: number; signal: AbortSignal }
   private fitting?: AbortController
   private key: string
@@ -189,7 +189,7 @@ export class PrecisionWorkspace {
     // from the validated resident sensor before publishing any smaller view.
     const grow = hit?.source && hit.display && budget?.cache && budget.memory && !recent.background &&
       workingEdge(hit.display.edge, fitDemand, width, height, economy, budget.memory) > hit.display.edge
-    let original: RawLinearFrame | undefined, revision: string | undefined
+    let original: PrecisionSource | undefined, revision: string | undefined
     if (!pixelsInMemory || grow) {
       if (!grow) this.pending = undefined
       await withPrecisionBudget(photo, signal, async live => {
@@ -218,7 +218,7 @@ export class PrecisionWorkspace {
         this.effects ??= recent.initialEffects(memory)
         this.worker = new PreviewWorker()
         this.worker.postMessage({ effects: this.effects } satisfies PreviewJob)
-        const loaded = await this.request<{ original?: RawLinearFrame; noise: NoiseMeasurement }>({
+        const loaded = await this.request<{ original?: PrecisionSource; noise: NoiseMeasurement }>({
           source: input.source, width, height, edge: this.edge, draft, retain: cache && !!revision,
         })
         signal.throwIfAborted()
@@ -250,7 +250,7 @@ export class PrecisionWorkspace {
     const releasePending = this.releaseProxy
     this.releaseProxy = rasters.retain(this.proxyBytes * 2)
     if (this.paused?.denoised) this.releaseNoise = rasters.retain(this.paused.denoised.input.data.byteLength)
-    if (photo.raw && revision) {
+    if (revision) {
       this.revision = revision
       this.resident = rememberRaw(photo, original, revision, this.returning, () => {
         this.returning = undefined
@@ -311,8 +311,8 @@ export class PrecisionWorkspace {
     })
   }
 
-  // Keep the previous worker and its display usable until a larger RGB16
-  // grid is ready. Only the resident sensor moves, never a second full copy.
+  // Keep the previous worker and display usable until a larger RGB16 grid
+  // is ready. The resident RAW or decoded PNG16 moves, not a second copy.
   fit(target: number, controller: AbortController) {
     this.desired = { target, signal: controller.signal }
     this.fitting?.abort()
@@ -349,7 +349,7 @@ export class PrecisionWorkspace {
         this.returning = loan
         let original = loan.source
         try {
-          const loaded = await this.request<{ original?: RawLinearFrame }>({
+          const loaded = await this.request<{ original?: PrecisionSource }>({
             source: loan.source, width, height, edge, draft, retain: true,
           }, worker)
           if (!loaded.original) return
