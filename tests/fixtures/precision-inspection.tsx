@@ -9,19 +9,20 @@ import Viewer from '../../src/features/editor/Viewer'
 let photo: Photo
 export const resident = () => hasResident(photo)
 const sample = (i: number) => (i * 577 + 113) & 65535
-export function mount(mode: 'raw' | 'cold' | 'png16' | 'large') {
+export function mount(mode: 'raw' | 'cold' | 'png16' | 'large' | 'color') {
   setHardware(false)
-  const raw = mode === 'raw' || mode === 'cold'
-  const width = raw ? 3201 : mode === 'large' ? 6000 : 1536
-  const height = raw ? 2201 : mode === 'large' ? 4500 : 960
+  const color = mode === 'color'
+  const raw = mode === 'raw' || mode === 'cold' || color
+  const width = color ? 2048 : raw ? 3201 : mode === 'large' ? 6000 : 1536
+  const height = color ? 1344 : raw ? 2201 : mode === 'large' ? 4500 : 960
   const edit = blank()
   edit.softExposure = false
-  edit.values.exposure = -1
+  edit.values.exposure = color ? 1 : -1
   photo = { id: 'grid', name: 'grid', width, height, raw, precisionSource: raw ? 'raw' : 'png16',
     thumb: '', exported: false, edit }
-  if (mode === 'raw') {
+  if (mode === 'raw' || color) {
     const data = new Uint16Array(3 * width * height)
-    for (let i = 0; i < data.length; i++) data[i] = sample(i)
+    for (let i = 0; i < data.length; i++) data[i] = color ? Math.floor(i / 3) % 2 * 65535 : sample(i)
     rememberRaw(photo, {
       width, height, data: data.buffer, channels: 3, stride: 6 * width, byteOrder: 'le',
       transfer: 'linear', colorSpace: 'linear-srgb', format: 'rgb16', orientation: 1,
@@ -31,9 +32,15 @@ export function mount(mode: 'raw' | 'cold' | 'png16' | 'large') {
   const proxy = document.createElement('canvas')
   proxy.width = 1024
   proxy.height = Math.round(proxy.width * height / width)
+  if (color) {
+    // Alternating black/white columns, reduced before +1 EV, clip to white.
+    const ctx = proxy.getContext('2d')!
+    ctx.fillStyle = 'white'
+    ctx.fillRect(0, 0, proxy.width, proxy.height)
+  }
   const noop = () => {}
   createRoot(document.body).render(
-    <Viewer photo={photo} width={width} height={height} original={proxy} edited={proxy}
+    <Viewer photo={photo} width={width} height={height} original={proxy} edited={proxy} onFit={color ? noop : undefined}
       crop={null} filename={photo.name} mode="single" tool="hand" showOriginal={false}
       onWarp={noop} onCrop={noop} onCancel={noop} onHeal={noop} onPickReference={noop} revision={1} />,
   )

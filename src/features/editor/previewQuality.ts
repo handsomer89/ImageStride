@@ -4,6 +4,9 @@ import { previewHeadroom } from '../../engine/previewMemory.ts'
 import { directPreview } from '../../engine/fullSize.ts'
 import { canComposite } from '../../engine/generation/geometry.ts'
 import { pointwise } from '../../engine/pointwise.ts'
+import { hasMicro, hasNoise } from '../../engine/develop/settings.ts'
+import { hasFinish } from '../../engine/finishing/settings.ts'
+import { outputGeometry } from '../../engine/precision/geometry.ts'
 import { maxLinearBytes } from '../../../desktop/raw/linear-limit.mjs'
 import {
   automaticPixels, automaticRegion, needsResidentRegion, residentRegion,
@@ -41,6 +44,38 @@ export function detailRegion(view: PixelWindow, { width, height }: Size, pad = 3
 function linearRaw(photo: Candidate) {
   return !!photo.raw && photo.precisionSource === 'raw' && !photo.transparent &&
     photo.width * photo.height * 6 <= maxLinearBytes && Math.max(photo.width, photo.height) <= 16384
+}
+
+// Only the idle colour pass can accept these extra point operations. Do not
+// broaden pointwise() for gestures, byte windows or the 1:1 region renderer.
+export function fitColorEdge(photo: Photo, canvas: Size) {
+  if (!linearRaw(photo) || photo.width * photo.height > automaticPixels) return
+  const { edit } = photo
+  const { develop, curves, mixer, lut, finish, values } = edit
+  if (develop && (hasNoise(develop) || hasMicro(develop) || develop.neural || develop.blotches)) return
+  if (!pointwise({ sample: photo.sample, edit: {
+    ...edit, rotation: 0, mirror: false, crop: null, develop: undefined,
+    mixer: undefined, manualMixer: undefined, curves: undefined, manualCurves: undefined,
+    finish: undefined, lut: undefined, syncedEffects: undefined,
+  } })) return
+  // Linear attenuation without clipping commutes with area reduction.
+  if (!develop?.recover && !develop?.profile?.amount && !hasFinish(finish) &&
+      !(lut?.enabled && lut.strength) && !mixer?.some(m => m && (m.hue || m.sat || m.lum)) &&
+      !Object.values(curves ?? {}).some(points => points?.length) &&
+      !Object.entries(values).some(([key, value]) => value && (key !== 'exposure' || edit.softExposure || value > 0)))
+    return
+  const edge = Math.max(canvas.width, canvas.height)
+  const grid = outputGeometry(photo, edit, edge)
+  // Fractional crops already resample the native output. Reducing it a
+  // second time is not equivalent to the single area pass below.
+  if (edit.crop) {
+    const native = outputGeometry(photo, edit, 0)
+    if (!Number.isInteger(native.left) || !Number.isInteger(native.top) || native.stepX !== 1 || native.stepY !== 1)
+      return
+  }
+  // Do not stretch a mismatched grid, even by one pixel.
+  if (grid.width === canvas.width && grid.height === canvas.height && Math.max(grid.stepX, grid.stepY) > 1)
+    return edge
 }
 
 export function usefulRegion(photo: Photo, view: PixelWindow, linear = false, resident = false) {

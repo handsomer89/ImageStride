@@ -17,6 +17,7 @@ import { hitLayer, paintWhenReady, renderLayers, reuseLayerImage, type Layer } f
 import { layerPoint } from '../../engine/layerGeometry'
 import { decodeVariant } from '../../engine/develop/settings'
 import { useOriginalPatch, usePixelInspection } from './usePixelInspection'
+import { refineFitColor } from './fitColor'
 import { originalWindow, visiblePixels } from './pixelWindow'
 import PixelTile from './PixelTile'
 
@@ -111,11 +112,13 @@ function Preview({
   crop,
   revision,
   layers,
+  fitPhoto,
 }: {
   image: HTMLCanvasElement
   crop: Crop
   revision: number
   layers?: Layer[]
+  fitPhoto?: Photo
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const { x, y, w, h } = crop
@@ -125,6 +128,7 @@ function Preview({
     const ih = image.height
     if (!iw || !ih) return
     return paintWhenReady(layers, () => {
+      if (canvas.dataset.colorFit) delete canvas.dataset.colorFit
       canvas.width = Math.max(1, Math.round(iw * w))
       canvas.height = Math.max(1, Math.round(ih * h))
       // A readback can otherwise switch Chromium's resampling backend between
@@ -135,6 +139,9 @@ function Preview({
       if (layers?.length) renderLayers(canvas, layers, crop)
     })
   }, [image, x, y, w, h, revision, layers])
+  useLayoutEffect(() => {
+    if (fitPhoto && !layers?.length) return refineFitColor(fitPhoto, ref.current!)
+  }, [fitPhoto, image, x, y, w, h, revision, layers])
   return <canvas ref={ref} />
 }
 
@@ -560,6 +567,8 @@ function Workspace(props: ViewerProps) {
             ) : (
               <Preview
                 image={image}
+                fitPhoto={primary && !useOriginal && props.onFit && view.zoom === 1 && !view.physical &&
+                  ratio <= 1 && inspection.canRefine ? photo : undefined}
                 revision={revision}
                 crop={isRef ? full : crop}
                 layers={!useOriginal && !cropping ? props.layers : undefined}
