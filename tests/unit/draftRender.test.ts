@@ -5,6 +5,7 @@ import { compileFunction } from 'node:vm'
 import ts from 'typescript'
 import { blank, type Edit } from '../../src/core/model.ts'
 import { sameEdit } from '../../src/core/equality.ts'
+import { manualLiquifyPreview } from '../../src/engine/liquifyPreview.ts'
 import { hasShape, warpBaseKey } from '../../src/engine/portrait/warpBase.ts'
 import { guardDefaults } from '../../src/engine/guard/mask.ts'
 import { pack } from '../../src/engine/masks/raster.ts'
@@ -268,4 +269,53 @@ test('拖动线程复用形变前的底图，普通调色和导出仍独立渲�
   await self.onmessage({ data: { releasePlate: 37 } })
   assert.equal(released, 1)
   assert.deepEqual(results.at(-1), { released: 37 })
+})
+
+test('手动液化私有结果按真实字节预约，首帧、压力释放及关闭正确记账', () => {
+  type Message = { liquifyBudget?: number; releasePlate?: number; input?: ImageData; edit?: Edit }
+  const sent: Message[] = []
+  let pressure: ((effects: number) => void) | undefined
+  let reply: (data: object) => void, bytes = 0, stopped = 0
+  class Worker {
+    onmessage!: (event: { data: object }) => void
+    constructor() { reply = data => this.onmessage({ data }) }
+    postMessage(data: Message) { sent.push(data) }
+    terminate() { stopped++ }
+  }
+  const imports = {
+    default: Worker, sameEdit, hasShape, warpBaseKey, manualLiquifyPreview,
+    effectBudget: (effects: number) => ({ effects }),
+    monitor(listener: (effects: number) => void) {
+      pressure = listener
+      listener(input.data.byteLength)
+      return () => { pressure = undefined }
+    },
+    rasters: { retain(size: number) { bytes += size; return () => { bytes -= size } } },
+  }
+  const document = { createElement: () => ({ getContext: () => ({ drawImage() {} }) }) }
+  const hook = load('app/useDraftRender.ts', imports, { document, window: globalThis }) as
+    typeof import('../../src/app/useDraftRender.ts')
+  const frame = { image: { width: 1, height: 1, close() {} } }
+  const session = hook.draftSession(input, false, () => {})
+  const first = { ...blank(), warps: [{ x: .4, y: .4, dx: .1, dy: .1, r: .3 }] }
+  session.render(first)
+  assert.equal(sent.at(-1)?.liquifyBudget, input.data.byteLength)
+  assert.equal(bytes, input.data.byteLength * 2)
+  reply!(frame)
+  pressure!(0)
+  const token = sent.at(-1)?.releasePlate
+  assert.ok(token && bytes === input.data.byteLength * 2)
+  reply!({ released: token })
+  assert.equal(bytes, input.data.byteLength)
+  session.render({ ...first, warps: [...first.warps, first.warps[0]] })
+  assert.equal(sent.at(-1)?.liquifyBudget, 0)
+  reply!(frame)
+  pressure!(input.data.byteLength)
+  session.render(first)
+  reply!({ ...frame, liquify: false }) // The worker could not retain a matching result.
+  assert.equal(bytes, input.data.byteLength)
+  session.close()
+  assert.equal(stopped, 1)
+  assert.equal(bytes, 0)
+  assert.equal(pressure, undefined)
 })

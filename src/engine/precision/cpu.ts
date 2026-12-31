@@ -20,6 +20,8 @@ import { precisionFinish } from './finish.ts'
 import { inputSteps, outputGeometry, outputRows } from './geometry.ts'
 import { needsShoulder, checkSurface, type LinearSurface, type Rgb16 } from './surface.ts'
 import { prepareWarp, supportsGuard, supportsPortrait } from './warp.ts'
+import { appendedWarpRows, type Warp } from '../liquify.ts'
+import { manualLiquifyPreview } from '../liquifyPreview.ts'
 
 // Explicitly list bookkeeping alongside effects. A new edit field needs an
 // operator or a fallback decision before it can enter either backend.
@@ -68,8 +70,17 @@ export function unsupportedEdit(edit: Edit, external = true): string | undefined
 // variant, scale, AI and classic noise result. No export caches a full frame.
 export type SkinCache = { last?: { source: WeakRef<LinearSurface>; params: unknown[]; result: LinearSurface } }
 const slotBytes = 40 * 1024 * 1024
+// The private preview worker consumes the returned image before the next
+// request. Both these RGB16 frames count against its existing effect budget.
+export type ManualWarpCache = { limit: number; entry?: {
+  source: WeakRef<LinearSurface>
+  params: Edit
+  base: Uint16Array
+  image: Rgb16
+  warps: Warp[]
+} }
 
-export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, tileRows = 64, skin?: SkinCache): Rgb16 {
+export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, tileRows = 64, skin?: SkinCache, manual?: ManualWarpCache): Rgb16 {
   checkSurface(input)
   const reason = unsupportedEdit(edit, false)
   if (reason) throw Error('Unsupported precision operation: ' + reason)
@@ -86,8 +97,16 @@ export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, til
   // The combined portrait/manual path and scene operators can overwrite it.
   const baseKey = skin && prepare && !edit.warps.length && !scene && !fabric && !healing &&
     source.data.byteLength <= slotBytes ? ['warp', retouch, warpBaseKey(edit)] : undefined
-  const base = baseKey && skin?.last?.source.deref() === source && sameEdit(skin.last.params, baseKey)
-    ? skin.last.result.data : undefined
+  // Reuse only a complete, unscaled, manually warped preview. The
+  // classified source and every other edit field must match exactly.
+  const manualParams = manual && prepare && !retouch && !scene && !fabric &&
+    !edit.crop && maxEdge === 0 && 2 * source.data.byteLength <= manual.limit &&
+    manualLiquifyPreview(edit) ? { ...edit, warps: [] } : undefined
+  const lastWarp = manualParams && manual?.entry?.source.deref() === source &&
+    sameEdit(manual.entry.params, manualParams) ? manual.entry : undefined
+  if (manual) manual.entry = undefined
+  const base = lastWarp?.base ?? (baseKey && skin?.last?.source.deref() === source && sameEdit(skin.last.params, baseKey)
+    ? skin.last.result.data : undefined)
   // The face operators run after development and before the global grade.
   // Preserve the RAW shoulder's upstream EV and WB without applying them
   // a second time after portrait retouch. Orientation is baked in once.
@@ -141,7 +160,8 @@ export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, til
   const rows = Math.min(tileRows, fullHeight, Math.floor((8 * 1024 * 1024) / (4 * stride)))
   const tile = new Float32Array(rows * stride)
   const cache = base ?? (prepare || scene || fabric || healing ? new Uint16Array(fullHeight * stride) : undefined)
-  const image = { width, height, data: new Uint16Array(width * height * 3) }
+  const dirty = lastWarp && appendedWarpRows(fullWidth, fullHeight, lastWarp.warps, edit.warps, rows)
+  const image = dirty ? lastWarp!.image : { width, height, data: new Uint16Array(width * height * 3) }
   const output = outputRows(geometry, image)
   const finish = precisionFinish(edit)
   // Grain advances in full-image scan order. Warps can source arbitrary
@@ -195,11 +215,16 @@ export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, til
     for (const spot of edit.spots) replaySpot(oriented, spot)
     for (const stroke of edit.healing ?? []) replayStroke(oriented, stroke)
   }
-  for (let top = cropTop; top < cropBottom; top += rows) {
-    const end = Math.min(top + rows, cropBottom)
+  const outputBottom = dirty?.[1] ?? cropBottom
+  for (let top = dirty?.[0] ?? cropTop; top < outputBottom; top += rows) {
+    const end = Math.min(top + rows, outputBottom)
     if (warp && !healing) warp(top, end)
     else for (let i = 0; i < (end - top) * stride; i++) tile[i] = oriented.data[top * stride + i] / 257
     for (let y = top; y < end; y++) emit((y - top) * stride, y)
+  }
+  if (manual && manualParams) manual.entry = {
+    source: new WeakRef(source), params: manualParams, base: cache, image,
+    warps: edit.warps.map(stroke => ({ ...stroke })),
   }
   return image
 }

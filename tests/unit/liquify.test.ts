@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { liquify, type Warp } from '../../src/engine/liquify.ts'
+import { liquify, previewLiquify, appendedWarpRows, type Warp } from '../../src/engine/liquify.ts'
 import { installImageData } from '../fixtures/imageData.ts'
 
 installImageData()
@@ -87,4 +87,48 @@ test('sampling at a canvas boundary clamps instead of wrapping into an adjacent 
   assert.deepEqual(at(out, 0, 1), at(image, 0, 1))
   assert.deepEqual(at(out, 127, 63), at(image, 127, 63))
   assert.deepEqual(at(out, 126, 61), at(image, 127, 63))
+})
+
+test('incremental preview matches full-frame RGBA, including transparent taps, skipped frames, and nonappend revisions', () => {
+  const input = new ImageData(157, 91)
+  for (let i = 0; i < input.data.length; i++) input.data[i] = (i * 73 + Math.floor(i / 7)) & 255
+  const old = input.data.slice()
+  const cache = previewLiquify()
+  let seed = 123
+  const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32)
+  const history: Warp[] = []
+  for (let i = 0; i < 130; i++) {
+    const stroke = { x: random() * 1.2 - .1, y: random() * 1.2 - .1, dx: random() * .4 - .2,
+      dy: random() * .4 - .2, r: .04 + random() * .12 }
+    history.push(stroke)
+    if (i % 3 === 0) continue // Requests may coalesce while the worker is busy.
+    assert.deepEqual(cache.render(input, history).data, liquify(input, history).data)
+  }
+  for (const revision of [history.slice(0, 12), history.slice(0, 15).reverse(), [],
+    [{ x: .3, y: .5, dx: 0, dy: 0, r: .1 }], history.slice(0, 2)]) {
+    assert.deepEqual(cache.render(input, revision).data, liquify(input, revision).data)
+  }
+  const replaced = new ImageData(input.data.map(x => 255 - x), input.width, input.height)
+  assert.deepEqual(cache.render(replaced, history).data, liquify(replaced, history).data)
+  cache.clear()
+  assert.equal(cache.bytes, 0)
+  assert.deepEqual(input.data, old)
+  assert.deepEqual(cache.render(input, history).data, liquify(input, history).data)
+})
+
+test('dirty rows are bounded and aligned; appends never estimate from the old frame', () => {
+  const first = drag(64, 32, 6, 5, 7)
+  const second = drag(30, 1, 4, 1, 3)
+  assert.deepEqual(appendedWarpRows(128, 64, [first], [first, second]), [0, 32])
+  assert.deepEqual(appendedWarpRows(128, 64, [first], [first]), [0, 0])
+  assert.equal(appendedWarpRows(128, 64, [first], [second]), undefined)
+})
+
+test('existing first ordinary frame becomes the cache without extra rendering', () => {
+  const image = grid(), first = [drag(64, 32, 6, 5, 7)]
+  const prior = liquify(image, first), cache = previewLiquify()
+  cache.remember(image, first, prior)
+  const next = [...first, drag(30, 1, 4, 1, 3)]
+  assert.equal(cache.render(image, next), prior)
+  assert.deepEqual(prior, liquify(image, next))
 })

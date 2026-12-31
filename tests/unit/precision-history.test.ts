@@ -194,6 +194,22 @@ test('浏览器没有内存采样时复用高精度设备探测，桌面明确�
   await send({ effects: history.initialEffects({ ramGiB: 16, availableGiB: 12 }) })
   assert.equal(await render(false), stable.data.byteLength)
   assert.equal(attempts, 2)
+  const manualSource = { width: 61, height: 37, scale: 1, data: new Uint16Array(61 * 37 * 3) }
+  await send({ resume: { stable: manualSource }, edge: 2048, draft: 512 })
+  await send({ effects: 40 * 1024 ** 2 })
+  const warp = { x: .4, y: .4, dx: .1, dy: .03, r: .13 }
+  const renderManual = async (warps: Edit['warps']) => {
+    await send({ edit: { ...blank(), warps }, draft: true, hardware: false, base: false })
+    const result = replies.pop()!
+    assert.equal(result.error, undefined)
+    return result.retained
+  }
+  assert.equal(await renderManual([warp]), manualSource.data.byteLength * 2)
+  assert.equal(await renderManual([warp, { ...warp, x: .5 }]), manualSource.data.byteLength * 2)
+  await send({ effects: 0 })
+  assert.equal(await renderManual([warp]), 0)
+  await send({ effects: 40 * 1024 ** 2 })
+  assert.equal(await renderManual([warp]), manualSource.data.byteLength * 2)
 })
 
 // Exercise the real workspace scheduler. Hold each worker reply until after
