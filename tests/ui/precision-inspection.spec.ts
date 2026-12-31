@@ -7,6 +7,8 @@ declare global {
   interface Window {
     inspectTest: typeof import('../fixtures/precision-inspection')
     memoryReads: number
+    fitBudgetReads: number
+    fitFreeGiB: number
     returnedFrames: ImageBitmap[]
   }
 }
@@ -132,6 +134,75 @@ test('Low memory leaves the fit canvas and the only RAW buffer untouched', async
   expect(checks).toBe(0)
   expect(reads).toEqual([])
   await expect(page.locator('.isv-photo canvas')).not.toHaveAttribute('data-color-fit', 'true')
+})
+
+async function blockFirstColorPass(page: Page, cause: 'memory' | 'slot') {
+  await page.clock.install()
+  const reads = await open(page, 'color')
+  const original = await page.locator('.isv-photo canvas').elementHandle()
+  const sample = () => original.evaluate((c: HTMLCanvasElement) => [
+    c === document.querySelector('.isv-photo canvas'), c.width, c.height,
+    ...c.getContext('2d')!.getImageData(0, 0, 1, 1).data,
+  ])
+  // The shared periodic monitor already holds its read function. Count just
+  // the fresh admission checks, not its unrelated periodic samples.
+  const held = await page.evaluate(cause => {
+    window.fitBudgetReads = 0
+    window.fitFreeGiB = cause === 'memory' ? 2 : 6
+    Object.assign((window as Window & { imageStride: object }).imageStride, { async previewMemory() {
+      window.fitBudgetReads++
+      return { ramGiB: 16, availableGiB: window.fitFreeGiB }
+    } })
+    return cause === 'memory' || window.inspectTest.holdPreview()
+  }, cause)
+  expect(held).toBe(true)
+  await page.clock.fastForward(1700)
+  await expect.poll(() => page.evaluate(() => window.fitBudgetReads)).toBe(1)
+  expect(await sample()).toEqual([true, 1024, 672, 255, 255, 255, 255])
+  expect(await page.evaluate(() => window.returnedFrames.length)).toBe(0)
+  return { reads, sample }
+}
+
+for (const cause of ['memory', 'slot'] as const) {
+  test('Idle RAW grade recovers on the same canvas after temporary ' + cause + ' pressure', async ({ page }) => {
+    const { reads, sample } = await blockFirstColorPass(page, cause)
+    // Only restore resources. No new gesture, focus, view, edit or revision.
+    await page.evaluate(cause => {
+      if (cause === 'memory') window.fitFreeGiB = 6
+      else window.inspectTest.releasePreview()
+    }, cause)
+    await page.clock.fastForward(3200)
+    await expect.poll(sample).toEqual([true, 1024, 672, 188, 188, 188, 255])
+    expect(await page.evaluate(() => window.returnedFrames.map(f => f.width))).toEqual([0])
+    expect(await page.evaluate(() => window.inspectTest.resident())).toBe(true)
+    expect(reads).toEqual([])
+  })
+}
+
+test('A new gesture and photo switch cancel deferred fit colour', async ({ page }) => {
+  const { reads } = await blockFirstColorPass(page, 'memory')
+  await page.mouse.down()
+  await page.evaluate(() => { window.fitFreeGiB = 6 })
+  await page.clock.fastForward(5000)
+  expect(await page.evaluate(() => window.fitBudgetReads)).toBe(1)
+  await page.mouse.up()
+  await page.evaluate(() => window.inspectTest.mount('cold', 'other'))
+  await expect(page.locator('.isv-photo canvas')).toHaveAttribute('height', '704')
+  await page.clock.fastForward(15_000)
+  expect(await page.evaluate(() => window.returnedFrames.length)).toBe(0)
+  await expect(page.locator('.isv-photo canvas')).not.toHaveAttribute('data-color-fit', 'true')
+  expect(reads).toEqual([])
+})
+
+test('Idle RAW grade stops retrying under persistent memory pressure', async ({ page }) => {
+  const { reads, sample } = await blockFirstColorPass(page, 'memory')
+  // Initial attempt plus two delayed retries. Do not poll forever.
+  await page.clock.runFor(35_000)
+  expect(await page.evaluate(() => window.fitBudgetReads)).toBe(3)
+  expect(await sample()).toEqual([true, 1024, 672, 255, 255, 255, 255])
+  expect(await page.evaluate(() => window.returnedFrames.length)).toBe(0)
+  expect(await page.evaluate(() => window.inspectTest.resident())).toBe(true)
+  expect(reads).toEqual([])
 })
 
 const tile = '.isv-pixel-tile[data-side=edited]'

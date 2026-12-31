@@ -12,14 +12,16 @@ import { fitColorCandidate, fitColorDelay, fitColorEdge, fitsColorBudget, limits
 // input, inference surfaces, gesture worker or native inspection frame.
 async function draw(photo: Photo, canvas: HTMLCanvasElement, controller: AbortController) {
   const { signal } = controller
-  if (document.hidden || !document.hasFocus() || document.querySelector('dialog[open]') || !canRefineColor(photo)) return
+  if (!canvas.isConnected || canvas.dataset.colorFit) return
+  if (document.hidden || !document.hasFocus() || document.querySelector('dialog[open]') || fullSize.busy())
+    return 'defer'
   const edge = fitColorEdge(photo, canvas)
-  if (!edge) return
+  if (!edge || !canRefineColor(photo)) return
   const current = residentRevision(photo)
   const { memory, cache } = await budgetFor(photo)
   const pixels = photo.width * photo.height
   if (signal.aborted || !cache || !fitsColorBudget(memory, pixels) ||
-      rasters.spare(memory) < pixels * 48 || !fullSize.reserve(controller)) return
+      rasters.spare(memory) < pixels * 48 || !fullSize.reserve(controller)) return 'defer'
   // Automatic + idle requests an interruptible copy of the resident RAW.
   // A miss cannot decode again or borrow the only sensor buffer.
   const stop = monitor?.((sample, working, background) => {
@@ -53,22 +55,29 @@ export function refineFitColor(photo: Photo, canvas: HTMLCanvasElement, gpu?: bo
     running?.abort()
     running = undefined
   }
-  // A pointer down can precede the first actual edit. Preempt immediately,
-  // then debounce again if the same committed view survives the gesture.
+  const delay = fitColorDelay(photo, gpu)
+  const queue = (attempt: number) => {
+    timer = window.setTimeout(async () => {
+      const pass = running = new AbortController()
+      const result = await draw(photo, canvas, pass).catch(() => undefined)
+      // Pressure or a foreground job may abort a pass without changing the view.
+      // Read the reason before releasing our reservation, which also aborts it.
+      const deferred = result === 'defer' || pass.signal.aborted
+      pass.abort()
+      if (running !== pass) return
+      running = undefined
+      if (!deferred || canvas.dataset.colorFit) listeners.abort()
+      else if (attempt < 2) queue(attempt + 1)
+    }, delay * 2 ** attempt)
+  }
+  // Only a new gesture or a return to the foreground resets the backoff.
   const schedule = () => {
     pause()
-    timer = window.setTimeout(() => {
-      const pass = running = new AbortController()
-      void draw(photo, canvas, pass).catch(() => {
-        // A failed optional pass leaves the last usable frame intact.
-      }).finally(() => {
-        pass.abort()
-        if (running === pass) listeners.abort()
-      })
-    }, fitColorDelay(photo, gpu))
+    queue(0)
   }
   const options = { signal: listeners.signal, capture: true, passive: true }
-  for (const event of ['pointerdown', 'keydown', 'visibilitychange']) document.addEventListener(event, pause, options)
+  document.addEventListener('visibilitychange', () => document.hidden ? pause() : schedule(), options)
+  for (const event of ['pointerdown', 'keydown']) document.addEventListener(event, pause, options)
   for (const event of ['pointerup', 'pointercancel', 'keyup', 'wheel']) document.addEventListener(event, schedule, options)
   window.addEventListener('blur', pause, options)
   window.addEventListener('focus', schedule, options)

@@ -3,13 +3,19 @@
 import { createRoot } from 'react-dom/client'
 import { blank, type Photo } from '../../src/core/model'
 import { setHardware } from '../../src/engine/render'
+import { fullSize } from '../../src/engine/fullSize'
 import { hasResident, rememberRaw } from '../../src/engine/precision/input'
 import Viewer from '../../src/features/editor/Viewer'
 
+const root = createRoot(document.body)
 let photo: Photo
 export const resident = () => hasResident(photo)
+// Occupy the automatic slot without notifying the foreground/busy subscribers.
+const otherPreview = new AbortController()
+export const holdPreview = () => fullSize.reserve(otherPreview)
+export const releasePreview = () => otherPreview.abort()
 const sample = (i: number) => (i * 577 + 113) & 65535
-export function mount(mode: 'raw' | 'cold' | 'png16' | 'large' | 'color') {
+export function mount(mode: 'raw' | 'cold' | 'png16' | 'large' | 'color', id = 'grid') {
   setHardware(false)
   const color = mode === 'color'
   const raw = mode === 'raw' || mode === 'cold' || color
@@ -18,7 +24,7 @@ export function mount(mode: 'raw' | 'cold' | 'png16' | 'large' | 'color') {
   const edit = blank()
   edit.softExposure = false
   edit.values.exposure = color ? 1 : -1
-  photo = { id: 'grid', name: 'grid', width, height, raw, precisionSource: raw ? 'raw' : 'png16',
+  photo = { id, name: 'grid', width, height, raw, precisionSource: raw ? 'raw' : 'png16',
     thumb: '', exported: false, edit }
   if (mode === 'raw' || color) {
     const data = new Uint16Array(3 * width * height)
@@ -39,7 +45,7 @@ export function mount(mode: 'raw' | 'cold' | 'png16' | 'large' | 'color') {
     ctx.fillRect(0, 0, proxy.width, proxy.height)
   }
   const noop = () => {}
-  createRoot(document.body).render(
+  root.render(
     <Viewer photo={photo} width={width} height={height} original={proxy} edited={proxy} onFit={color ? noop : undefined}
       crop={null} filename={photo.name} mode="single" tool="hand" showOriginal={false}
       onWarp={noop} onCrop={noop} onCancel={noop} onHeal={noop} onPickReference={noop} revision={1} />,
