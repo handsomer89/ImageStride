@@ -11,6 +11,7 @@ import { applyLut, parseCube } from '../../src/engine/lut.ts'
 import { pack } from '../../src/engine/masks/raster.ts'
 import { applySemantic, defaultRegion } from '../../src/engine/masks/semantic.ts'
 import { mixColors } from '../../src/engine/mixer.ts'
+import { colorPipeline } from '../../src/engine/precision/color.ts'
 import { renderCpu, unsupportedEdit } from '../../src/engine/precision/cpu.ts'
 import { makeProxy } from '../../src/engine/precision/proxy.ts'
 import type { LinearSurface } from '../../src/engine/precision/surface.ts'
@@ -96,6 +97,72 @@ test('all quarter turns and horizontal mirrors precede cropping, with linear-lig
 })
 
 const swap = parseCube('LUT_3D_SIZE 2\n0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1')
+test('independent RGB16 tables match FP32 stripes for every code on every channel', () => {
+  // Each channel permutes all codes. The small stripe reference never uses direct output.
+  const frame = srgb(256, 256, i => 173 * i + 91)
+  const before = frame.data.slice()
+  for (const transfer of ['srgb', undefined] as const) {
+    const input = { ...frame, transfer }
+    const edit = blank()
+    const compare = () => {
+      const direct = colorPipeline(input, edit, 256, 256, true)
+      assert.ok(direct instanceof Uint16Array)
+      assert.notEqual(direct, frame.data)
+      assert.deepEqual(direct, renderCpu(input, edit, 0, 3).data)
+    }
+    compare()
+    Object.assign(edit.values, { exposure: 0.35, temp: 12, tint: -5 })
+    compare()
+    edit.curves = { rgb: [[0, 5], [95, 125], [208, 110], [255, 250]], red: [[0, 12], [255, 245]] }
+    compare()
+    edit.softExposure = false
+    edit.values.exposure = -0.81
+    edit.curves.blue = [[0, 255], [254, 145], [255, 0]]
+    compare()
+    delete edit.curves.rgb
+    compare()
+  }
+  assert.deepEqual(frame.data, before)
+})
+
+test('shared gains, profiles, spatial and cross-channel grades always retain a pixel reader', () => {
+  const input = { ...gray([1100, 65123]), transfer: undefined }
+  const edit = blank()
+  edit.curves = { green: [[0, 17], [255, 231]] }
+  const check = (overrides: Partial<Edit>, source: LinearSurface = input) =>
+    assert.equal(typeof colorPipeline(source, { ...edit, ...overrides }, 2, 1, true), 'function')
+  check({}, { ...input, scale: 2 })
+  check({}, { ...input, protect: true })
+  check({ develop: { ...developDefaults, profile: { kind: 'portrait', amount: 1 } } })
+  check({ curves: { ...edit.curves, luma: [[0, 31], [255, 255]] } })
+  check({ lut: swap })
+  check({ mixer: [{ hue: 18, sat: -2, lum: 10 }] })
+  check({ local: { ...localDefaults, exposure: 0.2 } })
+  check({ semantic: { map: pack(1, 1, 2, Uint8Array.of(1, 255)),
+    layers: [{ ...defaultRegion, bits: 1, exposure: 0.5 }] } })
+  for (const key of ['grain', 'vignette', 'sharpness', 'saturation', 'vibrance', 'highlights']) {
+    check({ values: { ...edit.values, [key]: 1 } })
+  }
+})
+
+test('at the direct-output threshold, equal dimensions cannot bypass geometry or finishing', () => {
+  const row = srgb(1024, 1, i => 4099 * i)
+  const full = { ...row, height: 1024, data: new Uint16Array(row.data.length * 1024) }
+  for (let i = 0; i < full.data.length; i += row.data.length) full.data.set(row.data, i)
+  const edit = blank()
+  edit.curves = { red: [[0, 0], [95, 125], [255, 255]] }
+  const finish = defaultFinish()
+  finish.levels.rgb.gamma = 2
+  const x = 0.25 / row.width
+  for (const patch of [{}, { mirror: true }, { rotation: 2 }, { crop: { x, y: 0, w: 1 - x, h: 1 } }, { finish }]) {
+    const grade = { ...edit, ...patch }
+    const expected = renderCpu(row, grade, 0).data
+    const actual = renderCpu(full, grade, 0).data
+    assert.equal(actual.length, full.data.length)
+    assert.ok(actual.every((value, i) => value === expected[i % expected.length]), JSON.stringify(patch))
+  }
+})
+
 test('master before channel before Cube, preserving adjacent levels through masks', () => {
   const frame = srgb(2048, 1, i => (i % 3 === 0 ? 1200 + i : 35678))
   const edit = blank()

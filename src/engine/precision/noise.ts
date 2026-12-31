@@ -3,11 +3,12 @@ import { noiseWindows } from '../develop/reference.ts'
 import { blotchRadius, blotchesInto } from '../develop/chroma.ts'
 import { microInto, noiseInto } from '../develop/noise.ts'
 import { hasNoise, hasMicro, noiseParams, developPad, type DevelopSettings } from '../develop/settings.ts'
+import { detailTile, type DetailTile } from './detailSimd.ts'
 import type { LinearSurface } from './surface.ts'
 import { code16, display16 } from '../../../desktop/ai/denoise/transfer.mjs'
 
 export const developBlock = 512
-export type TileScratch = { pair?: [Float32Array, Float32Array] }
+export type TileScratch = { tile?: DetailTile }
 
 // Each stage reads the previous stage, so the margins must be added.
 export function developMargin(v: DevelopSettings) {
@@ -33,11 +34,11 @@ export function developPrecision(
   const noise = hasNoise(v), micro = hasMicro(v)
   const margin = developMargin(v)
   const padded = tileSize + 2 * margin
-  const capacity = 4 * Math.min(width, padded) * Math.min(height, padded)
+  const maxW = Math.min(width, padded), maxH = Math.min(height, padded)
   const scratch = borrowedTile ?? {}
-  if (!scratch.pair || scratch.pair[0].length < capacity)
-    scratch.pair = [new Float32Array(capacity), new Float32Array(capacity)]
-  const [a, b] = scratch.pair
+  if (!scratch.tile || scratch.tile.a.length < 4 * maxW * maxH)
+    scratch.tile = detailTile(maxW, maxH, noise || (micro && !v.brightDetail))
+  const { a, b, run } = scratch.tile
   const display = display16(transfer ?? 'linear')
   const encode = code16(transfer ?? 'linear')
   for (let y = 0; y < height; y += tileSize) {
@@ -61,7 +62,7 @@ export function developPrecision(
       }
       let src = first
       if (noise) {
-        noiseInto(first, second, v)
+        if (!run?.('noise', w, h, v)) noiseInto(first, second, v)
         src = second
       }
       if (v.blotches) {
@@ -71,7 +72,7 @@ export function developPrecision(
       }
       if (micro) {
         const dst = src === first ? second : first
-        microInto(src, dst, v)
+        if (!run?.('micro', w, h, v, src === second)) microInto(src, dst, v)
         src = dst
       }
       const stop = Math.min(x + tileSize, width)
