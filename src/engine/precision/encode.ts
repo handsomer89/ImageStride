@@ -7,13 +7,17 @@ export { outputSrgbIcc, type Rgb16 }
 const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1
 const invalid = () => new Error('编码失败，请减小输出尺寸后重试')
 
-/** Tightly packed, oriented, output-referred sRGB (after the transfer function). */
-export function encodeRgb16(image: Rgb16, format: 'png' | 'tiff'): Blob {
-  const { width, height, data } = image
+function checkRgb16({ width, height, data }: Rgb16) {
   checkDimensions(width, height)
   if (!(data instanceof Uint16Array) || data.length !== width * height * 3) throw invalid()
+}
+
+/** Tightly packed, oriented, output-referred sRGB (after the transfer function). */
+export function encodeRgb16(image: Rgb16, format: 'png' | 'tiff'): Blob {
+  checkRgb16(image)
   if (format === 'png') return png(image)
   if (format !== 'tiff') throw invalid()
+  const { width, height, data } = image
   const header = tiffHeader(width, height)
   if (header.length + data.byteLength > 0xffffffff) throw invalid()
   if (littleEndian && data.buffer instanceof ArrayBuffer) {
@@ -66,7 +70,7 @@ function pngChunk(name: string, data = new Uint8Array()) {
   return new Blob([head, data, end])
 }
 
-function png({ width, height, data }: Rgb16) {
+function pngHeader({ width, height }: Rgb16): BlobPart[] {
   const header = new Uint8Array(13)
   const view = new DataView(header.buffer)
   view.setUint32(0, width)
@@ -77,19 +81,27 @@ function png({ width, height, data }: Rgb16) {
   const iccp = new Uint8Array(prefix.length + profile.length)
   iccp.set(prefix)
   iccp.set(profile, prefix.length)
-  const parts: BlobPart[] = [
+  return [
     Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10),
     pngChunk('IHDR', header),
     pngChunk('iCCP', iccp),
   ]
-  // One zlib stream over bounded row groups. PNG Sub predicts the high
-  // and low bytes separately, even at 16 bits per sample.
-  const stream = new Zlib({ level: 1 }, (chunk) => parts.push(pngChunk('IDAT', chunk)))
+}
+
+function finishPng(parts: BlobPart[]) {
+  parts.push(pngChunk('IEND'))
+  return new Blob(parts, { type: 'image/png' })
+}
+
+// PNG Sub predicts the high and low bytes separately. Only a synchronous
+// consumer can safely reuse the previous row group's storage.
+function* pngRows({ width, height, data }: Rgb16, reuse: boolean) {
   const stride = width * 6 + 1
   const rows = Math.min(height, Math.floor(1024 * 1024 / stride))
-  const block = new Uint8Array(rows * stride)
+  const shared = reuse ? new Uint8Array(rows * stride) : undefined
   for (let y = 0, i = 0; y < height; y += rows) {
     const count = Math.min(rows, height - y)
+    const block = shared ?? new Uint8Array(count * stride)
     let at = 0
     for (let j = 0; j < count; j++) {
       block[at++] = 1
@@ -102,10 +114,66 @@ function png({ width, height, data }: Rgb16) {
         block[at++] = data[i] - data[i - 3]
       }
     }
-    stream.push(block.subarray(0, at), y + count === height)
+    yield { bytes: block.subarray(0, at), last: y + count === height }
   }
-  parts.push(pngChunk('IEND'))
-  return new Blob(parts, { type: 'image/png' })
+}
+
+function png(image: Rgb16) {
+  const parts = pngHeader(image)
+  const stream = new Zlib({ level: 1 }, (chunk) => parts.push(pngChunk('IDAT', chunk)))
+  for (const { bytes, last } of pngRows(image, true)) stream.push(bytes, last)
+  return finishPng(parts)
+}
+
+async function streamPng(image: Rgb16) {
+  const parts = pngHeader(image)
+  const headerLength = parts.length
+  const deflate = new CompressionStream('deflate')
+  const rows = pngRows(image, false)
+  const input = new ReadableStream<Uint8Array<ArrayBuffer>>({
+    pull(controller) {
+      const next = rows.next()
+      if (next.done) controller.close()
+      else controller.enqueue(next.value.bytes)
+    },
+  }, { highWaterMark: 0 })
+
+  // A host may emit very small fragments. Keep IDAT count bounded even on
+  // noisy full-size frames. pngChunk snapshots its argument into a Blob.
+  const block = new Uint8Array(256 * 1024)
+  let used = 0
+  await input.pipeThrough(deflate).pipeTo(new WritableStream({
+    write(chunk) {
+      for (let i = 0; i < chunk.length; ) {
+        const count = Math.min(chunk.length - i, block.length - used)
+        block.set(chunk.subarray(i, i + count), used)
+        used += count
+        i += count
+        if (used === block.length) {
+          parts.push(pngChunk('IDAT', block))
+          used = 0
+        }
+      }
+    },
+  }))
+  if (used) parts.push(pngChunk('IDAT', block.subarray(0, used)))
+  if (parts.length === headerLength) throw invalid()
+  return finishPng(parts)
+}
+
+/** Experimental worker path. The caller owns the frame until this settles. */
+export async function encodePng16Stream(image: Rgb16): Promise<Blob> {
+  checkRgb16(image)
+  if (typeof CompressionStream === 'function') {
+    try {
+      return await streamPng(image)
+    } catch {
+      // User cancellation terminates this worker. Even an AbortError from
+      // the host stream itself must retry RGB16 before automatic export can
+      // fall back to a canvas. Discard every partial IDAT and start over.
+    }
+  }
+  return png(image)
 }
 
 /** Only for an sRGB canvas JPEG. Include this step in JPEG byte-limit trials. */

@@ -172,6 +172,8 @@ ImageStride 由 Electron 管理本机文件、窗口和计算进程，React 工�
 
 [输出缓存](../src/features/export/encodeOutput.ts)以照片快照、尺寸、临时预设和高精度选项区分结果。显式预览持有一张 RGB16，JPEG 试算按需复用 8 位画布。格式、质量或限额变化只重新编码。正式交付可直接取已核对的 Blob。取消、失败和清除时终止 Worker，项目、预设和 RAW 启动缓存不写入像素。导出方案仅增加可选的 `precision: true` 和 TIFF 格式。
 
+[PNG16 编码](../src/engine/precision/encode.ts)默认使用 fflate 的 Zlib 级别 1，`encodeRgb16` 仍同步返回 Blob。仅在构建时设置 `VITE_PNG16_STREAM=1` 才让高精度 Worker 尝试 `CompressionStream('deflate')`。实验只替换 IDAT 的单个 zlib 流，压缩参数由宿主决定。两个入口共用大端 RGB16、逐行 Sub 预测、ICC 和 CRC 逻辑。流按需读取不超过 1 MiB 的独立行组，输出合并成至多 256 KiB 的 IDAT。宿主缺少接口或流报错时丢弃部分结果，从同一帧重新执行同步 PNG16 编码。用户取消会终止 Worker。该开关不进入导出预设，透明素材仍按既有普通流程处理。对照时应独立解码比较全部样本和非 IDAT 块，并记录点击到写盘完成的耗时和进程树峰值。单次压缩耗时不能代表整个导出。
+
 ## 后台导出
 
 [图层几何](../src/engine/layerGeometry.ts)区分普通水印、可移动物件和贴合原照片的图层。后者保留创建时的画幅关系，在裁剪、旋转和翻转后重新投影。图层图片在可见时按需解码并复用，过期的异步回调不能覆盖新预览。损坏的图层不会阻止整个资料库打开。导出会等待当前可见层，解码失败则停止该张并提示，避免静默漏层。

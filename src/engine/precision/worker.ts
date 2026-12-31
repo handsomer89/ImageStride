@@ -8,7 +8,7 @@ import { fromRawFrame, type RawLinearFrame, type Rgb16 } from './surface.ts'
 import { readPng16 } from './png.ts'
 import { renderPrecision } from './pipeline.ts'
 import { displayCanvas } from './display.ts'
-import { embedJpegSrgb, encodeRgb16 } from './encode.ts'
+import { embedJpegSrgb, encodePng16Stream, encodeRgb16 } from './encode.ts'
 
 export type Job = {
   source: RawLinearFrame | Blob
@@ -56,6 +56,7 @@ async function compress({ format, quality }: Compression) {
     return embedJpegSrgb(await jpeg.convertToBlob({ type: format, quality: quality / 100 }))
   }
   jpeg = undefined
+  if (format === 'image/png' && import.meta.env.VITE_PNG16_STREAM === '1') return encodePng16Stream(output)
   return encodeRgb16(output, format === 'image/png' ? 'png' : 'tiff')
 }
 
