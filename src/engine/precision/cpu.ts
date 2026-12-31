@@ -4,7 +4,7 @@ import { validProfile } from '../develop/profile.ts'
 import { replaySpot } from '../healing/spot.ts'
 import { validHealing } from '../healing/stroke.ts'
 import { replayStroke } from '../healing/replay.ts'
-import { validFinish } from '../finishing/settings.ts'
+import { hasFinish, validFinish } from '../finishing/settings.ts'
 import type { Raster } from '../masks/raster.ts'
 import { hasGarment } from '../garment/settings.ts'
 import { defaults } from '../imaging.ts'
@@ -129,7 +129,13 @@ export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, til
         exposure: edit.softExposure ? edit.values.exposure : 0 } : edit.values }
   }
   const { start, step, row } = inputSteps(input, grade)
-  const color = base ? undefined : colorPipeline(input, grade, fullWidth, fullHeight)
+  // Only a full contiguous output with no later passes can skip the tile
+  // compositor. For small previews the 65536-entry setup may cost more.
+  const direct = width * height >= 1024 ** 2 && !retouch && !prepare && !scene && !fabric && !healing &&
+    !hasFinish(edit.finish) && !grade.rotation && !grade.mirror && !geometry.left && !geometry.top &&
+    geometry.stepX === 1 && geometry.stepY === 1 && width === fullWidth && height === fullHeight
+  const color = base ? undefined : colorPipeline(input, grade, fullWidth, fullHeight, direct)
+  if (color instanceof Uint16Array) return { width, height, data: color }
   const stride = fullWidth * 3
   // At most 8 MiB of floating-point tile storage, even for a wide panorama.
   const rows = Math.min(tileRows, fullHeight, Math.floor((8 * 1024 * 1024) / (4 * stride)))

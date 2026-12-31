@@ -53,9 +53,12 @@ function profileStage({ kind, amount }: RawProfile) {
   }
 }
 
+type InputReader = ((src: number, dst: Float32Array, i: number) => void) & { channels?: Float32Array[] }
+type ColorReader = (src: number, dst: Float32Array, i: number, x: number, y: number) => void
+
 // Unclipped linear exposure and WB precede the optional RAW shoulder. The
 // soft exposure slider works on display values, as in colorGains().
-function makeInput(input: LinearSurface, edit: Edit, rawOnly = false) {
+function makeInput(input: LinearSurface, edit: Edit, rawOnly = false): InputReader {
   // For protected RAW apply linear gains before compressing highlights,
   // even at 1% profile strength. Switching this order at 0% would
   // introduce a discontinuity. Soft EV still acts on the profiled result.
@@ -104,11 +107,12 @@ function makeInput(input: LinearSurface, edit: Edit, rawOnly = false) {
     const r = channel(red)
     const g = green === red ? r : channel(green)
     const b = blue === red ? r : blue === green ? g : channel(blue)
-    return (src: number, dst: Float32Array, i: number) => {
+    const read = (src: number, dst: Float32Array, i: number) => {
       dst[i] = r[data[src]]
       dst[i + 1] = g[data[src + 1]]
       dst[i + 2] = b[data[src + 2]]
     }
+    return Object.assign(read, { channels: [r, g, b] })
   }
   // Precompute the shoulder only once per possible 16-bit sample. The
   // shared gain still depends on the brightest channel of each pixel.
@@ -192,7 +196,9 @@ function maskStages({ local, semantic }: Edit, width: number, height: number) {
   return stages
 }
 
-export function colorPipeline(input: LinearSurface, edit: Edit, width: number, height: number) {
+export function colorPipeline(input: LinearSurface, edit: Edit, width: number, height: number): ColorReader
+export function colorPipeline(input: LinearSurface, edit: Edit, width: number, height: number, direct: boolean): ColorReader | Uint16Array
+export function colorPipeline(input: LinearSurface, edit: Edit, width: number, height: number, direct = false) {
   prepareTransfer()
   const a = { ...defaults, ...edit.values }
   const tone = a.shadows || a.highlights || a.contrast || a.whites || a.blacks ? tonalDelta(a) : null
@@ -208,8 +214,8 @@ export function colorPipeline(input: LinearSurface, edit: Edit, width: number, h
     : null
   const cube = floatLut(edit.lut)
   const masks = maskStages(edit, width, height)
-  if (!global && !mixer && !single && !cube && !masks.length) {
-    if (!lightCurve) return makeInput(input, edit)
+  const simple = !global && !mixer && !cube && !masks.length
+  if (simple && !single && lightCurve) {
     // With only Luma, avoid a linear → display → linear round trip for
     // every input channel. Protected RAW still goes through its shoulder.
     if (!needsShoulder(input) && !edit.develop?.profile?.amount && !a.temp && !a.tint && !a.exposure) {
@@ -221,6 +227,31 @@ export function colorPipeline(input: LinearSurface, edit: Edit, width: number, h
     }
   }
   const read = makeInput(input, edit)
+  const applyCurve = (value: number, c: number) => {
+    const v = master ? lookup(master, value * 257) : value
+    const curve = single?.[c]
+    return curve ? lookup(curve, v * 257) : v
+  }
+  if (simple && !lightCurve) {
+    // Only independent inputs expose tables. Shared highlight gains and
+    // RAW profiles must still read a complete pixel. Quantize exactly once,
+    // after the same FP32 lookups as the stripe path.
+    if (direct && read.channels) {
+      const [r, g, b] = read.channels.map((table, c) => {
+        const codes = new Uint16Array(table.length)
+        for (let i = 0; i < codes.length; i++) codes[i] = Math.round(applyCurve(table[i], c) * 257)
+        return codes
+      })
+      const src = input.data, out = new Uint16Array(src.length)
+      for (let i = 0; i < out.length; i += 3) {
+        out[i] = r[src[i]]
+        out[i + 1] = g[src[i + 1]]
+        out[i + 2] = b[src[i + 2]]
+      }
+      return out
+    }
+    if (!single) return read
+  }
   let noise = 0x7a61bcd
   // Four neighbouring taps use the original, ungraded image. Their indices
   // are independent of orientation and can safely straddle tile boundaries.
@@ -276,11 +307,7 @@ export function colorPipeline(input: LinearSurface, edit: Edit, width: number, h
       dst[i + 2] = bound(dst[i + 2])
     }
     if (single) {
-      for (let c = 0; c < 3; c++) {
-        const v = master ? lookup(master, dst[i + c] * 257) : dst[i + c]
-        const curve = single[c]
-        dst[i + c] = curve ? lookup(curve, v * 257) : v
-      }
+      for (let c = 0; c < 3; c++) dst[i + c] = applyCurve(dst[i + c], c)
     }
     if (lightCurve) mapLuma(lightCurve, dst[i], dst[i + 1], dst[i + 2], dst, i)
     if (cube) cube(dst, i)

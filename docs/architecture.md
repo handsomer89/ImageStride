@@ -170,6 +170,12 @@ ImageStride 由 Electron 管理本机文件、窗口和计算进程，React 工�
 
 解码后先按需运行[神经网络分窗](../src/engine/precision/noiseNetwork.ts)及[经典细节](../src/engine/precision/noise.ts)。主线程只代转分窗和进度，工作线程没有通用桌面 API。原[模型选择与散列校验](neural-denoise.md)沿用现有设备策略。人像、衣物、光影、景深、形变和修复按普通流程的顺序作用于高精度图。导出时使用原尺寸背景与图层母版，缺失母版会提示。图层在原尺寸裁剪和缩小之后，按系统字体或图片的透明度逐块混入成片。
 
+[经典细节的 SIMD 路径](../src/engine/precision/detailSimd.ts)只处理不透明 RGB16 转出的浮点瓦片。首次申请缓冲区时，面积达到 512² 且两边均不超过 578 像素才尝试 WebAssembly。两张 FP32 瓦片和邻域行缓存共用一个实例，随本次计算或子线程的临时区释放。内核每次并排计算两个像素，按原邻域顺序用双精度累加，奇数宽度的末列仅写一个像素。减少彩斑及启用亮部细节的微对比阶段沿用 TypeScript。编译或实例化失败时沿用原计算，运行异常时从未覆盖的源瓦片重算当前阶段。
+
+[内核源码](../native/detail/detail.c)沿用 handsomer89/ImageStride 的[滤镜公式](../src/engine/develop/noise.ts)及前期实验 study/detail/stencil.c 的行缓存设计，按 CC BY-NC-SA 4.0 共享。修改源码后用 Zig 0.13.0 执行 `node scripts/build-detail.mjs` 重新生成内联模块，再运行 `node --experimental-strip-types --test tests/unit/precision-detailSimd.test.ts`。构建关闭浮点乘加收缩。普通开发和桌面打包直接使用已生成的模块。
+
+[CPU 调色](../src/engine/precision/cpu.ts)仅在原向整图、无重采样或后续像素操作、面积达到 1024² 且通道相互独立时直接输出 RGB16。曝光、白平衡和 RGB 曲线复用同一套浮点查表与插值，最后把每通道 65536 个输入码一次量化为输出码。表只用于当前帧。共享高光压缩、RAW 影调、明度曲线、混色、局部调整及 3D LUT 等仍逐像素处理。前置降噪、画布校色、工作图网格和导出编码不变。
+
 [输出缓存](../src/features/export/encodeOutput.ts)以照片快照、尺寸、临时预设和高精度选项区分结果。显式预览持有一张 RGB16，JPEG 试算按需复用 8 位画布。格式、质量或限额变化只重新编码。正式交付可直接取已核对的 Blob。取消、失败和清除时终止 Worker，项目、预设和 RAW 启动缓存不写入像素。导出方案仅增加可选的 `precision: true` 和 TIFF 格式。
 
 ## 后台导出
