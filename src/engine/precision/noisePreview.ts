@@ -38,15 +38,22 @@ export function previewNoise(restored?: CachedNoise) {
     resize(limit)
   }
   let draftAiKey = '', draftClassicKey = ''
+  let draftSource: WeakRef<LinearSurface> | undefined
+  let promotable = false
   const prepare = async (input: LinearSurface, edit: Edit, hardware: boolean, draft: boolean, link?: NoiseLink) => {
     const d = edit.develop
     const size = geometry(input)
     const key = denoiseKey(edit, hardware, link?.adapter)
     const id = 'ai/' + size + '/' + key
+    const sameSource = draftSource?.deref() === input
+    let completed: LinearSurface | undefined
     if (!draft) {
       take('draft-ai')
-      take('draft-classic')
+      const last = take('draft-classic')
+      if (promotable && sameSource && !key) completed = last
     }
+    // An intervening edit can end eligibility without evicting the A/B/A drag slot.
+    promotable = false
     if (key) {
       if (selected?.key === key && geometry(selected.input) === size) input = selected.input
       // An exact history hit stays charged to history during the gesture.
@@ -72,14 +79,19 @@ export function previewNoise(restored?: CachedNoise) {
     if (!d) return { input, edit }
     const { profile, recover, fbdd, model, ...filters } = d
     if (hasNoise(d) || d.blotches || hasMicro(d)) {
-      const signature = JSON.stringify([size, key, filters])
+      const signature = JSON.stringify([size, key, fbdd, recover, filters])
       const hit = take(signature)
       if (hit || !draft) {
-        input = hit ?? developPrecision(input, d)
+        // Promote only the finished RGB16 pass. The worker still renders the committed edit.
+        input = hit ?? (draftClassicKey === signature ? completed : undefined) ?? developPrecision(input, d)
         remember(signature, input)
       } else {
-        const last = draftClassicKey === signature && take('draft-classic')
-        input = last || developPrecision(input, d)
+        const classic = !key && !hasMicro(d)
+        const last = (!classic || sameSource) && draftClassicKey === signature && take('draft-classic')
+        const result = last || developPrecision(input, d)
+        draftSource = classic ? new WeakRef(input) : undefined
+        promotable = classic
+        input = result
         draftClassicKey = signature
         remember('draft-classic', input)
       }
