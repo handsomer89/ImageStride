@@ -84,7 +84,7 @@ type Props = FilmActionsProps & {
   onCommitMarks?: (ids: string[], changes: Mark, title: string) => number
   shortcuts?: { current: ((event: KeyboardEvent) => boolean) | null }
   projectId?: string
-  resetFilter?: number
+  reveal?: { all: boolean }
   mode: Mode
   onMode: (mode: Mode) => void
   onAll: (ids: string[]) => void
@@ -192,7 +192,7 @@ export default function Filmstrip({
   onCommitMarks,
   shortcuts,
   projectId,
-  resetFilter,
+  reveal,
   mode,
   onMode,
   gallery,
@@ -215,15 +215,7 @@ export default function Filmstrip({
   const projectKey = projectId && 'ImageStride.FilmView.v1.' + projectId
   const [view, setView] = useState(() => parseView(projectKey ? preference(projectKey) : null))
   const { filter, sort } = view
-  // Smart culling sets its own selection. Reveal those picks without
-  // replacing them, retaining the project's current ordering. A different
-  // project mounts with its own filter and ignores a previous cull token.
-  const lastReset = useRef(resetFilter)
-  useLayoutEffect(() => {
-    if (resetFilter && resetFilter !== lastReset.current)
-      setView((v) => (v.filter === defaults.filter ? v : { ...v, filter: defaults.filter }))
-    lastReset.current = resetFilter
-  }, [resetFilter])
+  const lastReveal = useRef(reveal)
   const [advance, toggleAdvance] = useState(() => preference(autoKey) === '1')
   const [badges, setBadges] = useState(() => readBadges(preference(badgeKey)))
   const [bulk, setBulk] = useState(false)
@@ -269,14 +261,20 @@ export default function Filmstrip({
   const menuPhoto = popup?.kind === 'photo' ? items.find((p) => p.id === popup.id) : undefined
   const contextBatch = menuPhoto ? selectedCopies(items, marked, menuPhoto.id) : []
   const inspected = info?.context ? items.find((p) => p.id === info.context) : current
-  // Filters and favourites can hide the current photo or part of a selection.
-  // Keep an open preset shelf scoped to visible photos, even when there are none.
+  // Evaluate the new rows before the preset shelf can replace a hidden selection.
+  // Culling reveals all picks. History keeps the filter if its target still fits.
   useLayoutEffect(() => {
+    const requested = reveal && reveal !== lastReveal.current
+    lastReveal.current = reveal
+    if (requested && filter !== defaults.filter && (reveal.all || !inView)) {
+      setView(v => ({ ...v, filter: defaults.filter }))
+      return
+    }
     if (!onPresetScopeEmpty) return
     onPresetScopeEmpty(!items.length)
     if (!items.length || (inView && count === selected.length)) return
     onAll(count ? picked.map((p) => p.id) : [items[0].id])
-  }, [onPresetScopeEmpty, scope, items.length])
+  }, [reveal, onPresetScopeEmpty, scope, items.length])
   const allTitle = all ? '取消全选' : '全选当前显示的照片'
   const toggleAll = () => onAll(all ? [] : items.map((p) => p.id))
 
@@ -415,7 +413,7 @@ export default function Filmstrip({
 
   useLayoutEffect(() => {
     if (!folded) windowed.reveal(position)
-  }, [current.id, gallery, folded, side, size, filter, sort, position])
+  }, [current.id, gallery, folded, side, size, filter, sort, position, reveal])
 
   // One reflow handler for dock and rail. The selected item may already
   // be outside the mounted rows, so anchor by position, never by DOM lookup.

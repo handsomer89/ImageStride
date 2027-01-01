@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { monitor, onPreviewRoom } from '../../app/previewMonitor'
 import { sameEdit } from '../../core/equality'
 import type { Memory } from '../../engine/analysisSize'
-import { nativeWindow, sameGrid, windowGrade, type Region } from '../../engine/nativeWindow'
+import { nativeWindow, windowGrade, type Region } from '../../engine/nativeWindow'
 import { blank, sizeOf, type Photo } from '../../core/model'
 import { canShapeWindow } from '../../engine/portrait/shapeWindow'
 import { fullSize } from '../../engine/fullSize'
@@ -12,8 +12,8 @@ import { canUsePrecision } from '../../engine/precision/policy'
 import { windowRenderer } from '../../engine/workerClient'
 import { inspectionRevision, originalFile, outputFor } from '../../engine/render'
 import { desktop } from '../../platform/desktop'
-import { clearFrame, InspectionQueue, RecentRegions } from './inspectionQueue'
-import { covers, patchFor, type OriginalWindow, type PixelWindow } from './pixelWindow'
+import { clearFrame, InspectionQueue, recentRegions } from './inspectionQueue'
+import { covers, coversRegion, patchFor, type OriginalWindow, type PixelWindow } from './pixelWindow'
 import { detailRegion, limitsDetail, needsDetail, previewPlan, previewRoom, usefulRegion } from './previewQuality'
 
 const jobs = new InspectionQueue()
@@ -25,8 +25,9 @@ type Check = {
   signal?: AbortSignal
   frame?: Frame
   region?: Region
+  previous?: { region: Region; frame: Frame }[]
   rendered?: Photo['edit']
-  redraw?: (next: Region | undefined, target: Photo) => void
+  redraw?: (next: Request) => void
   failure?: { reason: 'deferred' | 'limited' | 'failed'; attempt: Request }
 }
 function release(frame: Frame) {
@@ -110,22 +111,25 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
     ? request
     : undefined
   const result = active && check
-  const shownRegion = result?.region
-  const needed = shownRegion && detailRegion(tile, sizeOf(result.request.photo), 2, linear)
-  const hit = !shownRegion || !needed || (sameGrid(shownRegion, needed) && covers(
-    { region: shownRegion, sample: 1 }, { region: needed, sample: 1 },
-  ))
+  const needed = photo && session ? detailRegion(tile, sizeOf(photo), 2, linear) : undefined
+  const hit = !result?.region || !!needed && coversRegion(result.region, needed)
   const gesture = useMemo(() => options.gradeDraft && {}, [!!options.gradeDraft])
   // Planning depends only on the view. Refill an evicted sensor only after
   // movement and drafts end, under the same live budget as the first read.
   const settled = !moving && (!linear || !gesture || (photo && hasResident(photo)))
-  const latest = useRef<{ photo?: Photo; draft?: object; covered?: Frame; view: object }>({ view })
+  const latest = useRef<{ photo?: Photo; draft?: object; covered?: Frame; view: object; needed?: Region }>({ view })
   useLayoutEffect(() => {
-    latest.current = { photo, draft: gesture, covered: hit ? result?.frame : undefined, view }
+    latest.current = { photo, draft: gesture, covered: hit ? result?.frame : undefined, view, needed }
   })
-  const frame = wanted && hit ? result?.frame : undefined
+  // A previous grid can cover part of a new view only for the very same edit.
+  // During a slider update keep the old plate only on its original grid.
   const changed = !sameEdit(result?.rendered, photo?.edit)
-  const liveId = frame && result?.request.session ? photo?.id : undefined
+  // Use an already verified native grid on the very first wheel frame.
+  // Its revision is checked again before the new view becomes ready.
+  const previous = needed && !hit && !changed
+    ? result?.previous?.find(item => coversRegion(item.region, needed)) : undefined
+  const frame = wanted && (hit || !changed) ? (previous ?? result)?.frame : undefined
+  const liveId = frame && hit && result?.request.session ? photo?.id : undefined
   useLayoutEffect(() => {
     if (!liveId) return
     options.onNativeWindow?.(liveId)
@@ -137,18 +141,6 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
     return () => document.removeEventListener('visibilitychange', update)
   }, [])
   useLayoutEffect(() => {
-    if (!photo || request || !settled || !wanted) return
-    const begin = () => {
-      const { photo: target, draft } = latest.current
-      if (!target || document.hidden) return
-      const region = usefulRegion(target, tile, linear)
-      if (region || !draft) setRequest({ photo: target, view, region, session: region && session })
-    }
-    const timer = window.setTimeout(begin, options.actual || options.gradeDraft ? 0 : settleMs)
-    return () => window.clearTimeout(timer)
-  }, [session ?? photo, request, settled, wanted, view, !!options.gradeDraft, options.actual])
-
-  useLayoutEffect(() => {
     if (!active) {
       setRequest(undefined)
       setCheck(undefined)
@@ -157,25 +149,20 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
     const { photo, region } = active
     const controller = new AbortController()
     const { signal } = controller
-    const recent = new RecentRegions<Frame>((desktop?.compact === false ? 32 : 16) * 1024 ** 2, release)
+    const recent = recentRegions<Frame>((desktop?.compact === false ? 32 : 16) * 1024 ** 2, release)
     const verified = verifyRevision(photo, linear, signal)
     let attempt = active
     let shown: Check = { request: active }
+    const publish = (redraw?: Check['redraw']) => setCheck({ ...shown, previous: recent.snapshot(), redraw })
     let reader: ReturnType<typeof windowRenderer> | undefined
     signal.addEventListener('abort', () => {
       recent.clear()
-      active.session?.pixels.clear()
       if (shown.frame) release(shown.frame)
     }, { once: true })
     const preempt = () => setRequest(undefined)
-    const read = async (target: Photo, area?: Region) => {
-      if (!fullSize.automatic(signal) && !fullSize.reserve(controller)) throw Error('当前资源不足')
-      if (!await inspectionPlan(target, area, linear)) throw Error('当前资源不足')
-      signal.throwIfAborted()
-      const cached = area && sameEdit(shown.rendered, target.edit) && recent.take(area)
-      if (cached) return cached
+    const read = async ({ photo: target, region: area, view }: Request) => {
       if (linear) return precisionDisplay(target, signal, {
-        area, reader: area && active.session, refill: !latest.current.draft && latest.current.view === attempt.view,
+        area, reader: active.session, refill: !latest.current.draft && latest.current.view === view,
       })
       if (!area) return outputFor(target, 0, false, undefined, { signal })
       reader ??= windowRenderer(photo, await originalFile(photo, signal), signal)
@@ -191,7 +178,7 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
       const now = latest.current
       if (!limited && error instanceof Error && error.message !== '原片已变化' && shown.frame &&
         now.covered === shown.frame && sameEdit(shown.rendered, now.photo?.edit)) {
-        setCheck({ ...shown, redraw })
+        publish(redraw)
         return
       }
       desktop?.diagnosticEvent?.(limited ? 'preview.limited' : 'preview.failed', {
@@ -210,32 +197,37 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
       // area. Serial draft completions advance in order during a fast drag.
       const obsolete = !sameEdit(target.edit, now.photo?.edit) &&
         (!draft || draft !== now.draft || sameEdit(rendered, now.photo?.edit))
-      if (obsolete || (owned && !changed && now.covered === owned)) {
+      const staleView = region && now.needed && !coversRegion(region, now.needed)
+      if (obsolete || (owned && (staleView || (!changed && now.covered === owned)))) {
         if (!region || !owned || changed) release(frame)
         else recent.store(region, frame)
-        setCheck({ ...shown, redraw })
+        publish(redraw)
         return
       }
       if (changed) recent.clear()
       if (owned && lastArea && region && !changed) recent.store(lastArea, owned)
       else if (owned) release(owned)
       shown = { request: active, signal, frame, region, rendered: target.edit }
-      setCheck(active.session ? { ...shown, redraw } : shown)
+      publish(active.session && redraw)
     }
     // At most one read in flight. Re-evaluate the latest view on completion.
-    const redraw = (next: Region | undefined, target: Photo) => {
+    const redraw = (next: Request) => {
       if (signal.aborted) return
-      const { draft, view } = latest.current
-      attempt = { ...active, view, photo: target, region: next }
-      setCheck(shown)
-      jobs.run(signal, () => read(target, next).then(verified), release)
-        .then(frame => accept(frame, next, target, draft), fail)
+      const { draft, needed } = latest.current
+      attempt = next
+      publish()
+      jobs.run(signal, async () => {
+        if (!fullSize.automatic(signal) && !fullSize.reserve(controller)) throw Error('当前资源不足')
+        if (!await inspectionPlan(next.photo, next.region, linear)) throw Error('当前资源不足')
+        signal.throwIfAborted()
+        const cached = needed && next.region && sameEdit(shown.rendered, next.photo.edit) ? recent.take(needed) : undefined
+        const frame = await verified(cached?.frame ?? await read(next))
+        return { frame, region: cached?.region ?? next.region }
+      }, item => release(item.frame)).then(({ frame, region }) => accept(frame, region, next.photo, draft), fail)
     }
-    // Drop the optional input copy before the verified view. A legacy
-    // reader holds its entire decoded image and must retire under pressure.
-    if (region) {
-      const unsubscribe = monitor?.((memory, working, background) => {
-        if (linear && (background || !memory || !hasResident(photo))) active.session?.pixels.clear()
+    // The byte reader holds a complete decoded image until it retires.
+    if (region && !linear) {
+      const unsubscribe = monitor?.((memory, working) => {
         if (!reader || !memory || working) return
         const { w, h } = shown.region ?? region
         if (!previewRoom(memory, photo.width * photo.height, w * h)) fail(Error('当前资源不足'))
@@ -243,7 +235,7 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
       if (unsubscribe) signal.addEventListener('abort', unsubscribe, { once: true })
     }
     signal.addEventListener('abort', preempt)
-    redraw(region, photo)
+    redraw(active)
     return stop
   }, [active, request, linear])
 
@@ -260,25 +252,35 @@ export function usePixelInspection(current: Photo | undefined, options: Options)
       () => setRequest({ ...attempt, retried: true }))
   }, [result?.failure, gesture, linear])
   useLayoutEffect(() => {
-    if (!wanted || !photo || !result?.redraw || !settled) return
-    if (!changed && hit && result.frame) return
+    if (!wanted || !photo || !settled) return
+    // While a read is running there is no redraw callback. The completion
+    // re-enters this one scheduler with the latest viewport and adjustment.
+    if (request && (!result?.redraw || (!changed && hit && result.frame))) return
     const update = () => {
-      const next = usefulRegion(photo, tile, linear)
-      if (!next) return setRequest(undefined)
-      result.redraw!(next, photo)
+      const { photo: target, draft } = latest.current
+      if (!target || document.hidden) return
+      // Keep the existing filter footprint while editing inside its overscan.
+      const region = linear && hit && result?.region ? result.region : usefulRegion(target, tile, linear)
+      if (!region && (request || draft)) return setRequest(undefined)
+      const next = { photo: target, view, region, session: region && session }
+      if (result?.redraw) result.redraw(next)
+      else setRequest(next)
     }
-    if (changed || options.actual) return update()
-    const timer = window.setTimeout(update, settleMs)
+    if (request && (changed || options.actual)) return update()
+    const timer = window.setTimeout(update, options.actual || gesture ? 0 : settleMs)
     return () => window.clearTimeout(timer)
-  }, [wanted, result, hit, settled, view, photo, options.actual, linear, changed])
+  }, [wanted, request, result, hit, settled, view, session ?? photo, options.actual, gesture, linear, changed])
 
+  const loading = wanted && !!result && !result.failure && (!result.frame || changed || !hit)
   return {
     canRefine: visible && !busy && !moving && !request && !wanted,
-    loading: wanted && !!result && !result.failure && (!result.frame || changed || (!hit && !result.redraw)),
+    loading,
+    reading: loading && !!photo && (linear ? !hasResident(photo) : !result?.frame),
+    partial: !!frame && !hit,
     updating: !!frame && changed,
     frame,
     signal: result?.signal,
-    region: result?.region,
+    region: (previous ?? result)?.region,
     shape,
     failed: result?.failure?.reason === 'failed',
     limited: !!photo && needsDetail(ratio, false) && (!!result?.failure || !!limitsDetail(desktop)),

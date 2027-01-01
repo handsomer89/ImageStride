@@ -6,6 +6,7 @@ import type { RawLinearFrame } from '../rawLinear.ts'
 export type { RawLinearFrame } from '../rawLinear.ts'
 export type SrgbFrame = { width: number; height: number; data: ArrayBuffer; transfer: 'srgb' }
 export type PrecisionSource = RawLinearFrame | SrgbFrame
+export const littleEndian = new Uint8Array(Uint16Array.of(1).buffer)[0] === 1
 export function fromPrecisionSource(frame: PrecisionSource): LinearSurface {
   if (frame.transfer !== 'srgb') return fromRawFrame(frame)
   if (!(frame.data instanceof ArrayBuffer)) throw Error('高精度像素格式无效')
@@ -52,7 +53,7 @@ export function fromRawFrame(frame: RawLinearFrame): LinearSurface {
     typeof variant.version !== 'string' || !variant.version.trim()
   ) throw Error('RAW 线性数据与请求不符')
   let pixels = new Uint16Array(data)
-  if (new Uint8Array(Uint16Array.of(1).buffer)[0] !== 1) {
+  if (!littleEndian) {
     const bytes = new DataView(data)
     pixels = new Uint16Array(pixels.length)
     for (let i = 0; i < pixels.length; i++) pixels[i] = bytes.getUint16(2 * i, true)

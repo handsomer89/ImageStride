@@ -8,7 +8,7 @@ import { hasFinish } from '../finishing/settings.ts'
 import { defaults, tonalDelta, portraitRadius } from '../imaging.ts'
 import type { LocalAdjust } from '../localAdjust.ts'
 import { preparedLutTable } from '../lut.ts'
-import { hasMicro, hasNoise } from '../develop/settings.ts'
+import { hasDetails } from '../develop/settings.ts'
 import { needsSkin, needsFabric } from './retouch.ts'
 import { hasPortrait } from '../portrait/settings.ts'
 import { hasRegion } from '../masks/semantic.ts'
@@ -16,12 +16,11 @@ import { hasScene } from './scene.ts'
 import { unsupportedEdit } from './cpu.ts'
 import { colorParameters } from './color.ts'
 import { outputGeometry } from './geometry.ts'
-import { checkSurface, needsShoulder, type LinearSurface, type Rgb16 } from './surface.ts'
+import { checkSurface, littleEndian, needsShoulder, type LinearSurface, type Rgb16 } from './surface.ts'
 import { precisionShader, displayShader } from './webgpuShader.ts'
 
 type Fallback = { reason: 'unavailable' | 'software' | 'limits' | 'effects' | 'device' }
-type Rendered = { image: Rgb16; adapter: string; intermediate: string }
-type Presented = Omit<Rendered, 'image'> & { bitmap: ImageBitmap }
+type Rendered<T = Rgb16> = { image: T; adapter: string; intermediate: string }
 type Geometry = ReturnType<typeof outputGeometry>
 
 const maskKind = { radial: 1, linear: 2, luminance: 3 } as const
@@ -43,7 +42,7 @@ export function gpuSupports(edit: Edit, input: LinearSurface) {
   return !(
     unsupportedEdit(edit, false) || needsFabric(edit) || hasScene(edit) ||
     edit.spots.length || edit.healing?.length ||
-    (edit.develop && (hasMicro(edit.develop) || hasNoise(edit.develop) || edit.develop.blotches)) ||
+    (edit.develop && hasDetails(edit.develop)) ||
     hasFinish(edit.finish) || edit.develop?.profile?.amount || edit.warps.length ||
     (edit.portrait && hasPortrait(edit.portrait)) ||
     // Even a flat mixer selects the legacy general Luma curve path on CPU.
@@ -442,10 +441,10 @@ export function createGpuSession(stablePreview?: LinearSurface, probe = false) {
   }
 
   function run(input: LinearSurface, edit: Edit, maxEdge: number, allowSoftware: boolean): Promise<Rendered | Fallback>
-  function run(input: LinearSurface, edit: Edit, maxEdge: 0, allowSoftware: false, screen: true): Promise<Presented | Fallback>
+  function run(input: LinearSurface, edit: Edit, maxEdge: number, allowSoftware: false, screen: boolean): Promise<Rendered<Rgb16 | ImageBitmap> | Fallback>
   async function run(
     input: LinearSurface, edit: Edit, maxEdge: number, allowSoftware: boolean, screen = false,
-  ): Promise<Rendered | Presented | Fallback> {
+  ): Promise<Rendered<Rgb16 | ImageBitmap> | Fallback> {
     checkSurface(input)
     // Legacy projects can omit newer slider values. Keep a missing
     // softExposure flag unchanged so those edits still use linear EV.
@@ -468,7 +467,7 @@ export function createGpuSession(stablePreview?: LinearSurface, probe = false) {
         return { reason: 'limits' }
     }
     const g = outputGeometry(input, edit, maxEdge)
-    if (Math.max(g.stepX, g.stepY) > 32 || new Uint8Array(Uint16Array.of(1).buffer)[0] !== 1)
+    if (Math.max(g.stepX, g.stepY) > 32 || !littleEndian)
       return { reason: 'limits' }
     if (busy) return { reason: 'device' }
     if (blocked) return blocked
@@ -487,13 +486,14 @@ export function createGpuSession(stablePreview?: LinearSurface, probe = false) {
       // Explicit test permission applies to this invocation only.
       if (current.software && !allowSoftware) return { reason: 'software' }
       const { device, name } = current
-      if (screen && (!current.present || preview?.deref() !== input.data || maxEdge || (edit.crop && !input.domain) ||
-        Math.max(g.width, g.height) > device.limits.maxTextureDimension2D))
-        return { reason: 'limits' }
+      // Presentation is optional. Missing display support still allows one
+      // ordinary RGB16 render on this device without restarting the job.
+      screen = screen && !!current.present && preview?.deref() === input.data && !maxEdge &&
+        (!edit.crop || !!input.domain) && Math.max(g.width, g.height) <= device.limits.maxTextureDimension2D
       if (screen) {
         try { displayTarget(current, g.width, g.height) } catch {
           current.present = undefined
-          return { reason: 'limits' }
+          screen = false
         }
       }
       for (const filter of ['internal', 'out-of-memory', 'validation'] as const) device.pushErrorScope(filter)
@@ -505,8 +505,7 @@ export function createGpuSession(stablePreview?: LinearSurface, probe = false) {
         if ('close' in image) image.close()
         return { reason: 'device' }
       }
-      const backend = { adapter: name || 'WebGPU', intermediate: 'rgba16float + residual' }
-      return 'close' in image ? { bitmap: image, ...backend } : { image, ...backend }
+      return { image, adapter: name || 'WebGPU', intermediate: 'rgba16float + residual' }
     } catch {
       dispose()
       return { reason: 'device' }

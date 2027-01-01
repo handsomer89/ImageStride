@@ -78,13 +78,15 @@ export function prepareCopies(source: Project, library: Library, sources: string
   return withCopies(live.photos, sources, copies)
 }
 
-export function replay(photos: Photo[], actions: PhotoChange[], from: number, to: number) {
+export function replay(photos: Photo[], actions: PhotoChange[], from: number, to: number, selected: string[] = []) {
   let rows = photos
   let selection: string[] | undefined
+  const affected = new Set<string>()
   const direction = to < from ? -1 : 1
   for (let i = from; i !== to; i += direction) {
     const action = actions[direction < 0 ? i - 1 : i]
     if (!action) throw Error('历史位置无效')
+    for (const photo of action.after) affected.add(photo.id)
     if (action.copies) {
       const ids = action.after.map((q) => q.id)
       if (direction < 0) {
@@ -97,6 +99,14 @@ export function replay(photos: Photo[], actions: PhotoChange[], from: number, to
       }
     } else {
       const updates = new Map((direction < 0 ? action.before : action.after).map((q) => [q.id, q]))
+      // Follow only the final step. Renaming a secondary copy, like a batch,
+      // keeps the user's selection and any restored copy selection intact.
+      if (i + direction === to && updates.size === 1 && action.before[0].name === action.after[0].name) {
+        const id = action.after[0].id
+        const prior = selection ?? selected
+        if (prior[0] === id) selection = prior
+        else selection = prior.includes(id) ? [id, ...prior.filter(key => key !== id)] : [id]
+      }
       rows = rows.map((p) => {
         const q = updates.get(p.id)
         if (!q) return p
@@ -104,7 +114,7 @@ export function replay(photos: Photo[], actions: PhotoChange[], from: number, to
       })
     }
   }
-  return { photos: rows, selection }
+  return { photos: rows, selection, affected: affected.size }
 }
 export function cloneName(name: string, existing: Set<string>) {
   const { stem, extension: ext } = splitPhotoName(name)

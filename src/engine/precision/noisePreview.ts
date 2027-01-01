@@ -1,5 +1,5 @@
 import type { Edit } from '../../core/model.ts'
-import { denoiseKey, developDefaults, hasNoise, hasMicro } from '../develop/settings.ts'
+import { afterDetails, denoiseKey, hasDetails } from '../develop/settings.ts'
 import { developPrecision } from './noise.ts'
 import { networkInput, type NoiseLink } from './noiseNetwork.ts'
 import type { LinearSurface } from './surface.ts'
@@ -55,15 +55,14 @@ export function previewNoise(restored?: CachedNoise) {
     if (!d) return { input, edit }
     const base = input
     const { profile, recover, fbdd, model, ...filters } = d
-    if (hasNoise(d) || d.blotches || hasMicro(d)) {
+    if (hasDetails(d)) {
       const signature = JSON.stringify([key, fbdd, recover, filters])
       input = take(signature) ?? developPrecision(input, d)
       remember(signature, input)
     }
     // With room for one pass, retain the model output over a cheap filter.
     if (draft && key && key !== selected?.key) remember(key, base)
-    // Highlight compression and profiles stay downstream of denoising.
-    return { input, edit: { ...edit, develop: { ...developDefaults, profile, recover, fbdd, model } } }
+    return { input, edit: { ...edit, develop: afterDetails(d) } }
   }
   return Object.assign(prepare, {
     denoised: () => selected,

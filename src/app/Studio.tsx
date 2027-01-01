@@ -173,7 +173,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const { project, library, current, photos, selected, saved, history, say } = s
   const [gallery, setGallery] = useState(false)
   const [presetScopeEmpty, setPresetScopeEmpty] = useState(false)
-  const [resetFilter, resetFilmFilter] = useState(0)
+  const [filmReveal, revealFilm] = useState<{ all: boolean }>()
   const [panel, setPanel] = useState<Panel>('调色')
   const models = useModels()
   const [showGuard, requestGuard] = useState(false)
@@ -855,7 +855,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     if (comparison) setMode('single')
     setComparison(null)
     place(null)
-    s.jump(position)
+    if (s.jump(position)) revealFilm({ all: false })
   }
   function setEdit(e: Edit, title: string) {
     if (error) return say(tr('原片缺失'))
@@ -1831,7 +1831,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             <Filmstrip
               onGallery={() => switchGallery(!gallery)}
               onPresetScopeEmpty={quickLooks ? setPresetScopeEmpty : undefined}
-              resetFilter={resetFilter}
+              reveal={filmReveal}
               side={layout.film}
               collapsed={layout.filmCollapsed}
               onToggleCollapsed={ws.toggleFilm}
@@ -2066,7 +2066,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             const picks = new Set(ids)
             s.commit('收藏挑选结果', (p) => (picks.has(p.id) ? setFavorite(p, true) : p))
             s.all(ids)
-            resetFilmFilter((version) => version + 1)
+            revealFilm({ all: true })
             close()
             switchGallery(true)
             say(tr('已收藏 {0} 张照片', ids.length))

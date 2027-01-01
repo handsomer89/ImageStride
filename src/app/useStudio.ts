@@ -372,10 +372,18 @@ export function useStudio(initial: Library, persistent: boolean) {
     if (position < 0 || position > history.actions.length || position === history.position) return
     const live = activeProject(latest.current, project.id)
     if (!live) return
-    const result = replay(live.photos, history.actions, history.position, position)
-    update({ photos: result.photos, ...(result.selection ? { current: result.selection[0] } : {}) })
-    if (result.selection) setTargets(result.selection.slice(1))
+    const { photos, selection, affected } = replay(live.photos, history.actions, history.position, position, selected)
+    update({ photos, ...(selection ? { current: selection[0] } : {}) })
+    if (selection && selection !== selected) setTargets(selection.slice(1))
     setHistory((prev) => ({ ...prev, position }))
+    const undo = position < history.position
+    const verb = tr(undo ? '撤销' : '重做')
+    if (affected > 1) say(verb + ' · ' + tr('批量 {0} 张', affected))
+    else if (!selection) {
+      const action = history.actions[undo ? position : position - 1]
+      say([verb, tr(action.title), (undo ? action.before : action.after)[0].name].join(' · '))
+    }
+    return selection
   }
   function change(edit: Edit, title: string) {
     commit(title, (p) => (p.id === current.id ? { ...p, edit } : p))

@@ -79,6 +79,12 @@ export function mount(mode: 'raw' | 'cold' | 'png16' | 'png16-cold' | 'large' | 
   const proxy = document.createElement('canvas')
   proxy.width = 1024
   proxy.height = Math.round(proxy.width * height / width)
+  if (mode === 'raw') {
+    // At -1 EV no channel of the actual linear fixture can reach this green.
+    const ctx = proxy.getContext('2d')!
+    ctx.fillStyle = '#00ff80'
+    ctx.fillRect(0, 0, proxy.width, proxy.height)
+  }
   if (color) {
     // Alternating black/white columns, reduced before +1 EV, clip to white.
     const ctx = proxy.getContext('2d')!
@@ -96,9 +102,9 @@ export function mount(mode: 'raw' | 'cold' | 'png16' | 'png16-cold' | 'large' | 
   draw()
 }
 
-export function measure(tile: HTMLCanvasElement) {
+export function measure(tile: HTMLCanvasElement, width = tile.width) {
   const x = Number(tile.dataset.offsetX), y = Number(tile.dataset.offsetY)
-  const { width, height } = tile
+  const { height } = tile
   const data = tile.getContext('2d')!.getImageData(0, 0, width, height).data
   let error = 0
   for (let row = 0, i = 0; row < height; row++) {

@@ -28,9 +28,9 @@ test('虚拟副本与源文件相邻，跨历史跳转后导入的照片仍然�
   const start = withCopies([a, b], [b.id, a.id], [bb, aa])
   assert.deepEqual(start, [a, aa, b, bb])
   const rollback = replay([a, aa, b, enhanced, c], actions, 2, 0)
-  assert.deepEqual(rollback, { photos: [a, b, c], selection: ['a', 'b'] })
+  assert.deepEqual(rollback, { photos: [a, b, c], selection: ['a', 'b'], affected: 2 })
   const redo = replay(rollback.photos, actions, 0, 2)
-  assert.deepEqual(redo, { photos: [a, aa, b, enhanced, c], selection: ['bb', 'aa'] })
+  assert.deepEqual(redo, { photos: [a, aa, b, enhanced, c], selection: ['bb', 'aa'], affected: 2 })
   assert.deepEqual(replay(redo.photos, actions, 2, 1).photos, [a, aa, b, bb, c])
 })
 test('同名与副本的副本不会积累多层副本后缀', () => {
@@ -54,6 +54,35 @@ function project(photos: Photo[]): Project {
 function library(p: Project): Library {
   return { projects: [p], active: p.id, presets: [] }
 }
+
+test('跨照片撤销和重做定位实际改动，已选中的照片保留多选范围', () => {
+  const a = photo('a'), edited = photo('a', 1), b = photo('b'), c = photo('c')
+  const actions = [{ title: '曝光', before: [a], after: [edited] }]
+  const undo = replay([edited, b, c], actions, 1, 0, ['b', 'c'])
+  assert.deepEqual(undo, { photos: [a, b, c], selection: ['a'], affected: 1 })
+  const redo = replay(undo.photos, actions, 0, 1, ['b', 'a', 'c'])
+  assert.deepEqual(redo, { photos: [edited, b, c], selection: ['a', 'b', 'c'], affected: 1 })
+  const selected = ['a', 'c']
+  assert.equal(replay(redo.photos, actions, 1, 0, selected).selection, selected)
+})
+
+test('多步跳转以最后回放的操作定位，批量不改选择并按照片去重计数', () => {
+  const a = photo('a'), b = photo('b'), c = photo('c')
+  const first = photo('a', 1), second = photo('b', 2)
+  const both = [photo('a', 3), photo('b', 3)]
+  const actions = [
+    { title: '曝光', before: [a], after: [first] },
+    { title: '曝光', before: [b], after: [second] },
+    { title: '同步', before: [first, second], after: both },
+  ]
+  const selection = ['c', 'a']
+  const batch = replay([a, b, c], actions, 0, 3, selection)
+  assert.deepEqual(batch, { photos: [...both, c], selection: undefined, affected: 2 })
+  const back = replay(batch.photos, actions, 3, 1, selection)
+  assert.deepEqual(back, { photos: [first, b, c], selection: ['b'], affected: 2 })
+  assert.deepEqual(replay([a, b, c], actions, 0, 2, selection).selection, ['b'])
+  assert.equal(replay(batch.photos, actions, 3, 2, selection).selection, undefined)
+})
 
 test('批量取消收藏时只记录变更的照片，撤销和重做能还原收藏状态与导出记录', () => {
   const old = { ...photo('1'), favorite: true, exported: true, label: '紫' }

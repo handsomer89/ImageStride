@@ -7,13 +7,14 @@ import type { Edit } from '../../core/model.ts'
 import { fromPrecisionSource, type PrecisionSource, type LinearSurface, type Rgb16 } from './surface.ts'
 import { renderPrecision } from './pipeline.ts'
 import { prepareGrade } from './cpu.ts'
-import { createGpuSession, gpuSupports, type GpuSession } from './webgpu.ts'
+import { createGpuSession, type GpuSession } from './webgpu.ts'
 import type { GpuBlock } from './gpuBudget.ts'
 import { displayBitmap, displayCanvas } from './display.ts'
 import { embedJpegSrgb, encodeRgb16 } from './encode.ts'
 
 export type Job = {
   domain?: LinearSurface['domain']
+  prepared?: boolean
   source: PrecisionSource
   edit: Edit
   width: number
@@ -24,7 +25,7 @@ export type Job = {
   blocked?: GpuBlock
   probe?: boolean
   returnInput?: boolean
-  saveNoise?: boolean
+  save?: 'noise' | 'grade'
   background?: Blob
   noise?: NoiseLink
 }
@@ -38,7 +39,7 @@ let jpeg: OffscreenCanvas | undefined
 let session: GpuSession | undefined
 let revoked = false
 let cancelled = false
-async function prepare({ source, domain, edit, width, height, maxEdge, hardware, background, noise, saveNoise, blocked, probe, present }: Job) {
+async function prepare({ source, domain, prepared, edit, width, height, maxEdge, hardware, background, noise, save, blocked, probe, present }: Job) {
   const input = fromPrecisionSource(source)
   if (input.width !== width || input.height !== height) throw Error('原片尺寸已变化')
   if (domain) {
@@ -49,23 +50,18 @@ async function prepare({ source, domain, edit, width, height, maxEdge, hardware,
   const parallel = import.meta.env.MODE === 'desktop' && typeof Worker === 'function'
     ? await parallelDevelop(ready.input, ready.edit, navigator.hardwareConcurrency, () => new TileWorker())
     : undefined
-  // A stack with classical detail is always graded on CPU. Keep that
-  // choice even after the parallel pass has consumed the filter settings.
-  const next = parallel ?? (hardware && !blocked ? prepareGrade(ready) : ready)
-  const supported = !parallel && gpuSupports(next.edit, next.input)
+  const next = prepared ? ready : prepareGrade(parallel ?? ready)
   const { image, backend } = await withBackgroundMaster(next.edit.background, background, async () => {
     if (cancelled) throw Error('已取消')
-    const gpu = hardware && supported && !blocked && !revoked
+    const gpu = hardware && !blocked && !revoked
     if (gpu) session ??= createGpuSession(domain ? next.input : undefined, probe)
     if (gpu && present) session?.selectPreview(next.input)
-    const screen = gpu && present && session?.displayReady() ? await session.run(next.input, next.edit, 0, false, true) : undefined
-    if (revoked && screen && 'bitmap' in screen) screen.bitmap.close()
-    const result = !revoked && screen && 'bitmap' in screen
-      ? { image: screen.bitmap, backend: { kind: 'webgpu' as const, adapter: screen.adapter, intermediate: screen.intermediate } }
-      : await renderPrecision(next.input, next.edit, maxEdge, gpu && !revoked, session)
+    const result = await renderPrecision(next.input, next.edit, maxEdge, gpu, session, {
+      direct: !!present, permitted: () => !revoked,
+    })
     // Retouch can temporarily run on CPU. Release the tiles, but keep the
     // compiled reader for the next compatible edit (including a reset).
-    if (domain && hardware && !blocked && (!gpu || result.backend.kind === 'webgpu')) {
+    if (domain && gpu && (result.backend.kind === 'webgpu' || result.backend.reason === 'effects')) {
       session?.releaseTiles()
       session?.releaseDisplay()
       if (present) session?.prepareDisplay()
@@ -76,16 +72,14 @@ async function prepare({ source, domain, edit, width, height, maxEdge, hardware,
     return result
   })
   if (cancelled) throw Error('已取消')
-  if (hardware && backend.kind === 'cpu') {
-    if (!supported) backend.reason = 'effects'
-    else if (revoked || blocked) backend.reason = blocked ?? 'memory'
-  }
+  if (hardware && backend.kind === 'cpu' && (revoked || blocked)) backend.reason = blocked ?? 'memory'
   output = image
-  // networkInput creates a new packed array only after all model windows
-  // have succeeded. Downstream passes read it and write separate surfaces.
-  const denoised = saveNoise && noise && edit.develop?.neural && ready.input !== input
-    ? ready.input.data : undefined
-  return { result: { width: output.width, height: output.height, backend }, denoised }
+  const base = save === 'noise' ? ready.input : next.input
+  const data = base.data.buffer as ArrayBuffer
+  const pixels: PrecisionSource | undefined = !save ? undefined : base.transfer === 'srgb'
+    ? { width: base.width, height: base.height, data, transfer: 'srgb' }
+    : { ...source, data }
+  return { result: { width: output.width, height: output.height, backend }, prepared: pixels }
 }
 
 async function compress({ format, quality }: Compression) {
@@ -118,10 +112,11 @@ self.onmessage = async ({ data }: { data: Job | LayerPatch | Compression | Displ
       if (data.discard) output = undefined
       self.postMessage({ result }, { transfer: [result] })
     } else if ('source' in data) {
-      const { result, denoised } = await prepare(data)
-      const transfer: Transferable[] = original ? [original.data] : []
-      if (denoised) transfer.push(denoised.buffer)
-      self.postMessage({ result, original, denoised }, { transfer })
+      // A foreground loan returns the unchanged sensor. An automatic view
+      // can retain one completed pass from its private copy instead.
+      const { result, prepared } = await prepare(data)
+      const pixels = original ?? prepared
+      self.postMessage({ result, original, prepared }, { transfer: pixels ? [pixels.data] : [] })
     } else self.postMessage({ result: await compress(data) })
   } catch (error) {
     // Do not leak backend messages, paths or untranslated browser diagnostics.

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { setImmediate } from 'node:timers/promises'
 import test from 'node:test'
 import { compileFunction } from 'node:vm'
+import { sendJob } from '../../src/engine/precision/sendJob.ts'
 import ts from 'typescript'
 import { blank, type Edit, type Photo } from '../../src/core/model.ts'
 import { portraitEdge } from '../../src/engine/analysisSize.ts'
@@ -11,7 +12,8 @@ import { effectBudget, precisionBytes } from '../../src/engine/previewMemory.ts'
 import { GpuBudget, tileBytes } from '../../src/engine/precision/gpuBudget.ts'
 import { RecentPhotos, recentPhotoBudget } from '../../src/engine/precision/recent.ts'
 import { sameEdit } from '../../src/core/equality.ts'
-import { denoiseKey, developDefaults } from '../../src/engine/develop/settings.ts'
+import { decodeVariant, denoiseKey, developDefaults } from '../../src/engine/develop/settings.ts'
+import { rememberLinearNoise } from '../../src/engine/develop/reference.ts'
 
 function loadWorkspace(inputs: object) {
   const source = new URL('../../src/engine/precision/workspace.ts', import.meta.url)
@@ -20,7 +22,7 @@ function loadWorkspace(inputs: object) {
   })
   const api = {} as typeof import('../../src/engine/precision/workspace.ts')
   const globals = { window: globalThis, document: { createElement: () => ({ getContext: () => ({ drawImage() {} }) }) } }
-  compileFunction(outputText, ['require', 'exports'], { contextExtensions: [globals] })(() => ({ ...inputs, GpuBudget, tileBytes, blank, precisionBytes, portraitEdge }), api)
+  compileFunction(outputText, ['require', 'exports'], { contextExtensions: [globals] })(() => ({ ...inputs, GpuBudget, tileBytes, blank, precisionBytes, portraitEdge, sendJob }), api)
   return api
 }
 
@@ -34,11 +36,13 @@ test('同一稳定网格撤销重做直接复用画布，草稿、不同设备�
   let reads = 0, parked = 0, trimmed = 0, edge = 0, deny = false
   class Worker {
     onmessage!: (event: object) => void
-    postMessage(job: { source?: object; edge?: number; edit?: Edit; base?: boolean; draft?: boolean }) {
+    postMessage(job: { source?: object; edge?: number; edit?: Edit; base?: boolean; draft?: boolean; park?: boolean }) {
       if (job.source) {
         assert.equal(job.source, sensor)
         edge = job.edge!
-        this.onmessage({ data: { original: sensor } })
+        this.onmessage({ data: { original: sensor, width: edge, height: 1000, noise: { y: 0, color: 0 } } })
+      } else if (job.park) {
+        this.onmessage({ data: { stable: { width: edge, height: 1000, data: new Uint16Array(3) } } })
       } else if (job.edit) {
         rendered.push(job.edit.values.exposure)
         const bitmap = { width: job.draft && !complete ? 512 : edge, height: 1000, close() {} }
@@ -48,7 +52,7 @@ test('同一稳定网格撤销重做直接复用画布，草稿、不同设备�
     terminate() {}
   }
   const api = loadWorkspace({
-    default: Worker, RecentPhotos, recentPhotoBudget, sameEdit, denoiseKey, effectBudget,
+    default: Worker, RecentPhotos, recentPhotoBudget, sameEdit, denoiseKey, effectBudget, decodeVariant, rememberLinearNoise,
     desktop: { compact: true, memoryProfile: 'auto' },
     sourceKey: () => 'raw', revisionOf: async () => 'r', connectNoise: () => undefined,
     fullSize: { run: (_: unknown, task: () => unknown) => task() },
@@ -142,13 +146,21 @@ test('同一稳定网格撤销重做直接复用画布，草稿、不同设备�
     latest.values.exposure = 1.5
     await show(latest)
     assert.equal(rendered.at(-1), 1.5, '过时草稿丢弃后使用最后的设置')
+    const previous = await show(a)
+    const current = await show(c)
+    const turns = rendered.length
+    ws.dispose(history)
+    ws = open()
+    assert.equal(await show(a), previous, '切走后直接撤销可取回同一工作图的上一步')
+    assert.equal(await show(c), current)
+    assert.equal(rendered.length, turns, '切回后撤销、重做不再启动显影')
     ws.dispose()
     assert.equal(parked, 0)
 
     // A returning view keeps its working grid even if the display demand changed.
-    const park = () => history.store('raw', { revision: 'r', source: sensor, display: { edge: 2048, bytes: 6,
+    const park = () => history.store('raw', { revision: 'r', source: sensor, display: { bytes: 6,
       frame: { edit: a, processed: first, original: first, draft: false, hardware: false },
-      proxy: { ready: Promise.resolve({ stable: { data: new Uint16Array(3) } }) } } }, 6)
+      proxy: { ready: Promise.resolve({ stable: { width: 1, height: 1, data: new Uint16Array(3) } }) } } }, 6)
     const spare = rasters.spare(memory)
     park()
     ws = open()
@@ -272,7 +284,7 @@ test('高精度降噪撤回时取消过期任务，超时后同一工作区可�
       }
       const reply = (data: object) => this.onmessage!({ data })
       if (data.edit) jobs.push({ edit: data.edit, reply })
-      else reply({})
+      else reply({ width: 64, height: 32 })
     }
     terminate() { terminated++ }
   }

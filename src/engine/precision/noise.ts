@@ -2,7 +2,7 @@ import { estimateNoise } from '../develop/meter.ts'
 import { noiseWindows } from '../develop/reference.ts'
 import { blotchRadius, blotchesInto } from '../develop/chroma.ts'
 import { microInto, noiseInto } from '../develop/noise.ts'
-import { hasNoise, hasMicro, noiseParams, developPad, type DevelopSettings } from '../develop/settings.ts'
+import { hasDetails, hasNoise, hasMicro, noiseParams, developPad, type DevelopSettings } from '../develop/settings.ts'
 import { detailTile, type DetailTile } from './detailSimd.ts'
 import type { LinearSurface } from './surface.ts'
 import { code16, display16 } from '../../../desktop/ai/denoise/transfer.mjs'
@@ -23,7 +23,7 @@ export function developMargin(v: DevelopSettings) {
 export function developPrecision(
   input: LinearSurface, v?: DevelopSettings, tileSize = developBlock, borrowedTile?: TileScratch,
 ): LinearSurface {
-  if (!v || !(hasNoise(v) || hasMicro(v) || v.blotches)) return input
+  if (!v || !hasDetails(v)) return input
   if (!Number.isSafeInteger(tileSize) || tileSize < 1 || tileSize > 1024)
     throw RangeError('Invalid develop tile size')
   const { width, height, data, transfer } = input

@@ -4,7 +4,7 @@ import type { NoiseLink } from './noiseNetwork.ts'
 import { blank, type Edit } from '../../core/model.ts'
 import { checkSurface, fromPrecisionSource, type LinearSurface, type PrecisionSource } from './surface.ts'
 import { makeProxy } from './proxy.ts'
-import { prepareGrade, type SkinCache, type ManualWarpCache } from './cpu.ts'
+import { prepareGrade, renderCpu, type SkinCache, type ManualWarpCache } from './cpu.ts'
 import { manualLiquifyPreview } from '../liquifyPreview.ts'
 import { renderPrecision } from './pipeline.ts'
 import { displayBitmap } from './display.ts'
@@ -58,12 +58,6 @@ function trimEffects(reserve = 0) {
   manual.limit = Math.max(0, budget - used - prepareNoise.bytes())
   return used + warpBytes + prepareNoise.bytes() + gpu
 }
-function load({ source, width, height, edge, retain }: Init) {
-  const input = fromPrecisionSource(source)
-  if (input.width !== width || input.height !== height) throw Error('原片尺寸已变化')
-  setGrid(makeProxy(input, edge))
-  return { original: retain ? source : undefined, noise: measureLinearNoise(input) }
-}
 
 self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
   // A pressure notification has no reply and cannot resolve an active job.
@@ -74,41 +68,34 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     trimEffects()
     return
   }
-  if ('cancel' in data) {
-    resetGpu()
-    return
-  }
+  if ('cancel' in data) return resetGpu()
   let original: ImageBitmap | undefined
   try {
-    // Return ownership of the stable RGB16 source before the workspace
-    // terminates this worker. No device or temporary pass survives parking.
-    if ('park' in data) {
+    if (!('edit' in data)) {
       resetGpu()
-      const denoised = prepareNoise.denoised()
-      prepareNoise = previewNoise()
-      skin.last = undefined
-      manual.entry = undefined
-      const transfer: Transferable[] = [stable.data.buffer]
-      if (denoised) transfer.push(denoised.input.data.buffer)
-      self.postMessage({ stable, denoised } satisfies SavedPixels, { transfer })
-      return
-    }
-    // The next edit follows on this same message queue and owns the reply.
-    if ('resume' in data) {
-      resetGpu()
-      manual.entry = undefined
-      checkSurface(data.resume.stable)
-      setGrid(data.resume.stable)
-      prepareNoise = previewNoise(data.resume.denoised)
+      skin.last = manual.entry = undefined
+      // Transfer only the stable grid and the selected denoise result.
+      if ('park' in data) {
+        const denoised = prepareNoise.denoised()
+        const transfer: Transferable[] = [stable.data.buffer]
+        if (denoised) transfer.push(denoised.input.data.buffer)
+        self.postMessage({ stable, denoised } satisfies SavedPixels, { transfer })
+        return
+      }
+      if ('source' in data) {
+        const { source, width, height, edge, retain } = data
+        const input = fromPrecisionSource(source)
+        if (input.width !== width || input.height !== height) throw Error('原片尺寸已变化')
+        prepareNoise = previewNoise()
+        setGrid(makeProxy(input, edge))
+        self.postMessage({ original: retain ? source : undefined, noise: measureLinearNoise(input), width: stable.width, height: stable.height },
+          { transfer: retain ? [source.data] : [] })
+      } else {
+        checkSurface(data.resume.stable)
+        prepareNoise = previewNoise(data.resume.denoised)
+        setGrid(data.resume.stable)
+      }
       trimEffects()
-      return
-    }
-    if ('source' in data) {
-      resetGpu()
-      manual.entry = undefined
-      trimEffects()
-      const { original, noise } = load(data)
-      self.postMessage({ original, noise }, { transfer: original ? [original.data] : [] })
       return
     }
     const { edit, draft, base, hardware, blocked } = data
@@ -119,9 +106,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     // Viewer applies the crop in display coordinates. The actual output
     // renderer crops once, after all edits in the full oriented domain.
     const { rotation, mirror } = edit
-    original = base ? displayBitmap((await renderPrecision(
-      stable, { ...blank(), rotation, mirror }, 0, false,
-    )).image) : undefined
+    if (base) original = displayBitmap(renderCpu(stable, { ...blank(), rotation, mirror }, 0))
     const developed = await prepareNoise(stable, edit, hardware, draft, data.noise)
     const cache = (effects ?? 0) >= stable.data.byteLength ? skin : undefined
     const ready = permitted() ? prepareGrade(developed, cache) : developed
@@ -134,25 +119,16 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
       session ??= createGpuSession(stable, data.probe)
       session.selectPreview(ready.input)
     }
-    const present = gpu && canDisplay()
-    const direct = present && session?.displayReady()
+    const direct = gpu && canDisplay() && session?.displayReady()
     if (!direct) session?.releaseDisplay()
     trimEffects(gpu ? tile + (direct ? screen : 0) : 0)
-    const target = direct ? await session!.run(ready.input, grade, 0, false, true) : undefined
-    if (target && 'bitmap' in target && !permitted()) target.bitmap.close()
-    if (target && ('reason' in target || !canDisplay())) session?.releaseDisplay()
-    const cpu = () => renderPrecision(ready.input, grade, 0, false, undefined,
-      ready === developed ? cache : undefined, manual)
-    let result = target && 'bitmap' in target && permitted()
-      ? { image: target.bitmap, backend: { kind: 'webgpu' as const, adapter: target.adapter, intermediate: target.intermediate } }
-      : gpu && session && permitted() && (!target || ('reason' in target && target.reason === 'limits'))
-        ? await renderPrecision(ready.input, grade, 0, true, session) : await cpu()
-    if (result.backend.kind === 'webgpu' && !permitted()) result = await cpu()
-    const { image, backend } = result
+    const { image, backend } = await renderPrecision(ready.input, grade, 0, gpu, session, {
+      direct: !!direct, permitted, skin: ready === developed ? cache : undefined, manual,
+    })
+    if (direct && !canDisplay()) session?.releaseDisplay()
     if (backend.kind === 'cpu' && hardware) {
       if (!supported) backend.reason = 'effects'
       else if (!permitted()) backend.reason = blocked ?? 'memory'
-      else if (target && 'reason' in target) backend.reason = target.reason
       if (effects !== undefined && (backend.reason === 'device' || backend.reason === 'unavailable')) resetGpu()
     }
     const edited = 'close' in image ? image : displayBitmap(image)

@@ -5,7 +5,7 @@ import { rasters } from '../../engine/rasterBudget'
 import type { Crop, Edit } from '../../core/model'
 import { windowSampler } from '../../engine/portrait/shapeWindow'
 import { clearFrame } from './inspectionQueue'
-import type { OriginalWindow, PixelWindow } from './pixelWindow'
+import { detailPlacement, type OriginalWindow, type PixelWindow } from './pixelWindow'
 
 type Props = {
   source: HTMLCanvasElement | ImageBitmap
@@ -14,7 +14,7 @@ type Props = {
   dpr: number
   original?: OriginalWindow
   patch?: Crop
-  detail?: { width: number; height: number; region: Crop }
+  detail?: { width: number; height: number; region: Crop; working?: HTMLCanvasElement; crop: Crop }
 }
 
 // The export surface stays detached. Drawing only the visible rectangle avoids
@@ -23,6 +23,7 @@ export default function PixelTile({ source, shape, tile, dpr, original, patch, d
   const node = useRef<HTMLCanvasElement>(null)
   const { x, y, w, h, imageWidth, imageHeight } = tile
   const region = detail?.region
+  const working = detail?.working
   const [a, b, c, d, e, f] = original?.transform ?? [1, 0, 0, 1, 0, 0]
   useLayoutEffect(() => {
     const surface = node.current!
@@ -46,7 +47,14 @@ export default function PixelTile({ source, shape, tile, dpr, original, patch, d
       if (patch) ctx.drawImage(source, patch.x, patch.y, patch.w, patch.h)
       else ctx.drawImage(source, 0, 0)
     } else if (detail && region) {
-      const sx = imageWidth / detail.width, sy = imageHeight / detail.height
+      const { sx, sy, covered } = detailPlacement(tile, region, detail.width, detail.height)
+      if (working && !covered) {
+        const { x: u, y: v, w: cw, h: ch } = detail.crop
+        ctx.imageSmoothingEnabled = true
+        ctx.drawImage(working, u * working.width, v * working.height, cw * working.width, ch * working.height,
+          -x, -y, imageWidth, imageHeight)
+        ctx.globalCompositeOperation = 'source-over'
+      }
       ctx.imageSmoothingEnabled = sx < 1 || sy < 1
       ctx.setTransform(sx, 0, 0, sy, -x, -y)
       ctx.drawImage(source, region.x, region.y)
@@ -100,7 +108,8 @@ export default function PixelTile({ source, shape, tile, dpr, original, patch, d
         release()
       }
     }
-  }, [source, sculpt, guard, x, y, w, h, imageWidth, imageHeight, patch, region, detail?.width, detail?.height, a, b, c, d, e, f])
+  }, [source, sculpt, guard, x, y, w, h, imageWidth, imageHeight, patch, region, detail?.width, detail?.height,
+    working, detail?.crop, a, b, c, d, e, f])
   useLayoutEffect(() => {
     if (shape) paint.current?.(shape)
   }, [source, shape, x, y, w, h, imageWidth, imageHeight])

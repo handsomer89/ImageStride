@@ -1,6 +1,7 @@
 import { sameEdit } from '../../core/equality.ts'
 import { blank, type Edit } from '../../core/model.ts'
 import { validProfile } from '../develop/profile.ts'
+import { afterDetails, hasDetails } from '../develop/settings.ts'
 import { replaySpot } from '../healing/spot.ts'
 import { validHealing } from '../healing/stroke.ts'
 import { replayStroke } from '../healing/replay.ts'
@@ -79,39 +80,53 @@ export type ManualWarpCache = { limit: number; entry?: {
   warps: Warp[]
 } }
 
-// The workspace, inspection and export share this split. After skin work
-// the remaining grade is eligible for the regular GPU pipeline.
-export function prepareGrade(frame: { input: LinearSurface; edit: Edit }, skin?: SkinCache) {
-  const { input, edit } = frame
-  if (!needsSkin(edit) || hasShape(edit) || needsFabric(edit) || hasScene(edit) || unsupportedEdit(edit, false)) return frame
-  const developed = developPrecision(input, edit.develop)
-  if (edit.individuals.length) return prepareSkin(developed, edit, skin)
-  // The frame-wide sliders operate on the repaired image. A change to
-  // those sliders alone can reuse the same oriented RGB16 plate.
-  const { smooth = 0, even = 0, brighten = 0 } = edit.values
-  const values = { ...edit.values, smooth: 0, even: 0, brighten: 0 }
-  const ready = prepareSkin(developed, { ...edit, values }, skin)
-  Object.assign(ready.edit.values, { smooth, even, brighten })
-  return ready
+// Keep the dependency list and the remaining edit together. Only protected
+// RAW consumes white balance and hard exposure before retouching.
+function skinPass(edit: Edit, protect: boolean, deferGlobal = false) {
+  const { temp = 0, tint = 0, exposure = 0 } = edit.values
+  const gains = protect && { temp, tint, exposure: edit.softExposure ? 0 : exposure }
+  const cleared = { ...edit.values, smooth: 0, even: 0, brighten: 0 }
+  const base = deferGlobal ? { ...edit, values: cleared } : edit
+  const { smooth, even, brighten } = base.values
+  const params = [edit.rotation, edit.mirror, edit.develop, skinParams(edit.portrait), edit.individuals,
+    edit.repair, edit.complexion, smooth, even, brighten, gains]
+  const values = deferGlobal ? { ...edit.values } : cleared
+  if (protect) Object.assign(values, { temp: 0, tint: 0, exposure: edit.softExposure ? exposure : 0 })
+  const grade = { ...edit, values, rotation: 0, mirror: false, develop: undefined,
+    face: null, individuals: [], portrait: undefined, repair: undefined, complexion: undefined,
+    guard: undefined, guardPaused: undefined }
+  return { base, params, gains, grade }
 }
 
-// Retouch runs on the oriented RGB16 plate after RAW development and before
-// grading. Both the preview and the output renderer use this exact stage.
+// A native window can reuse this one RGB16 result across downstream edits.
+// The same split is used on a cache miss, in the workspace and for export.
+export function gradePlan(edit: Edit, protect: boolean) {
+  if (needsSkin(edit) && !hasShape(edit) && !needsFabric(edit) && !hasScene(edit) && !unsupportedEdit(edit, false))
+    return skinPass(edit, protect, !edit.individuals.length)
+  const d = edit.develop
+  if (!d || !hasDetails(d)) return { grade: edit }
+  return { params: [d], grade: { ...edit, develop: afterDetails(d) } }
+}
+
+export function prepareGrade(frame: { input: LinearSurface; edit: Edit }, skin?: SkinCache) {
+  const plan = gradePlan(frame.edit, needsShoulder(frame.input))
+  const input = developPrecision(frame.input, frame.edit.develop)
+  if ('base' in plan) return applySkin(input, plan, skin)
+  return input === frame.input ? frame : { input, edit: plan.grade }
+}
+
 export function prepareSkin(source: LinearSurface, edit: Edit, skin?: SkinCache) {
+  return applySkin(source, skinPass(edit, needsShoulder(source)), skin)
+}
+
+function applySkin(source: LinearSurface, { base: edit, params, gains, grade }: ReturnType<typeof skinPass>, skin?: SkinCache) {
   const { fullWidth, fullHeight } = outputGeometry(source, edit, 0)
-  const protectedRaw = needsShoulder(source)
-  const { smooth, even, brighten, temp = 0, tint = 0, exposure = 0 } = edit.values
-  const params = [edit.rotation, edit.mirror, edit.develop, skin && skinParams(edit.portrait), edit.individuals,
-    edit.repair, edit.complexion, smooth, even, brighten,
-    ...(protectedRaw ? [temp, tint, edit.softExposure ? 0 : exposure] : [])]
   const last = skin?.last
   let input = source
   if (last && last.source.deref() === source && sameEdit(last.params, params)) {
     input = last.result
   } else {
     if (skin) skin.last = undefined
-    // Protected RAW applies WB and hard EV before compressing highlights.
-    const gains = protectedRaw && { temp, tint, exposure: edit.softExposure ? 0 : exposure }
     const read = colorPipeline(source, {
       ...blank(), develop: edit.develop, softExposure: false, values: { ...defaults, ...gains },
     }, fullWidth, fullHeight, edit.rotation || edit.mirror ? undefined :
@@ -131,11 +146,7 @@ export function prepareSkin(source: LinearSurface, edit: Edit, skin?: SkinCache)
     skin16(input, edit)
     if (skin) skin.last = { source: new WeakRef(source), params, result: input }
   }
-  const values = { ...edit.values, smooth: 0, even: 0, brighten: 0 }
-  if (protectedRaw) Object.assign(values, { temp: 0, tint: 0, exposure: edit.softExposure ? exposure : 0 })
-  return { input, edit: { ...edit, values, rotation: 0, mirror: false, develop: undefined,
-    face: null, individuals: [], portrait: undefined, repair: undefined, complexion: undefined,
-    guard: undefined, guardPaused: undefined } }
+  return { input, edit: grade }
 }
 
 export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, tileRows = 64, skin?: SkinCache, manual?: ManualWarpCache): Rgb16 {

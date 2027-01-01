@@ -7,7 +7,9 @@ import { blank, type Photo } from '../../src/core/model.ts'
 import { decodeVariant, developDefaults } from '../../src/engine/develop/settings.ts'
 import { nativeWindow } from '../../src/engine/nativeWindow.ts'
 import { sameEdit } from '../../src/core/equality.ts'
-import { DetailNoise } from '../../src/engine/precision/detailNoise.ts'
+import { gradePlan, prepareGrade, renderCpu } from '../../src/engine/precision/cpu.ts'
+import { fromPrecisionSource, type LinearSurface } from '../../src/engine/precision/surface.ts'
+import { PreparedPixels } from '../../src/engine/precision/preparedPixels.ts'
 import { previewInput } from '../../src/engine/precision/previewInput.ts'
 import { FullSizeJobs } from '../../src/engine/fullSize.ts'
 import { RasterBudget } from '../../src/engine/rasterBudget.ts'
@@ -99,7 +101,7 @@ for (const kind of ['raw', 'srgb'] as const) test(kind + ' 原寸读取先验证
   const api = {} as typeof import('../../src/engine/precision/input.ts')
   const fullSize = new FullSizeJobs()
   let restored: unknown
-  const deps = { desktop: device(), decodeVariant, sameEdit, previewInput, DetailNoise, fullSize, rasters: new RasterBudget(),
+  const deps = { desktop: device(), decodeVariant, sameEdit, previewInput, PreparedPixels, gradePlan, fullSize, rasters: new RasterBudget(),
     loadFile() { return new Blob() }, decodePhoto() { return restored } }
   let revision = 'initial'
   const calls: string[] = []
@@ -122,28 +124,64 @@ for (const kind of ['raw', 'srgb'] as const) test(kind + ' 原寸读取先验证
     const area = { x: 67, y: 32, w: 352, h: 320 }
     const start = (area.y * photo.width + area.x) * 3
     data.set([1, 257, 65534], start)
-    const source = { width: photo.width, height: photo.height, data: data.buffer, transfer: kind === 'srgb' ? 'srgb' : 'linear', stride: photo.width * 6 }
+    const source = { width: photo.width, height: photo.height, data: data.buffer, transfer: kind === 'srgb' ? 'srgb' : 'linear', variant: { recover: false }, stride: photo.width * 6 }
     const warm = api.rememberSource(photo, source as import('../../src/engine/precision/surface.ts').PrecisionSource, revision)
-    const buffer = new api.WindowInput()
-    const read = (photo: Photo, rect = area, refill = true) =>
-      api.openInput(photo, controller.signal, { area: rect, refill, region: buffer })
+    const read = (p: Photo, rect = area, refill = true) =>
+      api.openInput(p, controller.signal, { patch: nativeWindow(p, rect), refill, cache: true })
     const first = await read(photo)
     const region = first.source
     assert.equal(region.transfer, source.transfer)
     assert.equal(region.data.byteLength, area.w * area.h * 6)
     assert.deepEqual([...new Uint16Array(region.data, 0, 3)], [1, 257, 65534])
     assert.ok(api.hasResident(photo))
-    first.restore!(region)
-    const second = await read(photo, { ...area })
-    assert.equal(second.source, region, '同一块原始像素由线程归还后继续使用')
-    second.restore!(second.source)
-    const shifted = await read(photo, { ...area, x: area.x + 1 })
-    assert.notEqual(shifted.source, region)
-    assert.equal(new Uint16Array(shifted.source.data)[0], 0)
-    shifted.restore!(shifted.source)
-    buffer.clear()
-    assert.notEqual((await read(photo, { ...area, x: area.x + 1 })).source, shifted.source)
-    first.restore!(region)
+    assert.equal(first.save, undefined, '原始像素已经驻留，不重复缓存')
+    assert.equal(first.restore, undefined, '局部读取不能归还完整底片')
+
+    const detail = { ...photo, edit: { ...photo.edit, develop: { ...developDefaults, clarity: 30 } } }
+    const next = await api.openInput(detail, controller.signal, { cache: true })
+    assert.equal(next.grade, undefined)
+    new Uint16Array(next.source.data)[start] = 12345
+    next.save!(next.source)
+    const changed = { ...detail, edit: { ...detail.edit, values: { ...detail.edit.values, exposure: .32 } } }
+    const adjusted = await read(changed)
+    assert.equal(adjusted.grade?.values.exposure, .32)
+    assert.equal(adjusted.grade?.develop?.clarity, 0)
+    const p = nativeWindow(changed, area).input
+    const index = ((area.y - p.y) * p.w + area.x - p.x) * 3
+    assert.equal(new Uint16Array(adjusted.source.data)[index], 12345, '从适屏校色留下的底图取出高清视窗')
+    const shifted = await read(detail, { ...area, x: area.x + 1 })
+    assert.equal(new Uint16Array(shifted.source.data)[index - 3], 12345)
+    assert.equal(shifted.save, undefined, '取出另一块区域不能替换已有整图')
+    const reset = await read(photo)
+    assert.equal(reset.grade, undefined)
+    assert.equal(new Uint16Array(reset.source.data)[0], 1, '归零后取原始底片的值')
+    const local = await read(detail)
+    local.save!(local.source)
+    assert.ok((await read(changed)).grade)
+    assert.equal((await read(changed, { ...area, x: area.x + 1 })).grade, undefined, '部分覆盖不能命中')
+    // Exercise a real oriented full-frame result, not a synthetic cache key.
+    const edit = { ...blank(), rotation: 1, mirror: true, crop: { x: .123, y: .173, w: .72, h: .78 } }
+    Object.assign(edit.values, { smooth: 42, brighten: 27 })
+    const pixels = Uint16Array.from({ length: data.length }, (_, i) => 24500 + i * 317)
+    const original: LinearSurface = { width: photo.width, height: photo.height, data: pixels,
+      transfer: kind === 'srgb' ? 'srgb' : undefined, scale: 1 }
+    const saved = await api.openInput({ ...photo, edit }, controller.signal, { cache: true })
+    const { input } = prepareGrade({ input: original, edit })
+    saved.save!({ width: input.width, height: input.height, transfer: 'srgb', data: input.data.buffer as ArrayBuffer })
+    const target = { ...photo, edit: { ...edit, values: { ...edit.values, exposure: .6, contrast: 12 } } }
+    const reference = renderCpu(original, target.edit, 0)
+    const view = { x: 86, y: 91, w: 132, h: 221 }
+    const patch = nativeWindow(target, view)
+    const window = await api.openInput({ ...target, edit: { ...target.edit, crop: patch.crop } },
+      controller.signal, { patch, cache: true })
+    assert.ok(window.grade)
+    assert.equal(window.grade.rotation, 0)
+    const tile = renderCpu({ ...fromPrecisionSource(window.source), domain: patch.domain }, window.grade, 0)
+    for (let y = 0; y < view.h; y++) {
+      const start = 3 * (reference.width * (view.y + y) + view.x)
+      assert.deepEqual(tile.data.subarray(y * view.w * 3, (y + 1) * view.w * 3),
+        reference.data.subarray(start, start + view.w * 3))
+    }
     revision = 'changed'
     await assert.rejects(read(photo), /当前资源不足/)
     assert.equal(api.hasResident(photo), false)

@@ -96,11 +96,15 @@ export function validDevelop(input: unknown): input is DevelopSettings {
 export const hasNoise = (a: DevelopSettings) => !!(a.luminance || a.colorNoise)
 export const hasMicro = (a: DevelopSettings) =>
   !!(a.amount || a.brightDetail || a.texture || a.clarity || a.dehaze)
+export const hasDetails = (a: DevelopSettings) => !!(hasNoise(a) || a.blotches || hasMicro(a))
+
+// Spatial filters have been applied to the RGB16 pixels. The profile and
+// highlight roll-off still belong to the following colour conversion.
+export function afterDetails({ profile, recover, fbdd, model }: DevelopSettings): DevelopSettings {
+  return { ...developDefaults, profile, recover, fbdd, model }
+}
 export function hasDevelop(a?: DevelopSettings) {
-  return !!(
-    a &&
-    (a.fbdd || a.recover || a.neural || a.blotches || a.profile?.amount || hasNoise(a) || hasMicro(a))
-  )
+  return !!(a && (a.fbdd || a.recover || a.neural || a.profile?.amount || hasDetails(a)))
 }
 
 // Share the format decision between export preflight and actual recipe

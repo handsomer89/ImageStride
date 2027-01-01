@@ -312,15 +312,26 @@ test('1:1 waits for the RGB16 budget before retrying the same view', async ({ pa
 for (const mode of ['raw', 'png16'] as const) {
   test('High-depth inspection · ' + mode + ' automatic 1:1, pan and release', async ({ page }) => {
     const reads = await open(page, mode)
+    const viewer = page.locator('.isv-viewer')
     const inspect = () => page.locator(tile).evaluate((canvas: HTMLCanvasElement) => window.inspectTest.measure(canvas))
-    await expect(page.locator(tile)).toBeVisible()
+    await expect(viewer).toHaveAttribute('data-preview', 'ready')
     const first = await inspect()
     expect(first.error).toBeLessThanOrEqual(1)
     await page.mouse.move(625, 180)
     await page.mouse.down()
     await page.mouse.move(115, 180, { steps: 5 })
+    if (mode === 'raw') {
+      await expect(viewer).toHaveAttribute('data-preview', 'loading')
+      const during = await page.locator(tile).evaluate((c: HTMLCanvasElement) => ({
+        overlap: window.inspectTest.measure(c, 96),
+        gap: Array.from(c.getContext('2d')!.getImageData(c.width - 20, 100, 1, 1).data),
+      }))
+      expect(during.overlap.x).toBeGreaterThan(first.x + 400)
+      expect(during.overlap.error).toBeLessThanOrEqual(1)
+      expect(during.gap).toEqual([0, 255, 128, 255])
+    }
     await page.mouse.up()
-    await expect(page.locator(tile)).toBeVisible()
+    await expect(viewer).toHaveAttribute('data-preview', 'ready')
     const next = await inspect()
     expect(next.x).toBeGreaterThan(first.x)
     expect(next.error).toBeLessThanOrEqual(1)
@@ -334,7 +345,7 @@ for (const mode of ['raw', 'png16'] as const) {
       await page.mouse.down()
       await page.mouse.move(625, 180, { steps: 5 })
       await page.mouse.up()
-      await expect(page.locator(tile)).toBeVisible()
+      await expect(viewer).toHaveAttribute('data-preview', 'ready')
       const restored = await inspect()
       expect(restored.x).toBe(first.x)
       expect(restored.error).toBeLessThanOrEqual(1)
@@ -352,6 +363,58 @@ for (const mode of ['raw', 'png16'] as const) {
     expect(released.every(width => !width)).toBe(true)
   })
 }
+
+test('A late 88% render cannot replace native pixels at 131% and is reusable on return', async ({ page }) => {
+  const reads = await open(page, 'raw')
+  const viewer = page.locator('.isv-viewer')
+  await expect(viewer).toHaveAttribute('data-preview', 'ready')
+  const first = await page.locator(tile).elementHandle()
+  const pane = await page.locator('.isv-pane').boundingBox()
+  await page.mouse.move(pane!.x + pane!.width / 2, pane!.y + pane!.height / 2)
+  let checks = 0, resume!: () => void
+  let hold = new Promise<void>(done => { resume = done })
+  await page.route(url + 'linear-revision/grid', async route => {
+    checks++
+    await hold
+    await route.fulfill({ body: 'cached' })
+  })
+  const wheel = async (delta: number, percent: number) => {
+    await page.mouse.wheel(0, delta)
+    await expect(viewer.locator('output')).toHaveText(percent + '%')
+  }
+  await wheel(64, 88)
+  await expect.poll(() => checks).toBe(1)
+  await expect(viewer).toHaveAttribute('data-preview', 'loading')
+  await expect(viewer.locator('.isv-progress')).toHaveText('正在更新清晰度…')
+  const sample = () => first.evaluate(node => {
+    const c = node as HTMLCanvasElement
+    // Follow a fixed photograph point even when a wheel anchor rounds by a pixel.
+    const x = Math.floor(Number(c.dataset.imageWidth) / 2) - Number(c.dataset.offsetX)
+    const y = Math.floor(Number(c.dataset.imageHeight) / 2) - Number(c.dataset.offsetY)
+    return Array.from(c.getContext('2d')!.getImageData(x, y, 8, 8).data)
+  })
+  expect((await sample()).every((value, i) => i % 4 === 3 ? value === 255 : value <= 189)).toBe(true)
+  await wheel(-200, 131)
+  await expect(viewer).toHaveAttribute('data-preview', 'ready')
+  const native = await sample()
+  resume()
+  await expect.poll(() => checks).toBe(2)
+  expect(await sample()).toEqual(native)
+  await wheel(200, 88)
+  await expect(viewer).toHaveAttribute('data-preview', 'ready')
+  const previous = checks
+  hold = new Promise<void>(done => { resume = done })
+  await wheel(-200, 131)
+  await expect.poll(() => checks).toBeGreaterThan(previous)
+  await expect(viewer).toHaveAttribute('data-preview', 'loading')
+  expect(await sample()).toEqual(native)
+  resume()
+  await expect(viewer).toHaveAttribute('data-preview', 'ready')
+  expect(await first.evaluate(node => node.isConnected)).toBe(true)
+  expect(await sample()).toEqual(native)
+  expect(await page.evaluate(() => window.returnedFrames.length)).toBe(2)
+  expect(reads).toEqual([])
+})
 
 for (const mode of ['cold', 'stale', 'large', 'png16-cold'] as const) {
   test('Automatic inspection avoids speculative decode · ' + mode, async ({ page }) => {

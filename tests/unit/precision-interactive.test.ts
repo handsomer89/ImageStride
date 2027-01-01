@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { blank } from '../../src/core/model.ts'
+import { sameEdit } from '../../src/core/equality.ts'
 import { developDefaults } from '../../src/engine/develop/settings.ts'
-import { prepareGrade, renderCpu, type SkinCache } from '../../src/engine/precision/cpu.ts'
+import { gradePlan, prepareGrade, renderCpu, type SkinCache } from '../../src/engine/precision/cpu.ts'
 import { previewNoise } from '../../src/engine/precision/noisePreview.ts'
 import { makeProxy } from '../../src/engine/precision/proxy.ts'
 import type { LinearSurface } from '../../src/engine/precision/surface.ts'
@@ -42,6 +43,33 @@ test('缺省的调色和肤色分量按零处理，拆分处理不改变 RAW 的
   for (const key of ['even', 'brighten', 'temp', 'tint', 'exposure']) Reflect.deleteProperty(edit.values, key)
   const prepared = prepareGrade({ input, edit })
   assert.deepEqual(renderCpu(prepared.input, prepared.edit, 0), expected)
+})
+
+test('视窗改色沿用已修饰的 RGB16 底图，显影、方向与高光保护按实际计算顺序失效', () => {
+  const edit = blank()
+  edit.softExposure = false
+  edit.rotation = 1
+  edit.mirror = true
+  edit.crop = { x: .125, y: .25, w: .75, h: .5 }
+  edit.develop = { ...developDefaults, clarity: 42, texture: 38 }
+  for (const source of [stable, { ...stable, protect: true }, { ...stable, transfer: 'srgb' as const }]) {
+    const protect = !!source.protect
+    for (const smooth of [0, 60]) {
+      const base = { ...edit, values: { ...edit.values, smooth, exposure: .5 } }
+      const { input } = prepareGrade({ input: source, edit: base })
+      const { params } = gradePlan(base, protect)
+      const change = { ...base, values: { ...base.values, contrast: 30, smooth: smooth / 2 } }
+      const hit = gradePlan(change, protect)
+      assert.deepEqual(hit.params, params)
+      assert.deepEqual(renderCpu(input, hit.grade, 0), renderCpu(source, change, 0))
+      assert.equal(hit.grade.develop?.clarity ?? 0, 0)
+      const ev = { ...change, values: { ...change.values, exposure: .8, temp: 15 } }
+      assert.equal(sameEdit(gradePlan(ev, protect).params, params), !(protect && smooth))
+      const next = { ...base, develop: { ...edit.develop, clarity: 12 } }
+      assert.notDeepEqual(gradePlan(next, protect).params, params)
+      if (smooth) assert.notDeepEqual(gradePlan({ ...base, mirror: false }, protect).params, params)
+    }
+  }
 })
 
 test('GPU 草稿最后一步的整数舍入与 sRGB 画布覆盖全部 16 位码值', () => {

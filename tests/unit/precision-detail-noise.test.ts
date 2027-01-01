@@ -10,11 +10,16 @@ import { blank, type Photo } from '../../src/core/model.ts'
 import { decodeVariant, denoiseKey, developDefaults, type DevelopSettings } from '../../src/engine/develop/settings.ts'
 import { fullSize } from '../../src/engine/fullSize.ts'
 import { rasters } from '../../src/engine/rasterBudget.ts'
-import { DetailNoise, fitsDetailNoise } from '../../src/engine/precision/detailNoise.ts'
+import { PreparedPixels } from '../../src/engine/precision/preparedPixels.ts'
+import { gradePlan } from '../../src/engine/precision/cpu.ts'
+import { sendJob } from '../../src/engine/precision/sendJob.ts'
 import { precisionBudget } from '../../src/engine/precision/policy.ts'
 import { previewInput } from '../../src/engine/precision/previewInput.ts'
 import { RecentPhotos } from '../../src/engine/precision/recent.ts'
 import type { RawLinearFrame } from '../../src/engine/precision/surface.ts'
+
+const area = { x: 0, y: 0, w: 2, h: 1 }
+const frame = (size = 12) => ({ width: 2, height: 1, transfer: 'srgb' as const, data: new ArrayBuffer(size) })
 
 test('自动高清仅记账一份完整 RGB16，压力、取消和失效后到达的像素不能再驻留', t => {
   let retained = 0
@@ -22,32 +27,32 @@ test('自动高清仅记账一份完整 RGB16，压力、取消和失效后到�
     retained += bytes
     return () => { retained -= bytes }
   })
-  const cache = new DetailNoise()
+  const cache = new PreparedPixels()
   const controller = new AbortController()
-  const request = (key: string) => cache.request(key, 12, controller.signal)
+  const request = (key: string) => cache.request(key, area, controller.signal)
   try {
     const stale = request('old')!
     const pass = request('new')!
-    stale.save!(new Uint16Array(6))
-    pass.save!(new Uint16Array(5))
-    pass.save!(new Uint16Array(7).subarray(0, 6))
+    stale.save!(frame())
+    pass.save!(frame(10))
+    pass.save!({ ...frame(), width: 1, height: 2 })
     assert.equal(retained, 0)
-    pass.save!(new Uint16Array(6))
+    pass.save!(frame())
     assert.equal(retained, 12)
-    assert.equal(request('new')!.data?.byteLength, 12)
+    assert.equal(request('new')!.frame?.data.byteLength, 12)
     const release = reservePreviewMemory(1024)
     assert.equal(retained, 0)
     assert.equal(request('new'), undefined)
     release()
     const late = request('late')!
     cache.clear()
-    late.save!(new Uint16Array(6))
+    late.save!(frame())
     const aborted = request('aborted')!
     controller.abort()
-    aborted.save!(new Uint16Array(6))
+    aborted.save!(frame())
     assert.equal(retained, 0)
-    assert.equal(fitsDetailNoise({ ramGiB: 32, availableGiB: 3 }, 144_000_000), false)
-    assert.equal(fitsDetailNoise({ ramGiB: 32, availableGiB: 9 }, 144_000_000), true)
+    assert.equal(precisionBudget(24_000_000, { ramGiB: 32, availableGiB: 3 }, false).cache, false)
+    assert.equal(precisionBudget(24_000_000, { ramGiB: 32, availableGiB: 9 }, false).cache, true)
   } finally {
     cache.dispose()
   }
@@ -58,24 +63,24 @@ test('进入后台立即释放自动高清降噪，离开后台后只接受新�
   const window = Object.assign(new EventTarget(), { clearTimeout })
   Object.assign(globalThis, { document, window })
   const signal = new AbortController().signal
-  const cache = new DetailNoise()
+  const cache = new PreparedPixels()
   try {
-    const request = () => cache.request('pass', 12, signal)
-    request()!.save!(new Uint16Array(6))
-    assert.equal(cache.bytes, 12)
+    const request = () => cache.request('pass', area, signal)
+    request()!.save!(frame())
+    assert.equal(cache.denoised, true)
     document.hidden = true
     document.dispatchEvent(new Event('visibilitychange'))
-    assert.equal(cache.bytes, 0)
+    assert.equal(cache.denoised, false)
     assert.equal(request(), undefined)
     document.hidden = false
     document.dispatchEvent(new Event('visibilitychange'))
-    request()!.save!(new Uint16Array(6))
-    assert.equal(cache.bytes, 12)
-    await fullSize.run(undefined, async () => assert.equal(cache.bytes, 0), 0)
+    request()!.save!(frame())
+    assert.equal(cache.denoised, true)
+    await fullSize.run(undefined, async () => assert.equal(cache.denoised, false), 0)
     const pending = request()!
     cache.dispose()
-    pending.save!(new Uint16Array(6))
-    assert.equal(cache.bytes, 0)
+    pending.save!(frame())
+    assert.equal(cache.denoised, false)
   } finally {
     cache.dispose()
     Reflect.deleteProperty(globalThis, 'document')
@@ -100,7 +105,7 @@ test('自动高清改对比度复用未调色 AI 像素。模型、强度、设�
       this.onmessage({ data: {
         result: { width: 16, height: 8, backend: { kind: 'cpu' } },
         original: job.returnInput ? job.source : undefined,
-        denoised: job.saveNoise ? new Uint16Array(data.length).fill(456) : undefined,
+        prepared: job.save === 'noise' ? { ...job.source, data: new Uint16Array(data.length).fill(456).buffer } : undefined,
       } })
     }
     terminate() {}
@@ -156,7 +161,7 @@ test('自动高清改对比度复用未调色 AI 像素。模型、强度、设�
 
 function loadClient(Worker: object, revision: () => string, hardwareEnabled = () => false, preferredAdapter = () => 'auto') {
   const deps = {
-    default: Worker, tileBytes, effectBudget, precisionBytes, fullSize, rasters, DetailNoise, fitsDetailNoise, precisionBudget,
+    default: Worker, tileBytes, effectBudget, precisionBytes, fullSize, rasters, PreparedPixels, littleEndian: true, precisionBudget, gradePlan, sendJob,
     previewInput, denoiseKey, decodeVariant, preferredAdapter, hardwareEnabled,
     desktop: { compact: false, previewMemory: async () => ({ ramGiB: 32, availableGiB: 12 }) },
     checkDimensions() {}, checkNoiseModel() {}, unsupportedEdit() {}, paintLayers() {}, reportOutputError() {},

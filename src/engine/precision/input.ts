@@ -1,19 +1,20 @@
 import { decodePhoto } from './decode'
 import { effectBudget, precisionBytes } from '../previewMemory'
 import { rasters } from '../rasterBudget'
-import type { Crop, Photo } from '../../core/model.ts'
+import type { Crop, Edit, Photo } from '../../core/model.ts'
 import { fromRawFrame, type RawLinearFrame, type PrecisionSource } from './surface.ts'
 import { blank } from '../../core/model'
-import { sameEdit } from '../../core/equality'
+import type { nativeWindow } from '../nativeWindow'
 import { maxLinearBytes } from '../../../desktop/raw/linear-limit.mjs'
 import { thumbnailChannel } from './color'
+import { gradePlan } from './cpu'
 import { desktop } from '../../platform/desktop'
 import { loadFile } from '../../platform/storage'
 import { decodeVariant } from '../develop/settings'
 import { fullSize } from '../fullSize'
 import { precisionBudget } from './policy'
 import { previewInput } from './previewInput'
-import { DetailNoise, fitsDetailNoise } from './detailNoise'
+import { PreparedPixels } from './preparedPixels'
 import type { WorkspaceHistory } from './workspace'
 
 // The rest of the engine sees one transferable RGB16 source. Only the
@@ -47,11 +48,10 @@ export async function budgetFor(photo: Photo) {
 }
 
 export function budgetFromSample(photo: Photo, memory?: import('../analysisSize').Memory) {
-  // Also called by the active workspace's pressure check while viewing
-  // the same photo. Drop the optional model pass before its sensor.
-  if (current && !fitsDetailNoise(memory, photo.width * photo.height * 6) && current.key === sourceKey(photo))
-    current.noise.clear()
-  return { memory, ...precisionBudget(photo.width * photo.height, memory, desktop?.compact ?? true, desktop?.memoryProfile === 'auto') }
+  // The cache budget already covers a sensor and one equally sized pass.
+  const budget = precisionBudget(photo.width * photo.height, memory, desktop?.compact ?? true, desktop?.memoryProfile === 'auto')
+  if (current && (!memory || !budget.cache) && current.key === sourceKey(photo)) current.pixels.clear()
+  return { memory, ...budget }
 }
 
 export async function withPrecisionBudget<T>(
@@ -71,7 +71,7 @@ export function sourceKey(photo: Photo) {
 }
 
 type Resident = { key: string; revision: string; source?: PrecisionSource }
-let current: (Resident & { unpin?: () => void; noise: DetailNoise }) | undefined
+let current: (Resident & { unpin?: () => void; pixels: PreparedPixels }) | undefined
 
 let recent: (Pick<WorkspaceHistory, 'peek' | 'borrow'> & Partial<Pick<WorkspaceHistory, 'gpu' | 'initialEffects'>>) | undefined
 export function outputGpu(memory: import('../analysisSize').Memory | undefined, bytes: number, revoke: () => void, screen = 0) {
@@ -104,13 +104,13 @@ export async function revisionOf(photo: Photo, signal: AbortSignal) {
 
 // Only return a loan to the workspace and reservation that issued it.
 export function rememberSource(photo: Photo, source: PrecisionSource | undefined, revision: string) {
-  current?.noise.dispose()
+  current?.pixels.dispose()
   const bytes = photo.width * photo.height * 6
-  const entry = { key: sourceKey(photo), source, revision, noise: new DetailNoise(),
+  const entry = { key: sourceKey(photo), source, revision, pixels: new PreparedPixels(),
     unpin: source ? rasters.retain(bytes) : undefined }
   current = entry
   function trim() {
-    entry.noise.dispose()
+    entry.pixels.dispose()
     entry.unpin?.()
     entry.unpin = undefined
     entry.source = undefined
@@ -126,51 +126,40 @@ export function rememberSource(photo: Photo, source: PrecisionSource | undefined
 
 // Only an explicit foreground request can take ownership of the source.
 function borrowSensor(entry: NonNullable<typeof current>, bytes: number) {
-  const { source } = entry
-  if (current !== entry || !entry.unpin || source?.data.byteLength !== bytes) return
+  const { source, unpin } = entry
+  if (current !== entry || !unpin || source?.data.byteLength !== bytes) return
   entry.source = undefined
-  return { source, bytes, restore: receive(entry, bytes) }
-}
-
-function receive(entry: NonNullable<typeof current>, bytes: number) {
-  const pin = entry.unpin!
-  return (frame?: PrecisionSource) => {
-    if (entry !== current || entry.unpin !== pin || entry.source) return
+  const restore = (frame?: PrecisionSource) => {
+    if (entry !== current || entry.unpin !== unpin || entry.source) return
     if (frame?.data.byteLength === bytes) entry.source = frame
     else {
       entry.unpin = undefined
-      pin()
+      unpin()
     }
   }
+  return { source, bytes, restore }
 }
 
-// A serial reader can transfer the same unedited RGB16 rectangle back and
-// forth. Keep only one patch, bound to the current source and revision.
-export class WindowInput {
-  private last?: { owner: WeakRef<Resident>; area: Crop; frame: PrecisionSource; release: () => void }
-  clear() {
-    this.last?.release()
-    this.last = undefined
-  }
-  take(owner: Resident, area: Crop) {
-    const last = this.last
-    this.clear()
-    if (last?.owner.deref() === owner && sameEdit(area, last.area)) return last.frame
-  }
-  keep(owner: Resident, area: Crop, frame: PrecisionSource) {
-    this.clear()
-    this.last = { owner: new WeakRef(owner), area, frame, release: rasters.retain(frame.data.byteLength) }
-  }
+type Patch = ReturnType<typeof nativeWindow>
+type ReadOptions = { reuse?: boolean; patch?: Patch; cache?: boolean; refill?: boolean; noiseKey?: string; output?: boolean }
+
+// Skin processing consumes rotation and mirroring. Earlier passes remain in
+// sensor coordinates. Include the same filter margins as the native reader.
+function preparedArea(source: PrecisionSource, patch: Patch | undefined, oriented?: Edit): Crop {
+  if (patch) return oriented
+    ? { x: patch.domain.x, y: patch.domain.y, w: patch.w, h: patch.h } : patch.input
+  const { width, height } = source
+  return oriented && oriented.rotation % 2 ? { x: 0, y: 0, w: height, h: width } : { x: 0, y: 0, w: width, h: height }
 }
 
-type ReadOptions = { reuse?: boolean; area?: Crop; region?: WindowInput; refill?: boolean; noiseKey?: string; output?: boolean }
 export async function openInput(photo: Photo, signal: AbortSignal,
-  { reuse = true, area, region, refill, noiseKey, output }: ReadOptions = {}): Promise<{
+  { reuse = true, patch, cache, refill, noiseKey, output }: ReadOptions = {}): Promise<{
   source: PrecisionSource
   revision?: string
-  restore?: (source?: PrecisionSource) => void
+  grade?: Edit
   denoised?: boolean
-  saveNoise?: (pixels: Uint16Array) => void
+  restore?: (source?: PrecisionSource) => void
+  save?: (source: PrecisionSource) => void
 }> {
   signal.throwIfAborted()
   const decode = () => readSource(photo, signal)
@@ -202,20 +191,21 @@ export async function openInput(photo: Photo, signal: AbortSignal,
         return decode()
       }
       if (fullSize.automatic(signal)) {
-        const noise = noiseKey && !area ? entry.noise.request(noiseKey, source.data.byteLength, signal) : undefined
-        if (!noise) entry.noise.clear()
-        const copy = (area && region?.take(entry, area)) ??
-          await previewInput(noise?.data ? { ...source, data: noise.data } : source, signal, area)
+        const { edit } = photo
+        const plan = cache && !edit.develop?.neural
+          ? gradePlan(edit, source.transfer !== 'srgb' && source.variant.recover) : undefined
+        const key = noiseKey || plan?.params
+        const bounds = preparedArea(source, patch, plan && 'base' in plan ? plan.base : undefined)
+        const pass = key ? entry.pixels.request(key, bounds, signal) : undefined
+        if (cache && !key) entry.pixels.clear()
+        const copy = await previewInput(pass?.frame ?? source, signal, pass?.area ?? patch?.input)
         if (entry !== current || entry.source !== source) throw Error('当前资源不足')
-        const restore = area && region ? (frame?: PrecisionSource) => {
-          if (frame && !signal.aborted && entry === current && entry.source === source) region.keep(entry, area, frame)
-        } : undefined
-        return { source: copy, restore, denoised: !!noise?.data, saveNoise: noise?.save }
+        return { source: copy, grade: pass?.frame && plan?.grade, denoised: !!pass?.frame && !!noiseKey, save: pass?.save }
       }
       return borrowSensor(entry, photo.width * photo.height * 6) ?? decode()
     }
     if (entry === current && revision !== entry.revision) {
-      entry.noise.dispose()
+      entry.pixels.dispose()
       entry.unpin?.()
       entry.source = undefined
       current = undefined
@@ -255,7 +245,7 @@ export function hasResident(photo: Photo) {
 // in openInput. Leave that result available for a quick undo/redo instead.
 export function canRefineColor(photo: Photo, allowLoan = false) {
   // An outstanding loan may schedule a retry, never a read or a restore.
-  return !current?.noise.bytes && (hasResident(photo) ||
+  return !current?.pixels.denoised && (hasResident(photo) ||
     (allowLoan && !!current?.unpin && !current.source && current.key === sourceKey(photo)))
 }
 

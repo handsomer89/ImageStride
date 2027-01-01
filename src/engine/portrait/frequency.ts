@@ -1,6 +1,6 @@
 import { type PortraitData } from './pixels.ts'
 import type { Skin } from './types.ts'
-import { blur, expandRow } from './skinFinish/grid.ts'
+import { blend, blur } from './skinFinish/grid.ts'
 
 // Optional starting point for the three existing controls. Keep stored
 // settings and the response of each individual slider unchanged.
@@ -30,7 +30,7 @@ export function separateSkin(data: PortraitData, stride: number, area: Area, set
   if (!(low || gray || high)) return
 
   // Three four-channel grids, one optional midtone plane and one byte of
-  // coverage per cell. At most 53 * 512² bytes plus two rows per face.
+  // coverage per cell. At most 53 * 512² bytes per face.
   const step = Math.ceil(Math.max(area.w, area.h) / 512)
   const w = Math.ceil(area.w / step),
     h = Math.ceil(area.h / step)
@@ -76,7 +76,7 @@ export function separateSkin(data: PortraitData, stride: number, area: Area, set
       fine[j + 2] *= d
     }
     if (!distance[i]) {
-      correction.fill(0, j, j + 4)
+      correction[j] = correction[j + 1] = correction[j + 2] = correction[j + 3] = 0
       continue
     }
     const t = distance[i] / ramp
@@ -102,37 +102,41 @@ export function separateSkin(data: PortraitData, stride: number, area: Area, set
     correction[j + 3] = fade
   }
 
-  const base = step === 1 ? fine : new Float32Array(area.w * 4)
-  const offset = step === 1 ? correction : new Float32Array(area.w * 4)
+  // Both grids use the same four taps. Sample only the channels needed on
+  // covered skin, retaining the Float32 rounding of the reconstructed values.
+  const f = Math.fround
   for (let y = 0; y < area.h; y++) {
-    if (step > 1) {
-      expandRow(fine, base, w, h, y, step)
-      expandRow(correction, offset, w, h, y, step)
-    }
+    const py = Math.max(0, (y + 0.5) / step - 0.5)
+    const y0 = Math.floor(py), v = py - y0, dy = y0 + 1 < h ? w * 4 : 0
     let i = ((area.top + y) * stride + area.left) * 4
-    let j = step === 1 ? y * w * 4 : 0
-    for (let x = 0; x < area.w; x++, i += 4, j += 4) {
-      if (area.mask[y * area.w + x] !== 1 || data[i + 3] !== 255 || !offset[j + 3]) continue
+    for (let x = 0, k = y * area.w; x < area.w; x++, k++, i += 4) {
+      if (area.mask[k] !== 1 || data[i + 3] !== 255) continue
+      const px = Math.max(0, (x + 0.5) / step - 0.5)
+      const x0 = Math.floor(px), u = px - x0, dx = x0 + 1 < w ? 4 : 0
+      const j = (y0 * w + x0) * 4
+      const coverage = f(blend(correction, j + 3, dx, dy, u, v))
+      if (!coverage) continue
       const r = data[i],
         g = data[i + 1],
         b = data[i + 2]
-      const dr = r - base[j],
-        dg = g - base[j + 1],
-        db = b - base[j + 2]
+      const dr = r - f(blend(fine, j, dx, dy, u, v)),
+        dg = g - f(blend(fine, j + 1, dx, dy, u, v)),
+        db = b - f(blend(fine, j + 2, dx, dy, u, v))
       const detail = Math.max(Math.abs(dr), Math.abs(dg), Math.abs(db))
       const lum = luma(r, g, b)
       const guard = unit((40 - detail) / 20) * unit((lum - 6) / 20) * unit((253 - lum) / 24)
       if (!guard) continue
       // Positive gain enhances luminance alone. Negative gain also softens
       // chromatic grain. Zero leaves the fine detail on the original pixel.
-      const gain = high * offset[j + 3]
+      const gain = high * coverage
       const boost = high > 0 ? 0.68 * gain * luma(dr, dg, db) : 0
+      const lift = f(blend(correction, j, dx, dy, u, v)) + boost
       if (!low && high >= 0) {
         // Luma-only adjustments share the same headroom in all three channels.
         // Clipping a single channel would shift the colour of a saturated cheek.
         const delta = Math.max(
           -Math.min(r, g, b),
-          Math.min(255 - Math.max(r, g, b), guard * (offset[j] + boost)),
+          Math.min(255 - Math.max(r, g, b), guard * lift),
         )
         data[i] += delta
         data[i + 1] += delta
@@ -140,9 +144,9 @@ export function separateSkin(data: PortraitData, stride: number, area: Area, set
         continue
       }
       const soften = high < 0 ? 0.86 * gain : 0
-      data[i] += guard * (offset[j] + boost + soften * dr)
-      data[i + 1] += guard * (offset[j + 1] + boost + soften * dg)
-      data[i + 2] += guard * (offset[j + 2] + boost + soften * db)
+      data[i] += guard * (lift + soften * dr)
+      data[i + 1] += guard * (f(blend(correction, j + 1, dx, dy, u, v)) + boost + soften * dg)
+      data[i + 2] += guard * (f(blend(correction, j + 2, dx, dy, u, v)) + boost + soften * db)
     }
   }
 }

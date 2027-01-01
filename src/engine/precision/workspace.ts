@@ -5,6 +5,7 @@ import { sameEdit } from '../../core/equality'
 import { rememberLinearNoise } from '../develop/reference'
 import type { NoiseMeasurement } from '../develop/meter'
 import { decodeVariant, denoiseKey } from '../develop/settings'
+import { sendJob } from './sendJob'
 import { connectNoise } from './noiseBridge'
 import PreviewWorker from './previewWorker?worker&inline'
 import type { PreviewJob, SavedPixels } from './previewWorker'
@@ -36,10 +37,11 @@ type InFlight = { key: string; noise?: ReturnType<typeof connectNoise>; cancelle
 type OnError = (error: unknown, noiseKey?: string) => void
 
 type SavedProxy = { ready: Promise<SavedPixels | undefined>; cancel?: () => void }
+type UndoFrame = Pick<Preview, 'processed' | 'backend'> & { edit: WeakRef<Edit> }
 type Parked = {
   source?: PrecisionSource
   revision: string
-  display?: { proxy: SavedProxy; bytes: number; edge: number; noise: NoiseMeasurement; frame?: Preview }
+  display?: { proxy: SavedProxy; bytes: number; noise: NoiseMeasurement; frame?: Preview; previous?: UndoFrame }
 }
 
 // Keep the stable RGB16 pixels, not a worker, device or model per photo.
@@ -113,16 +115,6 @@ export class WorkspaceHistory extends RecentPhotos<Parked> {
   }
 }
 
-function proxyGrid(width: number, height: number, edge: number) {
-  const scale = Math.min(1, edge / Math.max(width, height))
-  return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))] as const
-}
-
-function proxySize(width: number, height: number, edge: number) {
-  const [w, h] = proxyGrid(width, height, edge)
-  return w * h * 6
-}
-
 function canvasFor(bitmap: ImageBitmap, draft = false) {
   try {
     const canvas = document.createElement('canvas')
@@ -140,7 +132,7 @@ function canvasFor(bitmap: ImageBitmap, draft = false) {
 // a drag replace the waiting request and still publish frames as they arrive.
 export class PrecisionWorkspace {
   private recent: WorkspaceHistory
-  private frames: Array<Pick<Preview, 'processed' | 'backend'> & { edit: WeakSet<Edit>; release: () => void }> = []
+  private frames: Array<UndoFrame & { release: () => void }> = []
   private worker?: Worker
   private paused?: SavedPixels
   private pending?: Parked
@@ -153,8 +145,10 @@ export class PrecisionWorkspace {
   private releaseProxy?: () => void
   private effects?: number
   private lease?: GpuLease
-  private get tile() {
-    return tileBytes(...proxyGrid(this.photo.width, this.photo.height, this.edge))
+  private tile = 0
+  private setGrid({ width, height }: Pick<Photo, 'width' | 'height'>) {
+    this.tile = tileBytes(width, height)
+    this.proxyBytes = width * height * 6
   }
   private dropGpu() {
     this.lease?.release()
@@ -176,10 +170,8 @@ export class PrecisionWorkspace {
   private resident?: ReturnType<typeof rememberSource>
   private key: string
   private revision?: string
-  private edge = 0
   private proxyBytes = 0
   private photo: Photo
-  private fail?: (reason: unknown) => void
   private onFrame: (frame: Preview) => void
   private onError: OnError
 
@@ -223,9 +215,10 @@ export class PrecisionWorkspace {
       signal.throwIfAborted()
       recent.sample(memory)
       this.startEffects(memory)
-      this.edge = hit.display.edge
+      this.setGrid(pixels.stable)
       this.paused = pixels
       this.last = hit.display.frame
+      if (hit.display.previous) this.remember(hit.display.previous)
       this.measurement = hit.display.noise
       if (cache) original = hit.source
       revision = hit.revision
@@ -236,7 +229,7 @@ export class PrecisionWorkspace {
         recent.sample(memory)
         // Keep landmark resolution and the physical pane covered. The grid
         // stays fixed for this workspace, including during rapid gestures.
-        this.edge = Math.min(edge, Math.max(portraitEdge, this.next?.display || edge))
+        const demand = Math.min(edge, Math.max(portraitEdge, this.next?.display || edge))
         // Start the admitted worker while the original is being read.
         this.worker = new PreviewWorker()
         if (!hit?.source) onRead?.()
@@ -245,17 +238,17 @@ export class PrecisionWorkspace {
         signal.throwIfAborted()
         revision = input.revision
         this.startEffects(memory)
-        const loaded = await this.request<{ original?: PrecisionSource; noise: NoiseMeasurement }>({
-          source: input.source, width, height, edge: this.edge, retain: cache && !!revision,
+        const loaded = await this.request<{ original?: PrecisionSource; noise: NoiseMeasurement; width: number; height: number }>({
+          source: input.source, width, height, edge: demand, retain: cache && !!revision,
         })
         signal.throwIfAborted()
+        this.setGrid(loaded)
         original = loaded.original
         this.measurement = loaded.noise
       }, true)
     }
     signal.throwIfAborted()
     this.pending = undefined
-    this.proxyBytes = this.paused?.stable.data.byteLength ?? proxySize(width, height, this.edge)
     const releasePending = this.releaseProxy
     this.releaseProxy = rasters.retain(this.proxyBytes * 2)
     if (this.paused?.denoised) this.releaseNoise = rasters.retain(this.paused.denoised.input.data.byteLength)
@@ -287,43 +280,20 @@ export class PrecisionWorkspace {
       this.paused = undefined
       this.worker.postMessage({ effects: this.effects } satisfies PreviewJob)
     }
-    const worker = this.worker!
-    let timer = 0
-    let noise: ReturnType<typeof connectNoise>
-    let receive: Worker['onmessage']
-    return new Promise<T>((resolve, reject) => {
-      this.fail = reject
-      const failed = () => reject(Error('无法读取或处理高精度原片'))
-      worker.onerror = worker.onmessageerror = failed
-      worker.onmessage = receive = ({ data: reply }) => {
-        // A failed first inference holds no grid. A failed replacement can
-        // still own the previous result. Charge what the worker retained.
-        if ('edit' in data && !reply.hasSelected) {
-          this.releaseNoise?.()
-          this.releaseNoise = undefined
-        }
-        if (reply.error) reject(Error(reply.error))
-        else resolve(reply)
-      }
-      const touch = () => {
-        window.clearTimeout(timer)
-        timer = window.setTimeout(failed, 300_000)
-      }
-      if ('edit' in data) {
-        noise = connectNoise(data.edit, data.hardware, this.controller.signal, touch, data.adapter)
-        if (this.active) this.active.noise = noise
-      }
-      touch()
-      const transfer: Transferable[] = 'source' in data ? [data.source.data] : []
-      if (noise) transfer.push(noise.link.port)
-      worker.postMessage(noise ? { ...data, noise: noise.link } : data, transfer)
-    }).finally(() => {
-      noise?.close()
-      this.fail = undefined
-      window.clearTimeout(timer)
-      // dispose() can already have handed this worker to the history cache.
-      if (worker.onmessage === receive) worker.onmessage = worker.onmessageerror = worker.onerror = null
+    const { signal } = this.controller
+    const reply = await sendJob<T & { hasSelected?: boolean }>(this.worker!, data, signal, touch => {
+      if (!('edit' in data)) return
+      const noise = connectNoise(data.edit, data.hardware, signal, touch, data.adapter)
+      if (this.active) this.active.noise = noise
+      return noise
     })
+    // A failed replacement can still own the previous model output.
+    if ('edit' in data && !reply.hasSelected) {
+      this.releaseNoise?.()
+      this.releaseNoise = undefined
+    }
+    if (reply.error) throw Error(reply.error)
+    return reply
   }
 
   render(edit: Edit, draft: boolean, hardware: boolean, adapter?: string, display?: number) {
@@ -366,32 +336,29 @@ export class PrecisionWorkspace {
     while (this.frames.length * bytes > budget) this.frames.shift()!.release()
   }
 
+  private remember({ processed, backend, edit }: UndoFrame) {
+    const bytes = processed.width * processed.height * 4
+    if (bytes <= 0 || bytes > this.recent.undoBytes) return
+    this.frames.push({ processed, backend, edit, release: rasters.retain(bytes) })
+    this.trimFrames()
+  }
+
   private publish(frame: Preview) {
     const last = this.last
     if (last?.draft && !frame.draft) {
       // Cancelling a gesture may recommit the same immutable edit.
-      const index = this.frames.findIndex(item => item.edit.has(frame.edit))
+      const index = this.frames.findIndex(item => item.edit.deref() === frame.edit)
       if (index >= 0) this.frames.splice(index, 1)[0].release()
     }
     // Never replay an old GPU canvas after device loss during a gesture.
     const prior = last?.draft ? this.frames.at(-1) : last
-    const backend = frame.backend
     const changed = !frame.draft && prior && (prior.processed.width !== frame.processed.width ||
-      prior.processed.height !== frame.processed.height || prior.backend?.kind !== backend?.kind ||
-      (prior.backend?.kind === 'webgpu' && backend?.kind === 'webgpu' &&
-        (prior.backend.adapter !== backend.adapter || prior.backend.intermediate !== backend.intermediate)))
+      prior.processed.height !== frame.processed.height || !sameEdit(prior.backend, frame.backend))
     if (!last || changed || frame.original !== last.original || frame.hardware !== last.hardware ||
         frame.adapter !== last.adapter || frame.edit.develop?.neural || last.edit.develop?.neural) {
       this.trimFrames(0)
     } else if (!last.draft && last.processed !== frame.processed) {
-      const { processed, backend } = last
-      const bytes = processed.width * processed.height * 4
-      if (bytes > 0 && this.recent.undoBytes >= bytes) {
-        // History replay restores the immutable edit object. Don't pin
-        // its masks or embedded assets after the undo stack releases it.
-        this.frames.push({ processed, backend, edit: new WeakSet([last.edit]), release: rasters.retain(bytes) })
-        this.trimFrames()
-      }
+      this.remember({ processed: last.processed, backend: last.backend, edit: new WeakRef(last.edit) })
     }
     this.last = frame
     this.onFrame(frame)
@@ -417,7 +384,7 @@ export class PrecisionWorkspace {
       return
     }
     if (last && !base && !last.draft && !job.draft && last.hardware === job.hardware && last.adapter === job.adapter) {
-      const index = this.frames.findIndex(item => item.edit.has(job.edit) && reusable(item.backend))
+      const index = this.frames.findIndex(item => item.edit.deref() === job.edit && reusable(item.backend))
       if (index >= 0) {
         const [hit] = this.frames.splice(index, 1)
         hit.release()
@@ -507,16 +474,18 @@ export class PrecisionWorkspace {
     if (this.controller.signal.aborted) return
     this.controller.abort()
     if (this.recent.gpu.preview === this.allowance) this.recent.gpu.preview = undefined
-    if (this.lease && this.fail) this.worker?.postMessage({ cancel: true } satisfies PreviewJob)
+    const rendering = !!this.worker?.onmessage
+    if (this.lease && rendering) this.worker?.postMessage({ cancel: true } satisfies PreviewJob)
     this.dropGpu()
-    this.fail?.(this.controller.signal.reason)
     const source = this.resident?.release()
     this.resident = undefined
+    const frame = this.last?.draft ? undefined : this.last
+    const previous = frame && this.frames.at(-1)
     this.trimFrames(0)
     this.account(0)
     this.releaseProxy?.()
     this.releaseNoise?.()
-    const { worker, last, revision, measurement, edge } = this
+    const { worker, revision, measurement } = this
     if (this.pending) {
       if (recent) recent.store(this.key, this.pending, this.pending.display?.bytes ?? 0)
       else this.pending.display?.proxy.cancel?.()
@@ -525,13 +494,13 @@ export class PrecisionWorkspace {
       const entry: Parked = { source, revision }
       let displayBytes = 0
       if ((this.paused || worker) && measurement && this.ready) {
-        const proxy = this.paused ? { ready: Promise.resolve(this.paused) } : park(worker!, !!this.fail)
-        // Even before the first committed display we can reuse the decoded
-        // pixels. flush() validates the edit before publishing a saved frame.
-        const frame = last?.draft ? undefined : last
-        const canvases = frame ? [...new Set([frame.original, frame.processed])].reduce((n, c) => n + c.width * c.height * 4, 0) : 0
-        displayBytes = this.proxyBytes * (this.releaseNoise ? 2 : 1) + canvases
-        entry.display = { proxy, edge, noise: measurement, frame, bytes: displayBytes }
+        const proxy = this.paused ? { ready: Promise.resolve(this.paused) } : park(worker!, rendering)
+        // The prior step travels with the same verified grid. Count a
+        // neutral canvas shared with the original only once while parked.
+        const canvases = new Set([frame?.original, frame?.processed, previous?.processed])
+        displayBytes = this.proxyBytes * (this.releaseNoise ? 2 : 1)
+        for (const canvas of canvases) if (canvas) displayBytes += canvas.width * canvas.height * 4
+        entry.display = { proxy, noise: measurement, frame, previous, bytes: displayBytes }
       } else worker?.terminate()
       recent.store(this.key, entry, displayBytes)
     } else worker?.terminate()

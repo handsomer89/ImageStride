@@ -1,4 +1,5 @@
 import type { Crop } from '../../core/model.ts'
+import { sameGrid, type Region } from '../../engine/nativeWindow.ts'
 
 type Size = { w: number; h: number }
 export type PixelWindow = Crop & { imageWidth: number; imageHeight: number }
@@ -75,14 +76,22 @@ export function patchFor(target: OriginalWindow, width: number, height: number) 
   }
 }
 
+function contains(a: Crop, b: Crop) {
+  return a.x <= b.x && a.y <= b.y && a.x + a.w >= b.x + b.w && a.y + a.h >= b.y + b.h
+}
+
 export function covers(available: Pick<OriginalWindow, 'region' | 'sample'>, target: Pick<OriginalWindow, 'region' | 'sample'>) {
-  const a = available.region,
-    b = target.region
-  return (
-    available.sample >= target.sample &&
-    a.x <= b.x &&
-    a.y <= b.y &&
-    a.x + a.w >= b.x + b.w &&
-    a.y + a.h >= b.y + b.h
-  )
+  return available.sample >= target.sample && contains(available.region, target.region)
+}
+
+// Only identical sampling grids can replace a fresh render.
+export function coversRegion(area: Region, needed: Region) {
+  return sameGrid(area, needed) && contains(area, needed)
+}
+
+// Reproject the verified source window, never the last displayed canvas.
+export function detailPlacement(view: PixelWindow, region: Crop, width: number, height: number) {
+  const sx = view.imageWidth / width, sy = view.imageHeight / height
+  const covered = contains({ x: region.x * sx, y: region.y * sy, w: region.w * sx, h: region.h * sy }, view)
+  return { sx, sy, covered }
 }

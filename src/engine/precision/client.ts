@@ -7,20 +7,20 @@ import { loadBackgroundMaster } from '../masks/backgroundMaster'
 import { desktop } from '../../platform/desktop'
 import { preferredAdapter } from '../../platform/models'
 import { denoiseKey } from '../develop/settings'
-import { fitsDetailNoise } from './detailNoise'
+import { sendJob } from './sendJob'
 import { checkNoiseModel, connectNoise } from './noiseBridge'
 import PrecisionWorker from './worker?worker&inline'
 import type { Job, Compression, Display } from './worker'
 import type { Photo } from '../../core/model'
 import { nativeWindow, windowGrade, type Region } from '../nativeWindow'
 import type { PrecisionBackend } from './pipeline'
-import { checkDimensions, type PrecisionSource } from './surface'
+import { checkDimensions, littleEndian, type PrecisionSource } from './surface'
 import { unsupportedEdit } from './cpu'
 import { fullSize } from '../fullSize'
 import { hardwareEnabled } from '../pipeline'
 import { tr } from '../../i18n/index'
 import { presentationBytes, tileBytes } from './gpuBudget'
-import { withPrecisionBudget, openInput, outputGpu, WindowInput } from './input'
+import { withPrecisionBudget, openInput, outputGpu } from './input'
 import { effectLabels, usesByteAssets } from './policy'
 
 export type PrecisionFrame = {
@@ -50,13 +50,11 @@ function reclaim(worker: Worker, restore: (frame?: PrecisionSource) => void) {
 
 // One serial region reader per selected source and geometry.
 export class PrecisionReader {
-  readonly pixels = new WindowInput()
   private thread?: Worker
   get worker() {
     return this.thread ??= new PrecisionWorker()
   }
   close() {
-    this.pixels.clear()
     this.thread?.terminate()
     this.thread = undefined
   }
@@ -89,13 +87,14 @@ export function preparePrecision(
     return withPrecisionBudget(photo, signal, async ({ cache, memory }) => {
       const background = await loadBackgroundMaster(edit.background, desktop?.loadLayerMaster)
       const automatic = fullSize.automatic(signal)
-      const adapter = automatic && !maxEdge && !area && edit.develop?.neural &&
-        cache && fitsDetailNoise(memory, width * height * 6) ? preferredAdapter() : undefined
+      const retain = automatic && !!memory && cache && littleEndian && (!area || !!reader)
+      const adapter = retain && !maxEdge && !area && edit.develop?.neural ? preferredAdapter() : undefined
       const pass = adapter && denoiseKey(edit, hardwareEnabled(), adapter)
-      const input = await openInput(photo, signal, {
-        area: patch?.input, region: cache ? reader?.pixels : undefined, refill: automatic && cache && refill, noiseKey: pass, output,
+      const base = { ...edit, layers: undefined }
+      const input = await openInput({ ...photo, edit: base }, signal, {
+        patch, cache: retain, refill: automatic && cache && refill, noiseKey: pass, output,
       })
-      const { source, denoised, saveNoise } = input
+      const { source, denoised, save, grade } = input
       let { restore } = input
       const matches = () => pass === denoiseKey(edit, hardwareEnabled(), preferredAdapter())
       let worker: Worker
@@ -108,48 +107,19 @@ export function preparePrecision(
         throw error
       }
       const release = () => { if (!reader) worker.terminate() }
-      function send<T>(data: Job | LayerPatch | Compression | Display, signal: AbortSignal): Promise<T> {
-        let teardown: () => void = () => {}
-        return new Promise<T>((resolve, reject) => {
-          signal.throwIfAborted()
-          const abort = () => reject(signal.reason)
-          const fail = () => reject(Error('高精度处理失败，请检查原片或使用普通导出'))
-          let timeout = 0
-          const touch = () => {
-            window.clearTimeout(timeout)
-            timeout = window.setTimeout(fail, 300_000)
-          }
-          const noise = 'source' in data && connectNoise(data.edit, data.hardware, signal, touch, adapter)
-          touch()
-          signal.addEventListener('abort', abort, { once: true })
-          worker.onerror = fail
-          worker.onmessageerror = fail
-          worker.onmessage = ({ data }) => {
-            restore?.(data.original)
-            restore = undefined
-            if (saveNoise && data.denoised && !data.error && matches()) saveNoise(data.denoised)
-            if (data.error) reject(Error(data.error))
-            else resolve(data.result)
-          }
-          teardown = () => {
-            if (noise) noise.close()
-            signal.removeEventListener('abort', abort)
-            window.clearTimeout(timeout)
-            worker.onmessage = worker.onerror = worker.onmessageerror = null
-          }
-          try {
-            const transfer: Transferable[] = 'source' in data ? [data.source.data] : []
-            if ('patch' in data) transfer.push(data.patch.data.buffer)
-            if (noise) transfer.push(noise.link.port)
-            worker.postMessage(noise ? { ...data, noise: noise.link } : data, transfer)
-          } catch {
-            fail()
-          }
-        }).finally(() => teardown())
+      async function send<T>(data: Job | LayerPatch | Compression | Display, signal: AbortSignal) {
+        const reply = await sendJob<{ result: T; original?: PrecisionSource; prepared?: PrecisionSource }>(
+          worker, data, signal, 'source' in data ? touch => connectNoise(data.edit, data.hardware, signal, touch, adapter) : undefined,
+        )
+        restore?.(reply.original)
+        restore = undefined
+        if (reply.error) throw Error(reply.error)
+        if (reply.prepared && (!pass || matches())) save?.(reply.prepared)
+        return reply.result
       }
       const hardware = hardwareEnabled()
-      const w = patch?.input.w ?? width
-      const h = patch?.input.h ?? height
+      const w = grade ? source.width : patch?.input.w ?? width
+      const h = grade ? source.height : patch?.input.h ?? height
       // Only window reads with no downstream composition can go straight to
       // the display. Charge the presentation buffers to the same GPU lease.
       const screen = reader && area && !maxEdge ? presentationBytes(area.w, area.h) : 0
@@ -158,12 +128,12 @@ export function preparePrecision(
       const lease = typeof grant === 'object' ? grant : undefined
       const present = !!screen && !!lease && lease.bytes > bytes
       try {
-        // A hit supplies the network's exact linear output. Keep every
-        // subsequent filter, grade, geometry and layer in its original order.
-        const develop = denoised && edit.develop ? { ...edit.develop, neural: 0 } : edit.develop
+        // Only consume the stages actually represented by the retained pixels.
+        const remaining = denoised && base.develop ? { ...base, develop: { ...base.develop, neural: 0 } } : grade ?? base
         const info = await send<Pick<PrecisionFrame, 'width' | 'height' | 'backend'>>(
-          { source, domain: patch?.domain, edit: { ...edit, develop, layers: undefined }, background, width: w, height: h, saveNoise: !!saveNoise,
-            maxEdge, returnInput: !!restore, hardware, present, probe: lease?.probe, blocked: typeof grant === 'string' ? grant : undefined }, signal,
+          { source, domain: patch?.domain, prepared: !!grade, edit: remaining, background, width: w, height: h,
+            maxEdge, save: save && (pass ? 'noise' : 'grade'), returnInput: !!restore,
+            hardware, present, probe: lease?.probe, blocked: typeof grant === 'string' ? grant : undefined }, signal,
         )
         lease?.result(info.backend)
         if (usesByteAssets(edit)) info.backend.byteAssets = true

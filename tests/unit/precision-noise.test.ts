@@ -56,6 +56,21 @@ test('linear and perceptual noise transfers round-trip all 65536 codes, includin
   assert.notEqual(filtered.data, source.data)
 })
 
+test('linear encoding preserves interpolated Float32 samples on both sides of every code boundary', () => {
+  const encode = code16('linear')
+  const table = Float32Array.from({ length: 65536 }, (_, i) => {
+    const v = i / 65535
+    return 65535 * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+  })
+  for (let i = 0; i < 65535; i++) {
+    for (const part of [0.001, 0.5, 0.999]) {
+      const x = Math.fround((i + part) / 257)
+      const j = Math.min(65534, Math.floor(x * 257))
+      assert.equal(encode(x), Math.round(table[j] + (table[j + 1] - table[j]) * (x * 257 - j)))
+    }
+  }
+})
+
 test('classic shadow gradient keeps sub-byte values and independently lowers luminance and chroma noise', () => {
   const input = frame(256, 128)
   const copy = input.data.slice()

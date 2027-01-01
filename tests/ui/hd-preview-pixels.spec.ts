@@ -378,12 +378,15 @@ for (const hardware of [false, true]) {
     expect(await sample()).toBeGreaterThan(x)
     await page.mouse.down()
     await page.mouse.move(120, 250, { steps: 7 })
-    await expect(tile).toHaveCount(0)
+    await expect(tile).toBeVisible()
+    await expect(viewer).toHaveAttribute('data-preview', 'loading')
     await page.mouse.up()
     expect(await sample()).toBeGreaterThan(x + 320)
     expect(reads).toBe(3) // Reference, proxy, one original in the retained worker.
     const { regions, renders } = await page.evaluate(() => ({ regions: window.regions, renders: window.renders }))
-    expect(regions).toHaveLength(hardware ? 2 : 3)
+    // On CPU the first stalled window covers the return pan with 94 px
+    // of offset. Reuse its actual origin instead of rendering a third tile.
+    expect(regions).toHaveLength(2)
     for (const pixels of regions) expect(pixels).toBeLessThan(width * height / 2)
     expect(renders.map((r) => r.encoded)).toEqual([false, true, ...Array(regions.length - 1).fill(false)])
     expect(renders.map((r) => r.accelerated)).toEqual(Array(1 + regions.length).fill(renders[0].accelerated))

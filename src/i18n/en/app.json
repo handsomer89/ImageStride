@@ -599,7 +599,7 @@
   "预览失败，请重试": "Preview failed. Retry.",
   "高清细节对比": "Compare fine detail",
   "调整更新中…": "Updating edits…",
-  "正在加载原尺寸…": "Loading full resolution…",
+  "正在更新清晰度…": "Refining image detail…",
   "正在校准适屏预览…": "Refining fit preview…",
   "原尺寸加载失败，暂显工作图": "Full resolution unavailable. Showing preview.",
   "原尺寸受限，暂显工作图": "Full resolution limited. Showing preview.",

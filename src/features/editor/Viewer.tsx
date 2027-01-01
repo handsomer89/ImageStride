@@ -180,7 +180,7 @@ function Workspace(props: ViewerProps) {
     props.displayEdge.current = displayDemand(tile.imageWidth * scale, tile.imageHeight * scale, crop.w, crop.h)
   }, [props.displayEdge, tile.imageWidth, tile.imageHeight, crop.w, crop.h, cropping, area])
   const [panning, setPanning] = useState(false)
-  const viewportKey = useMemo(() => ({ position, area }), [position, area])
+  const viewportKey = useMemo(() => ({ position, area, mode }), [position, area, mode])
   const proxy = edited.width < width || edited.height < height
   const ratio = proxy && mode !== 'reference' && !props.backgroundBusy
     ? Math.max(
@@ -247,7 +247,8 @@ function Workspace(props: ViewerProps) {
   const calibration = !inspection.frame && reduced && progress?.grid === surface?.grid ? progress?.phase : undefined
   const updating = inspection.updating || (!inspection.frame && props.precisionPending)
   const message = updating ? '调整更新中…'
-    : inspection.loading ? '正在加载原尺寸…'
+    : inspection.reading ? '正在读取原片…'
+    : inspection.loading ? '正在更新清晰度…'
     : inspection.failed ? '原尺寸加载失败，暂显工作图'
     : inspection.limited ? '原尺寸受限，暂显工作图'
     : calibration && fitMessages[calibration]
@@ -536,7 +537,10 @@ function Workspace(props: ViewerProps) {
                 tile={tile}
                 dpr={dpr}
                 original={useOriginal ? before : undefined}
-                detail={!useOriginal && inspection.region ? { width: size.w, height: size.h, ...inspection.region.grid, region: inspection.region } : undefined}
+                detail={!useOriginal && inspection.region ? {
+                  width: size.w, height: size.h, ...inspection.region.grid, region: inspection.region,
+                  working: inspection.partial ? edited : undefined, crop,
+                } : undefined}
                 patch={useOriginal ? originalPatch?.region : undefined}
               />
             ) : (
