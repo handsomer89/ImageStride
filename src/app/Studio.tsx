@@ -1,5 +1,6 @@
 import { toolHistory } from '../features/editor/toolLabels'
 import { shortcut, tr } from '../i18n/index'
+import { windowGrade } from '../engine/nativeWindow'
 import { useEffect, useState, useRef, useMemo, useLayoutEffect } from 'react'
 import { useLookApplication } from './useLookApplication'
 import PanelRail from '../features/editor/PanelRail'
@@ -390,6 +391,11 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           : 'AI 降噪',
       ],
     }[comparing]
+  // While a native window is actually visible, only its worker needs the
+  // slider drafts. The normal workspace still owns the committed edit.
+  const [windowId, setWindowId] = useState<string>()
+  const grading = current && panel !== '人像' && preview === edit && windowGrade({ edit, sample: current.sample })
+  const hold = grading && draft && windowId === current.id && !overlay && !comparing
   const {
     original,
     before,
@@ -410,8 +416,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     prepareSpot,
   } = usePhoto(
     current,
-    preview,
-    !!draft,
+    hold ? current.edit : preview,
+    !!draft && !hold,
     accelerated,
     !gallery ? overlay : false,
     reload,
@@ -424,7 +430,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       displayEdge,
       project: project.id,
       idle:
-        !modal && !s.importing && !s.backgroundImport && exportTask?.kind !== 'running' &&
+        !draft && !modal && !s.importing && !s.backgroundImport && exportTask?.kind !== 'running' &&
         !panelBusy && !quickLooks && !finishPreview && !busy.current && tool === 'hand' && mode === 'single',
     },
   )
@@ -1675,9 +1681,11 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     precisionStatus={precisionStatus}
                     precisionWarning={precisionWarning}
                     portraitDraft={panel === '人像' ? draft ?? undefined : undefined}
+                    onNativeWindow={setWindowId}
+                    gradeDraft={grading && draft ? draft : undefined}
                     photo={
-                      !precisionPending &&
-                      ((!draft && preview === current.edit) || (draft && panel === '人像')) &&
+                      (!precisionPending || grading) &&
+                      (grading || (!draft && preview === current.edit) || (draft && panel === '人像')) &&
                       !overlay &&
                       !comparing &&
                       !looksJob.pending &&
@@ -1693,7 +1701,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     zoomCommand={zoomCommand}
                     displayEdge={displayEdge}
                     fitGpu={fitGpu}
-                    fitColorReady={fitColorReady}
+                    fitColorReady={!draft && fitColorReady}
                     onFitHistogram={setFitHistogram}
                     key={current.id}
                     original={before ?? original}

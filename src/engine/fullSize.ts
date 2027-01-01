@@ -29,8 +29,9 @@ export class FullSizeJobs {
     return this.automatic(signal) || (!!signal && signal === this.neighbor?.signal)
   }
 
+  available = () => !this.foreground && !this.preview
   reserve(controller: AbortController) {
-    if (this.foreground || this.preview || controller.signal.aborted) return false
+    if (!this.available() || controller.signal.aborted) return false
     this.neighbor?.abort()
     this.preview = controller
     controller.signal.addEventListener('abort', () => {

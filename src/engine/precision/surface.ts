@@ -17,7 +17,12 @@ export function fromPrecisionSource(frame: PrecisionSource): LinearSurface {
 export type Rgb16 = { width: number; height: number; data: Uint16Array }
 // RAW values represent input * scale / 65535 in linear sRGB (D65).
 // Keep non-linear PNG codes losslessly until conversion into the FP32 tile.
-export type LinearSurface = Rgb16 & { scale: 1 | 2; transfer?: 'srgb'; protect?: boolean }
+export type LinearSurface = Rgb16 & {
+  domain?: import('../nativeWindow.ts').Domain
+  scale: 1 | 2
+  transfer?: 'srgb'
+  protect?: boolean
+}
 
 // A fixture or a decoder with one reserved stop needs a
 // shoulder. Native highlight recovery requests the shoulder at unity scale.

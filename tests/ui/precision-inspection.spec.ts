@@ -176,6 +176,22 @@ async function blockFirstColorPass(page: Page, cause: 'memory' | 'slot') {
 }
 
 for (const cause of ['memory', 'slot'] as const) {
+  test('One fit pass after all three attempts were blocked by ' + cause, async ({ page }) => {
+    const { reads, sample } = await blockFirstColorPass(page, cause)
+    await page.clock.runFor(15_000)
+    expect(await page.evaluate(() => window.fitBudgetReads)).toBe(3)
+    expect(await sample()).toEqual([true, 1024, 672, 255, 255, 255, 255])
+    await page.evaluate(cause => {
+      if (cause === 'memory') window.fitFreeGiB = 6
+      else window.inspectTest.releasePreview()
+    }, cause)
+    await page.clock.runFor(8_000)
+    const [w, h, value] = await calibratedSample(page)
+    await expect.poll(sample).toEqual([true, w, h, value, value, value, 255])
+    expect(await page.evaluate(() => window.returnedFrames.length)).toBe(1)
+    expect(reads).toEqual([])
+  })
+
   test('Idle RAW grade recovers on the same canvas after temporary ' + cause + ' pressure', async ({ page }) => {
     const { reads, sample } = await blockFirstColorPass(page, cause)
     // Only restore resources. No new gesture, focus, view, edit or revision.

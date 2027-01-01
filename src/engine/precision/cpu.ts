@@ -153,7 +153,9 @@ export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, til
   const direct = width * height >= 1024 ** 2 && !retouch && !prepare && !scene && !fabric && !healing &&
     !hasFinish(edit.finish) && !grade.rotation && !grade.mirror && !geometry.left && !geometry.top &&
     geometry.stepX === 1 && geometry.stepY === 1 && width === fullWidth && height === fullHeight
-  const color = base ? undefined : colorPipeline(input, grade, fullWidth, fullHeight, direct)
+  const { x: ox, y: oy, width: gradeWidth, height: gradeHeight } = input.domain ??
+    { x: 0, y: 0, width: fullWidth, height: fullHeight }
+  const color = base ? undefined : colorPipeline(input, grade, gradeWidth, gradeHeight, direct)
   if (color instanceof Uint16Array) return { width, height, data: color }
   const stride = fullWidth * 3
   // At most 8 MiB of floating-point tile storage, even for a wide panorama.
@@ -187,7 +189,7 @@ export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, til
     for (let y = top; y < end; y++) {
       const offset = (y - top) * stride
       let src = start + y * row + left * step
-      for (let x = left; x < right; x++, src += step) color(src, tile, offset + x * 3, x, y)
+      for (let x = left; x < right; x++, src += step) color(src, tile, offset + x * 3, x + ox, y + oy)
       if (cache) {
         for (let i = 0; i < stride; i++) cache[y * stride + i] = Math.round(tile[offset + i] * 257)
       } else emit(offset, y)

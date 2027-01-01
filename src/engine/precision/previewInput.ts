@@ -12,7 +12,7 @@ export function needsResidentRegion(source: { width: number; height: number }, p
 }
 
 // A disposable preview worker must never own the only copy of the sensor.
-// Pointwise edits need just the overscanned rectangle, in native RGB16.
+// Windowed edits include their filter margins in the RGB16 rectangle.
 // Whole-image effects copy in strips so pointer events can preempt the job.
 export async function previewInput(source: PrecisionSource, signal: AbortSignal, area?: Crop): Promise<PrecisionSource> {
   signal.throwIfAborted()

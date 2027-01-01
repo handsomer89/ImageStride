@@ -251,6 +251,7 @@ export function processImage(
   adjustments: Adjustments,
   people: Region[] = [],
   softExposure = false,
+  domain?: import('./nativeWindow.ts').Domain,
 ): ImageData {
   const a = { ...defaults, ...adjustments }
   const { smooth, even, brighten, exposure, temp, tint, ...effects } = a
@@ -286,12 +287,13 @@ export function processImage(
   const tone = tonalDelta(a)
   const sat = 1 + a.saturation / 100,
     vibrance = a.vibrance / 100
+  const { x: ox, y: oy, width: fullWidth, height: fullHeight } = domain ?? { x: 0, y: 0, width, height }
   const vignette = a.vignette * 0.0065
   const grain = a.grain * 0.0012
   let noise = 0x7a61bcd
   const stride = width * 4
   for (let row = 0; row < height; row++) {
-    const dy2 = ((2 * row + 1) / height - 1) ** 2
+    const dy2 = ((2 * (row + oy) + 1) / fullHeight - 1) ** 2
     for (let x = 0; x < width; x++) {
       const i = row * stride + 4 * x
       out[i + 3] = data[i + 3]
@@ -332,7 +334,7 @@ export function processImage(
         light += (a.sharpness * 0.018 * detail) / (1 + Math.abs(detail) / 24)
       }
       if (vignette) {
-        const d2 = dy2 + ((2 * x + 1) / width - 1) ** 2
+        const d2 = dy2 + ((2 * (x + ox) + 1) / fullWidth - 1) ** 2
         const shade = 1 - vignette * d2 * (0.24 + d2 * 0.13)
         light *= shade
         saturation *= shade

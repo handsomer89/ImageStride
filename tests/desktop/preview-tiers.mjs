@@ -24,7 +24,7 @@ for (const [w, h] of rows) await writeFile(join(ctx.work, name(w)), grid(w, h))
 for (const profile of ['auto', 'standard']) {
   const target = profile === 'auto' ? ctx : await workspace('preview-standard')
   if (profile === 'standard') await writeFile(join(target.profile, 'window.json'), JSON.stringify({ memory: profile }))
-  await session(target, async ({ page, btn, canvas, choose, numeric }) => {
+  await session(target, async ({ page, btn, canvas, choose, numeric, openDevelop, digest }) => {
     const { memoryProfile, compact, ramGiB, availableGiB } = await page.evaluate(async () => {
       const { memoryProfile, compact, previewMemory } = window.imageStride
       return { memoryProfile, compact, ...await previewMemory() }
@@ -100,6 +100,34 @@ for (const profile of ['auto', 'standard']) {
         await expect(viewer).toHaveAttribute('data-preview', 'proxy')
         const warmMs = await timed()
         await read(w, h)
+        // A live grade must update the same native canvas twice before
+        // release, retain its pixels on commit and follow undo.
+        if (w === 6000) {
+          await openDevelop('光线')
+          const slider = page.getByRole('slider', { name: '曝光', exact: true })
+          await slider.scrollIntoViewIfNeeded()
+          const box = await slider.boundingBox()
+          const move = f => page.mouse.move(box.x + box.width * f, box.y + box.height / 2)
+          const initial = await digest()
+          const original = await tile.elementHandle()
+          await move(.5)
+          await page.mouse.down()
+          let bright
+          try {
+            await move(.45)
+            await expect.poll(digest).not.toBe(initial)
+            const dark = await digest()
+            await move(.55)
+            await expect.poll(digest).not.toBe(dark)
+            bright = await digest()
+            assert.notEqual(bright, initial)
+          } finally { await page.mouse.up() }
+          await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible()
+          assert.ok(await original.evaluate(c => c.isConnected))
+          assert.equal(await digest(), bright)
+          await page.keyboard.press('ControlOrMeta+z')
+          await expect.poll(digest).toBe(initial)
+        }
         await fit.click()
         await numeric('曝光', 0.36)
         await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible()

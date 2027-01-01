@@ -43,10 +43,17 @@ export async function decodePixels({ file, width, height, untouched }: EncodedSo
 
 // A dedicated preview worker owns exactly one immutable decode. Neighboring
 // requests borrow it, never crop the last processed patch or decode again.
-export type RegionSource = { file?: Blob | ImageBitmap; width: number; height: number; region: Crop }
+export type RegionSource = {
+  file?: Blob | ImageBitmap
+  width: number
+  height: number
+  region: Crop
+  patch: ReturnType<typeof import('./nativeWindow').nativeWindow>
+}
 export function regionReader() {
   let image: ImageBitmap | undefined
-  return async ({ file, width, height, region: { x, y, w, h } }: RegionSource) => {
+  return async ({ file, width, height, patch }: RegionSource, edit: Edit) => {
+    const { domain: { x, y }, w, h } = patch
     if (file) {
       image?.close()
       image = file instanceof Blob ? await createImageBitmap(file) : file
@@ -55,7 +62,11 @@ export function regionReader() {
     const canvas = new OffscreenCanvas(w, h)
     try {
       const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-      ctx.drawImage(image, x, y, w, h, 0, 0, w, h)
+      if (edit.rotation || edit.mirror) {
+        ctx.translate(-x, -y)
+        orient(ctx, patch.domain.width, patch.domain.height, edit)
+        ctx.drawImage(image, -width / 2, -height / 2)
+      } else ctx.drawImage(image, x, y, w, h, 0, 0, w, h)
       return ctx.getImageData(0, 0, w, h)
     } finally {
       canvas.width = canvas.height = 0

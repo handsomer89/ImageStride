@@ -30,6 +30,8 @@ type ViewerProps = {
   /** Committed source. A compatible portrait draft may reuse its inspection. */
   photo?: Photo
   portraitDraft?: Photo['edit']
+  gradeDraft?: Photo['edit']
+  onNativeWindow?: (id?: string) => void
   displayEdge?: { current: number }
   onFitHistogram?: (image?: HTMLCanvasElement) => void
   fitGpu?: boolean
@@ -267,6 +269,8 @@ function Workspace(props: ViewerProps) {
     ratio,
     moving: panning || originalVisible || !!props.portraitDraft,
     portraitDraft: props.portraitDraft,
+    gradeDraft: props.gradeDraft,
+    onNativeWindow: props.onNativeWindow,
   })
   const session = useCrop({
     initial: props.crop,
@@ -593,7 +597,7 @@ function Workspace(props: ViewerProps) {
                 tile={tile}
                 dpr={dpr}
                 original={useOriginal ? before : undefined}
-                detail={!useOriginal && inspection.region ? { width, height, region: inspection.region } : undefined}
+                detail={!useOriginal && inspection.region ? { width: size.w, height: size.h, region: inspection.region } : undefined}
                 patch={useOriginal ? originalPatch.patch?.region : undefined}
               />
             ) : (

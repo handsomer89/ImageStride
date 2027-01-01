@@ -54,6 +54,7 @@ function faceParams(p: Edit['portrait']) {
 }
 export function renderPixels(
   raw: ImageData, edit: Edit, overlay: Overlay = false, keepBase?: (base: ImageData) => void,
+  domain?: import('./nativeWindow').Domain,
 ) {
   const focus = typeof overlay === 'object' ? overlay.layer : undefined
   if (focus === 'edges') return detailPixels(raw, edit.develop ?? developDefaults, true)
@@ -63,19 +64,19 @@ export function renderPixels(
   const repaired = faces ? retouchSkin(developed, faces, edit.repair) : developed
   const source = edit.complexion ? applyComplexion(repaired, edit.complexion) : repaired
   // Keep tiny thumbnails on CPU to avoid readback overhead.
-  let result = hardware && raw.width * raw.height >= 100000 ? gpuProcess(source, edit) : null
+  let result = hardware && raw.width * raw.height >= 100000 ? gpuProcess(source, edit, domain) : null
   // In WebGL the active Luma graph includes both its master and its RGB
   // channels in the existing adjustment pass. Never apply these twice.
   const graphRendered = result && !isLumaIdentity(edit.curves?.luma)
   if (!result) {
-    result = processImage(source, edit.values, edit.individuals, edit.softExposure)
+    result = processImage(source, edit.values, edit.individuals, edit.softExposure, domain)
     if (edit.mixer) result = mixColors(result, edit.mixer)
   }
   if (edit.curves && !graphRendered) result = applyCurves(result, edit.curves)
   if (edit.lut) result = applyLut(result, edit.lut)
   if (edit.local || overlay === true)
-    result = applyLocal(result, edit.local ?? localDefaults, overlay === true)
-  if (edit.semantic) result = applySemantic(result, edit.semantic, typeof focus === 'number' ? focus : -1)
+    result = applyLocal(result, edit.local ?? localDefaults, overlay === true, domain)
+  if (edit.semantic) result = applySemantic(result, edit.semantic, typeof focus === 'number' ? focus : -1, domain)
   if (edit.garment) result = applyGarment(result, edit.garment, focus === 'garment', p?.landmarks)
   if (edit.background) result = applyBackdrop(result, edit.background, focus === 'background')
   if ((focus === 'guard' || focus === 'freeze') && edit.guard)

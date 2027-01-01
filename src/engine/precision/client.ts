@@ -11,7 +11,7 @@ import { checkNoiseModel, connectNoise } from './noiseBridge'
 import PrecisionWorker from './worker?worker&inline'
 import type { Job, Compression } from './worker'
 import type { Crop, Photo } from '../../core/model'
-import { pointwise } from '../pointwise'
+import { nativeWindow, windowGrade } from '../nativeWindow'
 import type { PrecisionBackend } from './pipeline'
 import { checkDimensions, type PrecisionSource } from './surface'
 import { unsupportedEdit } from './cpu'
@@ -49,17 +49,19 @@ function reclaim(worker: Worker, restore: (frame?: PrecisionSource) => void) {
 
 export function preparePrecision(
   photo: Photo, maxEdge: number, signal: AbortSignal,
-  { original, area, idle, output }: {
+  { original, area, idle, output, reader }: {
+    reader?: Worker
     original?: ReturnType<typeof originalLoan>; area?: Crop; idle?: boolean; output?: boolean
   } = {},
 ): Promise<PrecisionFrame> {
   const run = (cancel: (reason: unknown) => void) => fullSize.run<PrecisionFrame>(signal, async () => {
     const { width, height } = photo
-    if (area && (!fullSize.automatic(signal) || !pointwise(photo) ||
+    if (area && (!fullSize.automatic(signal) || !windowGrade(photo) ||
         (!photo.raw && (photo.precisionSource !== 'png16' || !hasResident(photo))))) throw Error('当前资源不足')
     // Output size overrides per-photo enlargement. Active enlargement is
     // rejected in the output encoder before this point.
-    const edit = photo.edit.detail ? { ...photo.edit, detail: undefined } : photo.edit
+    const patch = area && nativeWindow(photo, area)
+    const edit = patch ? { ...photo.edit, crop: patch.crop } : photo.edit.detail ? { ...photo.edit, detail: undefined } : photo.edit
     checkDimensions(width, height)
     checkNoiseModel(edit, width, height)
     if (photo.sample !== undefined || photo.transparent)
@@ -78,7 +80,7 @@ export function preparePrecision(
         cache && fitsDetailNoise(memory, width * height * 6) ? preferredAdapter() : undefined
       const pass = adapter && denoiseKey(edit, hardwareEnabled(), adapter)
       const input = await (original ? original.read(photo, signal, cache) :
-        openInput(photo, signal, { area, refill: automatic && cache && !idle, noiseKey: pass, output }))
+        openInput(photo, signal, { area: patch?.input, refill: automatic && cache && !idle, noiseKey: pass, output }))
       const { source, denoised, saveNoise } = input
       let { restore } = input
       const matches = () => pass === denoiseKey(edit, hardwareEnabled(), preferredAdapter())
@@ -86,13 +88,13 @@ export function preparePrecision(
       try {
         signal.throwIfAborted()
         if (pass && !matches()) throw Error('当前资源不足')
-        worker = new PrecisionWorker()
+        worker = patch && reader ? reader : new PrecisionWorker()
       } catch (error) {
         if (!(source instanceof Blob)) restore?.(source)
         throw error
       }
-      const release = () => worker.terminate()
-      function send<T>(data: Job | LayerPatch | Compression | { display: true }, signal: AbortSignal): Promise<T> {
+      const release = () => { if (worker !== reader) worker.terminate() }
+      function send<T>(data: Job | LayerPatch | Compression | { display: true; discard?: boolean }, signal: AbortSignal): Promise<T> {
         let teardown: () => void = () => {}
         return new Promise<T>((resolve, reject) => {
           signal.throwIfAborted()
@@ -132,8 +134,8 @@ export function preparePrecision(
         }).finally(() => teardown())
       }
       const hardware = hardwareEnabled()
-      const w = area?.w ?? width
-      const h = area?.h ?? height
+      const w = patch?.input.w ?? width
+      const h = patch?.input.h ?? height
       const grant = hardware ? outputGpu(memory, tileBytes(w, h),
         () => worker.postMessage({ revoke: 'memory' })) : undefined
       const lease = typeof grant === 'object' ? grant : undefined
@@ -142,7 +144,7 @@ export function preparePrecision(
         // subsequent filter, grade, geometry and layer in its original order.
         const develop = denoised && edit.develop ? { ...edit.develop, neural: 0 } : edit.develop
         const info = await send<Pick<PrecisionFrame, 'width' | 'height' | 'backend'>>(
-          { source, edit: { ...edit, develop, layers: undefined }, background, width: w, height: h, saveNoise: !!saveNoise,
+          { source, domain: patch?.domain, edit: { ...edit, develop, layers: undefined }, background, width: w, height: h, saveNoise: !!saveNoise,
             maxEdge, returnInput: !!restore, hardware, probe: lease?.probe, blocked: typeof grant === 'string' ? grant : undefined }, signal,
         )
         lease?.result(info.backend)
@@ -152,7 +154,7 @@ export function preparePrecision(
         const unpin = rasters.retain(info.width * info.height * 6)
         return {
           ...info, release: () => { release(); unpin() },
-          display: (nextSignal) => send<ImageBitmap>({ display: true }, nextSignal),
+          display: (nextSignal) => send<ImageBitmap>({ display: true, discard: !!reader }, nextSignal),
           encode: (format, quality, nextSignal) => send<Blob>({ format, quality }, nextSignal),
         }
       } catch (error) {

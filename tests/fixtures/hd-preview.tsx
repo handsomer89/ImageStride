@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { blank, sizeOf, type Photo } from '../../src/core/model'
 import { developDefaults } from '../../src/engine/develop/settings'
+import { localDefaults } from '../../src/engine/localAdjust'
 import { generatedLayerImage } from '../../src/engine/layers'
 import { photoFrame } from '../../src/engine/layerGeometry'
 import { parseCube } from '../../src/engine/lut'
@@ -67,7 +68,7 @@ export async function mount(width: number, height: number, hardware: boolean) {
   await show(photo, hardware)
 }
 
-export async function mountRegion(width: number, height: number, hardware: boolean) {
+export async function mountRegion(width: number, height: number, hardware: boolean, spatial = false) {
   setHardware(hardware)
   const edit = blank()
   edit.manual = ['exposure']
@@ -75,6 +76,20 @@ export async function mountRegion(width: number, height: number, hardware: boole
     exposure: 0.44, contrast: 12, highlights: -16, shadows: 22, whites: -18, blacks: 10,
     temp: 17, tint: -8, vibrance: 8, saturation: 6,
   })
+  if (spatial) {
+    edit.rotation = 3
+    edit.mirror = true
+    edit.crop = { x: 111 / height, y: 139 / width, w: 1230 / height, h: 1771 / width }
+    edit.develop = { ...developDefaults, clarity: 12, amount: 23 }
+    Object.assign(edit.values, { sharpness: 30, vignette: 25 })
+    edit.mixer = [{ hue: -27, sat: 32, lum: 11 }]
+    edit.curves = { red: [[0, 0], [130, 167], [255, 255]] }
+    edit.local = { ...localDefaults, angle: 33, exposure: -.6 }
+    edit.semantic = {
+      map: pack(3, 1, 2, Uint8Array.of(6, 6, 6, 0, 255, 0)),
+      layers: [{ ...defaultRegion, exposure: -.52, temp: 17 }],
+    }
+  }
   const photo = { id: 'grid', name: 'grid.png', width, height, edit, thumb: '', exported: false }
   reference = await outputFor(photo, 0, false)
   await show(photo, hardware)

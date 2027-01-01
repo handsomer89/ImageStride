@@ -4,7 +4,7 @@ import TileWorker from './noiseParallelWorker?worker&inline'
 import { parallelDevelop } from './noiseParallel.ts'
 import { networkInput, type NoiseLink } from './noiseNetwork.ts'
 import type { Edit } from '../../core/model.ts'
-import { fromPrecisionSource, type PrecisionSource, type Rgb16 } from './surface.ts'
+import { fromPrecisionSource, type PrecisionSource, type LinearSurface, type Rgb16 } from './surface.ts'
 import { readPng16 } from './png.ts'
 import { renderPrecision } from './pipeline.ts'
 import { createGpuSession, gpuSupports, type GpuSession } from './webgpu.ts'
@@ -13,6 +13,7 @@ import { displayCanvas } from './display.ts'
 import { embedJpegSrgb, encodeRgb16 } from './encode.ts'
 
 export type Job = {
+  domain?: LinearSurface['domain']
   source: PrecisionSource | Blob
   edit: Edit
   width: number
@@ -35,9 +36,15 @@ let jpeg: OffscreenCanvas | undefined
 let session: GpuSession | undefined
 let revoked = false
 let cancelled = false
-async function prepare({ source, edit, width, height, maxEdge, hardware, background, noise, saveNoise, blocked, probe }: Job) {
+async function prepare({ source, domain, edit, width, height, maxEdge, hardware, background, noise, saveNoise, blocked, probe }: Job) {
   const input = source instanceof Blob ? await readPng16(source, width, height) : fromPrecisionSource(source)
   if (input.width !== width || input.height !== height) throw Error('原片尺寸已变化')
+  // Only the serial window reader is reused. No input, graded surface or
+  // device survives a completed window.
+  if (domain) {
+    input.domain = domain
+    revoked = false
+  }
   const ready = await networkInput(input, edit, noise)
   const parallel = import.meta.env.MODE === 'desktop' && typeof Worker === 'function'
     ? await parallelDevelop(ready.input, ready.edit, navigator.hardwareConcurrency, () => new TileWorker())
@@ -79,7 +86,7 @@ async function compress({ format, quality }: Compression) {
   return encodeRgb16(output, format === 'image/png' ? 'png' : 'tiff')
 }
 
-self.onmessage = async ({ data }: { data: Job | LayerPatch | Compression | { display: true } | { revoke: 'cancel' | 'memory' } }) => {
+self.onmessage = async ({ data }: { data: Job | LayerPatch | Compression | { display: true; discard?: boolean } | { revoke: 'cancel' | 'memory' } }) => {
   if ('revoke' in data) {
     revoked = true
     cancelled = data.revoke === 'cancel'
@@ -95,6 +102,7 @@ self.onmessage = async ({ data }: { data: Job | LayerPatch | Compression | { dis
     } else if ('display' in data) {
       if (!output) throw Error('高精度像素格式无效')
       const result = displayCanvas(output).transferToImageBitmap()
+      if (data.discard) output = undefined
       self.postMessage({ result }, { transfer: [result] })
     } else if ('source' in data) {
       const { result, denoised } = await prepare(data)

@@ -174,7 +174,10 @@ export function refineFitColor(photo: Photo, canvas: HTMLCanvasElement, surface:
       (!byteCandidate(photo) && precisionRoute(photo) !== 'auto')) return
   const listeners = new AbortController()
   let timer = 0, running: AbortController | undefined
+  let recovery: (() => void) | undefined
   const pause = () => {
+    recovery?.()
+    recovery = undefined
     window.clearTimeout(timer)
     running?.abort()
     running = undefined
@@ -191,9 +194,21 @@ export function refineFitColor(photo: Photo, canvas: HTMLCanvasElement, surface:
       if (running !== pass) return
       running = undefined
       if (!canvas.dataset.colorFit && (!deferred || attempt === 2)) surface.fallback()
-      if (!deferred || canvas.dataset.colorFit) listeners.abort()
+      if (!deferred || canvas.dataset.colorFit || attempt === 3) listeners.abort()
       else if (attempt < 2) queue(attempt + 1)
-    }, delay * 2 ** attempt)
+      else {
+        // Subscribe to the existing shared pressure samples only after the
+        // bounded backoff. Spend one final attempt on actual recovery.
+        const pixels = photo.width * photo.height
+        recovery = monitor?.((memory, working, background) => {
+          if (!recovery || working || background || !fullSize.available() || !hasSource(photo, true) ||
+              !fitsColorBudget(memory, pixels) || rasters.spare(memory) < pixels * 48) return
+          recovery()
+          recovery = undefined
+          queue(3)
+        })
+      }
+    }, attempt === 3 ? 0 : delay * 2 ** attempt)
   }
   // Only a new gesture or a return to the foreground resets the backoff.
   const schedule = () => {

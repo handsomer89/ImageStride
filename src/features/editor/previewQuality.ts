@@ -1,4 +1,5 @@
-import type { Photo } from '../../core/model.ts'
+import { nativeWindow, windowGrade } from '../../engine/nativeWindow.ts'
+import { sizeOf, type Photo } from '../../core/model.ts'
 import type { Memory } from '../../engine/analysisSize.ts'
 import { previewHeadroom } from '../../engine/previewMemory.ts'
 import { directPreview } from '../../engine/fullSize.ts'
@@ -61,9 +62,14 @@ export function fitColorDelay(photo: Size, gpu = false) {
   return Math.round(1500 * Math.max(1, gpu ? load : 2 * load))
 }
 
-// Only the idle output renderer sees these spatial effects. It runs the
-// full dependency chain at native size before reducing the result. Never
-// use this classification for partial windows or interactive GPU selection.
+function pixelAligned(photo: Photo) {
+  if (!photo.edit.crop) return true
+  const { left, top, stepX, stepY } = outputGeometry(photo, photo.edit, 0)
+  return Number.isInteger(left) && Number.isInteger(top) && stepX === 1 && stepY === 1
+}
+
+// Fit runs the full dependency chain before reduction. Its eligibility
+// cannot be used for a partial window or interactive GPU selection.
 export function fitColorEdge(photo: Photo, canvas: Size) {
   if (!fitColorCandidate(photo)) return
   const { edit } = photo
@@ -79,11 +85,7 @@ export function fitColorEdge(photo: Photo, canvas: Size) {
   const grid = outputGeometry(photo, edit, edge)
   // Fractional crops already resample the native output. Reducing it a
   // second time is not equivalent to the single area pass below.
-  if (edit.crop) {
-    const native = outputGeometry(photo, edit, 0)
-    if (!Number.isInteger(native.left) || !Number.isInteger(native.top) || native.stepX !== 1 || native.stepY !== 1)
-      return
-  }
+  if (!pixelAligned(photo)) return
   // Do not stretch a mismatched grid, even by one pixel.
   if (grid.width === canvas.width && grid.height === canvas.height && Math.max(grid.stepX, grid.stepY) > 1)
     return edge
@@ -97,18 +99,23 @@ export function fitGrid(photo: Photo, edge: number) {
   if (fitColorEdge(photo, { width, height })) return { width, height }
 }
 
-export function usefulRegion(photo: Photo, view: PixelWindow, linear = false, resident = false) {
+export function usefulRegion(photo: Photo, view: PixelWindow, linear = false, resident = false, editing = false) {
   const pixels = photo.width * photo.height
-  if (pixels < 6_000_000 || (!linear && directPreview(photo)) || !pointwise(photo)) return
+  if (pixels < 2_000_000 || (linear && !photo.raw && !resident) || !windowGrade(photo)) return
+  // Canvas2D resampling rounds differently when a fractional source
+  // rectangle is translated into a smaller bitmap. Keep its full crop.
+  if (!linear && !pixelAligned(photo)) return
+  const grid = sizeOf(photo)
   // A 4K physical viewport already exceeds 8 MP. Shrink only the margin;
   // never subsample the visible pixels or drop the coverage test's two pixels.
   const warm = linear && resident && linearRaw(photo)
-  const margins = warm || (linear && resident && photo.precisionSource === 'png16')
-  for (const pad of margins ? [320, 128, 64, 16, 2] : [320]) {
-    const area = detailRegion(view, photo, pad)
-    const size = area.w * area.h
-    if (size >= 100_000 && size <= (warm ? residentRegion : automaticRegion) && size < pixels / 2)
-      return area
+  for (const pad of editing ? [48, 16, 2] : [128, 48, 16, 2]) {
+    const area = detailRegion(view, grid, pad)
+    const { w, h } = nativeWindow(photo, area)
+    const size = w * h
+    if (size >= pixels / 2 || size > (warm ? residentRegion : automaticRegion)) continue
+    if (needsResidentRegion(photo, size) && (!warm || size < 100_000 || !pointwise(photo))) continue
+    return area
   }
 }
 
@@ -118,7 +125,7 @@ export function limitsDetail(device?: Device) {
 
 // Share the automatic composite budget with optional fit colour. Charge
 // native RGB16 processing even when the destination is a small viewport.
-function previewRoom(memory: Memory, pixels: number, area: number) {
+export function previewRoom(memory: Memory, pixels: number, area: number) {
   if (memory.ramGiB < 8 || (memory.ramGiB < 14 && pixels > 12_000_000)) return 0
   return previewHeadroom(memory, pixels * 48 + area * 32 + 256 * 1024 ** 2)
 }
@@ -143,13 +150,13 @@ export async function previewPlan(
   }
   if (limitsDetail(device) || !(pixels > 0)) return false
   const input = photo.edit && { edit: photo.edit, sample: photo.sample }
-  const area = regionPixels && input && pointwise(input) ? regionPixels : 0
+  const area = regionPixels && input && windowGrade(input) ? regionPixels : 0
   if (regionPixels !== undefined && (!Number.isSafeInteger(regionPixels) || regionPixels <= 0 ||
       regionPixels > residentRegion || regionPixels >= pixels / 2)) return false
   if (regionPixels !== undefined && needsResidentRegion(photo, regionPixels)) {
     // No master, fallback decode or idle whole-image upgrade. Retain the
     // full sensor reservation used by withPrecisionBudget even for a crop.
-    if (!device || !resident || !linearRaw(photo) || area < 100_000) return false
+    if (!device || !resident || !linearRaw(photo) || !input || !pointwise(input) || area < 100_000) return false
     const memory = await device.previewMemory()
     return memory.ramGiB >= 14 && previewHeadroom(memory, pixels * 48 + area * 32 + 256 * 1024 ** 2) > 0 && 'region'
   }
@@ -162,12 +169,10 @@ export async function previewPlan(
   const headroom = previewRoom(memory, pixels, area)
   if (!headroom) return false
   if (area || (input && directPreview(input))) {
-    // Large sensors can overlap another full transfer. Optionally fill
-    // the rest after the tile only with space for a complete composite
-    // plus 512 MiB for overlapping display and worker allocations.
+    // Even with spare RAM, leave the reader available for edits and pans.
+    // Do not launch an idle full-frame grade behind the active viewport.
     if (pixels > 25_000_000 && headroom < sensor) return false
-    if (!area) return 'full'
-    return !device.compact && ramGiB >= 24 && headroom >= 2 * sensor + 512 * 1024 ** 2 ? 'full' : 'region'
+    return area ? 'region' : 'full'
   }
   // Full composites can hold the source, intermediate surfaces and output
   // concurrently. Charge an additional working set for models and masters.

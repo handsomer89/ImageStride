@@ -197,6 +197,7 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
   const [develop, regular] = resources.pipelines
   const resize = screen ? resources.present! : regular
   const { width, height, fullWidth, fullHeight, stepX, stepY } = g
+  const domain = input.domain ?? { x: 0, y: 0, width: fullWidth, height: fullHeight }
   // Leave room for partial pixels at both ends of a non-integral crop.
   const cols = Math.min(width, Math.floor((edge - 2) / Math.max(1, stepX)))
   const rows = Math.min(height, Math.floor((edge - 2) / Math.max(1, stepY)))
@@ -321,9 +322,11 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
       const dx = Math.min(cols, width - x)
       const a = axis(table, 0, x, dx, g.left, stepX, fullWidth)
       const b = axis(table, dx * 4, y, dy, g.top, stepY, fullHeight)
-      if (spatial) projectMask(table, (dx + dy) * 4, spatial, fullWidth, fullHeight, a, b)
+      const ox = a.start + domain.x, oy = b.start + domain.y
+      if (spatial) projectMask(table, (dx + dy) * 4, spatial, domain.width, domain.height,
+        { start: ox, length: a.length }, { start: oy, length: b.length })
       info.set([a.length, b.length, dx, dy])
-      info.set([a.start, b.start, fullWidth, fullHeight], 16)
+      info.set([ox, oy, domain.width, domain.height], 16)
       device.queue.writeBuffer(params, 0, info)
       device.queue.writeBuffer(axes, 0, table)
       if (!reuse || row || col) {

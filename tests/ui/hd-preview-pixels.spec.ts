@@ -15,7 +15,6 @@ declare global {
     waitForMemory?: Promise<void>
     regions: number[]
     unblock: () => void
-    releaseFull: () => void
   }
 }
 
@@ -57,8 +56,6 @@ test.beforeEach(async ({ page }) => {
       imageStride: {
         compact: false,
         async previewMemory() {
-          window.memoryChecks++
-          await window.waitForMemory
           return { ramGiB: 32, availableGiB: window.availableGiB ?? 15 }
         },
         async loadLayerMaster(id: string) {
@@ -93,6 +90,17 @@ test.beforeEach(async ({ page }) => {
   })
   await page.addStyleTag({ content: style })
   await page.addScriptTag({ content: script })
+  // The shared DPR monitor has already captured its sampler. Count and
+  // stall only explicit admission checks, independently of its timer.
+  await page.evaluate(() => {
+    const device = (window as any).imageStride
+    const memory = device.previewMemory
+    device.previewMemory = async () => {
+      window.memoryChecks++
+      await window.waitForMemory
+      return memory()
+    }
+  })
 })
 
 for (const hardware of [false, true]) {
@@ -292,6 +300,28 @@ test('自动高清遇到临时内存不足会复查一次，持续不足时停�
 })
 
 for (const hardware of [false, true]) {
+  test('普通图旋转、镜像、裁切和滤镜边界与导出一致 · ' + hardware, async ({ page }) => {
+    const [w, h] = [2047, 1511]
+    const bytes = await page.evaluate(([w, h]) => {
+      const c = document.createElement('canvas')
+      c.width = w
+      c.height = h
+      const ctx = c.getContext('2d')!
+      const p = ctx.createImageData(w, h)
+      for (let i = 0; i < p.data.length; i++) p.data[i] = i % 4 === 3 ? 255 : i * 97 % 251
+      ctx.putImageData(p, 0, 0)
+      return c.toDataURL().split(',')[1]
+    }, [w, h])
+    await page.route('https://imagestride.invalid/photo/grid', route =>
+      route.fulfill({ contentType: 'image/png', body: Buffer.from(bytes, 'base64') }))
+    await page.evaluate(([w, h, hw]) => window.hdFixture.mountRegion(w, h, hw, true), [w, h, hardware] as const)
+    await page.getByRole('button', { name: '100%', exact: true }).click()
+    const tile = page.locator('.isv-pixel-tile[data-side=edited]')
+    await expect(tile).toBeVisible()
+    expect(await page.evaluate(() => window.regions)).toHaveLength(1)
+    expect((await tile.evaluate((c: HTMLCanvasElement) => window.hdFixture.compare(c))).changed).toBe(0)
+  })
+
   test('自动模式 16 GiB · 调色区域跨缓存边界平移，复用解码并逐字节核对导出 · ' +
     (hardware ? '硬件优先' : 'CPU'), async ({ page }) => {
     const width = 3301, height = 2207
@@ -374,62 +404,32 @@ for (const hardware of [false, true]) {
     await expect(tile).toHaveCount(0)
     await page.waitForTimeout(400)
     expect(reads).toBe(3)
-    // Re-use the same image with enough headroom for an idle full frame.
-    // Stall that pass and verify the viewport is already correct. Exercise
-    // both successful promotion and a worker failure with a usable tile.
-    await page.evaluate(([w, h, hardware]) => {
-      window.renders = []
+    // Free RAM must not turn a warm reader into a second full-image job.
+    await page.evaluate(() => {
       window.regions = []
-      window.memoryChecks = 0
       Object.assign((window as any).imageStride, {
-        compact: false,
-        previewMemory: async () => {
-          window.memoryChecks++
-          return { ramGiB: 32, availableGiB: 9 }
-        },
+        compact: false, previewMemory: async () => ({ ramGiB: 32, availableGiB: 9 }),
       })
-      const send = Worker.prototype.postMessage
-      Worker.prototype.postMessage = function (message, ...args) {
-        const area = message.input?.region
-        if (area?.w !== w || area.h !== h) return Reflect.apply(send, this, [message, ...args])
-        document.body.dataset.full = 'pending'
-        const stop = this.terminate.bind(this)
-        this.terminate = () => {
-          document.body.dataset.full = 'retired'
-          stop()
-        }
-        window.releaseFull = () => {
-          if (hardware) Reflect.apply(send, this, [message, ...args])
-          else this.dispatchEvent(new MessageEvent('message', { data: { error: '测试整图失败' } }))
-        }
-      }
       window.unblock()
-    }, [width, height, hardware] as const)
+    })
     const offset = await sample()
-    const body = page.locator('body')
-    await expect(body).toHaveAttribute('data-full', 'pending')
-    expect(await sample()).toBe(offset)
-    expect(await page.evaluate(() => window.memoryChecks)).toBe(2)
-    const firstArea = await page.evaluate(() => window.regions[0])
-    expect(firstArea).toBeLessThan(width * height / 2)
-    await page.evaluate(() => window.releaseFull())
-    await expect(body).toHaveAttribute('data-full', 'retired')
-    expect(await sample()).toBe(offset)
-    if (hardware) {
-      expect(await page.evaluate(() => window.regions)).toEqual([firstArea, width * height])
-      expect(await page.evaluate(() => window.renders.map(r => r.encoded))).toEqual([true, false])
-    }
+    await page.waitForTimeout(900)
+    expect(await page.evaluate(() => window.regions)).toHaveLength(1)
     await page.mouse.move(110, 252)
     await page.mouse.down()
     await page.mouse.move(630, 252, { steps: 7 })
-    if (hardware) await expect(viewer).toHaveAttribute('data-preview', 'ready')
     await page.mouse.up()
     expect(await sample()).toBeLessThan(offset - 320)
-    if (!hardware) {
-      await page.waitForTimeout(850)
-      await expect(body).toHaveAttribute('data-full', 'retired')
-    }
-    expect(await page.evaluate(() => window.regions)).toHaveLength(2)
+    const areas = await page.evaluate(() => window.regions)
+    expect(areas).toHaveLength(2)
+    for (const area of areas) expect(area).toBeLessThan(width * height / 2)
+    expect(reads).toBe(4)
+    await page.evaluate(() => {
+      window.availableGiB = 2
+      ;(window as any).imageStride.previewMemory = async () => ({ ramGiB: 32, availableGiB: 2 })
+    })
+    await expect(viewer).toHaveAttribute('data-limited', 'true')
+    await expect(tile).toHaveCount(0)
     expect(reads).toBe(4)
   })
 }

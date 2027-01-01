@@ -1,10 +1,13 @@
+import { nativeWindow } from './nativeWindow'
 import WorkerClass from './exportWorker?worker&inline'
 import type { Crop, Edit, Photo } from '../core/model'
 import { hardwareEnabled, renderPixels } from './pipeline'
 import { desktop } from '../platform/desktop'
 import { loadBackgroundMaster, withBackgroundMaster } from './masks/backgroundMaster'
 
-type Automatic = { file?: Blob | ImageBitmap; untouched: boolean; region?: Crop; fitEdge?: number }
+type Automatic = { file?: Blob | ImageBitmap; untouched: boolean; fitEdge?: number } & (
+  { region: Crop; patch: ReturnType<typeof nativeWindow> } | { region?: undefined }
+)
 type Background = Automatic & { backgroundPng?: Blob }
 type Result = ImageData | ImageBitmap
 type Slot = { worker?: Worker; coolDown?: number; available: Promise<void> }
@@ -40,10 +43,11 @@ export function windowRenderer(photo: Photo, file: Blob | ImageBitmap, signal: A
   const slot: Slot = { available: Promise.resolve() }
   signal.addEventListener('abort', () => slot.worker?.terminate(), { once: true })
   let initial: typeof file | undefined = file
-  return async (region: Crop) => {
-    const input = { file: initial, region, untouched: false }
+  return async (region: Crop, edit = photo.edit) => {
+    const patch = nativeWindow({ ...photo, edit }, region)
+    const input = { file: initial, region, patch, untouched: false }
     initial = undefined
-    const result = await renderOne(slot, photo, photo.edit, signal, input)
+    const result = await renderOne(slot, photo, edit, signal, input)
     if (!('close' in result)) throw Error('无法读取高清区域')
     return result
   }
@@ -111,7 +115,7 @@ async function renderOne(
   try {
     const target = (slot.worker ??= new WorkerClass())
     const input = automatic?.region
-      ? { file: automatic.file, width: source.width, height: source.height, region: automatic.region }
+      ? { file: automatic.file, width: source.width, height: source.height, region: automatic.region, patch: automatic.patch }
       : automatic?.file
         ? { file: automatic.file, width: source.width, height: source.height, untouched: automatic.untouched }
         : pixels()

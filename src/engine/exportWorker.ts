@@ -44,8 +44,9 @@ self.onmessage = async ({
     setHardware(data.hardware)
     const source = data.input ?? (data.draft ? draft : undefined)
     if (!source) throw Error('未读取图像')
+    const patch = 'region' in source ? source.patch : undefined
     const input = 'region' in source
-      ? await readRegion(source)
+      ? await readRegion(source, data.edit)
       : 'file' in source ? await decodePixels(source, data.edit) : source
     if ('close' in input) {
       self.postMessage({ image: input, accelerated: false }, { transfer: [input] })
@@ -61,7 +62,7 @@ self.onmessage = async ({
     if (!incremental) manual?.clear()
     const frames = data.hardware ? gpuInfo(false).frames : 0
     const draw = () => {
-      if (!data.draft || !data.shape) return renderPixels(input, data.edit)
+      if (!data.draft || !data.shape) return renderPixels(input, data.edit, false, undefined, patch?.domain)
       if (!data.input) {
         if (incremental) return (manual ??= previewLiquify()).render(input, data.edit.warps,
           manualWarpSampler(input, guard, plate), key)
@@ -89,7 +90,15 @@ self.onmessage = async ({
       // even with its buffer in the transfer list. Hand over a drawable.
       const surface = new OffscreenCanvas(image.width, image.height)
       surface.getContext('2d', { willReadFrequently: true })!.putImageData(image, 0, 0)
-      const bitmap = surface.transferToImageBitmap()
+      let bitmap = surface.transferToImageBitmap()
+      if (patch?.crop && 'region' in source) {
+        const { x, y, w, h } = patch.crop
+        const out = new OffscreenCanvas(source.region.w, source.region.h)
+        out.getContext('2d')!.drawImage(bitmap, x * image.width, y * image.height,
+          w * image.width, h * image.height, 0, 0, out.width, out.height)
+        bitmap.close()
+        bitmap = out.transferToImageBitmap()
+      }
       const portrait = data.portraitBudget && !(device && device.portraitResident) ? false : undefined
       const liquify = data.liquifyBudget && !manual?.bytes ? false : undefined
       self.postMessage({ image: bitmap, accelerated, portrait, liquify }, { transfer: [bitmap] })

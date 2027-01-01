@@ -178,7 +178,7 @@ function createRenderer(gl: GL) {
   lookup.reserve(256, 16)
   check(gl)
 
-  function render(source: ImageData, edit: Edit, a: Adjustments, mixer?: Mixer) {
+  function render(source: ImageData, edit: Edit, a: Adjustments, mixer?: Mixer, domain?: import('./nativeWindow').Domain) {
     const { width, height } = source
     const people = edit.individuals ?? []
     const spatial = a.smooth || a.even || people.some((p) => p.smooth || p.even)
@@ -213,7 +213,7 @@ function createRenderer(gl: GL) {
     lookup.upload(256, 16, curves(a, mixer, edit.softExposure, tone ? edit.curves : undefined), 256)
     adjust.use()
     gl.uniform1i(u('useLuma'), tone ? 1 : 0)
-    gl.uniform2i(u('fullSize'), width, height)
+    gl.uniform2i(u('fullSize'), domain?.width ?? width, domain?.height ?? height)
     gl.uniform1i(u('radius'), radius)
     gl.uniform1i(u('people'), people.length)
     gl.uniform1i(u('usePortrait'), a.brighten || radius || people.length ? 1 : 0)
@@ -275,7 +275,7 @@ function createRenderer(gl: GL) {
         target()
         gl.uniform2i(u('extent'), sw, sh)
         gl.uniform2i(u('inset'), x - left, y - top)
-        gl.uniform2i(u('origin'), x, y)
+        gl.uniform2i(u('origin'), x + (domain?.x ?? 0), y + (domain?.y ?? 0))
         gl.viewport(0, 0, cols, rows)
         gl.drawArrays(gl.TRIANGLES, 0, 3)
         gl.readPixels(0, 0, cols, rows, gl.RGBA, gl.UNSIGNED_BYTE, dst, 4 * (y * width + x))
@@ -563,14 +563,14 @@ function initialize() {
 }
 
 /** 没有调色时直接返回原图。null 表示调用方须将本次处理完整回退到 CPU。 */
-export function gpuProcess(source: ImageData, edit: Edit): ImageData | null {
+export function gpuProcess(source: ImageData, edit: Edit, domain?: import('./nativeWindow').Domain): ImageData | null {
   const a = { ...defaults, ...edit.values }
   const mixer = edit.mixer?.some((m) => m && (m.hue || m.sat || m.lum)) ? edit.mixer : undefined
   if (!Object.values(a).some(Boolean) && !edit.individuals?.length && !mixer && isLumaIdentity(edit.curves?.luma)) return source
   const device = initialize()
   if (!device) return null
   try {
-    const result = device.render(source, edit, a, mixer)
+    const result = device.render(source, edit, a, mixer, domain)
     if (result) {
       status.frames++
       status.reason = ''

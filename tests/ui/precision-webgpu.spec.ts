@@ -147,6 +147,7 @@ test('WebGPU · local colour, near-boundary pixels, inverted masks and global ti
       const edit = blank()
       edit.rotation = rotation
       edit.mirror = !!rotation
+      if (input.domain) edit.values.vignette = 34
       edit.local = { ...localDefaults, exposure: 1.21, temp: -28, saturation: 35, ...local }
       if (edge) {
         edit.crop = { x: .031, y: .021, w: .83, h: .971 }
@@ -170,6 +171,8 @@ test('WebGPU · local colour, near-boundary pixels, inverted masks and global ti
     // A 1% ramp straddles the x=1534 seam. Rotation swaps the long axis,
     // and the second ellipse crosses a y seam in a fractional crop.
     const deltas = [
+      await compare({ ...source, domain: { x: 131, y: 46, width: 3900, height: 184 } },
+        { kind: 'radial', x: 45, rx: 9, ry: 32, angle: 45, feather: 15 }),
       await compare(source, { kind: 'linear', x: 45, angle: 27, feather: 1 }),
       await compare(source, { kind: 'linear', angle: -90, invert: true, feather: 68 }, 3, 1911),
       await compare(source, { kind: 'radial', x: 45, rx: 5, ry: 5, angle: 89, feather: 1 }),

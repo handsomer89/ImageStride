@@ -96,11 +96,11 @@ export function hasLocalAdjustment(local: LocalAdjust | undefined, width: number
 }
 
 /** 对未裁剪图像应用局部调色。红色蒙版只在预览时叠加，不保存到编辑参数。 */
-export function applyLocal(input: ImageData, local: LocalAdjust, overlay = false): ImageData {
+export function applyLocal(input: ImageData, local: LocalAdjust, overlay = false, domain?: import('./nativeWindow.ts').Domain): ImageData {
   const { exposure, temp, saturation } = local
   if (!overlay && !exposure && !temp && !saturation) return input
   const { width, height, data } = input
-  const weight = maskFor(width, height, local)
+  const weight = maskFor(domain?.width ?? width, domain?.height ?? height, local)
   const output = new ImageData(width, height)
   const out = output.data
   out.set(data)
@@ -114,7 +114,7 @@ export function applyLocal(input: ImageData, local: LocalAdjust, overlay = false
       const r = data[i],
         g = data[i + 1],
         b = data[i + 2]
-      const mask = weight(x, y, r, g, b)
+      const mask = weight(x + (domain?.x ?? 0), y + (domain?.y ?? 0), r, g, b)
       const alpha = local.invert ? 1 - mask : mask
       if (alpha <= 0) continue
       const rr = reds[r],
