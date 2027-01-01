@@ -9,7 +9,7 @@ import { applySemantic, defaultRegion } from '../../src/engine/masks/semantic.ts
 import { retouchSkin } from '../../src/engine/portrait/repair.ts'
 import { valuesFor } from '../../src/engine/portrait/settings.ts'
 import type { PortraitEdit, PortraitPatch } from '../../src/engine/portrait/types.ts'
-import { renderCpu, unsupportedEdit } from '../../src/engine/precision/cpu.ts'
+import { prepareSkin, renderCpu, unsupportedEdit, type SkinCache } from '../../src/engine/precision/cpu.ts'
 import { makeProxy } from '../../src/engine/precision/proxy.ts'
 import { fabric16, needsFabric, needsSkin, skin16 } from '../../src/engine/precision/retouch.ts'
 import { code, level } from '../../src/engine/precision/retouchSurface.ts'
@@ -60,7 +60,12 @@ function regions(...ids: number[]) {
 }
 
 test('fractional display coordinates preserve every RGB16 code and zero/disabled edits', () => {
-  for (let i = 0; i < 65536; i++) assert.equal(code(level(i)), i)
+  for (let i = 0; i < 65536; i++) {
+    assert.equal(level(i), Math.fround(i / 257))
+    assert.equal(code(level(i)), i)
+    const mid = Math.fround((i + .5) / 257)
+    assert.equal(code(mid), Math.min(65535, Math.round(mid * 257)))
+  }
   assert.equal(code(-3), 0)
   assert.equal(code(263), 65535)
   assert.equal(needsSkin({ ...blank(), portrait: portrait({ textureKeep: 80, slimFace: 45 }) }), false)
@@ -130,6 +135,33 @@ test('overlapping faces are processed as one crop with original per-person corre
   skin16(image, { ...blank(), portrait: p })
   for (let i = 0, j = 0; i < image.data.length; i += 3, j += 4)
     for (let c = 0; c < 3; c++) assert.equal(image.data[i + c], code(whole.data[j + c]))
+})
+
+test('同一修饰底图可重新调色，保护 RAW 的前置白平衡和硬曝光必须重算', () => {
+  for (const protect of [false, true]) {
+    const source = { ...frame(301, 263), scale: 1 as const, protect }
+    const cache: SkinCache = {}
+    const edit = { ...blank(), portrait: portrait({ acne: 72, spots: 46, rosy: 22 }), rotation: 1, mirror: true }
+    const plate = () => {
+      const cooked = prepareSkin(source, edit, cache)
+      assert.equal(needsSkin(cooked.edit), false)
+      assert.deepEqual(renderCpu(cooked.input, cooked.edit, 0), renderCpu(source, edit, 0))
+      return cooked.input
+    }
+    const first = plate()
+    Object.assign(edit.values, { saturation: 30, contrast: 10, exposure: .4 })
+    assert.equal(plate(), first)
+    edit.values.temp = 12
+    const warmed = plate()
+    assert.equal(warmed === first, !protect)
+    edit.softExposure = false
+    const hard = plate()
+    assert.equal(hard === warmed, !protect)
+    edit.portrait = portrait({ acne: 95, rosy: 70 })
+    const changed = plate()
+    assert.notEqual(changed, hard)
+    assert.notEqual(prepareSkin({ ...source }, edit, cache).input, changed)
+  }
 })
 
 test('classic spot correction uses high-precision surrounding skin, leaving unrelated samples intact', () => {

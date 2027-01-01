@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Edit, Photo } from '../core/model'
 import { decodeVariant, denoiseKey } from '../engine/develop/settings'
-import { noiseMode, reportBlocked, reportPrecision } from '../engine/precision/diagnostics'
+import { backendLabel, noiseMode, reportBlocked, reportPrecision } from '../engine/precision/diagnostics'
 import { bindExportHistory, sourceKey } from '../engine/precision/input'
 import { usesByteAssets, precisionFallbackReason, precisionPhoto } from '../engine/precision/policy'
 import { PrecisionWorkspace, WorkspaceHistory, type Preview } from '../engine/precision/workspace'
@@ -139,7 +139,7 @@ export function usePrecisionPhoto(
     : blocked?.startsWith('超出 RGB16') ? tr('超出高精度尺寸')
     : blocked === '无法读取或处理高精度原片' ? tr('原片处理失败') : tr(blocked)
   const status = blocked ? tr('普通处理 · {0}', warning)
-    : frame ? tr('高精度 · {0}', backend) + (usesByteAssets(edit) ? ' · ' + tr('含 8 位局部素材或修饰图') : '') : undefined
+    : frame ? tr('高精度 · {0}', backendLabel(frame.backend)) + (usesByteAssets(edit) ? ' · ' + tr('含 8 位局部素材或修饰图') : '') : undefined
   const notice = noiseFailure && noiseError?.partial
     ? noiseFailure === 'AI 降噪超时，预览尚未更新'
       ? 'AI 降噪超时，预览仅显示其他调整'

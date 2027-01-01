@@ -243,7 +243,6 @@
   "应用「{0}」": "Apply “{0}”",
   "批量应用「{0}」": "Batch apply “{0}”",
   "当前为{0}，大图自动生成档位 {1}。": "Current profile is {0}. Large images use {1}. ",
-  "GPU 预览 {0} 次 · GPU 导出 {1} / {2} 张": "GPU previews {0} · GPU exports {1} / {2}",
   "删除来源「{0}」？": "Delete source “{0}”?",
   "项目尚未保存，更新已暂停。请检查磁盘空间和用户目录的写入权限。": "Update paused. Your project is unsaved. Check available space and write permissions for your profile.",
   "项目已备份": "Project backed up",

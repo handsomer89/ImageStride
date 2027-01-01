@@ -8,7 +8,7 @@ import { rememberSourceNoise } from './develop/reference'
 import { registerPortraitSource } from './portrait/source'
 import { decodeVariant } from './develop/settings'
 import { renderExport } from './workerClient'
-import { directPreview, fullSize } from './fullSize.ts'
+import { fullSize } from './fullSize.ts'
 import { orient, sourceBitmap, whiteBase } from './sourcePixels.ts'
 export { renderPixels, setHardware } from './pipeline'
 import { prepareLayers, renderLayers } from './layers'
@@ -144,7 +144,7 @@ async function decodeSource(photo: Photo, edge: number, signal?: AbortSignal) {
     // Don't reserve a large backing store while a RAW decode is still pending.
     const out = fit(width, height, edge)
     const ctx = out.getContext('2d', { willReadFrequently: true })!
-    if (photo.transparent === false) whiteBase(ctx)
+    whiteBase(ctx)
     const { w, h } = orient(ctx, out.width, out.height, photo.edit)
     if (s) ctx.drawImage(s.img, s.x, s.y, s.width, s.height, -w / 2, -h / 2, w, h)
     else if (image) {
@@ -230,12 +230,7 @@ async function renderOutput(
     signal?.throwIfAborted()
     const data = preview
       ? renderPixels(read(surface), photo.edit)
-      : await renderExport(
-          surface,
-          photo.edit,
-          signal,
-          automatic ? { file, untouched: directPreview(photo), opaque: photo.transparent === false } : undefined,
-        )
+      : await renderExport(surface, photo.edit, signal, automatic ? { file } : undefined)
     if ('close' in data) {
       try {
         signal?.throwIfAborted()
@@ -307,7 +302,6 @@ export async function importPhoto(file: File): Promise<Photo> {
       name: file.name,
       width: img.width,
       height: img.height,
-      transparent: false,
       precisionSource: 'srgb',
       thumb: size.toDataURL('image/jpeg', 0.88),
       exported: false,

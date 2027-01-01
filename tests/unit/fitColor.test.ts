@@ -78,7 +78,7 @@ test('原像素、不可用原片、超预算、AI 或未知算子不做适屏�
   raw.edit.values.exposure = 1
   assert.equal(fitColorEdge(raw, raw), undefined)
   assert.equal(fitColorEdge({ ...raw, precisionSource: undefined }, grid), undefined)
-  assert.equal(fitColorEdge({ ...raw, width: 9000, height: 6000 }, grid), undefined)
+  assert.equal(fitColorEdge({ ...raw, width: 13000, height: 8000 }, grid), undefined)
   for (const change of [
     { develop: { ...developDefaults, neural: 0.2 } },
     { futureFilter: true },
@@ -102,7 +102,7 @@ test('空间效果按完整原片合成，不下放到逐像素窗口。DPR 只�
   }
 })
 
-test('适屏校色沿用自动全图上限并检查实时预算', () => {
+test('适屏校色按 RGB16 容量及实时预算接纳 96MP，含光学边框', () => {
   const raw = photo()
   raw.edit.values.exposure = 1
   const nikon = { ...raw, width: 8280, height: 5520 }
@@ -113,13 +113,18 @@ test('适屏校色沿用自动全图上限并检查实时预算', () => {
   for (const size of [{ width: 2048, height: 1365 }, { width: 3008, height: 2005 }])
     assert.equal(fitColorEdge(nikon, size), size.width)
   assert.ok(fitColorCandidate({ ...raw, width: 8000, height: 6000 }))
-  assert.ok(!fitColorCandidate({ ...raw, width: 8001, height: 6000 }))
+  const hires = { ...raw, width: 12008, height: 8008 }
+  assert.ok(fitColorCandidate(hires))
+  assert.equal(fitGrid(hires, 2048)?.width, 2048)
+  assert.ok(fitsColorBudget({ ramGiB: 64, availableGiB: 30 }, hires.width * hires.height))
+  assert.ok(!fitsColorBudget({ ramGiB: 64, availableGiB: 8 }, hires.width * hires.height))
+  assert.ok(!fitColorCandidate({ ...hires, width: 13000 }))
 })
 
 import { fromPrecisionSource } from '../../src/engine/precision/surface.ts'
 import { previewInput } from '../../src/engine/precision/previewInput.ts'
 
-test('普通不透明图片、PNG16 与 RAW 使用同一物理网格和颜色校正条件', () => {
+test('普通图片、PNG16 与 RAW 使用同一物理网格和颜色校正条件', () => {
   const raw = photo()
   raw.edit.softExposure = false
   raw.edit.values.exposure = 1
@@ -127,7 +132,6 @@ test('普通不透明图片、PNG16 与 RAW 使用同一物理网格和颜色校
   const bytes = { ...raw, raw: false, precisionSource: 'srgb' as const }
   assert.equal(fitColorEdge(png16, grid), grid.width)
   assert.equal(fitColorEdge(bytes, grid), grid.width)
-  assert.equal(fitColorEdge({ ...bytes, transparent: true }, grid), undefined)
   assert.equal(fitColorEdge({ ...bytes, sample: 2 }, grid), undefined)
   const input = Uint16Array.of(0, 0, 0, 65535, 65535, 65535, 0, 0, 0, 65535, 65535, 65535)
   const actual = makeProxy({ width: 2, height: 2, data: input, transfer: 'srgb', scale: 1 }, 1)

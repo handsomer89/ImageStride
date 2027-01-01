@@ -13,6 +13,7 @@ struct Frame {
   localGain: vec4f, // RGB exposure/WB and saturation
   mask: vec4f,    // signed kind (negative inverts), feather, low and high
   luma: u32,      // linear target Y indexed by sRGB-encoded Y
+  skin: vec4f,    // texture smoothing, colour, brightness, radius
 }
 @group(0) @binding(0) var<uniform> p: Frame;
 @group(0) @binding(1) var<storage, read> source: array<u32>;
@@ -130,6 +131,58 @@ fn grade(rgb: vec3f, pos: vec2u) -> vec3f {
   return color;
 }
 
+// Opaque, oriented RGB16 input. Horizontal moments occupy the same storage
+// that resize overwrites once develop has consumed them. The tile halo keeps
+// the neighbourhood identical in a viewport and in a full-size output.
+@group(0) @binding(8) var<storage, read_write> sums: array<vec4f>;
+const lumaWeights = vec3f(0.299,0.587,0.114);
+@compute @workgroup_size(64)
+fn skinRows(@builtin(global_invocation_id) id: vec3u) {
+  let w = p.size.x;
+  if (id.x >= w*p.size.y) { return; }
+  let r = u32(p.skin.w);
+  let x = id.x % w;
+  let left = x-min(x,r);
+  let end = min(w,x+r+1u);
+  var row = vec4f(0);
+  for (var u = left; u < end; u++) {
+    let i = (id.x-x+u)*3u;
+    let rgb = vec3f(component(i),component(i+1),component(i+2))*255.0;
+    let y = dot(rgb,lumaWeights)-128.0;
+    row += vec4f(rgb,y*y);
+  }
+  sums[id.x] = row/f32(end-left);
+}
+
+fn smoothSkin(color: vec3f, x: u32, y: u32) -> vec3f {
+  let rgb = color*255.0;
+  let gray = dot(rgb,lumaWeights);
+  let red = rgb.r-gray;
+  let yellow = gray-rgb.b;
+  let mask = saturate(min((red-3.0)/10.0, 80.0-red)) *
+    saturate(min((yellow+5.0)/15.0, 100.0-yellow)) *
+    saturate((gray-12.0)/36.0) * saturate((250.0-gray)/32.0) *
+    saturate((135.0-red-yellow)/53.0) * saturate((100.0-abs(red-yellow))/75.0);
+  if (mask == 0.0) { return color; }
+  let mid = gray/127.5-1.0;
+  var result = rgb + mask*p.skin.z*0.36*(1.0-mid*mid);
+  let r = u32(p.skin.w);
+  if (r > 0u) {
+    let top = y-min(y,r);
+    let end = min(p.size.y,y+r+1u);
+    var average = vec4f(0);
+    for (var v=top; v<end; v++) { average += sums[v*p.size.x+x]; }
+    average /= f32(end-top);
+    let mean = dot(average.rgb,lumaWeights);
+    let delta = mean-gray;
+    let variance = max(0.0, average.w-(mean-128.0)*(mean-128.0));
+    let weight = mask*196.0/(196.0+variance+delta*delta*0.25);
+    let balance = weight*p.skin.y*0.009;
+    result += delta*(weight*p.skin.x*0.0078-balance) + balance*(average.rgb-rgb);
+  }
+  return floor(saturate(result/255.0)*65535.0+0.5)/65535.0;
+}
+
 @compute @workgroup_size(64)
 fn develop(@builtin(global_invocation_id) id: vec3u) {
   let w = p.size.x;
@@ -147,6 +200,7 @@ fn develop(@builtin(global_invocation_id) id: vec3u) {
   }
   let i = pixel * 3;
   var rgb = vec3f(component(i), component(i+1), component(i+2));
+  if (p.skin.w > 0.0 || p.skin.z != 0.0) { rgb = smoothSkin(rgb,x,y); }
   if (p.options.w == 0 || any(p.gains.rgb != vec3f(1.0))) {
     if (p.options.w != 0) { rgb = decode(rgb); }
     rgb *= p.gains.rgb;

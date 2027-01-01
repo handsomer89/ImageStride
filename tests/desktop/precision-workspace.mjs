@@ -20,7 +20,7 @@ if (!external) await writeFile(source, makeDng(1, 8000, 6000))
 const wait = { timeout: 180000 }
 let checkColors
 await session(ctx, async ({ app, page, choose, openDevelop, numeric, btn }) => {
-  const report = { linear: 0, ordinary: 0, indexed: 0 }
+  const report = { linear: 0, ordinary: 0 }
   page.on('response', (response) => {
     const url = new URL(response.url())
     if (url.pathname.startsWith('/photo/') && response.ok()) report.ordinary++
@@ -28,7 +28,6 @@ await session(ctx, async ({ app, page, choose, openDevelop, numeric, btn }) => {
     const frame = JSON.parse(response.headers()['x-imagestride-frame'])
     report.decoder = frame.variant.decoder
     report.linear++
-    if (url.searchParams.has('index')) report.indexed++
     report.full = [frame.width, frame.height]
   })
   const status = page.locator('.isv-precision')

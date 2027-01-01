@@ -5,7 +5,7 @@ import { tileEdge as edge } from './gpuBudget.ts'
 import { floatCurve, orderedPoints } from '../curveSpline.ts'
 import { lumaCurve } from '../luma.ts'
 import { hasFinish } from '../finishing/settings.ts'
-import { defaults, tonalDelta } from '../imaging.ts'
+import { defaults, tonalDelta, portraitRadius } from '../imaging.ts'
 import type { LocalAdjust } from '../localAdjust.ts'
 import { preparedLutTable } from '../lut.ts'
 import { hasMicro, hasNoise } from '../develop/settings.ts'
@@ -31,13 +31,17 @@ function activeLocal({ local }: Edit) {
 
 // Do not partially accelerate a stack. The caller replays the whole edit on
 // CPU if even one enabled operator is not represented in the shader.
-export function gpuSupports(edit: Edit) {
+export function gpuSupports(edit: Edit, input: LinearSurface) {
+  // Skin neighbourhoods require the oriented sRGB plate, after any facial
+  // repairs. Per-person adjustments stay on the shared CPU implementation.
+  if (needsSkin(edit) && (!input.transfer || edit.rotation || edit.mirror ||
+    edit.individuals.length || edit.complexion?.patches.length || edit.portrait)) return false
   const local = activeLocal(edit)
   // A hard edge can flip a whole pixel when two backends differ by one
   // ULP. The UI's smallest nonzero feather is 1%. Use CPU below that.
   if (local && (!Object.hasOwn(maskKind, local.kind) || !(local.feather >= 1))) return false
   return !(
-    unsupportedEdit(edit, false) || needsSkin(edit) || needsFabric(edit) || hasScene(edit) ||
+    unsupportedEdit(edit, false) || needsFabric(edit) || hasScene(edit) ||
     edit.spots.length || edit.healing?.length ||
     (edit.develop && (hasMicro(edit.develop) || hasNoise(edit.develop) || edit.develop.blotches)) ||
     hasFinish(edit.finish) || edit.develop?.profile?.amount || edit.warps.length ||
@@ -51,13 +55,13 @@ export function gpuSupports(edit: Edit) {
 
 // Frame ends in a scalar table offset, rounded to the WGSL struct's
 // 16-byte alignment. The combined curve and 33³ Cube table stays <2 MiB.
-const frameWords = 44
+const frameWords = 48
 function fits(limits: GPUSupportedLimits) {
-  const bytes = edge * edge * 6
+  const bytes = edge * edge * 16
   return limits.maxTextureDimension2D >= edge &&
     limits.maxBufferSize >= bytes && limits.maxStorageBufferBindingSize >= bytes &&
     limits.maxUniformBufferBindingSize >= frameWords * 4 &&
-    limits.maxStorageBuffersPerShaderStage >= 4 && limits.maxStorageTexturesPerShaderStage >= 1 &&
+    limits.maxStorageBuffersPerShaderStage >= 5 && limits.maxStorageTexturesPerShaderStage >= 1 &&
     limits.maxSampledTexturesPerShaderStage >= 1 && limits.maxComputeInvocationsPerWorkgroup >= 64 &&
     limits.maxComputeWorkgroupSizeX >= 64 && limits.maxComputeWorkgroupsPerDimension >= edge * edge / 64
 }
@@ -67,9 +71,9 @@ function fits(limits: GPUSupportedLimits) {
 // border weights at tile boundaries or losing subpixels on wide photographs.
 function axis(
   table: Float32Array, offset: number, pos: number, count: number, origin: number, step: number,
-  full: number,
+  full: number, margin: number,
 ) {
-  const start = Math.floor(origin + pos * step)
+  const start = Math.max(0, Math.floor(origin + pos * step) - margin)
   let last = start
   for (let i = 0; i < count; i++) {
     const a = origin + (pos + i) * step
@@ -81,7 +85,7 @@ function axis(
     table[offset++] = first === last ? 1 : first + 1 - a
     table[offset++] = b - last
   }
-  return { start, length: last - start + 1 }
+  return { start, length: Math.min(full, last + 1 + margin) - start }
 }
 
 // Project the same pixel centres as maskFor(), using the full oriented
@@ -189,20 +193,22 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
   const { device, buffers } = resources
   if (!resources.pipelines) {
     const module = device.createShaderModule({ code: precisionShader })
-    resources.pipelines = await Promise.all(['develop', 'resize'].map((entryPoint) =>
+    resources.pipelines = await Promise.all(['develop', 'resize', 'skinRows'].map((entryPoint) =>
       device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint } }),
     ))
     if (resources.released) throw Error('Device lost')
   }
-  const [develop, regular] = resources.pipelines
+  const [develop, regular, skinRows] = resources.pipelines
   const resize = screen ? resources.present! : regular
   const { width, height, fullWidth, fullHeight, stepX, stepY } = g
   const domain = input.domain ?? { x: 0, y: 0, width: fullWidth, height: fullHeight }
-  // Leave room for partial pixels at both ends of a non-integral crop.
-  const cols = Math.min(width, Math.floor((edge - 2) / Math.max(1, stepX)))
-  const rows = Math.min(height, Math.floor((edge - 2) / Math.max(1, stepY)))
-  const w = Math.min(fullWidth, Math.ceil(cols * stepX) + 2)
-  const h = Math.min(fullHeight, Math.ceil(rows * stepY) + 2)
+  const radius = edit.values.smooth || edit.values.even ? portraitRadius(domain.width, domain.height) : 0
+  // Include both filter margins and the fractional crop boundary.
+  const pad = 2 * radius + 2
+  const cols = Math.min(width, Math.floor((edge - pad) / Math.max(1, stepX)))
+  const rows = Math.min(height, Math.floor((edge - pad) / Math.max(1, stepY)))
+  const w = Math.min(fullWidth, Math.ceil(cols * stepX) + pad)
+  const h = Math.min(fullHeight, Math.ceil(rows * stepY) + pad)
   const align = (n: number) => Math.ceil(n / 4) * 4
   const buffer = (slot: string, size: number, usage: GPUBufferUsageFlags) => {
     const previous = buffers.get(slot)
@@ -277,14 +283,19 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
   }
   const view = resources.high!.createView()
   const pitch = (n: number) => Math.ceil(n / 64) * 256
-  const output = buffer('output', Math.max(cols * 6, screen ? pitch(cols) : 0) * rows, usage.STORAGE | usage.COPY_SRC)
-  const readback = buffer('readback', cols * rows * 6, usage.COPY_DST | usage.MAP_READ)
+  const outputBytes = Math.max(radius ? w * h * 16 : 16, (screen ? pitch(cols) : cols * 6) * rows)
+  const output = buffer('output', outputBytes, usage.STORAGE | usage.COPY_SRC)
+  const moments = { binding: 8, resource: { buffer: output } }
+  const horizontal = radius && device.createBindGroup({
+    layout: skinRows.getBindGroupLayout(0),
+    entries: [{ binding: 0, resource: { buffer: params } }, { binding: 1, resource: { buffer: source } }, moments],
+  })
   const first = device.createBindGroup({
     layout: develop.getBindGroupLayout(0),
     entries: [
       { binding: 0, resource: { buffer: params } }, { binding: 1, resource: { buffer: source } },
       { binding: 2, resource: view }, { binding: 3, resource: { buffer: low } },
-      { binding: 5, resource: { buffer: axes } }, { binding: 7, resource: { buffer: tables } },
+      { binding: 5, resource: { buffer: axes } }, { binding: 7, resource: { buffer: tables } }, moments,
     ],
   })
   const second = device.createBindGroup({
@@ -296,6 +307,7 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
     ],
   })
   const { red, green, blue, softGain } = colorParameters(edit)
+  new Float32Array(info.buffer, 176).set([a.smooth, a.even, a.brighten, radius])
   info.set([edit.rotation, Number(edit.mirror), Number(needsShoulder(input)), Number(input.transfer === 'srgb')], 4)
   new Float32Array(info.buffer, 32).set([
     red * input.scale, green * input.scale, blue * input.scale, softGain,
@@ -305,7 +317,7 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
   // Start at the last tile of the previous traversal. Every edit still runs
   // both passes, including on a hit. A different upload evicts that tile.
   const grid = resources.preview?.deref() === input.data && !edit.crop && stepX === 1 && stepY === 1
-    ? [width, height, edit.rotation, edit.mirror].join('/') : undefined
+    ? [width, height, edit.rotation, edit.mirror, radius].join('/') : undefined
   const last = resources.resident
   const reuse = last && last.grid === grid && last.buffer === source
   const reverse = reuse && last.atEnd
@@ -320,8 +332,8 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
     for (let col = 0; col < width; col += cols) {
       const x = reverse ? Math.floor((width - 1) / cols) * cols - col : col
       const dx = Math.min(cols, width - x)
-      const a = axis(table, 0, x, dx, g.left, stepX, fullWidth)
-      const b = axis(table, dx * 4, y, dy, g.top, stepY, fullHeight)
+      const a = axis(table, 0, x, dx, g.left, stepX, fullWidth, radius)
+      const b = axis(table, dx * 4, y, dy, g.top, stepY, fullHeight, radius)
       const ox = a.start + domain.x, oy = b.start + domain.y
       if (spatial) projectMask(table, (dx + dy) * 4, spatial, domain.width, domain.height,
         { start: ox, length: a.length }, { start: oy, length: b.length })
@@ -341,6 +353,7 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
         pass.dispatchWorkgroups(Math.ceil(count / 64))
         pass.end()
       }
+      if (horizontal) run(skinRows, horizontal, a.length * b.length)
       run(develop, first, a.length * b.length)
       if (texture) {
         run(resize, second, dx * dy)
@@ -351,6 +364,7 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
       }
       run(resize, second, Math.ceil(dx * dy / 2))
       const size = align(dx * dy * 6)
+      const readback = buffer('readback', cols * rows * 6, usage.COPY_DST | usage.MAP_READ)
       commands.copyBufferToBuffer(output, 0, readback, 0, size)
       device.queue.submit([commands.finish()])
       await readback.mapAsync(GPUMapMode.READ, 0, size)
@@ -365,14 +379,9 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
   }
   if (grid) resources.resident = { buffer: source, grid, atEnd: !reverse }
   if (!target) return { width, height, data: data! }
-  const bitmap = target.canvas.transferToImageBitmap()
-  try {
-    await device.queue.onSubmittedWorkDone()
-    return bitmap
-  } catch (error) {
-    bitmap.close()
-    throw error
-  }
+  // The transfer takes ownership of this frame. The caller checks the
+  // device's error scopes before publishing it, without a second queue wait.
+  return target.canvas.transferToImageBitmap()
 }
 
 // A workspace owns a single serial session, never a process-wide pool.
@@ -381,7 +390,7 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
 // Ordinary callers may mutate their pixels between renders. Opt in only
 // for the stable worker-owned proxy, never a generic input or export.
 export function createGpuSession(stablePreview?: LinearSurface, probe = false) {
-  const preview = stablePreview && new WeakRef(stablePreview.data)
+  let preview = stablePreview && new WeakRef(stablePreview.data)
   let current: Resources | undefined
   let busy = false
   let blocked: Fallback | undefined
@@ -441,7 +450,7 @@ export function createGpuSession(stablePreview?: LinearSurface, probe = false) {
     // Legacy projects can omit newer slider values. Keep a missing
     // softExposure flag unchanged so those edits still use linear EV.
     edit = { ...edit, values: { ...defaults, ...edit.values } }
-    if (!gpuSupports(edit)) return { reason: 'effects' }
+    if (!gpuSupports(edit, input)) return { reason: 'effects' }
     if (edit.curves?.luma?.length) {
       // Very steep transitions magnify small differences in GPU sRGB pow()
       // and dot(). Keep those graphs on the high-depth CPU transfer tables.
@@ -478,8 +487,8 @@ export function createGpuSession(stablePreview?: LinearSurface, probe = false) {
       // Explicit test permission applies to this invocation only.
       if (current.software && !allowSoftware) return { reason: 'software' }
       const { device, name } = current
-      if (screen && (!current.present || preview?.deref() !== input.data || maxEdge || edit.crop ||
-        g.width * g.height > 8 * 1024 ** 2 || Math.max(g.width, g.height) > device.limits.maxTextureDimension2D))
+      if (screen && (!current.present || preview?.deref() !== input.data || maxEdge || (edit.crop && !input.domain) ||
+        Math.max(g.width, g.height) > device.limits.maxTextureDimension2D))
         return { reason: 'limits' }
       if (screen) {
         try { displayTarget(current, g.width, g.height) } catch {
@@ -489,8 +498,8 @@ export function createGpuSession(stablePreview?: LinearSurface, probe = false) {
       }
       for (const filter of ['internal', 'out-of-memory', 'validation'] as const) device.pushErrorScope(filter)
       const image = await draw(current, input, edit, g, screen).finally(async () => {
-        const errors = await Promise.all([device.popErrorScope(), device.popErrorScope(), device.popErrorScope()])
-        if (errors.some(Boolean)) dispose()
+        const errors = await Promise.allSettled([device.popErrorScope(), device.popErrorScope(), device.popErrorScope()])
+        if (errors.some(e => e.status === 'rejected' || e.value)) dispose()
       })
       if (!current) {
         if ('close' in image) image.close()
@@ -529,6 +538,16 @@ export function createGpuSession(stablePreview?: LinearSurface, probe = false) {
     }
   }
   return {
+    // A completed portrait plate is immutable too. Never reuse a tile
+    // across a change of source, even when its dimensions are unchanged.
+    selectPreview(input: LinearSurface) {
+      if (!preview || preview.deref() === input.data) return
+      preview = new WeakRef(input.data)
+      if (current) {
+        current.preview = preview
+        current.resident = undefined
+      }
+    },
     run, dispose, releaseTiles, prepareDisplay, displayReady: () => !!current?.present,
     allocated: () => busy || !!current, presenting: () => !!current?.display,
     releaseDisplay: () => { if (!busy) releaseDisplay(current) },

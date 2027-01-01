@@ -14,7 +14,7 @@ import {
   replay,
   type PhotoChange as Change,
 } from '../core/photoHistory'
-import type { Edit, Library, Photo, Project } from '../core/model'
+import { blank, type Edit, type Library, type Photo, type Project } from '../core/model'
 import type { CameraInfo } from '../engine/develop/settings'
 import { backfillCamera } from './rawMetadata'
 import { checkCopyName, copyNameContext } from '../core/copyNames'
@@ -178,23 +178,22 @@ export function useStudio(initial: Library, persistent: boolean) {
     setHistory(empty)
     return p.id
   }
-  async function readImport(file: File | Source, selected: boolean) {
+  async function readImport(file: File | Source, selected: boolean): Promise<Photo | undefined> {
     if ('id' in file) {
-      const index = file.raw ? await desktop?.rawIndex(file.id) : undefined
-      if (!index && selected && file.raw) {
-        const high = await importLinear(file.id, file.name).catch(() => undefined)
+      const { id, name, raw } = file
+      const index = await desktop?.photoIndex(id)
+      if (index) return {
+        id, name, raw, ...index, precisionSource: raw ? 'raw' : 'srgb',
+        edit: blank(), exported: false,
+      }
+      if (selected && raw) {
+        const high = await importLinear(id, name).catch(() => undefined)
         if (high) return high
       }
-      const data = index?.png ?? (await loadFile(file.id))
-      const photo = await importPhoto(new File([data], file.name))
+      const photo = await importPhoto(new File([await loadFile(id)], name))
       return {
-        ...photo,
-        id: file.id,
-        raw: file.raw,
-        precisionSource: file.raw ? 'raw' as const : photo.precisionSource,
-        width: index?.width ?? photo.width,
-        height: index?.height ?? photo.height,
-        camera: index ? index.camera : file.raw ? await desktop?.cameraInfo(file.id) : undefined,
+        ...photo, id, raw, precisionSource: raw ? 'raw' : 'srgb',
+        camera: raw ? await desktop?.cameraInfo(id) : undefined,
       }
     }
     if (
@@ -225,7 +224,8 @@ export function useStudio(initial: Library, persistent: boolean) {
     let target = project.id,
       count = 0,
       checked = 0,
-      last = 0
+      last = 0,
+      nextProgress = 0
     async function publish() {
       if (!pending.length) return
       const batch = pending.splice(0)
@@ -271,8 +271,11 @@ export function useStudio(initial: Library, persistent: boolean) {
       for (const file of files) {
         if (run.stop) break
         const progress = ++checked + ' / ' + files.length + ' · ' + file.name
-        if (count) setBackgroundImport(tr('正在导入') + ' ' + progress)
-        else setImporting(tr('raw' in file && file.raw ? '正在读取 RAW' : '正在导入') + ' ' + progress)
+        if (!count) setImporting(tr('raw' in file && file.raw ? '正在读取 RAW' : '正在导入') + ' ' + progress)
+        else if (performance.now() >= nextProgress) {
+          setBackgroundImport(tr('正在导入') + ' ' + progress)
+          nextProgress = performance.now() + 100
+        }
         try {
           const photo = await readImport(file, !count && !pending.length)
           if (photo) pending.push(photo)

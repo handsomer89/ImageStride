@@ -56,10 +56,10 @@ export type DesktopBridge = ModelBridge & {
   version: string
   cameraInfo: (id: string) => Promise<CameraInfo | undefined>
   rawCache: (enabled?: boolean) => Promise<RawCacheState>
-  rawIndex: (id: string) => Promise<{
+  photoIndex: (id: string) => Promise<{
     width: number
     height: number
-    png: ArrayBuffer
+    thumb: string
     camera?: CameraInfo
   } | undefined>
   photoInfo: (id: string) => Promise<PhotoInfo>

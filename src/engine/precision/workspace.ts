@@ -1,5 +1,5 @@
 import { GpuBudget, tileBytes, type GpuLease } from './gpuBudget'
-import { effectBudget } from '../previewMemory'
+import { effectBudget, precisionBytes } from '../previewMemory'
 import { rasters } from '../rasterBudget'
 import { sameEdit } from '../../core/equality'
 import { rememberLinearNoise } from '../develop/reference'
@@ -14,21 +14,25 @@ import type { PrecisionSource } from './surface'
 import { fullSize } from '../fullSize'
 import { withPrecisionBudget, budgetFor, budgetFromSample, openInput, rememberSource, revisionOf, sourceKey } from './input'
 import { RecentPhotos, recentPhotoBudget } from './recent'
-import type { Memory } from '../analysisSize'
+import { portraitEdge, type Memory } from '../analysisSize'
 import { desktop } from '../../platform/desktop'
 
 export type Preview = {
   original: HTMLCanvasElement
   processed: HTMLCanvasElement
+  complete?: boolean
   backend: PrecisionBackend
   edit: Edit
   draft: boolean
   hardware: boolean
   adapter?: string
 }
-type Bitmaps = { gpu?: boolean; hasSelected: boolean; retained?: number; original?: ImageBitmap; edited: ImageBitmap; backend: PrecisionBackend }
+type Bitmaps = { complete?: boolean; gpu?: boolean; retained?: number; original?: ImageBitmap; edited: ImageBitmap; backend: PrecisionBackend }
 type Request = Pick<Preview, 'edit' | 'draft' | 'hardware' | 'adapter'> & { display?: number }
-type InFlight = { key: string; draft: boolean; noise?: ReturnType<typeof connectNoise>; cancelled?: boolean }
+function sameRequest(a: Request, b: Request) {
+  return a.hardware === b.hardware && a.adapter === b.adapter && sameEdit(a.edit, b.edit)
+}
+type InFlight = { key: string; noise?: ReturnType<typeof connectNoise>; cancelled?: boolean }
 type OnError = (error: unknown, noiseKey?: string) => void
 
 type SavedProxy = { ready: Promise<SavedPixels | undefined>; cancel?: () => void }
@@ -173,7 +177,6 @@ export class PrecisionWorkspace {
   private key: string
   private revision?: string
   private edge = 0
-  private draftEdge = 0
   private proxyBytes = 0
   private photo: Photo
   private fail?: (reason: unknown) => void
@@ -191,7 +194,7 @@ export class PrecisionWorkspace {
     this.pending = recent.take(this.key, unpin => { this.releaseProxy = unpin })
     const warm = this.pending?.display
     void fullSize.run(this.controller.signal, () => this.open(photo, recent, onRead),
-      warm ? 0 : photo.width * photo.height * 48).catch(error => this.failed(error))
+      warm ? 0 : precisionBytes(photo.width * photo.height)).catch(error => this.failed(error))
   }
 
   // Subscribe after decode. Fold any earlier pressure updates into the
@@ -216,12 +219,11 @@ export class PrecisionWorkspace {
     if (hit?.display && pixels) {
       // Restoring a verified working grid never waits for a new sensor or
       // changes its sampling because the window moved to another monitor.
-      const { cache, memory, draft } = await budgetFor(photo)
+      const { cache, memory } = await budgetFor(photo)
       signal.throwIfAborted()
       recent.sample(memory)
       this.startEffects(memory)
       this.edge = hit.display.edge
-      this.draftEdge = draft
       this.paused = pixels
       this.last = hit.display.frame
       this.measurement = hit.display.noise
@@ -230,10 +232,11 @@ export class PrecisionWorkspace {
     } else {
       this.pending = undefined
       prior?.display?.proxy.cancel?.()
-      await withPrecisionBudget(photo, signal, async ({ cache, edge, draft, memory }) => {
+      await withPrecisionBudget(photo, signal, async ({ cache, edge, memory }) => {
         recent.sample(memory)
-        this.edge = edge
-        this.draftEdge = draft
+        // Keep landmark resolution and the physical pane covered. The grid
+        // stays fixed for this workspace, including during rapid gestures.
+        this.edge = Math.min(edge, Math.max(portraitEdge, this.next?.display || edge))
         // Start the admitted worker while the original is being read.
         this.worker = new PreviewWorker()
         if (!hit?.source) onRead?.()
@@ -243,7 +246,7 @@ export class PrecisionWorkspace {
         revision = input.revision
         this.startEffects(memory)
         const loaded = await this.request<{ original?: PrecisionSource; noise: NoiseMeasurement }>({
-          source: input.source, width, height, edge: this.edge, draft, retain: cache && !!revision,
+          source: input.source, width, height, edge: this.edge, retain: cache && !!revision,
         })
         signal.throwIfAborted()
         original = loaded.original
@@ -279,7 +282,7 @@ export class PrecisionWorkspace {
       this.worker = new PreviewWorker()
       const transfer: Transferable[] = [resume.stable.data.buffer]
       if (resume.denoised) transfer.push(resume.denoised.input.data.buffer)
-      this.worker.postMessage({ resume, edge: this.edge, draft: this.draftEdge } satisfies PreviewJob,
+      this.worker.postMessage({ resume } satisfies PreviewJob,
         transfer)
       this.paused = undefined
       this.worker.postMessage({ effects: this.effects } satisfies PreviewJob)
@@ -292,7 +295,16 @@ export class PrecisionWorkspace {
       this.fail = reject
       const failed = () => reject(Error('无法读取或处理高精度原片'))
       worker.onerror = worker.onmessageerror = failed
-      worker.onmessage = receive = ({ data }) => data.error ? reject(Error(data.error)) : resolve(data)
+      worker.onmessage = receive = ({ data: reply }) => {
+        // A failed first inference holds no grid. A failed replacement can
+        // still own the previous result. Charge what the worker retained.
+        if ('edit' in data && !reply.hasSelected) {
+          this.releaseNoise?.()
+          this.releaseNoise = undefined
+        }
+        if (reply.error) reject(Error(reply.error))
+        else resolve(reply)
+      }
       const touch = () => {
         window.clearTimeout(timer)
         timer = window.setTimeout(failed, 300_000)
@@ -315,6 +327,8 @@ export class PrecisionWorkspace {
   }
 
   render(edit: Edit, draft: boolean, hardware: boolean, adapter?: string, display?: number) {
+    // Don't show an old drag's reply after a commit and another drag.
+    if (this.active && this.next && !this.next.draft) this.active.cancelled = true
     this.next = { edit, draft, hardware, adapter, display }
     if (!hardware && this.lease) {
       if (this.active) this.active.cancelled = true
@@ -324,7 +338,7 @@ export class PrecisionWorkspace {
     const current = this.active
     // A history jump can remove or replace the model. Colour-only changes
     // share an in-flight pass, just as they share a completed denoise.
-    if (current?.noise && (current.key !== denoiseKey(edit, hardware, adapter) || (current.draft && !draft))) {
+    if (current?.noise && current.key !== denoiseKey(edit, hardware, adapter)) {
       current.cancelled = true
       current.noise.close()
     }
@@ -359,8 +373,7 @@ export class PrecisionWorkspace {
       const index = this.frames.findIndex(item => item.edit.has(frame.edit))
       if (index >= 0) this.frames.splice(index, 1)[0].release()
     }
-    // Small drafts can deliberately run on CPU. Compare committed grids
-    // across a gesture so a device loss cannot replay an old GPU canvas.
+    // Never replay an old GPU canvas after device loss during a gesture.
     const prior = last?.draft ? this.frames.at(-1) : last
     const backend = frame.backend
     const changed = !frame.draft && prior && (prior.processed.width !== frame.processed.width ||
@@ -386,7 +399,7 @@ export class PrecisionWorkspace {
 
   private flush() {
     if (this.active || !this.ready || !this.next || this.controller.signal.aborted) return
-    const job = this.next
+    let job = this.next
     this.next = undefined
     const last = this.last
     const base = !last || last.edit.rotation !== job.edit.rotation || last.edit.mirror !== job.edit.mirror
@@ -397,11 +410,10 @@ export class PrecisionWorkspace {
     const blocked = job.hardware && !this.lease ? this.recent.gpu.blocked(this.tile) : undefined
     const reusable = (backend?: PrecisionBackend) => !job.hardware || (backend?.kind === 'webgpu' ? !blocked :
       !['memory', 'device', 'unavailable'].includes(backend?.reason ?? '') || backend?.reason === blocked)
-    if (last && reusable(last.backend) && (!job.draft || Math.max(last.processed.width, last.processed.height) >= (job.display ?? 0)) &&
-      last.draft === job.draft && last.hardware === job.hardware && last.adapter === job.adapter &&
+    if (last && reusable(last.backend) &&
+      (last.draft === job.draft || (last.complete && !job.draft)) && last.hardware === job.hardware && last.adapter === job.adapter &&
       (last.edit === job.edit || sameEdit(previewEdit(last.edit), edit))) {
-      this.last = { ...last, ...job }
-      this.onFrame(this.last)
+      this.publish({ ...last, ...job })
       return
     }
     if (last && !base && !last.draft && !job.draft && last.hardware === job.hardware && last.adapter === job.adapter) {
@@ -413,7 +425,7 @@ export class PrecisionWorkspace {
         return
       }
     }
-    const current: InFlight = { key: denoiseKey(job.edit, job.hardware, job.adapter), draft: job.draft }
+    const current: InFlight = { key: denoiseKey(job.edit, job.hardware, job.adapter) }
     this.active = current
     if (current.key) this.releaseNoise ??= rasters.retain(this.proxyBytes)
     const grant = job.hardware ? this.lease ?? this.recent.gpu.request(this.tile) : undefined
@@ -424,7 +436,7 @@ export class PrecisionWorkspace {
     // orientation. Don't render a second copy on a different backend.
     const neutral = base && !job.draft && sameEdit(edit, { ...blank(), rotation: edit.rotation, mirror: edit.mirror })
     const request = { ...job, edit, base: base && !neutral, blocked: reason, probe: lease?.probe }
-    void this.request<Bitmaps>(request).then(({ original, edited, backend, gpu, retained, hasSelected }) => {
+    void this.request<Bitmaps>(request).then(({ original, edited, backend, gpu, retained, complete }) => {
       const revoked = lease && this.lease !== lease
       if (lease && !revoked) {
         lease.result(backend)
@@ -436,9 +448,11 @@ export class PrecisionWorkspace {
       }
       if (!this.controller.signal.aborted) this.account(Math.min(retained ?? 0, this.effects ?? 0))
       this.active = undefined
-      if (!hasSelected) {
-        this.releaseNoise?.()
-        this.releaseNoise = undefined
+      // A click often releases while its exact working grid is still rendering.
+      // Publish it once. Model passes still need to pin the selected result.
+      if (!current.cancelled && complete && job.draft && this.next && !this.next.draft && sameRequest(job, this.next)) {
+        job = this.next
+        this.next = undefined
       }
       if (this.controller.signal.aborted || current.cancelled || (this.next && !this.next.draft)) {
         // A superseded reply can still report that the GPU session died.
@@ -452,7 +466,7 @@ export class PrecisionWorkspace {
         return
       }
       const processed = canvasFor(edited, job.draft)
-      const frame = { ...job, backend, processed, original: neutral ? processed : original ? canvasFor(original) : last!.original }
+      const frame = { ...job, complete, backend, processed, original: neutral ? processed : original ? canvasFor(original) : last!.original }
       if (base && this.measurement) rememberLinearNoise(frame.original, this.measurement, decodeVariant(job.edit.develop))
       this.publish(frame)
       this.flush()

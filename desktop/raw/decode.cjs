@@ -56,40 +56,15 @@ function png({ width, height, colors, bits, data }) {
   return result.buffer
 }
 
-// Downsample after LibRaw has applied camera orientation. Only a 340px
-// thumbnail crosses IPC. No camera JPEG/EXIF or half-size edit data escapes.
-function makeThumbnail({ width, height, colors, bits, data }) {
-  const scale = Math.min(1, 340 / Math.max(width, height))
-  const w = Math.round(width * scale)
-  const h = Math.round(height * scale)
-  if (!w || !h || colors !== 3 || bits !== 8 || data.length !== width * height * 3) return
-  const out = Buffer.alloc(w * h * 3)
-  for (let y = 0, j = 0; y < h; y++) {
-    const top = Math.floor(y * height / h)
-    const bottom = Math.floor((y + 1) * height / h)
-    for (let x = 0; x < w; x++) {
-      const left = Math.floor(x * width / w)
-      const right = Math.floor((x + 1) * width / w)
-      const n = (bottom - top) * (right - left)
-      let r = 0,
-        g = 0,
-        b = 0
-      for (let row = top; row < bottom; row++) {
-        for (let i = (row * width + left) * 3, end = i + (right - left) * 3; i < end; ) {
-          r += data[i++]
-          g += data[i++]
-          b += data[i++]
-        }
-      }
-      out[j++] = Math.round(r / n)
-      out[j++] = Math.round(g / n)
-      out[j++] = Math.round(b / n)
-    }
-  }
-  return png({ width: w, height: h, colors, bits, data: out })
+// Half-size development is only needed if there is no usable camera JPEG.
+// The memory writer has already applied the orientation in this case.
+function developedPreview({ width, height, colors, bits, data }, camera) {
+  if (colors !== 3 || bits !== 8 || data.length !== width * height * 3) return { fallback: true }
+  const pixels = { raw: { width, height, channels: colors } }
+  return { preview: data, pixels, width: width * 2, height: height * 2, camera }
 }
 
-async function wasmDecode({ file: path, fbdd, recover, thumbnail, backend, linear }, info) {
+async function wasmDecode({ file: path, fbdd, recover, thumbnail, backend, linear }, info, embedded = false) {
   // The decoder build uses a wasm32 heap with a 2 GiB maximum.
   const heap = 2 ** 31
   if (info.size >= heap) throw new Error('RAW 文件超出解码器可用内存')
@@ -108,15 +83,23 @@ async function wasmDecode({ file: path, fbdd, recover, thumbnail, backend, linea
     if (samples * (recover || linear ? 14 : 8) + input.length >= heap) throw new Error('RAW 像素尺寸超出解码器可用内存')
     const camera = cameraSummary(decoder)
     let width, height
-    // For special sensor layouts or odd sizes, do not infer the native
-    // dimensions from a scaled decode. The regular importer will use LibRaw's
-    // final full-size dimensions instead.
     if (thumbnail) {
       width = decoder.getActiveWidth()
       height = decoder.getActiveHeight()
-      if (decoder.getFlip() & 4) [width, height] = [height, width]
-      if (!camera?.bayer || decoder.getPixelAspect() !== 1 || width % 2 || height % 2 || samples > 64_000_000)
-        return { fallback: true }
+      const flip = decoder.getFlip()
+      if (flip & 4) [width, height] = [height, width]
+      if (!width || !height || width % 2 || height % 2 || decoder.getPixelAspect() !== 1 ||
+          samples > 160_000_000 || (!camera?.bayer && decoder.getFilters() !== 9)) return { fallback: true }
+      if (embedded) {
+        try {
+          decoder.unpackThumb()
+          const image = decoder.dcrawMakeMemThumb()
+          if (image.type_ === 'LIBRAW_IMAGE_JPEG' && image.data_size <= 32 * 1024 ** 2)
+            return { preview: image.data, flip, width, height, camera, reusable: true }
+        } catch { /* No embedded preview. Check half-size eligibility below. */ }
+      }
+      if (!camera?.bayer || samples > 64_000_000) return { fallback: true }
+      if (embedded) return // Let the native decoder develop this thumbnail.
     }
     if (fbdd) {
       if (camera?.bayer === false) throw Error('此 RAW 格式不支持 Bayer 去噪')
@@ -158,8 +141,7 @@ async function wasmDecode({ file: path, fbdd, recover, thumbnail, backend, linea
     }
     if (thumbnail) {
       if (bitmap.width * 2 !== width || bitmap.height * 2 !== height) return { fallback: true }
-      const small = makeThumbnail(bitmap)
-      return small ? { png: small, width, height, camera } : { fallback: true }
+      return developedPreview(bitmap, camera)
     }
     return {
       png: png(recover ? rollHighlights(bitmap) : bitmap), camera,
@@ -176,6 +158,13 @@ async function decode(request) {
   const info = await stat(file)
   if (!info.isFile() || !info.size) throw Error('RAW 文件为空或不可用')
   if (info.size > 512 * 1024 * 1024) throw Error('RAW 文件超出解码器可用内存')
+
+  // Read the camera's ready-made preview before starting a demosaic. A
+  // missing preview (or a camera unknown to WASM) can still develop normally.
+  if (request.embedded) {
+    const result = await wasmDecode(request, info, true).catch(() => undefined)
+    if (result) return result
+  }
 
   // Only the test harness asks the worker to force a particular backend.
   // During native decoding the child must be reaped before the worker exits.
@@ -198,11 +187,8 @@ async function decode(request) {
     if (bitmap) {
       if (linear) return { frame: { ...linearFrame(bitmap, request), camera: bitmap.camera } }
       parentPort.postMessage({ local: true })
-      const { camera, width, height } = bitmap
-      if (thumbnail) {
-        const small = makeThumbnail(bitmap)
-        return small ? { png: small, width: width * 2, height: height * 2, camera } : { fallback: true }
-      }
+      const { camera } = bitmap
+      if (thumbnail) return developedPreview(bitmap, camera)
       return {
         png: png(recover ? rollHighlights(bitmap) : bitmap), camera,
         variant: pngVariant('libraw-native', bitmap.version, fbdd, recover),
@@ -213,17 +199,16 @@ async function decode(request) {
   return wasmDecode(request, info)
 }
 
-decode(workerData).then(
-  (result) => {
-    const buffer = result.frame?.data ?? result.png
+function start(request) {
+  decode(request).then(result => {
+    if (result.reusable) parentPort.once('message', next => { if (next !== 'cancel') start(next) })
+    const buffer = result.frame?.data ?? result.preview?.buffer ?? result.png
     parentPort.postMessage(result, buffer ? [buffer] : [])
-  },
-  (err) =>
-    parentPort.postMessage({
-      native: err.native === true,
-      code: err.name === 'LibRawError' ? 'LibRawError' : err.code,
-      exitCode: err.exitCode,
-      error:
-        err.name === 'LibRawError' ? 'RAW 文件损坏或不支持该相机或压缩方式 (' + err.code + ')' : err.message,
-    }),
-)
+  }, err => parentPort.postMessage({
+    native: err.native === true,
+    code: err.name === 'LibRawError' ? 'LibRawError' : err.code,
+    exitCode: err.exitCode,
+    error: err.name === 'LibRawError' ? 'RAW 文件损坏或不支持该相机或压缩方式 (' + err.code + ')' : err.message,
+  }))
+}
+start(workerData)

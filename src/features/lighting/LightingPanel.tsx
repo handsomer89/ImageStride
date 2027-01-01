@@ -21,6 +21,7 @@ import {
   studioPresets,
   studioPreset,
   lightPreset,
+  withShadowBase,
   lightingConfig,
   lightingNeeds,
   placeLight,
@@ -151,8 +152,9 @@ export default function LightingPanel({
   }
   function update(patch: Partial<Light>, title?: string) {
     if (!value || !lamp) return
+    const current = patch.shadows === undefined ? lamp : withShadowBase(lamp)
     change(
-      { ...value, lights: value.lights.map((light, i) => (i === selected ? { ...light, ...patch } : light)) },
+      { ...value, lights: value.lights.map((light, i) => (i === selected ? { ...current, ...patch } : light)) },
       title,
     )
   }

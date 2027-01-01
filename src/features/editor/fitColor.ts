@@ -1,5 +1,6 @@
 import { monitor, onPreviewRoom } from '../../app/previewMonitor'
 import type { Photo } from '../../core/model'
+import { precisionBytes } from '../../engine/previewMemory'
 import { fullSize } from '../../engine/fullSize'
 import { precisionDisplay } from '../../engine/precision/client'
 import { budgetFor, canRefineColor, residentRevision } from '../../engine/precision/input'
@@ -11,7 +12,8 @@ import { fitsColorBudget, limitsDetail, previewPixels } from './previewQuality'
 // One displayed surface per committed working frame. PixelTile unmounts
 // Preview at 1:1. Keep that canvas itself only while it is off screen.
 type Grid = { width: number; height: number }
-export function fitSurface(photo: Photo, grid: Grid, fallback: (grid: Grid) => void, report?: (image?: HTMLCanvasElement) => void) {
+export type FitProgress = { grid: Grid; phase: 'running' | 'deferred' | 'failed' }
+export function fitSurface(photo: Photo, grid: Grid, update: (next?: FitProgress) => void, report?: (image?: HTMLCanvasElement) => void) {
   let saved: HTMLCanvasElement | undefined
   let unpin: (() => void) | undefined
   let check: ReturnType<typeof residentRevision> | undefined
@@ -37,10 +39,11 @@ export function fitSurface(photo: Photo, grid: Grid, fallback: (grid: Grid) => v
   }
   return {
     photo, grid, publish,
-    fallback: () => fallback(grid),
-    preference(unavailable?: Grid) {
+    progress: (phase?: FitProgress['phase']) => update(phase && { grid, phase }),
+    preference(progress?: FitProgress) {
       if (check && (!saved || verified)) return 'ready' as const
-      return grid !== unavailable && canRefineColor(photo, true) && 'pending' as const
+      if (progress?.grid === grid && progress.phase !== 'running') return false
+      return canRefineColor(photo, true) && 'pending' as const
     },
     watch() {
       const stop = monitor?.((memory, working, background) => {
@@ -94,26 +97,23 @@ export type FitSurface = ReturnType<typeof fitSurface>
 
 // An optional pass on the display canvas. Do not replace the workspace's
 // input, inference surfaces, gesture worker or native inspection frame.
-async function draw(photo: Photo, canvas: HTMLCanvasElement, controller: AbortController, surface: FitSurface) {
+async function draw(photo: Photo, canvas: HTMLCanvasElement, controller: AbortController, surface: FitSurface):
+  Promise<'deferred' | 'failed' | undefined> {
   const { signal } = controller
   if (!canvas.isConnected || canvas.dataset.colorFit) return
   if (document.hidden || !document.hasFocus() || document.querySelector('dialog[open]') || fullSize.busy())
-    return 'defer'
+    return 'deferred'
   const { width, height } = surface.grid
   const edge = Math.max(width, height)
   if (!canRefineColor(photo, true)) return
-  if (!canRefineColor(photo)) return 'defer'
+  if (!canRefineColor(photo)) return 'deferred'
   const current = residentRevision(photo)
   const { memory, cache } = await budgetFor(photo)
   const pixels = previewPixels(photo)
   signal.throwIfAborted()
-  if (!cache || !fitsColorBudget(memory, pixels) || rasters.spare(memory) < pixels * 48) {
-    // Direct display and bounded regions can fit even when a native
-    // composite would exceed the budget. Let inspection check its own limit.
-    surface.fallback()
-    return 'defer'
-  }
-  if (!fullSize.reserve(controller)) return 'defer'
+  if (!cache || !fitsColorBudget(memory, pixels) || rasters.spare(memory) < precisionBytes(pixels)) return 'deferred'
+  if (!fullSize.reserve(controller)) return 'deferred'
+  surface.progress('running')
   const stop = monitor?.((sample, working, background) => {
     if (working || background || !fitsColorBudget(sample, pixels)) controller.abort()
   })
@@ -121,14 +121,13 @@ async function draw(photo: Photo, canvas: HTMLCanvasElement, controller: AbortCo
   try {
     signal.throwIfAborted()
     bitmap = await precisionDisplay(photo, signal, { edge })
-    if (bitmap.width !== width || bitmap.height !== height) return
-    if (await current(signal) && !signal.aborted && canvas.isConnected) {
-      // Commit size and pixels together only after validating this source.
-      canvas.width = width
-      canvas.height = height
-      canvas.getContext('2d')!.drawImage(bitmap, 0, 0)
-      surface.publish(canvas, current)
-    }
+    if (bitmap.width !== width || bitmap.height !== height || !await current(signal)) return 'failed'
+    if (signal.aborted || !canvas.isConnected) return
+    // Commit size and pixels together only after validating this source.
+    canvas.width = width
+    canvas.height = height
+    canvas.getContext('2d')!.drawImage(bitmap, 0, 0)
+    surface.publish(canvas, current)
   } finally {
     bitmap?.close()
     stop?.()
@@ -145,21 +144,25 @@ export function refineFitColor(canvas: HTMLCanvasElement, surface: FitSurface) {
     recovery?.()
     recovery = undefined
     window.clearTimeout(timer)
-    running?.abort()
+    if (running) {
+      running.abort()
+      surface.progress()
+    }
     running = undefined
   }
   const run = async () => {
     const pass = running = new AbortController()
-    const result = await draw(photo, canvas, pass, surface).catch(() => undefined)
-    const deferred = result === 'defer' || pass.signal.aborted
+    const result = await draw(photo, canvas, pass, surface).catch(() => 'failed' as const)
+    const phase = pass.signal.aborted ? 'deferred' : result
     pass.abort()
     if (running !== pass) return
     running = undefined
-    if (!canvas.dataset.colorFit) surface.fallback()
-    if (deferred && !canvas.dataset.colorFit) {
+    // A bounded inspection may still fit when a native composite cannot.
+    surface.progress(phase)
+    if (phase === 'deferred' && !canvas.dataset.colorFit) {
       const pixels = previewPixels(photo)
       recovery = onPreviewRoom(memory => canRefineColor(photo, true) && fitsColorBudget(memory, pixels) &&
-        rasters.spare(memory) >= pixels * 48 && document.hasFocus(), run)
+        rasters.spare(memory) >= precisionBytes(pixels) && document.hasFocus(), run)
     } else listeners.abort()
   }
   const schedule = () => {

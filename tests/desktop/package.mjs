@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtemp, open, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, normalize } from 'node:path'
+import { join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { extractFile, listPackage } from '@electron/asar'
 import { manifest } from '../../desktop/models/manifest.cjs'
@@ -16,7 +16,7 @@ import { makeDng } from '../fixtures/dng.mjs'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 assert.match(version, /^\d+\.\d+\.\d+$/)
-const dir = join(root, 'release', version, 'win-unpacked')
+const dir = process.argv[2] ? resolve(process.argv[2]) : join(root, 'release', version, 'win-unpacked')
 const resources = join(dir, 'resources')
 const asar = join(resources, 'app.asar')
 const files = listPackage(asar).map((f) => f.replaceAll('\\', '/').replace(/^\//, ''))
@@ -119,6 +119,8 @@ try {
 } finally {
   await rm(rawTest, { recursive: true, force: true })
 }
+await checkLicenses('sharp', 'node_modules/sharp', ['LICENSE'])
+await checkLicenses('sharp/sharp-win32-x64', 'node_modules/@img/sharp-win32-x64', ['LICENSE', 'README.md', 'versions.json'])
 await checkLicenses('pico', 'third_party/pico', ['NOTICE', 'LICENSE'])
 await checkLicenses('mediapipe', 'node_modules/@mediapipe/tasks-vision', ['NOTICE', 'LICENSE'])
 await checkLicenses('mediapipe-models', 'third_party/mediapipe', ['NOTICE.md', 'LICENSE'])

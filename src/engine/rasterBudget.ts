@@ -1,7 +1,7 @@
 import type { Memory } from './analysisSize.ts'
 
 const GiB = 1024 ** 3
-function rasterLimit(memory?: Memory) {
+export function rasterLimit(memory?: Memory) {
   return memory ? Math.max(0, Math.min(memory.ramGiB / 2, memory.availableGiB - 2)) * GiB : 0
 }
 type Request = {

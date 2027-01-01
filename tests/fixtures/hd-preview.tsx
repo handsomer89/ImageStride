@@ -23,7 +23,6 @@ import {
 } from '../../src/engine/render'
 import Viewer from '../../src/features/editor/Viewer'
 export { fullSize } from '../../src/engine/fullSize'
-export { exportStats } from '../../src/engine/workerClient'
 
 let reference: HTMLCanvasElement
 export async function mount(width: number, height: number, hardware: boolean) {

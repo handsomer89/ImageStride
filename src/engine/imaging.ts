@@ -105,11 +105,11 @@ export function tonalDelta(a: Adjustments) {
 function skinWeight(y: number, r: number, b: number) {
   const red = r - y
   const yellow = y - b
-  if (red <= 3 || yellow < -5 || red >= 80 || yellow > 100) return 0
+  if (red <= 3 || yellow <= -5) return 0
   const chroma = red + yellow
   return (
-    clamp((red - 3) / 10) *
-    clamp((yellow + 5) / 15) *
+    clamp(Math.min((red - 3) / 10, 80 - red)) *
+    clamp(Math.min((yellow + 5) / 15, 100 - yellow)) *
     clamp((y - 12) / 36) *
     clamp((250 - y) / 32) *
     clamp((135 - chroma) / 53) *
@@ -122,7 +122,9 @@ function skinWeight(y: number, r: number, b: number) {
  * 不需要为原尺寸照片保留多张浮点模糊图。透明邻居不参与均值计算。
  */
 type Region = { x: number; y: number; size: number; smooth: number; even: number; brighten: number }
-export function portrait(source: ImageData | Rgb16, out: Uint8ClampedArray | Uint16Array, a: Adjustments, people: Region[]) {
+export const portraitRadius = (width: number, height: number) => Math.max(2, Math.round(Math.max(width, height) / 300))
+export function portrait(source: ImageData | Rgb16, out: Uint8ClampedArray | Uint16Array, a: Adjustments, people: Region[],
+  domain?: import('./nativeWindow.ts').Domain) {
   const { data, width, height } = source
   const packed = data instanceof Uint16Array
   const stride = packed ? 3 : 4
@@ -143,7 +145,10 @@ export function portrait(source: ImageData | Rgb16, out: Uint8ClampedArray | Uin
     }
     return
   }
-  const radius = Math.max(2, Math.round(Math.max(width, height) / 300))
+  const full = domain ?? { width, height, x: 0, y: 0 }
+  const radius = portraitRadius(full.width, full.height)
+  const faces = people.map(p => ({ ...p, size: p.size * full.width,
+    x: p.x * full.width - full.x, y: p.y * full.height - full.y }))
   // A row leaves the running sum one iteration after its final use.
   const ring = packed ? delayedRows({ width, height, data }, 0, height, 1, radius + 1) : undefined
   const columns = new Float64Array(width * 5)
@@ -208,10 +213,9 @@ export function portrait(source: ImageData | Rgb16, out: Uint8ClampedArray | Uin
         balance = a.even,
         light = a.brighten,
         nearest = 1
-      for (const person of people) {
-        const size = person.size * width
+      for (const person of faces) {
         const dist =
-          ((x - person.x * width) / (size * 0.61)) ** 2 + ((row - person.y * height) / (size * 0.74)) ** 2
+          ((x - person.x) / (person.size * 0.61)) ** 2 + ((row - person.y) / (person.size * 0.74)) ** 2
         if (dist >= nearest) continue
         nearest = dist
         const blend = clamp((1 - dist) * 2.5)

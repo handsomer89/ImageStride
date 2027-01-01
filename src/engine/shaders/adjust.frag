@@ -23,8 +23,8 @@ float unit(float f) { return clamp(f, 0.0, 1.0); }
 vec3 portrait(vec3 rgb, ivec2 p, vec2 position) {
   float y = gray(rgb);
   float red = rgb.r - y, yellow = y - rgb.b;
-  if (red <= 3.0 || yellow < -5.0 || red >= 80.0 || yellow > 100.0) return rgb;
-  float mask = unit((red - 3.0) / 10.0) * unit((yellow + 5.0) / 15.0)
+  float mask = unit(min((red - 3.0) / 10.0, 80.0 - red))
+    * unit(min((yellow + 5.0) / 15.0, 100.0 - yellow))
     * unit((y - 12.0) / 36.0) * unit((250.0 - y) / 32.0)
     * unit((135.0 - red - yellow) / 53.0) * unit((100.0 - abs(red - yellow)) / 75.0);
   if (mask <= 0.0) return rgb;

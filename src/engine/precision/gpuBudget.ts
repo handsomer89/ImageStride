@@ -2,11 +2,11 @@ import { effectStep, sampleInterval } from '../previewMemory.ts'
 import type { PrecisionBackend } from './pipeline.ts'
 
 export const tileEdge = 1536
-// Packed source, high plane, residual, output and readback. Reserve the
+// Packed source, high plane, residual, shared skin/output and readback. Reserve the
 // bounded tables, axes and alignment too. This is an admission estimate
 // against ImageStride's allowance, not a measurement of free VRAM.
 export function tileBytes(width: number, height: number) {
-  return Math.min(tileEdge, width) * Math.min(tileEdge, height) * 30 + 2 * 1024 ** 2
+  return Math.min(tileEdge, width) * Math.min(tileEdge, height) * 40 + 2 * 1024 ** 2
 }
 
 // One configured RGBA surface, its presentation/exchange buffers and an

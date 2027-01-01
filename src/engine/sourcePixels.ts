@@ -1,6 +1,6 @@
 import type { Crop, Edit } from '../core/model'
 
-export type EncodedSource = { file: Blob; width: number; height: number; untouched: boolean; opaque?: boolean }
+export type EncodedSource = { file: Blob; width: number; height: number }
 
 export function whiteBase(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D) {
   ctx.fillStyle = 'white'
@@ -32,15 +32,14 @@ export async function sourceBitmap(file: Blob, width: number, height: number) {
 
 // Keep the automatic decode, draw and full RGBA readback off the UI thread.
 // A Blob is shared by structured clone and the worker can be terminated.
-export async function decodePixels({ file, width, height, untouched, opaque }: EncodedSource, edit: Edit) {
+export async function decodePixels({ file, width, height }: EncodedSource, edit: Edit) {
   const turn = edit.rotation % 2
   const image = await sourceBitmap(file, turn ? height : width, turn ? width : height)
-  if (untouched && !opaque) return image
   let canvas: OffscreenCanvas | undefined
   try {
     canvas = new OffscreenCanvas(width, height)
     const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-    if (opaque) whiteBase(ctx)
+    whiteBase(ctx)
     const { w, h } = orient(ctx, width, height, edit)
     ctx.drawImage(image, -w / 2, -h / 2, w, h)
     return ctx.getImageData(0, 0, width, height)
@@ -54,7 +53,6 @@ export async function decodePixels({ file, width, height, untouched, opaque }: E
 // requests borrow it, never crop the last processed patch or decode again.
 export type RegionSource = {
   file?: Blob
-  opaque?: boolean
   width: number
   height: number
   region: Crop
@@ -62,7 +60,7 @@ export type RegionSource = {
 }
 export function regionReader() {
   let image: ImageBitmap | undefined
-  return async ({ file, width, height, patch, opaque }: RegionSource, edit: Edit) => {
+  return async ({ file, width, height, patch }: RegionSource, edit: Edit) => {
     const { domain: { x, y }, w, h } = patch
     if (file) {
       image?.close()
@@ -72,7 +70,7 @@ export function regionReader() {
     const canvas = new OffscreenCanvas(w, h)
     try {
       const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-      if (opaque) whiteBase(ctx)
+      whiteBase(ctx)
       if (edit.rotation || edit.mirror) {
         ctx.translate(-x, -y)
         orient(ctx, patch.domain.width, patch.domain.height, edit)

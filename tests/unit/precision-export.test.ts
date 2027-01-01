@@ -203,7 +203,7 @@ test('RAW, JPEG and RGB16 PNG use precision automatically while legacy edits ret
   assert.equal(proof.fallback, undefined)
   assert.equal(await encoder.prepare(jpeg, neverCanvas, signal, noop), proof)
   assert.equal((await encoder.prepare({ ...automatic, photo: png16 }, neverCanvas, signal, noop)).backend?.kind, 'cpu')
-  for (const legacy of [{ ...raw, precisionSource: undefined }, { ...png16, precisionSource: undefined }, { ...png16, transparent: true }]) {
+  for (const legacy of [{ ...raw, precisionSource: undefined }, { ...png16, precisionSource: undefined }]) {
     const file = await encoder.prepare({ ...automatic, photo: legacy }, standard, signal, noop)
     assert.equal(file.backend, undefined)
     assert.equal(file.fallback, undefined)

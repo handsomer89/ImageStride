@@ -531,7 +531,7 @@ export default function PortraitPanel({
           {backend ? (
             <span>
               {engine}
-              {backend === 'GPU' ? tr('GPU 优先') : tr(backend)}
+              {backend === 'GPU' ? tr('GPU 优先') : backend === '已保存' ? tr('定位已保存') : tr(backend)}
             </span>
           ) : failed ? (
             people.length ? (

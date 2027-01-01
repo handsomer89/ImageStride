@@ -78,7 +78,8 @@ test('导出前按手调和同步来源判断透明背景，绝不解除已有 P
   const paint = look({ background: { ...backgroundDefaults, quality: 'semantic' } }, false)
   image.edit.background.mode = 'transparent'
   assert.equal(keepsAlpha(image, paint), true)
-  assert.equal(keepsAlpha({ ...frame(), transparent: true }, paint), true)
+  const original = { ...frame(), transparent: true }
+  assert.equal(keepsAlpha(original, paint), false, '旧照片元数据不能锁定整批格式')
 })
 
 test('导出前的超清与降噪预估沿用手调保护，具体导出方案优先于推荐尺寸', () => {

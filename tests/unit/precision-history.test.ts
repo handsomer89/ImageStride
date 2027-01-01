@@ -5,8 +5,9 @@ import test from 'node:test'
 import { compileFunction } from 'node:vm'
 import ts from 'typescript'
 import { blank, type Edit, type Photo } from '../../src/core/model.ts'
+import { portraitEdge } from '../../src/engine/analysisSize.ts'
 import { rasters } from '../../src/engine/rasterBudget.ts'
-import { effectBudget } from '../../src/engine/previewMemory.ts'
+import { effectBudget, precisionBytes } from '../../src/engine/previewMemory.ts'
 import { GpuBudget, tileBytes } from '../../src/engine/precision/gpuBudget.ts'
 import { RecentPhotos, recentPhotoBudget } from '../../src/engine/precision/recent.ts'
 import { sameEdit } from '../../src/core/equality.ts'
@@ -19,15 +20,16 @@ function loadWorkspace(inputs: object) {
   })
   const api = {} as typeof import('../../src/engine/precision/workspace.ts')
   const globals = { window: globalThis, document: { createElement: () => ({ getContext: () => ({ drawImage() {} }) }) } }
-  compileFunction(outputText, ['require', 'exports'], { contextExtensions: [globals] })(() => ({ ...inputs, GpuBudget, tileBytes, blank }), api)
+  compileFunction(outputText, ['require', 'exports'], { contextExtensions: [globals] })(() => ({ ...inputs, GpuBudget, tileBytes, blank, precisionBytes, portraitEdge }), api)
   return api
 }
 
 test('同一稳定网格撤销重做直接复用画布，草稿、不同设备、压力与失焦分别处理', async () => {
   const memory = { ramGiB: 16, availableGiB: 11 }
-  const budget = { memory, edge: 2048, draft: 512, cache: true }
+  const budget = { memory, edge: 2048, cache: true }
   const sensor = { data: new ArrayBuffer(6) }
   const rendered: number[] = []
+  let complete = false
   let backend: import('../../src/engine/precision/pipeline.ts').PrecisionBackend = { kind: 'cpu', reason: 'disabled' }
   let reads = 0, parked = 0, trimmed = 0, edge = 0, deny = false
   class Worker {
@@ -39,8 +41,8 @@ test('同一稳定网格撤销重做直接复用画布，草稿、不同设备�
         this.onmessage({ data: { original: sensor } })
       } else if (job.edit) {
         rendered.push(job.edit.values.exposure)
-        const bitmap = { width: job.draft ? 512 : edge, height: 1000, close() {} }
-        this.onmessage({ data: { original: job.base ? bitmap : undefined, edited: bitmap, backend } })
+        const bitmap = { width: job.draft && !complete ? 512 : edge, height: 1000, close() {} }
+        this.onmessage({ data: { original: job.base ? bitmap : undefined, edited: bitmap, backend, complete } })
       }
     }
     terminate() {}
@@ -109,6 +111,14 @@ test('同一稳定网格撤销重做直接复用画布，草稿、不同设备�
     await show(c, false, true)
     const other = await show(b, false, true)
     assert.notEqual(other, gpu, '更换适配器不能复用原设备画布')
+    complete = true
+    backend = { kind: 'webgpu', adapter: 'A', intermediate: 'buffer' }
+    const firstGpu = await show(a, false, true)
+    backend = { ...backend, adapter: 'B' }
+    const done = await show(b, true, true)
+    assert.equal(await show(b, false, true), done)
+    assert.notEqual(await show(a, false, true), firstGpu, '提交完整草稿仍须清理上一设备的撤销缓存')
+    complete = false
     backend = { kind: 'cpu', reason: 'device' }
     await show(c, true, true)
     await show(c, false, true)
@@ -119,6 +129,19 @@ test('同一稳定网格撤销重做直接复用画布，草稿、不同设备�
     backend = { kind: 'cpu', reason: 'device' }
     ws.render(c, false, true)
     assert.notEqual(await show(a, false, true), beforeLoss, '被抢占的任务报告设备丢失也必须重算')
+    complete = true
+    const changes = rendered.length
+    ws.render(b, true, false)
+    const committed = await show(structuredClone(b))
+    assert.equal(rendered.length, changes + 1, '松手时若相同工作图在途只渲染一次')
+    assert.equal(await show(b), committed)
+    const ready = await show(c, true)
+    assert.equal(await show(structuredClone(c)), ready, '完成的稳定画面可以直接提交')
+    ws.render(b, true, false)
+    const latest = structuredClone(c)
+    latest.values.exposure = 1.5
+    await show(latest)
+    assert.equal(rendered.at(-1), 1.5, '过时草稿丢弃后使用最后的设置')
     ws.dispose()
     assert.equal(parked, 0)
 
@@ -158,7 +181,7 @@ test('同一稳定网格撤销重做直接复用画布，草稿、不同设备�
 test('浏览器没有内存采样时复用高精度设备探测，桌面明确收紧预算后再释放', async t => {
   const { WorkspaceHistory } = loadWorkspace({ RecentPhotos: class {}, effectBudget })
   const history = new WorkspaceHistory()
-  const replies: { error?: string; retained?: number }[] = []
+  const replies: { error?: string; retained?: number; complete?: boolean; hasSelected?: boolean }[] = []
   const worker = {
     onmessage: async (_: { data: unknown }) => {},
     postMessage: (data: typeof replies[number]) => replies.push(data),
@@ -186,7 +209,7 @@ test('浏览器没有内存采样时复用高精度设备探测，桌面明确�
   await import('../../src/engine/precision/previewWorker.ts')
   const send = (data: unknown) => worker.onmessage({ data })
   const stable = { width: 3, height: 2, scale: 1, data: new Uint16Array(18) }
-  await send({ resume: { stable }, edge: 2048, draft: 512 })
+  await send({ resume: { stable }, edge: 2048 })
   await send({ effects: history.initialEffects() })
   const render = async (draft: boolean) => {
     const edit = { ...blank(), develop: { ...developDefaults, luminance: 5 } }
@@ -205,8 +228,15 @@ test('浏览器没有内存采样时复用高精度设备探测，桌面明确�
   await send({ effects: history.initialEffects({ ramGiB: 16, availableGiB: 12 }) })
   assert.equal(await render(false), stable.data.byteLength)
   assert.equal(attempts, 2)
+  await send({ resume: { stable, denoised: { key: 'ai', input: stable } }, edge: 2048 })
+  for (const draft of [true, false]) {
+    await send({ edit: blank(), draft, hardware: false, base: false })
+    const next = replies.pop()!
+    assert.equal(next.hasSelected, draft)
+    assert.equal(next.complete, !draft, '关闭 AI 后不允许跳过最终清理')
+  }
   const manualSource = { width: 61, height: 37, scale: 1, data: new Uint16Array(61 * 37 * 3) }
-  await send({ resume: { stable: manualSource }, edge: 2048, draft: 512 })
+  await send({ resume: { stable: manualSource }, edge: 2048 })
   await send({ effects: 40 * 1024 ** 2 })
   const warp = { x: .4, y: .4, dx: .1, dy: .03, r: .13 }
   const renderManual = async (warps: Edit['warps']) => {
@@ -226,7 +256,7 @@ test('浏览器没有内存采样时复用高精度设备探测，桌面明确�
 // Exercise the real workspace scheduler. Hold each worker reply until after
 // a new history selection, without loading a model or an actual camera file.
 test('高精度降噪撤回时取消过期任务，超时后同一工作区可重试且不重复解码', async () => {
-  let reads = 0, terminated = 0, closed = 0
+  let reads = 0, terminated = 0, closed = 0, held = 0
   const memory = { ramGiB: 32, availableGiB: 12 }
   const budgets: number[] = []
   let onDecode: () => void
@@ -250,10 +280,13 @@ test('高精度降噪撤回时取消过期任务，超时后同一工作区可�
     default: PreviewWorker, sameEdit, denoiseKey, effectBudget,
     RecentPhotos: class { take() {} resize() {} }, recentPhotoBudget: () => 0,
     fullSize: { run: (_: unknown, task: () => unknown) => task() },
-    rasters: { retain: () => () => {} },
+    rasters: { retain(bytes: number) {
+      held += bytes
+      return () => { held -= bytes }
+    } },
     sourceKey: () => 'photo',
     withPrecisionBudget: (_: unknown, _signal: unknown, task: (options: object) => unknown) =>
-      task({ memory, edge: 2048, draft: 512 }),
+      task({ memory, edge: 2048 }),
     openInput: async () => { reads++; onDecode(); return { source: new Blob() } },
     connectNoise: (edit: Edit) => edit.develop?.neural ? {
       link: {}, failure: '推理超时', close: () => { closed++ },
@@ -273,7 +306,7 @@ test('高精度降噪撤回时取消过期任务，超时后同一工作区可�
     workspace.render(neural, false, true)
     await setImmediate()
     workspace.pressure(memory, 0, false)
-    assert.deepEqual(budgets, [192 * 1024 ** 2], '新线程必须收到解码期间已采样的预算，之后同值不再重发')
+    assert.deepEqual(budgets, [effectBudget(memory, 0, false).effects], '新线程必须收到解码期间已采样的预算，之后同值不再重发')
     workspace.render(original, false, true)
     assert.equal(closed, 1)
     jobs.shift()!.reply({ error: 'AI 降噪失败' })
@@ -284,20 +317,28 @@ test('高精度降噪撤回时取消过期任务，超时后同一工作区可�
     await setImmediate()
     assert.deepEqual(frames, [original])
 
-    workspace.render(neural, false, true)
+    const ordinary = held
+    workspace.render(neural, true, true)
+    assert.equal(held, ordinary + photo.width * photo.height * 6)
     const prior = closed
     const shadows = { ...neural, values: { ...neural.values, shadows: 15 } }
     workspace.render(shadows, false, true)
-    assert.equal(closed, prior, '只改阴影不应重启同一降噪')
+    assert.equal(closed, prior, '松手并改变阴影时不应重启同一降噪')
     jobs.shift()!.reply({ error: 'AI 降噪失败' })
     await setImmediate()
     assert.equal(terminated, 0)
     assert.deepEqual(errors, [{ message: '推理超时', pass: denoiseKey(shadows, true) }])
+    assert.equal(held, ordinary, '首次降噪超时后不保留空帧的预算')
     assert.equal(jobs.length, 0)
     workspace.render(shadows, false, true)
-    jobs.shift()!.reply(success)
+    jobs.shift()!.reply({ ...success, hasSelected: true })
     await setImmediate()
     assert.deepEqual(frames, [original, shadows])
+    const retained = held
+    workspace.render({ ...neural, develop: { ...neural.develop, neural: 75 } }, false, true)
+    jobs.shift()!.reply({ error: 'AI 降噪失败', hasSelected: true })
+    await setImmediate()
+    assert.equal(held, retained, '替换模型失败仍需为上一份有效结果计费')
     assert.equal(reads, 1)
 
     workspace.render(neural, false, true)

@@ -257,7 +257,7 @@ export default function PortraitWorkspace({
                 aria-pressed={compareTone}
                 disabled={!canCompareTone}
                 aria-label={compareTone ? tr('退出匀肤对比') : tr('匀肤与经典对比')}
-                title={tr('左侧沿用经典磨皮与均匀肤色，未调时使用当前脸同强度的经典均匀肤色。')}
+                title={tr('左侧沿用经典磨皮与细节匀色，未调时使用当前脸同强度的经典细节匀色。')}
                 onClick={() => onCompareTone(!compareTone)}
               >
                 <Columns2 size={13} />
@@ -342,7 +342,12 @@ export default function PortraitWorkspace({
       <div className="ai-repair">
         <div className="repair-modes" role="group" aria-label={tr('祛瑕方式')}>
           {(Object.keys(modeNames) as RepairMode[]).map((m) => (
-            <button key={m} aria-pressed={visibleMode === m} onClick={() => select(m)}>
+            <button
+              key={m}
+              aria-pressed={visibleMode === m}
+              title={m === 'classic' ? tr('用「祛痘」和「祛斑」滑杆调节修补力度') : undefined}
+              onClick={() => select(m)}
+            >
               {tr(modeNames[m])}
             </button>
           ))}

@@ -19,13 +19,14 @@ function canvas(width: number, height: number) {
   const draws: unknown[][] = []
   const transforms: number[][] = []
   const ctx = {
+    fillRect() {},
     drawImage: (...args: unknown[]) => draws.push(args),
     getImageData: (_x: number, _y: number, w: number, h: number) => ({ width: w, height: h }),
     translate: (...args: number[]) => transforms.push(args),
     scale: (...args: number[]) => transforms.push(args),
     rotate: (...args: number[]) => transforms.push(args),
   }
-  return { width, height, draws, transforms, getContext: () => ctx } as unknown as HTMLCanvasElement & {
+  return { width, height, draws, transforms, getContext() { return { ...ctx, canvas: this } } } as unknown as HTMLCanvasElement & {
     draws: unknown[][]
     transforms: number[][]
   }

@@ -5,7 +5,7 @@ import { hardwareEnabled, renderPixels } from './pipeline'
 import { desktop } from '../platform/desktop'
 import { loadBackgroundMaster, withBackgroundMaster } from './masks/backgroundMaster'
 
-type Automatic = { file?: Blob; untouched: boolean; opaque?: boolean } & (
+type Automatic = { file?: Blob } & (
   { region: Crop; patch: ReturnType<typeof nativeWindow> } | { region?: undefined }
 )
 type Background = Automatic & { backgroundPng?: Blob }
@@ -13,7 +13,6 @@ type Result = ImageData | ImageBitmap
 type Slot = { worker?: Worker; coolDown?: number; available: Promise<void> }
 const output: Slot = { available: Promise.resolve() }
 const looks: Slot = { available: Promise.resolve() }
-export const exportStats = { gpu: 0, total: 0 }
 
 // Background exports, detail previews and generation share one renderer. Never
 // replace a live response handler or read a second full raster while it is busy.
@@ -42,11 +41,9 @@ export function windowRenderer(photo: Photo, file: Blob, signal: AbortSignal) {
   signal.throwIfAborted()
   const slot: Slot = { available: Promise.resolve() }
   signal.addEventListener('abort', () => slot.worker?.terminate(), { once: true })
-  let initial: typeof file | undefined = file
   return async (region: Crop, edit = photo.edit) => {
     const patch = nativeWindow({ ...photo, edit }, region)
-    const input = { file: initial, region, patch, untouched: false, opaque: photo.transparent === false }
-    initial = undefined
+    const input = { file: slot.worker ? undefined : file, region, patch }
     const result = await renderOne(slot, photo, edit, signal, input)
     if (!('close' in result)) throw Error('无法读取高清区域')
     return result
@@ -115,8 +112,8 @@ async function renderOne(
   try {
     const target = (slot.worker ??= new WorkerClass())
     const input = automatic?.region || automatic?.file
-      ? { file: automatic.file, width: source.width, height: source.height, opaque: automatic.opaque,
-          ...(automatic.region ? { region: automatic.region, patch: automatic.patch } : { untouched: automatic.untouched }) }
+      ? { file: automatic.file, width: source.width, height: source.height,
+          ...(automatic.region && { region: automatic.region, patch: automatic.patch }) }
       : pixels()
     const result = await new Promise<Result>((resolve, reject) => {
       signal?.throwIfAborted()
@@ -134,7 +131,6 @@ async function renderOne(
       target.onmessage = ({ data }) => {
         if (signal?.aborted) return data.image?.close?.()
         if (data.error) return reject(new Error(data.error))
-        if (!preview && !automatic && data.accelerated) exportStats.gpu++
         resolve(data.image)
       }
       // Scene artwork is rendered after cropping. Don't send every embedded
@@ -172,7 +168,6 @@ async function renderOne(
   } finally {
     if (abort) signal?.removeEventListener('abort', abort)
     window.clearTimeout(timeout)
-    if (!preview && !automatic) exportStats.total++
     const worker = slot.worker
     if (worker) {
       worker.onmessage = null

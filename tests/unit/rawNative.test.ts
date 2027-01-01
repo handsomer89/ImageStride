@@ -31,7 +31,7 @@ async function workerDecode(file: string, backend: string, fbdd = 0, recover = f
   worker.on('message', (message) => { if (!message.local) result = message })
   const [code] = await once(worker, 'exit')
   assert.equal(code, 0)
-  assert.ok(result?.png, result?.error)
+  assert.ok(thumbnail ? result?.preview : result?.png, result?.error)
   return result
 }
 

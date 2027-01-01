@@ -140,22 +140,23 @@ test('classic release moves the completed RGB16 draft into history and still ren
   assert.equal((await prepare(source, c, false, false)).input, pending.input)
 })
 
-test('classic release misses on a different source, grid, decode, filter, discarded or evicted draft', async () => {
+test('classic release misses on a different source, grid, decode, filter or evicted draft', async () => {
   const source = frame(47, 33)
   const edit = { ...blank(), develop: { ...developDefaults, luminance: 35, colorNoise: 75 } }
-  const check = async (input: LinearSurface, develop = edit.develop, discard?: 'evict' | 'reset') => {
+  const check = async (input: LinearSurface, develop = edit.develop, evict = false) => {
     const prepare = previewNoise()
     const drag = await prepare(source, edit, false, true)
-    if (discard === 'evict') {
+    if (evict) {
       prepare.resize(0)
       assert.equal(prepare.bytes(), 0)
       prepare.resize(source.data.byteLength)
     }
-    if (discard === 'reset') await prepare(source, blank(), false, true)
     const next = await prepare(input, { ...edit, develop }, false, false)
     assert.notEqual(next.input, drag.input)
     assert.deepEqual(next.input, developPrecision(input, develop))
-    assert.equal(prepare.bytes(), input.data.byteLength)
+    // Only a parameter change on the same grid can leave two reusable passes.
+    const passes = input === source && !evict ? 2 : 1
+    assert.equal(prepare.bytes(), passes * input.data.byteLength)
   }
   await check(frame(47, 33, 123))
   await check(frame(95, 67))
@@ -165,11 +166,10 @@ test('classic release misses on a different source, grid, decode, filter, discar
     'colorNoise', 'colorDetail', 'colorSmoothness'] as const) {
     await check(source, { ...edit.develop, [key]: edit.develop[key] + 1 })
   }
-  await check(source, edit.develop, 'evict')
-  await check(source, edit.develop, 'reset')
+  await check(source, edit.develop, true)
 })
 
-test('release never promotes a sharpened, texture or AI-assisted draft', async () => {
+test('release reuses fully developed sharpening, texture and AI passes on the same grid', async () => {
   const source = frame(47, 33)
   const { port1, port2 } = new MessageChannel()
   let calls = 0
@@ -184,8 +184,18 @@ test('release never promotes a sharpened, texture or AI-assisted draft', async (
       const run = (draft: boolean) => prepare(source, edit, false, draft, { port: port2, compact: true })
       const drag = await run(true)
       const commit = await run(false)
-      assert.notEqual(commit.input, drag.input)
-      if (edit.develop.neural) assert.equal(commit.input.data[0], 2000)
+      assert.equal(commit.input, drag.input)
+      if (edit.develop.neural) {
+        assert.equal(commit.input.data[0], 1000)
+        // Under pressure keep the expensive model pass ahead of its
+        // downstream classic result, even if room shrinks mid-gesture.
+        const limited = previewNoise()
+        const trial = await limited(source, edit, false, true, { port: port2, compact: true })
+        limited.resize(source.data.byteLength)
+        const final = await limited(source, edit, false, false, { port: port2, compact: true })
+        assert.deepEqual(final.input, trial.input)
+        assert.equal(limited.denoised()!.input.data[0], 2000)
+      }
     }
     assert.equal(calls, 2)
   } finally {
@@ -309,7 +319,7 @@ test('a graded RGB16 preview reuses the real source and model result until denoi
     const result = await prepare(original, adjusted, false, false, link)
     assert.equal(ready.input.data, result.input.data)
     assert.equal(result.edit.values.exposure, 0.55)
-    await prepare(frame(107, 51), adjusted, false, true, link)
+    assert.equal((await prepare(original, adjusted, false, true, link)).input, ready.input)
     assert.equal(count, 1)
     await prepare(original, { ...edit, develop: { ...edit.develop, neural: 80 } }, false, false, link)
     await prepare(original, { ...edit, develop: { ...edit.develop, neural: 80, model: 'drunet' } }, false, false, link)
@@ -334,7 +344,7 @@ test('切图只交接已完成的未调色降噪，调色复用而强度、设�
     const edit = { ...blank(), develop: { ...developDefaults, neural: 45, amount: 11 } }
     const prepare = previewNoise()
     await prepare(source, edit, true, false, link)
-    await prepare(frame(60, 48), { ...edit, develop: { ...edit.develop, neural: 61 } }, true, true, link)
+    await prepare(source, { ...edit, develop: { ...edit.develop, neural: 61 } }, true, true, link)
     const saved = prepare.denoised()!
     assert.equal(saved.input.data[0], 1000)
     const data = structuredClone(saved, { transfer: [saved.input.data.buffer] })
@@ -395,17 +405,17 @@ test('committed AI and classic A/B/A reuse exact passes, distinguish size and tr
     assert.equal((await run(41)).input, first.input)
     assert.equal(calls, 2)
     assert.ok(prepare.bytes() <= 3 * input.data.byteLength)
-    assert.equal((await run(41, frame(40, 28), true)).input.width, 40)
-    assert.equal((await run(41, frame(60, 42), true)).input.width, 60)
-    assert.equal(calls, 2)
     prepare.resize(0)
     assert.equal(prepare.bytes(), 0)
     await run(41)
     assert.equal(calls, 2)
     await run(65)
     assert.equal(calls, 3)
+    assert.equal((await run(65, frame(40, 28), true)).input.width, 40)
+    assert.equal(prepare.denoised(), undefined)
+    assert.equal((await run(65, frame(60, 42), true)).input.width, 60)
     await run(65, frame(120, 84))
-    assert.equal(calls, 4)
+    assert.equal(calls, 6)
   } finally {
     port1.close()
     port2.close()

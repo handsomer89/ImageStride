@@ -15,6 +15,7 @@ import {
   type ReviewRules,
 } from '../../engine/portrait/review'
 import { desktop } from '../../platform/desktop'
+import { whiteBase } from '../../engine/sourcePixels'
 import { loadFile } from '../../platform/storage'
 import { isThumbnailURL } from '../../../desktop/thumbnail-url.mjs'
 import { installed } from '../../platform/models'
@@ -317,7 +318,7 @@ function FaceDetail({
     const { width, height } = sizeOf(photo, false)
     const factor = zoom || c.width / (face.size * width * 1.45)
     ctx.resetTransform()
-    ctx.clearRect(0, 0, c.width, c.height)
+    whiteBase(ctx)
     ctx.imageSmoothingQuality = 'high'
     ctx.translate(c.width / 2, c.height / 2)
     ctx.scale(factor, factor)

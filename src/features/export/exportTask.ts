@@ -53,7 +53,6 @@ export function markExported(library: Library, projectId: string, completed: Pho
       p.width !== original.width ||
       p.height !== original.height ||
       p.thumb !== original.thumb ||
-      p.transparent !== original.transparent ||
       p.sample !== original.sample ||
       p.raw !== original.raw ||
       p.precisionSource !== original.precisionSource ||

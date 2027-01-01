@@ -13,7 +13,11 @@ test('memory pressure shrinks immediately, grows slowly, and invalid readings fa
     effectBudget(undefined, 0, false), effectBudget(memory(15), 0, true)]) {
     assert.deepEqual(budget, { layers: 0, effects: 0 })
   }
-  assert.deepEqual(effectBudget(memory(15), 0, false), { layers: 96 * 1024 ** 2, effects: 192 * 1024 ** 2 })
+  const normal = effectBudget(memory(15), 0, false)
+  const roomy = effectBudget({ ramGiB: 64, availableGiB: 40 }, 0, false)
+  assert.ok(roomy.layers > normal.layers && roomy.effects > normal.effects)
+  assert.equal(roomy.effects, 3.5 * 1024 ** 3)
+  assert.equal(effectBudget(memory(15), 8 * 1024 ** 3, false).effects, effectBudget(memory(7), 0, false).effects)
 })
 
 test('普通 RAW 预算响应保留水位、前台预约和后台状态', () => {

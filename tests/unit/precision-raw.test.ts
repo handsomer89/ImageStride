@@ -1,21 +1,35 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, writeFile, rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
+import { openLibrary } from '../../desktop/library.cjs'
+import raw from '../../desktop/raw.cjs'
 import { blank } from '../../src/core/model.ts'
 import { renderCpu } from '../../src/engine/precision/cpu.ts'
 import { makeDng } from '../fixtures/dng.mjs'
 import { fromRawFrame, checkSurface, type RawLinearFrame } from '../../src/engine/precision/surface.ts'
 
 const { readPrecisionRaw, frameResponse } = createRequire(import.meta.url)('../../desktop/raw/linear.cjs')
-const decodeLinear = (file: string, fbdd = 0, recover: unknown = false, signal?: AbortSignal) =>
-  readPrecisionRaw({ original: () => file }, 'test-id', { fbdd, recover, signal })
+function decoderFor(catalog: ReturnType<typeof openLibrary>) {
+  return async (file: string, fbdd = 0, recover: unknown = false, signal?: AbortSignal) => {
+    const [entry] = await catalog.scan([file])
+    return readPrecisionRaw(catalog, entry?.id, { fbdd, recover, signal })
+  }
+}
 
 test('WASM exports a separate packed linear RGB16 raster at native orientation without automatic brightening', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'imagestride-linear-'))
+  const root = join(process.cwd(), '.cache')
+  await mkdir(root, { recursive: true })
+  const dir = await mkdtemp(join(root, 'imagestride-linear-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
+  // Force the real catalogue fallback without touching the installed helper.
+  await cp('desktop/raw', join(dir, 'desktop/raw'), { recursive: true })
+  await cp('desktop/raw.cjs', join(dir, 'desktop/raw.cjs'))
+  const catalog = openLibrary(':memory:', createRequire(import.meta.url)(join(dir, 'desktop/raw.cjs')))
+  t.after(() => catalog.close())
+  const decodeLinear = decoderFor(catalog)
   const file = join(dir, '渐变.DNG')
   const bytes = makeDng(6)
   await writeFile(file, bytes)
@@ -62,6 +76,9 @@ test('surface validation rejects wrong white point, transfer, orientation, row l
 test('cancelled active and queued RAW frames cannot delay or corrupt the next export', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'imagestride-cancel-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
+  const catalog = openLibrary(':memory:', raw)
+  t.after(() => catalog.close())
+  const decodeLinear = decoderFor(catalog)
   const file = join(dir, 'cancel.dng')
   await writeFile(file, makeDng())
   const active = new AbortController()
@@ -90,6 +107,7 @@ test('catalogue reads use the authorized ID exactly once, with no direct retry o
   assert.equal(await readPrecisionRaw(catalog, 'catalog-id', options), 'native-frame')
   await assert.rejects(readPrecisionRaw(catalog, 'catalog-id', options), /original changed/)
   await assert.rejects(readPrecisionRaw(catalog, 'catalog-id', { signal: AbortSignal.abort() }), { name: 'AbortError' })
+  await assert.rejects(readPrecisionRaw({ original: catalog.original }, 'catalog-id', options), /readRawLinear/)
   assert.equal(calls, 2)
 })
 

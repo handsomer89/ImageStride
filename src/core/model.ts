@@ -74,7 +74,7 @@ export const labels = {
   vignette: '暗角',
   grain: '颗粒',
   smooth: '质感磨皮',
-  even: '均匀肤色',
+  even: '细节匀色',
   brighten: '肤色提亮',
 }
 export type Key = keyof Adjustments
@@ -182,7 +182,6 @@ export type Photo = {
   copyOf?: string
   /** Original basename for virtual copies, independent of the editable catalog name. */
   sourceName?: string
-  transparent?: boolean
 }
 export type Preset = {
   name: string

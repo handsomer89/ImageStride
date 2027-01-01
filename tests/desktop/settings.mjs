@@ -164,7 +164,7 @@ await session(ctx, async ({ app, page, btn, digest, screenshot }) => {
   await expect(btn('节省资源', box)).toHaveAttribute('aria-pressed', 'true')
   await expect(btn('立即释放', box)).toBeDisabled()
   const gpu = btn('GPU 加速', box)
-  await expect(gpu).toContainText('自动 · ' + (await page.evaluate(() => window.imageStride.compact) ? 2048 : 3072) + ' px')
+  await expect(gpu).toContainText('自动 · 根据物理内存')
   const renderer = await gpu.getAttribute('title')
   await expect(gpu).toHaveAttribute('data-backend', /^(GPU|CPU)$/)
   await gpu.click()

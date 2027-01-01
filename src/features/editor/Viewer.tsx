@@ -18,7 +18,7 @@ import { layerPoint } from '../../engine/layerGeometry'
 import { decodeVariant } from '../../engine/develop/settings'
 import { useOriginalPatch, usePixelInspection } from './usePixelInspection'
 import { fitGrid } from './previewQuality'
-import { fitSurface, type FitSurface } from './fitColor'
+import { fitSurface, type FitProgress } from './fitColor'
 import { originalWindow, visiblePixels } from './pixelWindow'
 import PixelTile from './PixelTile'
 
@@ -110,6 +110,8 @@ function localPoint(event: MouseEvent, frame: Crop) {
   }
 }
 
+const fitMessages = { running: '正在校准适屏预览…', failed: '适屏校色失败', deferred: '适屏校色暂缓' }
+
 export default function Viewer(props: ViewerProps) {
   // Drafts belong to one image and are discarded on cancel or image switch.
   return (
@@ -193,16 +195,16 @@ function Workspace(props: ViewerProps) {
     !props.portraitDraft && props.fitColorReady ? photo : undefined
   const nativeEdge = Math.max(size.w, size.h)
   const fitEdge = area.w && area.h ? Math.min(nativeEdge, Math.round(nativeEdge * base * dpr * (reduced ? view.zoom : 1))) : 0
-  const [unavailable, permitDetail] = useState<FitSurface['grid']>()
+  const [progress, setProgress] = useState<FitProgress>()
   const surface = useMemo(() => {
     const grid = source && fitGrid(source, fitEdge)
-    if (source && grid) return fitSurface(source, grid, permitDetail, props.onFitFrame)
+    if (source && grid) return fitSurface(source, grid, setProgress, props.onFitFrame)
   }, [source?.id, source?.edit, source?.precisionSource, source?.width, source?.height, source?.raw,
-    source?.sample, source?.transparent, edited,
+    source?.sample, edited,
     revision, props.renderSettings, props.onFitFrame, fitEdge])
   useLayoutEffect(() => surface?.watch(), [surface])
   const inspection = usePixelInspection(photo, {
-    preferFit: reduced && surface?.preference(unavailable),
+    preferFit: reduced && surface?.preference(progress),
     actual: view.physical === 1,
     revision,
     settings: props.renderSettings,
@@ -242,6 +244,13 @@ function Workspace(props: ViewerProps) {
   const visible = cropping ? session.box : crop
   const dimensions = `${Math.max(1, Math.round(visible.w * width))} × ${Math.max(1, Math.round(visible.h * height))}`
   const quality = inspection.loading ? 'loading' : inspection.frame ? 'ready' : 'proxy'
+  const calibration = !inspection.frame && reduced && progress?.grid === surface?.grid ? progress?.phase : undefined
+  const updating = inspection.updating || (!inspection.frame && props.precisionPending)
+  const message = updating ? '调整更新中…'
+    : inspection.loading ? '正在加载原尺寸…'
+    : inspection.failed ? '原尺寸加载失败，暂显工作图'
+    : inspection.limited ? '原尺寸受限，暂显工作图'
+    : calibration && fitMessages[calibration]
   const fullOriginal =
     original.width === width &&
     original.height === height &&
@@ -328,12 +337,13 @@ function Workspace(props: ViewerProps) {
     const healing = primary && (tool === 'heal' || warping || painting) && !originalVisible
     const frame = frameAt(pane, isRef && image ? { w: image.width, h: image.height } : size, view)
     const pixels = inspection.frame && !isRef && (useOriginal ? before && beforeSource : inspection.frame)
-    if (pixels || (surface && reduced)) {
+    // Keep the same physical pixel grid while an edit replaces a native frame.
+    if (!cropping && mode !== 'reference') {
       frame.x = Math.round(frame.x * dpr) / dpr
       frame.y = Math.round(frame.y * dpr) / dpr
-      const grid = !pixels && reduced && fitEdge < nativeEdge && surface?.grid
-      frame.w = (grid ? grid.width : tile.imageWidth) / dpr
-      frame.h = (grid ? grid.height : tile.imageHeight) / dpr
+      const scale = !pixels && reduced && fitEdge < nativeEdge ? fitEdge / nativeEdge : 0
+      frame.w = (scale ? Math.max(1, Math.round(size.w * scale)) : tile.imageWidth) / dpr
+      frame.h = (scale ? Math.max(1, Math.round(size.h * scale)) : tile.imageHeight) / dpr
     } else if (mode !== 'single') {
       frame.x = Math.round(frame.x)
       frame.y = Math.round(frame.y)
@@ -526,7 +536,7 @@ function Workspace(props: ViewerProps) {
                 tile={tile}
                 dpr={dpr}
                 original={useOriginal ? before : undefined}
-                detail={!useOriginal && inspection.region ? { width: size.w, height: size.h, region: inspection.region } : undefined}
+                detail={!useOriginal && inspection.region ? { width: size.w, height: size.h, ...inspection.region.grid, region: inspection.region } : undefined}
                 patch={useOriginal ? originalPatch?.region : undefined}
               />
             ) : (
@@ -535,6 +545,7 @@ function Workspace(props: ViewerProps) {
                 image={image}
                 surface={primary && !useOriginal && reduced ? surface : undefined}
                 refine={inspection.canRefine}
+                pending={primary && !useOriginal && reduced && props.precisionPending}
                 revision={revision}
                 crop={isRef ? full : crop}
                 layers={!useOriginal && !cropping ? props.layers : undefined}
@@ -588,7 +599,8 @@ function Workspace(props: ViewerProps) {
       data-limited={!cropping && inspection.limited ? 'true' : undefined}
       onKeyDown={cropping ? session.keyDown : undefined}
     >
-      <div className="isv-viewport" ref={viewport} style={{ gap: divider }}>
+      <div className="isv-viewport" ref={viewport} style={{ gap: divider }}
+        aria-busy={!originalVisible && (updating || inspection.loading || calibration === 'running')}>
         {mode !== 'single' && renderPane('left')}
         {renderPane('right')}
       </div>
@@ -650,6 +662,7 @@ function Workspace(props: ViewerProps) {
               {dimensions}{props.precisionWarning && ' · ' + props.precisionStatus}
             </span>
           </div>
+          {!originalVisible && message && <span className="isv-progress" role="status">{tr(message)}</span>}
           <div className="isv-options">
             <button type="button" title={tr('缩小')} onClick={() => zoom(0.8)}>
               <Minus size={15} />

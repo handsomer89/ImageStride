@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { expect, test, type Page } from '@playwright/test'
 import { build } from 'vite'
 import { encodeRgb16 } from '../../src/engine/precision/encode'
+import { mesh } from '../fixtures/portrait'
 
 declare global {
   interface Window {
@@ -107,6 +108,7 @@ test('A stale revision after the fit render cannot overwrite the proxy or decode
   await expect.poll(() => revisions).toBe(2)
   await expect.poll(() => page.evaluate(() => window.returnedFrames.map(f => f.width))).toEqual([0])
   await expect(page.locator('.isv-photo canvas')).not.toHaveAttribute('data-color-fit', 'true')
+  await expect(page.locator('.isv-progress')).toHaveText('适屏校色失败')
   expect(reads).toEqual([])
 })
 
@@ -120,6 +122,7 @@ test('A new gesture preempts idle colour work before the sensor copy', async ({ 
     await route.fulfill({ body: 'cached' })
   })
   await request
+  await expect(page.locator('.isv-progress')).toHaveText('正在校准适屏预览…')
   await page.mouse.down()
   resume()
   await page.mouse.up()
@@ -238,6 +241,51 @@ test('Idle RAW grade stops retrying under persistent memory pressure', async ({ 
 })
 
 const tile = '.isv-pixel-tile[data-side=edited]'
+for (const full of [false, true]) {
+  test('Classic repair keeps the verified 1:1 view through commit · ' + (full ? 'whole frame' : 'region'), async ({ page }) => {
+    if (full) await page.setViewportSize({ width: 1000, height: 840 })
+    const reads = await open(page, 'portrait')
+    const viewer = page.locator('.isv-viewer')
+    const pixel = () => page.locator(tile).evaluate((c: HTMLCanvasElement) => c.getContext('2d')!
+      .getImageData(768 - 50 - Number(c.dataset.offsetX), 480 + 16 - Number(c.dataset.offsetY), 1, 1).data[0])
+    await expect(viewer).toHaveAttribute('data-preview', 'ready')
+    expect(await pixel()).toBe(135)
+    const first = await page.locator(tile).elementHandle()
+    // Observe actual presentation, including a stale draft that might be
+    // overwritten before the test gets to sample the final pixels.
+    await first.evaluate(node => {
+      const ctx = (node as HTMLCanvasElement).getContext('2d')!
+      const draw = ctx.drawImage
+      ctx.drawImage = function (...args) {
+        Reflect.apply(draw, this, args)
+        node.setAttribute('data-paints', String(Number(node.getAttribute('data-paints')) + 1))
+      }
+    })
+    let resume!: () => void, checks = 0
+    const hold = new Promise<void>(resolve => { resume = resolve })
+    await page.route(url + 'linear-revision/grid', async route => {
+      checks++
+      await hold
+      await route.fulfill({ body: 'cached' })
+    })
+    await page.evaluate(points => window.inspectTest.repair(points, 35, false), mesh())
+    await expect(viewer).toHaveAttribute('data-preview', 'loading')
+    await expect(viewer.locator('.isv-progress')).toHaveText('调整更新中…')
+    // A wide viewport uses the same live reader as a tight face crop.
+    await expect.poll(() => checks).toBe(1)
+    await page.evaluate(points => window.inspectTest.repair(points, 100, true), mesh())
+    await expect(viewer).toHaveAttribute('data-preview', 'loading')
+    expect(await pixel()).toBe(135)
+    resume()
+    await expect(viewer).toHaveAttribute('data-preview', 'ready')
+    await expect(viewer.locator('.isv-progress')).toHaveCount(0)
+    expect(await first.evaluate(node => node.isConnected && node.getAttribute('data-paints'))).toBe('1')
+    expect(await pixel()).toBe(198)
+    expect(await page.evaluate(() => window.returnedFrames.filter(f => f.width).length)).toBe(1)
+    expect(reads).toEqual([])
+  })
+}
+
 test('1:1 waits for the RGB16 budget before retrying the same view', async ({ page }) => {
   await page.clock.install()
   // Enough for a small preview, below the RGB16 minimum of 2.5 GiB.
@@ -252,6 +300,7 @@ test('1:1 waits for the RGB16 budget before retrying the same view', async ({ pa
     } })
   })
   await page.clock.runFor(10_000)
+  await expect(page.locator('.isv-progress')).toContainText('原尺寸受限')
   expect(await page.evaluate(() => window.fitBudgetReads)).toBe(0)
   await page.evaluate(() => { window.fitFreeGiB = 6 })
   await page.clock.runFor(3000)
@@ -358,6 +407,21 @@ async function calibratedTile(page: Page) {
 const fitAgain = (page: Page) => page.getByRole('button', { name: '适应', exact: true }).click()
 const readFit = (page: Page) => page.locator('.isv-photo canvas').evaluate((c: HTMLCanvasElement) =>
   [c.width, c.height, c.getContext('2d')!.getImageData(0, 0, 1, 1).data[0]])
+
+test('A pending edit keeps the fit pixels until its first new working frame', async ({ page }) => {
+  await open(page, 'color')
+  const canvas = page.locator('.isv-photo canvas')
+  await expect(canvas).toHaveAttribute('data-color-fit', 'true')
+  const before = await readFit(page)
+  await page.evaluate(points => window.inspectTest.repair(points, 35, false), mesh())
+  await expect(page.locator('.isv-progress')).toHaveText('调整更新中…')
+  await expect(canvas).not.toHaveAttribute('data-color-fit', 'true')
+  expect(await readFit(page)).toEqual(before)
+  await page.evaluate(() => window.inspectTest.change('undo'))
+  await expect(canvas).toHaveAttribute('data-color-fit', 'true')
+  await expect(page.locator('.isv-progress')).toHaveCount(0)
+  expect(await readFit(page)).toEqual(before)
+})
 
 test('Return to calibrated fit uses the first visible grid without another worker', async ({ page }) => {
   // Fit ratio just above the warm native inspection threshold of 0.95.

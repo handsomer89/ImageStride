@@ -37,7 +37,7 @@ for (const profile of ['auto', 'standard']) {
     const tile = viewer.locator('.isv-pixel-tile[data-side=edited]')
     const actual = btn('100%', viewer)
     const fit = btn('适应', viewer)
-    const read = async (w, h) => {
+    const read = async (w, h, scale = 1) => {
       await expect(tile).toBeVisible()
       const info = await tile.evaluate((c) => {
         const x = Math.floor(c.width / 2), y = Math.floor(c.height / 2)
@@ -47,8 +47,8 @@ for (const profile of ['auto', 'standard']) {
           pixel: Array.from(c.getContext('2d').getImageData(x, y, 1, 1).data),
         }
       })
-      assert.deepEqual(info.size, [w, h])
-      assert.deepEqual(info.pixel, [info.x % 256, info.y % 256, 52, 255])
+      assert.deepEqual(info.size, [w * scale, h * scale])
+      assert.deepEqual(info.pixel, [Math.floor(info.x / scale) % 256, Math.floor(info.y / scale) % 256, 52, 255])
     }
     const timed = async () => {
       await actual.evaluate((b) => {
@@ -78,55 +78,74 @@ for (const profile of ['auto', 'standard']) {
       await expect(canvas).toBeVisible()
       await expect(viewer).toHaveAttribute('data-preview', 'proxy')
       const proxy = await canvas.evaluate((c) => c.width)
-      assert.ok(proxy <= (compact ? 2048 : 3072))
-      if (w * h > (compact ? 25e6 : 48e6)) {
-        await actual.click()
-        await expect(viewer).toHaveAttribute('data-preview', 'proxy')
-        await expect(viewer).toHaveAttribute('data-limited', 'true')
-        await expect(tile).toHaveCount(0)
-        console.log({ profile, w, proxy, limited: true })
-      } else {
-        const firstMs = await timed()
+      const demand = await page.locator('.stage').evaluate((el, ratio) =>
+        Math.ceil(Math.min(el.clientWidth, el.clientHeight * ratio) * devicePixelRatio / 64) * 64, w / h)
+      assert.equal(proxy, Math.min(compact ? 2048 : 3072, Math.max(1600, demand)))
+      const firstMs = await timed()
+      await read(w, h)
+      await fit.click()
+      await expect(viewer).toHaveAttribute('data-preview', 'proxy')
+      const warmMs = await timed()
+      await read(w, h)
+      // A live grade must update the same native canvas twice before
+      // release, retain its pixels on commit and follow undo.
+      if (w === 6000) {
+        // A larger pane needs a new original-pixel window, even with the same zoom.
+        const before = await tile.evaluate(c => c.width)
+        await page.setViewportSize({ width: 2120, height: 1240 })
+        await expect.poll(() => tile.evaluate(c => c.width)).toBeGreaterThan(before)
         await read(w, h)
         await fit.click()
-        await expect(viewer).toHaveAttribute('data-preview', 'proxy')
-        const warmMs = await timed()
+        await timed()
         await read(w, h)
-        // A live grade must update the same native canvas twice before
-        // release, retain its pixels on commit and follow undo.
-        if (w === 6000) {
-          await openDevelop('光线')
-          const slider = page.getByRole('slider', { name: '曝光', exact: true })
-          await slider.scrollIntoViewIfNeeded()
-          const box = await slider.boundingBox()
-          const move = f => page.mouse.move(box.x + box.width * f, box.y + box.height / 2)
-          const initial = await digest()
-          const original = await tile.elementHandle()
-          await move(.5)
-          await page.mouse.down()
-          let bright
-          try {
-            await move(.45)
-            await expect.poll(digest).not.toBe(initial)
-            const dark = await digest()
-            await move(.55)
-            await expect.poll(digest).not.toBe(dark)
-            bright = await digest()
-            assert.notEqual(bright, initial)
-          } finally { await page.mouse.up() }
-          await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible()
-          assert.ok(await original.evaluate(c => c.isConnected))
-          assert.equal(await digest(), bright)
-          await page.keyboard.press('ControlOrMeta+z')
-          await expect.poll(digest).toBe(initial)
-        }
-        await fit.click()
-        await numeric('曝光', 0.36)
+        await openDevelop('光线')
+        const slider = page.getByRole('slider', { name: '曝光', exact: true })
+        await slider.scrollIntoViewIfNeeded()
+        const box = await slider.boundingBox()
+        const move = f => page.mouse.move(box.x + box.width * f, box.y + box.height / 2)
+        const initial = await digest()
+        const original = await tile.elementHandle()
+        await move(.5)
+        await page.mouse.down()
+        let bright
+        try {
+          await move(.45)
+          await expect.poll(digest).not.toBe(initial)
+          const dark = await digest()
+          await move(.55)
+          await expect.poll(digest).not.toBe(dark)
+          bright = await digest()
+          assert.notEqual(bright, initial)
+        } finally { await page.mouse.up() }
         await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible()
-        const editedMs = await timed()
-        await expect(tile).toBeVisible()
-        console.log({ profile, w, proxy, firstMs, warmMs, editedMs })
+        assert.ok(await original.evaluate(c => c.isConnected))
+        assert.equal(await digest(), bright)
+        await page.keyboard.press('ControlOrMeta+z')
+        await expect.poll(digest).toBe(initial)
+        // Verify source coordinates beyond 1:1, then return without losing
+        // detail. Two wheel ticks stay below the per-event zoom clamp.
+        const pane = viewer.locator('.isv-pane').last()
+        const bounds = await pane.boundingBox()
+        for (const percent of [141, 200]) {
+          await pane.dispatchEvent('wheel', { deltaY: -Math.log(2) / 0.004,
+            clientX: bounds.x + bounds.width / 2, clientY: bounds.y + bounds.height / 2 })
+          await expect(viewer.locator('output')).toHaveText(percent + '%')
+        }
+        await expect(viewer).toHaveAttribute('data-preview', 'ready')
+        await read(w, h, 2)
+        // The preceding 100% window may still cover the entire view.
+        // In that case the ready flag correctly stays true throughout.
+        await actual.click()
+        await expect(viewer.locator('output')).toHaveText('100%')
+        await expect(viewer).toHaveAttribute('data-preview', 'ready')
+        await read(w, h)
       }
+      await fit.click()
+      await numeric('曝光', 0.36)
+      await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible()
+      const editedMs = await timed()
+      await expect(tile).toBeVisible()
+      console.log({ profile, w, proxy, firstMs, warmMs, editedMs })
       await fit.click()
     }
   })

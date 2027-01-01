@@ -71,7 +71,7 @@ test('独立项目在导入时跳过硬链接和目录联接，普通原片仍�
   assert.deepEqual(await readFile(file), bytes)
 })
 
-test('独立项目的硬链接 RAW 在索引、完整解码和线性导入之前即被拒绝', async t => {
+test('独立项目的硬链接 RAW 在索引、完整解码和线性读取之前即被拒绝', async t => {
   const { first, archive } = await fixture(t)
   const photo = join(first, '相机.nef')
   await writeFile(photo, Buffer.alloc(512 * 1024))
@@ -82,10 +82,9 @@ test('独立项目的硬链接 RAW 在索引、完整解码和线性导入之前
   }, false, undefined, { project: true })
   try {
     const [item] = await lib.scan([photo])
-    await assert.rejects(lib.rawIndex(item.id), /普通照片文件/)
+    await assert.rejects(lib.photoIndex(item.id), /普通照片文件/)
     await assert.rejects(lib.read(item.id), /普通照片文件/)
     await assert.rejects(lib.readRawLinear(item.id, {}), /普通照片文件/)
-    await assert.rejects(lib.captureLinearImport(item.id), /普通照片文件/)
   } finally { await lib.close() }
 })
 
@@ -104,12 +103,33 @@ test('RAW 生成索引期间新增硬链接时不入库，解除后可重新导�
   }, false, undefined, { project: true })
   try {
     const [photo] = await lib.scan([file])
-    await assert.rejects(lib.rawIndex(photo.id), /导入期间发生了变化/)
+    await assert.rejects(lib.photoIndex(photo.id), /导入期间发生了变化/)
     await unlink(alias)
-    assert.equal((await lib.rawIndex(photo.id)).width, 1)
+    assert.equal((await lib.photoIndex(photo.id)).width, 1)
     lib.save(content([{ ...photo, thumb }]))
     assert.equal(lib.original(photo.id), file)
   } finally { await lib.close() }
+})
+
+test('索引后保存前拒绝同大小错片，恢复后仍按首次抽样关联', async t => {
+  const { first } = await fixture(t)
+  const file = join(first, '待保存.nef')
+  const lib = openLibrary(':memory:', {
+    rawExtensions: ['nef'],
+    indexRaw: async () => ({ width: 12, height: 8, thumb }),
+    decodeRawLinear: async () => ({ width: 12, height: 8 }),
+  }, false, undefined, { project: true })
+  t.after(() => lib.close())
+  await writeFile(file, bytes)
+  const [photo] = await lib.scan([file])
+  const index = await lib.photoIndex(photo.id)
+  assert.ok(index)
+  await writeFile(file, wrong)
+  await assert.rejects(lib.readRawLinear(photo.id), /导入期间发生了变化/)
+  await assert.rejects(lib.photoIndex(photo.id), /导入期间发生了变化/)
+  await writeFile(file, bytes)
+  lib.save(content([{ ...photo, ...index }]))
+  assert.equal(lib.original(photo.id), file)
 })
 
 test('跨盘优先相对原片，虚拟副本继承；同名错片回退，缓存失效后拒绝错片', async (t) => {

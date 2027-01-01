@@ -20,8 +20,19 @@ export function statistic() {
   return histogram?.width ? [histogram.width, histogram.height,
     histogram.getContext('2d')!.getImageData(0, 0, 1, 1).data[0]] : null
 }
-let draw: () => void
+let draw: (draft?: Photo['edit']) => void
 let original: Photo
+export function repair(points: { x: number; y: number }[], spots: number, commit: boolean) {
+  const face = points.map(({ x, y }) => ({
+    x: .5 + (x - .5) * 256 / photo.width,
+    y: .5 + (y - .5) * 256 / photo.height,
+  }))
+  const edit: Photo['edit'] = { ...photo.edit, portrait: {
+    landmarks: { faces: [face], bodies: [] }, values: { spots }, manual: ['spots'], people: {}, bodies: {},
+  } }
+  if (commit) photo = { ...photo, edit }
+  draw(commit ? undefined : edit)
+}
 export function change(action: 'edit' | 'crop' | 'undo' | 'reload') {
   if (action === 'undo') photo = original
   else if (action === 'reload') revision++
@@ -31,7 +42,7 @@ export function change(action: 'edit' | 'crop' | 'undo' | 'reload') {
 }
 let revision = 1
 const sample = (i: number) => (i * 577 + 113) & 65535
-export function mount(mode: 'raw' | 'cold' | 'png16' | 'png16-cold' | 'large' | 'color', id = 'grid') {
+export function mount(mode: 'raw' | 'cold' | 'png16' | 'png16-cold' | 'large' | 'color' | 'portrait', id = 'grid') {
   setHardware(false)
   const color = mode === 'color'
   const raw = mode === 'raw' || mode === 'cold' || color
@@ -39,7 +50,7 @@ export function mount(mode: 'raw' | 'cold' | 'png16' | 'png16-cold' | 'large' | 
   const height = color ? 1344 : raw ? 2201 : mode === 'large' ? 4500 : 960
   const edit = blank()
   edit.softExposure = false
-  edit.values.exposure = color ? 1 : -1
+  edit.values.exposure = color ? 1 : mode === 'portrait' ? 0 : -1
   photo = { id, name: 'grid', width, height, raw, precisionSource: raw ? 'raw' : 'png16',
     thumb: '', exported: false, edit }
   if (mode === 'raw' || color) {
@@ -50,10 +61,19 @@ export function mount(mode: 'raw' | 'cold' | 'png16' | 'png16-cold' | 'large' | 
       transfer: 'linear', colorSpace: 'linear-srgb', format: 'rgb16', orientation: 1,
       blackLevel: 0, whiteLevel: 65535, variant: { decoder: 'libraw-native', version: 'fixture', fbdd: 0, recover: false },
     }, 'cached')
-  } else if (mode === 'png16') {
+  } else if (mode === 'png16' || mode === 'portrait') {
     // Unified selected PNG16 is now decoded and reserved by its precision
     // workspace before Viewer mounts; a cold source remains explicit.
     const data = new Uint16Array(3 * width * height).fill(32768)
+    if (mode === 'portrait') {
+      // A small dark mark on a synthetic, uniformly coloured patch.
+      const skin = [202, 154, 127].map(x => x * 257)
+      const spot = [135, 87, 66].map(x => x * 257)
+      for (let y = -128; y < 128; y++) for (let x = -128; x < 128; x++) {
+        const index = (height / 2 + y) * width + width / 2 + x
+        data.set(Math.abs(x + 50) <= 1 && Math.abs(y - 16) <= 1 ? spot : skin, 3 * index)
+      }
+    }
     rememberSource(photo, { width, height, data: data.buffer, transfer: 'srgb' }, 'cached')
   }
   const proxy = document.createElement('canvas')
@@ -67,8 +87,9 @@ export function mount(mode: 'raw' | 'cold' | 'png16' | 'png16-cold' | 'large' | 
   }
   const noop = () => {}
   original = photo
-  draw = () => root.render(
-    <Viewer photo={photo} width={width} height={height} original={proxy} edited={proxy} fitColorReady={color}
+  draw = gradeDraft => root.render(
+    <Viewer photo={photo} gradeDraft={gradeDraft} precisionPending={!!gradeDraft} fitColorReady={color && !gradeDraft}
+      width={width} height={height} original={proxy} edited={proxy}
       crop={photo.edit.crop} onFitFrame={onFitFrame} filename={photo.name} mode="single" tool="hand" showOriginal={false}
       onWarp={noop} onCrop={noop} onCancel={noop} onHeal={noop} onPickReference={noop} revision={revision} />,
   )
@@ -105,7 +126,7 @@ export async function mountUnified(kind: 'png16' | 'png8' | 'jpeg', width = 6144
   edit.softExposure = false
   edit.values.exposure = 1
   photo = { id: 'grid', name: kind, width, height, precisionSource: 'srgb',
-    transparent: false, thumb: '', exported: false, edit }
+    thumb: '', exported: false, edit }
   const selected = photo
   const paint = (base: HTMLCanvasElement, edited: HTMLCanvasElement) => {
     const noop = () => {}

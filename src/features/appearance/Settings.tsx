@@ -316,9 +316,9 @@ export default function Settings({
                 <span>
                   <b>{tr('GPU 加速')}</b>
                   <small>
-                    {accelerated ? tr('GPU 预览') : tr('CPU 预览')} ·{' '}
+                    {accelerated ? tr('GPU 优先') : tr('CPU 预览')} ·{' '}
                     {desktop.memoryProfile === 'auto' && !desktop.limitDetail
-                      ? tr('自动 · {0} px', desktop.compact ? '2048' : '3072')
+                      ? tr('自动 · 根据物理内存')
                       : desktop.compact ? tr('节省内存') : tr('标准模式')}
                   </small>
                 </span>

@@ -10,7 +10,7 @@ import { hasShape, warpBaseKey } from './warpBase.ts'
 export function canShapeWindow(base: Edit, next: Edit) {
   const clean = (e: Edit) => !e.warps.length && !e.spots.length &&
     !e.healing?.length && !e.layers?.length && !e.finish && !e.background && !e.crop
-  if (!clean(base) || !clean(next) || hasShape(base) || !next.portrait || !hasShape(next)) return false
+  if (!clean(base) || !clean(next) || hasShape(base) || !next.portrait || !hasShape(next, true)) return false
   // A first slider move can also save the detected points for the first
   // time. They must not activate any landmark-dependent upstream effect.
   if (!base.portrait) {

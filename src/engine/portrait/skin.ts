@@ -121,11 +121,16 @@ export function skinArea(input: PortraitImage, points: Point[]) {
   return mask
 }
 
+function possibleMark(data: PortraitData, i: number, red: number, lum: number) {
+  const r = data[i], g = data[i + 1]
+  return red - (r - g) > 10 || light(r, g, data[i + 2]) - lum > 13
+}
+
 // 红色色差和暗色斑点分别检测。八个方向中至少六个必须呈现同向变化，
 // 使明暗交界、脸部阴影与孤立瑕疵得到不同处理。
 function blemishes(
   input: PortraitImage,
-  out: PortraitData,
+  output: () => PortraitData,
   region: Region,
   acne: number,
   spots: number,
@@ -133,11 +138,13 @@ function blemishes(
 ) {
   const { data, width } = input
   const { mask, w, h, top, left, size } = region
-  const radius = Math.max(4, Math.round(size * 0.03))
+  // Probe beyond the shoulders of a soft mark. Scale with the face even
+  // on small previews, while keeping the actual donor ring local below.
+  const radius = Math.max(3, Math.round(size * 0.05))
   const d = Math.round(radius * 0.707)
   const offsets = [radius, -radius, radius * w, -radius * w, d * w + d, d * w - d, -d * w + d, -d * w - d]
   const samples = offsets.map((n) => (Math.round(n / w) * (width - w) + n) * 4)
-  const flags = new Uint8Array(w * h)
+  const flags = new Int8Array(w * h)
   let candidates = 0
   for (let y = radius; y < h - radius; y++) {
     let i = ((top + y) * width + left + radius) * 4
@@ -149,9 +156,16 @@ function blemishes(
         b = data[i + 2]
       if (r < 33 || r < g - 7 || r < b || g < b - 26 || r - g > 154) continue
       const lum = light(r, g, b)
+      // Three misses leave at most five votes, even before checking the mask.
+      const redness = r - g
+      if (!possibleMark(data, i + samples[0], redness, lum) &&
+        !possibleMark(data, i + samples[1], redness, lum) &&
+        !possibleMark(data, i + samples[2], redness, lum)) continue
       let red = 0,
         dark = 0
       for (let j = 0; j < 8; j++) {
+        // Red takes precedence. Stop as soon as the result is certain.
+        if (red >= 6 || Math.max(red, dark) + (8 - j) < 6) break
         const s = i + samples[j]
         if (mask[k + offsets[j]] !== SKIN || !data[s + 3]) continue
         const rr = data[s],
@@ -173,17 +187,19 @@ function blemishes(
   const neighbors = [1, -1, w, -w, w + 1, w - 1, 1 - w, -w - 1]
   const at = (k: number) => ((top + Math.floor(k / w)) * width + left + (k % w)) * 4
   for (let start = 0; start < flags.length; start++) {
-    if (!flags[start]) continue
+    if (flags[start] <= 0) continue
     let count = 1,
       red = 0,
       x0 = w,
       y0 = h,
       x1 = 0,
       y1 = 0,
+      darkest = 255,
+      reddest = -255,
       sum = 0
     queue[0] = start
     if (flags[start] === 1) red++
-    flags[start] = 0
+    flags[start] = -1
     for (let n = 0; n < count; n++) {
       const k = queue[n]
       const x = k % w,
@@ -193,16 +209,20 @@ function blemishes(
       x1 = Math.max(x1, x)
       y0 = Math.min(y0, y)
       y1 = Math.max(y1, y)
-      sum += light(data[i], data[i + 1], data[i + 2])
+      const lum = light(data[i], data[i + 1], data[i + 2])
+      darkest = Math.min(darkest, lum)
+      reddest = Math.max(reddest, data[i] - data[i + 1])
+      sum += lum
       for (const step of neighbors) {
         const next = k + step
-        if (!flags[next]) continue
+        if (flags[next] <= 0) continue
         if (flags[next] === 1) red++
         queue[count++] = next
-        flags[next] = 0
+        flags[next] = -1
       }
     }
-    const amount = red >= count * 0.4 ? acne : spots
+    const isRed = red >= count * 0.4
+    const amount = isRed ? acne : spots
     const dx = x1 - x0 + 1,
       dy = y1 - y0 + 1,
       longest = Math.max(dx, dy)
@@ -234,11 +254,20 @@ function blemishes(
     if (hits < 12) continue
     const mean = light(sr, sg, sb) / hits
     const variance = Math.max(0, sy2 / hits - mean * mean)
-    if (variance > 400 || mean - sum / count > 110) continue
+    // A soft border must not dilute a mole's dark centre.
+    if (variance > 400 || mean - darkest > 110) continue
+    const skinRed = (sr - sg) / hits
+    const peak = isRed ? reddest - skinRed : mean - darkest
+    // Taper the outer colour change on broad marks. Small points and
+    // uniform marks still get the full slider response at their centres.
+    const fullContrast = Math.max(1, Math.min(peak, 24 * Math.min(1, longest / radius)))
     const strength = (amount * 0.94 * 256) / (256 + variance)
-    // 只在同一瑕疵内部取高频亮度。跨越斑点边界取样会把原来的暗边一起补回。
+    sr /= hits
+    sg /= hits
+    sb /= hits
+    const out = output()
+    // 已访问的八邻点必在同一个连通域内，直接用访问标记取高频。
     const retain = keep > 0 && count >= 4
-    if (retain) for (let n = 0; n < count; n++) flags[queue[n]] = 3
     for (let n = 0; n < count; n++) {
       const k = queue[n],
         i = at(k)
@@ -250,7 +279,7 @@ function blemishes(
           countNear = 0,
           support = 0
         for (const step of neighbors) {
-          if (flags[k + step] !== 3) continue
+          if (flags[k + step] !== -1) continue
           const j = at(k + step)
           const other = light(data[j], data[j + 1], data[j + 2])
           nearby += other
@@ -265,11 +294,12 @@ function blemishes(
           texture += keep * Math.sign(high) * signal
         }
       }
-      out[i] += (sr / hits + texture - data[i]) * strength
-      out[i + 1] += (sg / hits + texture - data[i + 1]) * strength
-      out[i + 2] += (sb / hits + texture - data[i + 2]) * strength
+      const contrast = isRed ? data[i] - data[i + 1] - skinRed : mean - lum
+      const mix = strength * clamp(contrast / fullContrast)
+      out[i] += (sr + texture - data[i]) * mix
+      out[i + 1] += (sg + texture - data[i + 1]) * mix
+      out[i + 2] += (sb + texture - data[i + 2]) * mix
     }
-    if (retain) for (let n = 0; n < count; n++) flags[queue[n]] = 0
   }
 }
 
@@ -438,6 +468,7 @@ export function enhanceSkin(input: PortraitImage, faces: SkinFace[]): PortraitIm
 // a second time by subtracting its original chroma from the healed pixel.
 export function classicSkin(input: PortraitImage, faces: SkinFace[]): PortraitImage {
   let result: PortraitImage | undefined
+  const output = () => (result ??= copyPortrait(input)).data
   for (const face of faces ?? []) {
     if (!face?.params) continue
     const level = (key: keyof Skin) => clamp((face.params[key] || 0) / 100)
@@ -456,12 +487,9 @@ export function classicSkin(input: PortraitImage, faces: SkinFace[]): PortraitIm
     if (!(acne || spots || dark || teeth || eyesLight || rosy || frequency || finish)) continue
     const region = faceRegion(input, face.points)
     if (!region) continue
-    if (!result) {
-      result = copyPortrait(input)
-    }
-    if (acne || spots) blemishes(input, result.data, region, acne, spots, level('textureKeep'))
-    if (dark || rosy) tint(input, result.data, region, dark, rosy)
-    if (teeth || eyesLight) features(input, result.data, region, teeth, eyesLight)
+    if (acne || spots) blemishes(input, output, region, acne, spots, level('textureKeep'))
+    if (dark || rosy) tint(input, output(), region, dark, rosy)
+    if (teeth || eyesLight) features(input, output(), region, teeth, eyesLight)
     if (frequency || finish) {
       const protect = faceProtection(input, faces, face, region)
       if (frequency) {
@@ -471,10 +499,10 @@ export function classicSkin(input: PortraitImage, faces: SkinFace[]): PortraitIm
         const texture = finish ? { ...region, mask: region.mask.slice() } : region
         polygon(texture, [6, 98, 97, 2, 326, 327], 1.08, 0)
         protect(texture)
-        separateSkin(result.data, input.width, texture, face.params)
+        separateSkin(output(), input.width, texture, face.params)
       }
       if (finish) {
-        const context = faceContext(input, result.data, region, face.params)
+        const context = faceContext(input, output(), region, face.params)
         noseMask(region)
         protect(region)
         softenRelief(context)

@@ -77,9 +77,9 @@ await session(
     await mkdir(tone)
     const raw = await savePng(tone, 'original')
     assert.equal(compare(original, raw).changedPixels, 0, '重置应还原原片')
-    await numeric('均匀肤色', 65)
+    await numeric('细节匀色', 65)
     const even = await savePng(tone, 'classic')
-    await numeric('均匀肤色', 0)
+    await numeric('细节匀色', 0)
     await btn('AI 匀肤').click()
     await expect(page.getByRole('slider', { name: '匀肤强度' })).toHaveValue('65')
     const natural = await savePng(tone, 'neural')
@@ -87,11 +87,11 @@ await session(
     await numeric('肌理保留', 0)
     const strong = await savePng(tone, 'hybrid')
     const comparison = {
-      classic: { ...compare(raw, even), label: '均匀肤色 65' },
+      classic: { ...compare(raw, even), label: '细节匀色 65' },
       neural: { ...compare(raw, natural), label: 'AI 匀肤 65' },
       hybrid: { ...compare(raw, strong), label: 'AI 匀肤 100' },
       focus: { x: 0.64, y: 0.56 },
-      note: '只改变匀肤参数。传统均匀肤色 65，对照 AI 匀肤 65（肌理保留 40）及 100（肌理保留 0）。注意鼻翼、毛孔和发际线。',
+      note: '只改变匀肤参数。传统细节匀色 65，对照 AI 匀肤 65（肌理保留 40）及 100（肌理保留 0）。注意鼻翼、毛孔和发际线。',
     }
     assert.ok(
       comparison.neural.changedPixels &&

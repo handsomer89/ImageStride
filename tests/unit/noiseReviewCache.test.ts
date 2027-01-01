@@ -172,6 +172,7 @@ async function mockReview(MockWorker: unknown, openInput: unknown, retain = () =
   const run = (_: unknown, task: () => unknown) => task()
   const imports: Record<string, unknown> = {
     '../rasterBudget': { rasters: { retain } },
+    '../previewMemory': await import('../../src/engine/previewMemory.ts'),
     './noiseReviewWorker?worker&inline': { default: MockWorker },
     '../develop/settings': await import('../../src/engine/develop/settings.ts'),
     '../fullSize': { fullSize: { run } },

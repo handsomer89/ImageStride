@@ -65,7 +65,7 @@ export function draftSession(
       // The worker owns one slot. If upstream parameters change, restore
       // the input once and use normal rendering for the rest of the drag.
       window.clearTimeout(idle)
-      if (first && hasShape(edit)) {
+      if (first && hasShape(edit, true)) {
         base = warpBaseKey(edit)
         cache = hardware && edit.portrait && !edit.warps.length ? 'portrait' :
           edit.warps.length && manualLiquifyPreview(edit) ? 'liquify' : undefined

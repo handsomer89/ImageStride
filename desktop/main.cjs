@@ -186,7 +186,7 @@ function bridge(setProfile, moveInspector, rawCache, cache) {
     loadLayerMaster: (id) => catalog.loadLayerMaster(id),
     cameraInfo: (id) => catalog.cameraInfo(id),
     rawCache: (enabled) => rawCache.configure(enabled),
-    rawIndex: (id) => catalog.rawIndex(id).catch(() => {
+    photoIndex: (id) => catalog.photoIndex(id).catch(() => {
       throw Error(tr('原片无法读取或在导入期间发生了变化'))
     }),
     photoInfo: (id) => catalog.photoInfo(id),
@@ -220,7 +220,7 @@ function bridge(setProfile, moveInspector, rawCache, cache) {
     reveal: (folder) => exporter.revealExport(folder),
   }
   const failures = new Map([
-    ['pick', 'import.failed'], ['drop', 'import.failed'], ['rawIndex', 'import.failed'],
+    ['pick', 'import.failed'], ['drop', 'import.failed'], ['photoIndex', 'import.failed'],
     ['saveDelta', 'project.save.failed'], ['save', 'project.save.failed'], ['load', 'project.load.failed'], ['write', 'export.write.failed'], ['writePart', 'export.write.failed'],
   ])
   for (const [name, handler] of Object.entries(handlers)) {
@@ -352,23 +352,15 @@ async function boot() {
       return new Response(null, { status: 404 })
     }
     if (request.url.startsWith(site + 'linear/')) {
-      const route = /^([0-9a-f-]{36})\?fbdd=([012])(&recover=1)?(&index=1)?$/i.exec(request.url.slice((site + 'linear/').length))
+      const route = /^([0-9a-f-]{36})\?fbdd=([012])(&recover=1)?$/i.exec(request.url.slice((site + 'linear/').length))
       if (!route || updates?.locked || quitting) return new Response(null, { status: 403 })
       pending++
       try {
-        // Older catalogue providers do not yet attach the camera summary.
-        // Do not run a speculative decode that would have to be repeated.
-        if (route[4] && catalog.readRawLinear && !raw.linearCamera)
-          return new Response(null, { status: 409 })
         const revision = await linearRevision(catalog, route[1])
-        const { camera, ...frame } = await readPrecisionRaw(catalog, route[1], {
+        const frame = await readPrecisionRaw(catalog, route[1], {
           fbdd: Number(route[2]), recover: !!route[3], signal: request.signal,
         })
         if (revision !== await linearRevision(catalog, route[1])) return new Response(null, { status: 409 })
-        if (route[4]) {
-          await catalog.captureLinearImport(route[1], camera)
-          if (revision !== await linearRevision(catalog, route[1])) return new Response(null, { status: 409 })
-        }
         return frameResponse(frame, revision)
       } catch (error) {
         if (!request.signal.aborted) diagnostics.record('precision.source.failed', { code: diagnostics.errorCode(error) })

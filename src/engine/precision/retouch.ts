@@ -12,7 +12,7 @@ import { jawFrame } from '../portrait/skinFinish/jaw.ts'
 import { portraitDefaults, skinKeys, type Point, type PortraitValues } from '../portrait/types.ts'
 import { semanticTone } from './color.ts'
 import { code, level } from './retouchSurface.ts'
-import type { Rgb16 } from './surface.ts'
+import type { LinearSurface, Rgb16 } from './surface.ts'
 
 const activeSkin = (v: Partial<PortraitValues>) => skinKeys.some(k => k !== 'textureKeep' && v[k])
 function basicSkin({ values, individuals }: Edit) {
@@ -25,6 +25,8 @@ export function needsSkin(edit: Edit) {
     !!(p && (activeSkin(p.values) || Object.values(p.people).some(activeSkin)))
 }
 
+type Size = Pick<Rgb16, 'width' | 'height'>
+type Surface = Rgb16 & Pick<LinearSurface, 'domain'>
 type Face = { points: Point[]; params: PortraitValues }
 type Area = { left: number; top: number; right: number; bottom: number }
 type Group = Area & { ids: number[] }
@@ -38,7 +40,8 @@ function extend(a: Area, b: Area) {
 
 // Preserve the legacy order (classic, learned, colour) across intersecting
 // faces. Distant people can use independent, much smaller FP32 crops.
-function groups(image: Rgb16, faces: Face[], repair: Edit['repair']) {
+function groups(image: Size, { portrait: p, repair }: Edit) {
+  const faces = p?.landmarks.faces.map((points, face) => ({ points, params: valuesFor(p, { face }) })) ?? []
   const { width, height } = image
   const result: Group[] = []
   for (const [id, face] of faces.entries()) {
@@ -78,25 +81,40 @@ function groups(image: Rgb16, faces: Face[], repair: Edit['repair']) {
     }
     result.push(box)
   }
-  return result
+  return { faces, boxes: result }
 }
 
-function patchBounds({ width, height }: Rgb16, p: RepairPatch): Area {
+// A partial face has different local statistics and different exclusions.
+// Read each intersecting group in full, in the original oriented coordinates.
+export function skinWindow(image: Size, edit: Edit, area: Area) {
+  if (!edit.portrait) return area
+  const bounds = { ...area }
+  for (const box of groups(image, edit).boxes) {
+    if (box.left < area.right && box.right > area.left && box.top < area.bottom && box.bottom > area.top)
+      extend(bounds, box)
+  }
+  return bounds
+}
+
+function patchBounds({ width, height }: Size, p: RepairPatch): Area {
   const left = Math.max(0, Math.round(p.x * width)), top = Math.max(0, Math.round(p.y * height))
   const right = Math.min(width, left + Math.round(p.w * width))
   const bottom = Math.min(height, top + Math.round(p.h * height))
   return { left, top, right, bottom }
 }
 
-function faceCrop(image: Rgb16, faces: Face[], repair: Edit['repair'], box: Group) {
+function faceCrop(image: Surface, faces: Face[], repair: Edit['repair'], box: Group) {
   const { left, top, right, bottom, ids } = box
+  const domain = image.domain ?? { x: 0, y: 0, width: image.width, height: image.height }
+  if (left < domain.x || top < domain.y || right > domain.x + image.width || bottom > domain.y + image.height) return
   const width = right - left, height = bottom - top
+  const start = (top - domain.y) * image.width + left - domain.x
   // Two short-lived RGBA float crops. Never allocate them for the full
   // 96 MP frame. The caller falls back explicitly on resource pressure.
   if (width * height * 32 > 768 * 1024 ** 2) throw Error('可用内存不足')
   const data = new Float32Array(width * height * 4)
   for (let y = top, i = 0; y < bottom; y++) {
-    for (let x = left, p = (y * image.width + left) * 3; x < right; x++, p += 3, i += 4) {
+    for (let x = left, p = (start + (y - top) * image.width) * 3; x < right; x++, p += 3, i += 4) {
       data[i] = level(image.data[p])
       data[i + 1] = level(image.data[p + 1])
       data[i + 2] = level(image.data[p + 2])
@@ -107,18 +125,19 @@ function faceCrop(image: Rgb16, faces: Face[], repair: Edit['repair'], box: Grou
   const local = faces.map((face, id) => ({
     params: ids.includes(id) ? face.params : portraitDefaults,
     points: face.points.map(p => p && {
-      ...p, x: (p.x * image.width - left) / width, y: (p.y * image.height - top) / height,
+      ...p, x: (p.x * domain.width - left) / width, y: (p.y * domain.height - top) / height,
     }),
   }))
   const patches = repair?.patches.filter(p => ids.includes(p.face)).map(p => {
-    const a = patchBounds(image, p)
+    const a = patchBounds(domain, p)
     return { ...p, x: (a.left - left) / width, y: (a.top - top) / height,
       w: (a.right - a.left) / width, h: (a.bottom - a.top) / height }
   })
   const output = retouchSkin({ data, width, height }, local, repair && patches ? { ...repair, patches } : undefined)
   if (output.data === data) return
   for (let y = top, i = 0; y < bottom; y++) {
-    for (let x = left, p = (y * image.width + left) * 3; x < right; x++, p += 3, i += 4) {
+    for (let x = left, p = (start + (y - top) * image.width) * 3; x < right; x++, p += 3, i += 4) {
+      if (output.data[i] === data[i] && output.data[i + 1] === data[i + 1] && output.data[i + 2] === data[i + 2]) continue
       image.data[p] = code(output.data[i])
       image.data[p + 1] = code(output.data[i + 1])
       image.data[p + 2] = code(output.data[i + 2])
@@ -129,14 +148,13 @@ function faceCrop(image: Rgb16, faces: Face[], repair: Edit['repair'], box: Grou
 // Operates on the oriented, profiled display RGB16 working surface. The
 // learned maps are existing low-resolution signed corrections, never the
 // source of the colour or texture of the entire photograph.
-export function skin16(image: Rgb16, edit: Edit) {
-  const p = edit.portrait
-  if (p) {
-    const faces = p.landmarks.faces.map((points, face) => ({ points, params: valuesFor(p, { face }) }))
-    for (const box of groups(image, faces, edit.repair)) faceCrop(image, faces, edit.repair, box)
+export function skin16(image: Surface, edit: Edit) {
+  if (edit.portrait) {
+    const { faces, boxes } = groups(image.domain ?? image, edit)
+    for (const box of boxes) faceCrop(image, faces, edit.repair, box)
   }
   if (edit.complexion) applyComplexion(image, edit.complexion)
-  if (basicSkin(edit)) portrait(image, image.data, { ...defaults, ...edit.values }, edit.individuals)
+  if (basicSkin(edit)) portrait(image, image.data, { ...defaults, ...edit.values }, edit.individuals, image.domain)
 }
 
 export function needsFabric(edit: Edit) {

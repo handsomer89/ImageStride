@@ -197,7 +197,7 @@ test('离线检索识别紧凑单位、校验值和设置路径，旧入口不�
   expect(text).toContain('设置 → 高级设置 → RAW 启动缓存')
   expect(text).toContain('设置 → 高级设置 → GPU 加速 → 内存模式')
   expect(text).toContain('解码后端和版本、返回格式及设置相符')
-  expect(text).toContain('9600 万像素的照片超过自动整图高清上限')
+  expect(text).toContain('9600 万像素的照片也可按可用内存自动校色')
   expect(text).toContain('119.2 和 72.0 MiB')
   expect(text).toContain('按 Tab 聚焦，可查看缺少的模型')
   expect(text).toContain('「算法·模型选择」直接打开同一设置页')

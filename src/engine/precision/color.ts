@@ -196,9 +196,32 @@ function maskStages({ local, semantic }: Edit, width: number, height: number) {
   return stages
 }
 
+// An integer crop of a packed source needs no floating-point compositor.
+type Grid = { left: number; top: number; width: number; height: number }
+function packedCodes(input: LinearSurface, grid: Grid, tables?: Uint16Array[]) {
+  const { width, height, left, top } = grid
+  const out = new Uint16Array(width * height * 3)
+  const src = input.data
+  for (let y = 0, j = 0; y < height; y++) {
+    const i = ((y + top) * input.width + left) * 3
+    if (!tables) {
+      out.set(src.subarray(i, i + width * 3), j)
+      j += width * 3
+      continue
+    }
+    const [r, g, b] = tables
+    for (let p = i; p < i + width * 3; p += 3) {
+      out[j++] = r[src[p]]
+      out[j++] = g[src[p + 1]]
+      out[j++] = b[src[p + 2]]
+    }
+  }
+  return out
+}
+
 export function colorPipeline(input: LinearSurface, edit: Edit, width: number, height: number): ColorReader
-export function colorPipeline(input: LinearSurface, edit: Edit, width: number, height: number, direct: boolean): ColorReader | Uint16Array
-export function colorPipeline(input: LinearSurface, edit: Edit, width: number, height: number, direct = false) {
+export function colorPipeline(input: LinearSurface, edit: Edit, width: number, height: number, direct: Grid | undefined): ColorReader | Uint16Array
+export function colorPipeline(input: LinearSurface, edit: Edit, width: number, height: number, direct?: Grid) {
   prepareTransfer()
   const a = { ...defaults, ...edit.values }
   const tone = a.shadows || a.highlights || a.contrast || a.whites || a.blacks ? tonalDelta(a) : null
@@ -215,6 +238,8 @@ export function colorPipeline(input: LinearSurface, edit: Edit, width: number, h
   const cube = floatLut(edit.lut)
   const masks = maskStages(edit, width, height)
   const simple = !global && !mixer && !cube && !masks.length
+  if (direct && simple && !single && !lightCurve && input.transfer && !needsShoulder(input) &&
+    !edit.develop?.profile?.amount && !a.temp && !a.tint && !a.exposure) return packedCodes(input, direct)
   if (simple && !single && lightCurve) {
     // With only Luma, avoid a linear → display → linear round trip for
     // every input channel. Protected RAW still goes through its shoulder.
@@ -237,18 +262,12 @@ export function colorPipeline(input: LinearSurface, edit: Edit, width: number, h
     // RAW profiles must still read a complete pixel. Quantize exactly once,
     // after the same FP32 lookups as the stripe path.
     if (direct && read.channels) {
-      const [r, g, b] = read.channels.map((table, c) => {
+      const tables = read.channels.map((table, c) => {
         const codes = new Uint16Array(table.length)
         for (let i = 0; i < codes.length; i++) codes[i] = Math.round(applyCurve(table[i], c) * 257)
         return codes
       })
-      const src = input.data, out = new Uint16Array(src.length)
-      for (let i = 0; i < out.length; i += 3) {
-        out[i] = r[src[i]]
-        out[i + 1] = g[src[i + 1]]
-        out[i + 2] = b[src[i + 2]]
-      }
-      return out
+      return packedCodes(input, direct, tables)
     }
     if (!single) return read
   }

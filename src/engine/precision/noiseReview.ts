@@ -1,4 +1,5 @@
 import { rasters } from '../rasterBudget'
+import { precisionBytes } from '../previewMemory'
 import NoiseWorker from './noiseReviewWorker?worker&inline'
 import type { ReviewJob } from './noiseReviewWorker'
 import type { PrecisionSource } from './surface'
@@ -141,7 +142,7 @@ export function reviewSession(photo: Photo) {
       withPrecisionBudget(photo, controller.signal, budget => {
         cache = budget.cache
         return openFrame({ ...photo, edit: { ...photo.edit, develop: v } }, controller.signal)
-      }, true), photo.width * photo.height * 48)
+      }, true), precisionBytes(photo.width * photo.height))
     const entry = { ready, controller }
     frames.set(level, entry)
     try {

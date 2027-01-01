@@ -43,6 +43,7 @@ test('recent detail windows require exact bounds and return ownership once, with
   put(10)
   put(20)
   assert.equal(regions.take({ x: 10, y: 0, w: 9, h: 10 }), undefined)
+  assert.equal(regions.take({ x: 10, y: 0, w: 10, h: 10, grid: { width: 70, height: 55 } }), undefined)
   assert.equal(regions.take({ x: 10, y: 0, w: 10, h: 10 })?.id, 10)
   put(30, 11)
   put(40, 30)

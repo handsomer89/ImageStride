@@ -161,6 +161,28 @@
   text-overflow: ellipsis;
   color: #bcbfc6;
 }
+@keyframes isv-wait {
+  from { visibility: hidden; }
+}
+.isv-progress {
+  animation: isv-wait 180ms step-end;
+  margin-left: auto;
+  flex: none;
+  font-size: 11px;
+  color: #e2e4ea;
+  text-shadow: 0 1px 2px #000;
+}
+
+@container (max-width: 560px) {
+  .isv-progress {
+    position: absolute;
+    bottom: calc(100% + 4px);
+    left: 0;
+    padding: 3px 6px;
+    background: #151618df;
+    border-radius: 4px;
+  }
+}
 
 .isv-options {
   pointer-events: auto;

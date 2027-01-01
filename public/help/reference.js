@@ -169,7 +169,7 @@ window.ImageStrideHelp.push(
       <h3>输出格式和质量</h3>
       <ul>
         <li><strong>JPEG。</strong> 适合一般分享。图片质量范围 1%–100%，初始为 95%。质量越高通常体积越大。开启「限制文件大小」后，此数值改为质量上限。</li>
-        <li><strong>PNG。</strong> 无损保存本次渲染像素，保留透明度。选中照片中只要有一张使用透明背景或保留旧项目的透明区域，整批会切到 PNG，JPEG 和大小限制停用。想让其他照片保持 JPEG，请拆成两批。</li>
+        <li><strong>PNG。</strong> 无损保存本次渲染像素，保留透明度。选中照片中只要有一张使用透明背景，整批会切到 PNG，JPEG 和大小限制停用。想让其他照片保持 JPEG，请拆成两批。</li>
       </ul>
       <p>普通导出为 8 位。想保留细微色阶，请看<a href="#precision-export">16 位 PNG 和 TIFF</a>。导出不保留完整 EXIF，也不提供 ICC 软打样，请保管好原片。</p>
       <h3>输出尺寸</h3>
@@ -214,13 +214,13 @@ window.ImageStrideHelp.push(
         <li><strong>CPU FP32。</strong> WebGPU 不可用或中断时仍可高精度计算。RAW 影调、基础锐化与颗粒、混色、蒙版笔刷、智能选区调色、五官和脸型调整、身体塑形、手动液化与后调色可由 CPU 处理。人像形变沿用已定位的关键点。不透明原背景可保留液化保护和冻结区域。</li>
         <li><strong>降噪、修饰和景深。</strong> 在「调色 → 细节 · 降噪」选择经典、AI 或混合。经典亮度和颜色降噪、锐化、美肤、肤色、衣物、发丝、补光、景深、背景模糊、污点修复和仿制都能保留底图精度。点「100% 对比」检查细纹，或点「100%」核对调整后的原尺寸画面。</li>
         <li><strong>局部素材。</strong> 图层、换入的背景照片和保存的模型修饰图仍用 8 位素材。即使输出 16 位，也无法增加这些素材自身的色阶。它们与高精度底图混合，未覆盖处保留底图精度。悬停照片尺寸或看导出预览中的「含 8 位局部素材或修饰图」。</li>
-        <li><strong>普通处理。</strong> 透明输出、放大或资源不够时自动保留效果并提示。透明背景或旧版透明照片使用普通 PNG。AI 降噪限长边 12000 像素且不超过 6400 万像素，更大的 RAW 可选经典降噪。缺少模型时按原入口提示确认下载，或在「设置 → 高级设置 → 模型与算法」中查看。</li>
+        <li><strong>普通处理。</strong> 透明输出、放大或资源不够时自动保留效果并提示。透明背景使用普通 PNG。AI 降噪限长边 12000 像素且不超过 6400 万像素，更大的 RAW 可选经典降噪。缺少模型时按原入口提示确认下载，或在「设置 → 高级设置 → 模型与算法」中查看。</li>
       </ul>
       <p>每张原文件最多 512 MiB，单边最多 65535 像素。RGB16 原图缓冲上限为 576 MiB，按宽 × 高 × 6 字节计算。输出、解码和暂存另占内存。裁剪或缩小仍需读取完整原片，实际可用尺寸还取决于解码器和剩余内存。内存紧张时先关闭占用较大的程序。</p>
       <div lang="en">
         <h3 id="precision-english">Automatic precision · RAW, 16-bit PNG, TIFF and WebGPU</h3>
         <ol>
-          <li><strong>Start with a new import.</strong> RAW, JPEG, PNG and other supported photos share an RGB16 workspace. An 8-bit input retains its original range of codes. Base photos use a white background for transparency. Watermarks and image layers keep their alpha. Older photos without precision metadata retain their original rendering.</li>
+          <li><strong>Start with a new import.</strong> RAW, JPEG, PNG and other supported photos share an RGB16 workspace. An 8-bit input retains its original range of codes. Base photos use a white background for transparency. Watermarks and image layers keep their alpha. Older photos without precision metadata use standard processing with the same white background.</li>
           <li><strong>Check the canvas.</strong> Hover over the photo dimensions to see High precision · CPU or WebGPU. Basic adjustments can use the full working preview on a fast GPU, including when Protect highlights is the only RAW development setting. This keeps export precision unchanged. More demanding edits may temporarily use a smaller preview. Zoom to 100% to see actual pixels. Full detail loads automatically when resources allow. The canvas and landmark previews use 8-bit images. Linear RAW skips automatic brightening. Try Develop → RAW tone → Protect highlights before adjusting exposure.</li>
           <li><strong>Export.</strong> Press <kbd>Ctrl+E</kbd> and choose Original size or Limit long edge. High precision produces 16-bit PNG or 8-bit JPEG with an sRGB ICC profile. For uncompressed 16-bit TIFF or a strict requirement, select Advanced output → High-precision processing · No fallback. Incompatible photos stop with an error.</li>
           <li><strong>Verify.</strong> Select Preview photo or Estimate photo, then Zoom in. Check the backend and bit depth. Automatic mode uses standard 8-bit export for transparency, upscaling or insufficient resources. Check Precision fallback in the desktop export list.</li>
@@ -385,7 +385,7 @@ window.ImageStrideHelp.push(
       <h3>导出和交付</h3>
       <dl>
         <dt>为什么 JPEG 变灰、放大选不了？</dt>
-        <dd>先检查透明背景、旧版透明照片和临时预设，必要时分批。放大需检查最终裁剪尺寸以及所选模型。<a href="#export">查看格式和尺寸限制</a>。</dd>
+        <dd>先检查透明背景和临时预设，必要时分批。放大需检查最终裁剪尺寸以及所选模型。<a href="#export">查看格式和尺寸限制</a>。</dd>
         <dt>预览清楚，导出不一样。</dt>
         <dd>核对输出长边、放大方式、JPEG 质量限制和临时预设。重新点「预览本张」或「试算本张」后再「放大检查」。编辑画布不包含最终压缩。另请核对预览中的位深和<a href="#precision-limits">精度回退原因</a>，以及「预设提示」中跳过的步骤。</dd>
         <dt>部分文件失败，要重导整批吗？</dt>

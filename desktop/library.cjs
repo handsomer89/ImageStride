@@ -476,10 +476,15 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
   async function captureImport(id, file, stat, bytes) {
     // Capture only newly imported originals. Do not silently trust whatever
     // happens to be at a legacy catalog path when an old project is opened.
-    if (pending.get(id)?.original === file && !copies.has(id) && !samples.has(id)) {
+    if (pending.get(id)?.original === file && !copies.has(id)) {
+      const prior = samples.get(id)
+      if (prior && !links) return // Legacy catalogues follow the path.
       const sample = bytes ? sampleBytes(bytes) : await sampleFile(file)
       const after = links ? await fs.lstat(file) : await fs.stat(file)
+      // The index or a save can register or retire the sample during I/O.
+      const expected = prior ?? samples.get(id)
       if (
+        (expected && (expected.size !== sample.size || expected.digest !== sample.digest)) ||
         (links && (!after.isFile() || after.nlink !== 1)) ||
         sample.size !== stat.size ||
         stat.dev !== after.dev ||
@@ -489,39 +494,35 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
         stat.size !== after.size
       )
         throw Error('原片在导入期间发生了变化，请重新导入')
-      if (pending.get(id)?.original === file) samples.set(id, sample)
+      if (!expected && pending.get(id)?.original === file) samples.set(id, sample)
     }
   }
-  // A full linear import can supply the thumbnail and the working pixels.
-  // Preserve the same pending-import identity and relocation safeguards as
-  // the half-resolution index path. Never enroll a legacy path or copy.
-  async function captureLinearImport(id, camera) {
-    const file = localFile(pending.get(id))
-    if (!file || copies.has(id) || !raw.has(suffix(file))) throw Error('未找到原片')
-    const stat = await sourceStat(id, file)
-    await captureImport(id, file, stat)
-    if (pending.get(id)?.original !== file) throw Error('原片在导入期间发生了变化，请重新导入')
-    const source = rawKey(file, stat)
-    attach(id, source)
-    if (camera) captures.get(source).camera = camera
-  }
-  async function rawIndex(id) {
+  async function photoIndex(id) {
     if (typeof id !== 'string' || !pending.has(id) || copies.has(id)) return
     const file = localFile(pending.get(id))
-    if (!file || !indexRaw || !raw.has(suffix(file))) return
+    if (!file || suffix(file) === 'bmp') return
     const stat = await sourceStat(id, file)
-    // The optional second worker has a bounded input and pixel count. Tiny
-    // fixtures and oversized frames go straight through the full decoder.
-    if (!stat.isFile() || stat.size < 512 * 1024 || stat.size > 128 * 1024 * 1024) return
-    // A camera whose half-size processing fails may still support normal
-    // development. Keep the full-size reader as the compatibility path.
-    const index = await indexRaw(file, compact).catch(() => undefined)
+    if (!stat.isFile() || !stat.size || stat.size > 512 * 1024 * 1024) return
+    const camera = raw.has(suffix(file))
+    let index, bytes
+    try {
+      if (camera) index = await indexRaw?.(file, compact)
+      else {
+        bytes = await fs.readFile(file)
+        index = await require('./raw/thumbnail.cjs').thumbnail(bytes)
+      }
+    } catch {
+      // The regular reader can handle a missing or unusable preview.
+      return
+    }
     if (!index || pending.get(id)?.original !== file) return
-    await captureImport(id, file, stat)
+    await captureImport(id, file, stat, bytes)
     if (pending.get(id)?.original !== file) return
-    const source = rawKey(file, stat)
-    attach(id, source)
-    captures.get(source).camera = index.camera
+    if (camera) {
+      const source = rawKey(file, stat)
+      attach(id, source)
+      captures.get(source).camera = index.camera
+    }
     return index
   }
   // Internal high-precision source. Keep the ID authorization boundary and
@@ -534,6 +535,9 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     const { camera, ...frame } = await decodeRawLinear(file, options)
     if (original(id) !== file || rawKey(file, before) !== rawKey(file, await fs.stat(file)))
       throw Error('原片在导入期间发生了变化，请重新导入')
+    // A RAW without a usable preview may be opened directly during import.
+    // This only records pending originals, never legacy paths or copies.
+    await captureImport(id, file, before)
     // Store only the sanitized summary with the revision. Keep the original
     // transfer contract free of camera data and avoid another decode.
     if (camera) {
@@ -739,9 +743,8 @@ function openLibrary(filename, { rawExtensions, decodeRaw, decodeRawLinear, inde
     prepareExport,
     copy,
     read,
-    rawIndex,
+    photoIndex,
     readRawLinear,
-    captureLinearImport,
     cameraInfo,
     photoInfo,
     relocate: relocator.run,

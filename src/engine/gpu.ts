@@ -562,58 +562,39 @@ function initialize() {
   return renderer
 }
 
-/** 没有调色时直接返回原图。null 表示调用方须将本次处理完整回退到 CPU。 */
-export function gpuProcess(source: ImageData, edit: Edit, domain?: import('./nativeWindow').Domain): ImageData | null {
-  const a = { ...defaults, ...edit.values }
-  const mixer = edit.mixer?.some((m) => m && (m.hue || m.sat || m.lum)) ? edit.mixer : undefined
-  if (!Object.values(a).some(Boolean) && !edit.individuals?.length && !mixer && isLumaIdentity(edit.curves?.luma)) return source
+// A failed pass hands the whole operation back to the CPU.
+function runPass(draw: (device: NonNullable<typeof renderer>) => ImageData | null, chroma = false) {
   const device = initialize()
   if (!device) return null
   try {
-    const result = device.render(source, edit, a, mixer, domain)
+    const result = draw(device)
     if (result) {
       status.frames++
       status.reason = ''
     }
     return result
   } catch (error) {
-    disable(error)
-    return null
-  }
-}
-
-export function gpuDevelop(input: ImageData, v: DevelopSettings, edges = false): ImageData | null {
-  if (!edges && !hasNoise(v) && !hasMicro(v) && !blotchAmount(v)) return input
-  const device = initialize()
-  if (!device) return null
-  try {
-    const result = device.develop(input, v, edges)
-    if (result) {
-      status.frames++
-      status.reason = ''
-    }
-    return result
-  } catch (error) {
-    if (blotchAmount(v) && !device.gl.isContextLost()) device.rejectChroma(error)
+    if (chroma && !device.gl.isContextLost()) device.rejectChroma(error)
     else disable(error)
     return null
   }
 }
+
+export function gpuProcess(source: ImageData, edit: Edit, domain?: import('./nativeWindow').Domain): ImageData | null {
+  const a = { ...defaults, ...edit.values }
+  const mixer = edit.mixer?.some((m) => m && (m.hue || m.sat || m.lum)) ? edit.mixer : undefined
+  if (!Object.values(a).some(Boolean) && !edit.individuals?.length && !mixer && isLumaIdentity(edit.curves?.luma)) return source
+  return runPass(device => device.render(source, edit, a, mixer, domain))
+}
+
+export function gpuDevelop(input: ImageData, v: DevelopSettings, edges = false): ImageData | null {
+  const chroma = !!blotchAmount(v)
+  if (!edges && !hasNoise(v) && !hasMicro(v) && !chroma) return input
+  return runPass(device => device.develop(input, v, edges), chroma)
+}
+
 export function gpuFinish(input: ImageData, v: FinishSettings): ImageData | null {
-  if (!hasFinish(v)) return input
-  const device = initialize()
-  if (!device) return null
-  try {
-    const result = device.finish(input, v)
-    if (result) {
-      status.frames++
-      status.reason = ''
-    }
-    return result
-  } catch (error) {
-    disable(error)
-    return null
-  }
+  return hasFinish(v) ? runPass(device => device.finish(input, v)) : input
 }
 
 let warp: ReturnType<typeof portraitPass> | undefined

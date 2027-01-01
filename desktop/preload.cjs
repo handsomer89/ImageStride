@@ -106,7 +106,7 @@ else if (location.href === 'stride://editor/index.html')
     loadLayerMaster: (id) => call('loadLayerMaster', id),
     cameraInfo: (id) => call('cameraInfo', id),
     rawCache: (enabled) => call('rawCache', enabled),
-    rawIndex: (id) => call('rawIndex', id),
+    photoIndex: (id) => call('photoIndex', id),
     photoInfo: (id) => call('photoInfo', id),
     saveDelta: (change) => call('saveDelta', change),
     save: (library) => call('save', library),

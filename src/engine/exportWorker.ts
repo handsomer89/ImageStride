@@ -45,10 +45,6 @@ self.onmessage = async ({
     const input = 'region' in source
       ? await readRegion(source, data.edit)
       : 'file' in source ? await decodePixels(source, data.edit) : source
-    if ('close' in input) {
-      self.postMessage({ image: input, accelerated: false }, { transfer: [input] })
-      return
-    }
     if (data.draft) draft = input
     const incremental = data.draft && data.shape &&
       (data.liquifyBudget ?? 0) >= input.data.byteLength && manualLiquifyPreview(data.edit)

@@ -21,7 +21,6 @@ function sameVersion(previous: Photo | undefined, current: Photo) {
     previous.height === current.height &&
     previous.sample === current.sample &&
     previous.raw === current.raw &&
-    previous.transparent === current.transparent &&
     sameEdit(previous.edit, current.edit)
   )
 }

@@ -145,8 +145,6 @@ for (const hardware of [false, true]) {
     ])
     const variant = '?fbdd=1&recover=1'
     expect(reads).toEqual([variant, variant, variant + '&cacheOnly=1'])
-    const stats = await page.evaluate(() => window.hdFixture.exportStats)
-    expect(stats).toEqual({ total: 1, gpu: Number(accelerated) })
   })
 }
 

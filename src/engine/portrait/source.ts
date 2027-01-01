@@ -1,3 +1,4 @@
+import { whiteBase } from '../sourcePixels.ts'
 import type { Point } from './types'
 
 type Size = { width: number; height: number }
@@ -163,6 +164,7 @@ async function sampleFile(source: FileSource, box: Box, destination: HTMLCanvasE
         tile.height = box.h
       }
       const draw = tile.getContext('2d', { willReadFrequently: true })!
+      whiteBase(draw)
       draw.imageSmoothingQuality = 'high'
       draw.translate(tile.width / 2, tile.height / 2)
       draw.scale(mirror ? -1 : 1, 1)

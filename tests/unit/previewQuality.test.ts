@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { blank, type Photo } from '../../src/core/model.ts'
-import { FullSizeJobs, directPreview } from '../../src/engine/fullSize.ts'
+import { FullSizeJobs } from '../../src/engine/fullSize.ts'
 import { developDefaults } from '../../src/engine/develop/settings.ts'
 import { needsDetail, usefulRegion, pointwise, previewPlan } from '../../src/features/editor/previewQuality.ts'
 import { visiblePixels } from '../../src/features/editor/pixelWindow.ts'
@@ -27,12 +27,12 @@ test('普通图非整像素裁切保留完整画布，RGB16 使用原有面积�
   photo.edit.crop = { x: .05225, y: .1, w: .75, h: .8 }
   const view = { imageWidth: 4500, imageHeight: 3200, x: 636, y: 245, w: 1024, h: 768 }
   assert.equal(usefulRegion(photo, view), undefined)
-  assert.ok(usefulRegion(photo, view, true, true))
+  assert.ok(usefulRegion(photo, view, true))
   photo.edit.crop.x = .1
   assert.ok(usefulRegion(photo, view))
 })
 
-test('高清预算按完整底片和可见母版检查，节省模式和 9600 万像素不申请资源', async () => {
+test('高清预算按完整底片和可见母版检查，明确节省模式与超出画布能力时不申请资源', async () => {
   const standard = { width: 6008, height: 4008 }
   const high = { width: 8256, height: 5504 }
   const large = { width: 12008, height: 8008 }
@@ -50,7 +50,13 @@ test('高清预算按完整底片和可见母版检查，节省模式和 9600 �
   assert.equal(checks, 0)
   assert.equal(await fitsPreview(standard, device(7)), true)
   assert.equal(await fitsPreview(standard, device(6.5)), false)
-  assert.equal(await fitsPreview(standard, device(12, 20)), false)
+  assert.equal(await fitsPreview(standard, device(12, 20)), true)
+  const sensor = { ...large, raw: true, precisionSource: 'raw' as const, edit: blank() }
+  sensor.edit.values.grain = 3
+  assert.equal(await fitsPreview(sensor, device(20)), true)
+  assert.equal(await fitsPreview(sensor, device(9)), false)
+  sensor.edit.develop = { ...developDefaults, neural: 60 }
+  assert.equal(await fitsPreview(sensor, device(40, 64)), false, '不把不支持 AI 的 96MP 照片送进普通全图画布')
   assert.equal(await fitsPreview(high, device(9)), false)
   assert.equal(await fitsPreview(high, device(10)), true)
   assert.equal(await fitsPreview({ width: 3200, height: 2400 }, device(3.9)), false)
@@ -98,29 +104,34 @@ test('自适应预算同时计算原片、屏幕区域和系统余量，压力�
   assert.equal(await plan(3, 32), false)
   assert.equal(await plan(9, 32), 'region')
   assert.equal(await plan(9, 32, 6000, -1), false)
-  assert.equal(await plan(9, 32, 6000, 8_000_001), false)
+  assert.equal(await plan(9, 32, 6000, 8_000_001), 'region')
+  assert.equal(await plan(9, 32, 6000, 12_000_000), 'region')
+  assert.equal(await plan(9, 32, 6000, 24_000_000), 'region')
+  assert.equal(await plan(9, 32, 6000, 24_000_001), false)
   assert.equal(await plan(NaN, 16), false)
   assert.equal(await plan(9, Infinity), false)
   assert.equal(await plan(8, 6), false)
   edit.develop = { ...developDefaults, neural: 0.3 }
   assert.equal(await plan(7, 32), false)
-  assert.equal(await plan(9, 32), 'full')
+  assert.equal(await plan(9, 32), false)
+  assert.equal(await previewPlan({ width: 6000, height: 4000, edit }, {
+    compact: false, previewMemory: async () => ({ ramGiB: 32, availableGiB: 9 }),
+  }), 'full')
 })
 
-test('只有空白编辑可跳过整图处理，RAW 变体、图层与新增字段均保守合成', () => {
-  const photo = { id: 'grid', raw: true, edit: blank() } as Photo
-  assert.equal(directPreview(photo), true)
-  assert.equal(directPreview({ ...photo, sample: 0 }), false)
+test('空白照片和调色都复用原片视窗，图层、形变和未知效果交给整图处理', () => {
+  const photo = { id: 'grid', width: 900, height: 600, raw: true, edit: blank() } as Photo
+  const view = { x: 0, y: 0, w: 900, h: 600, imageWidth: 900, imageHeight: 600 }
+  const original = usefulRegion(photo, view, true)
+  assert.ok(original)
+  photo.edit.values.exposure = .5
+  assert.deepEqual(usefulRegion(photo, view, true), original)
   for (const change of [
-    { rotation: 1 },
-    { mirror: true },
-    { develop: { ...developDefaults, fbdd: 1, recover: true } },
     { values: { ...photo.edit.values, grain: 1 } },
     { layers: [{ opacity: 1 }] },
     { warps: [{ dx: 0.6 }] },
     { futureEffect: true },
-  ])
-    assert.equal(directPreview({ ...photo, edit: { ...photo.edit, ...change } } as Photo), false)
+  ]) assert.equal(usefulRegion({ ...photo, edit: { ...photo.edit, ...change } } as Photo, view, true), undefined)
 })
 
 test('导出在读取前取消自动高清，前台的最后一个任务结束前不准入新请求', async () => {
@@ -152,24 +163,29 @@ test('16 GiB 自动档保留小代理，按编辑成本、当前余量和显式�
     compact: true, memoryProfile: 'auto' as const,
     previewMemory: async () => ({ ramGiB, availableGiB }),
   })
-  assert.equal(await fitsPreview(photo, device(5)), true)
-  assert.equal(await fitsPreview(photo, device(3.8)), true)
-  assert.equal(await fitsPreview(photo, device(3)), false)
-  assert.equal(await fitsPreview(photo, device(6, 12)), false)
-  assert.equal(await fitsPreview(photo, { ...device(10), memoryProfile: 'compact' }), false)
-  assert.equal(await fitsPreview(photo, { ...device(10), limitDetail: true }), false)
+  // Untouched photos request exactly the same region as a simple grade.
+  const viewport = (p: Photo, machine: Parameters<typeof previewPlan>[1]) =>
+    fitsPreview(p, machine, undefined, 2_000_000)
+  assert.equal(await viewport(photo, device(5)), true)
+  assert.equal(await viewport(photo, device(3.8)), true)
+  assert.equal(await viewport(photo, device(3)), false)
+  assert.equal(await viewport(photo, device(6, 12)), false)
+  assert.equal(await viewport(photo, { ...device(10), memoryProfile: 'compact' }), false)
+  assert.equal(await viewport(photo, { ...device(10), limitDetail: true }), false)
   const high = { ...photo, width: 8000, height: 6000 }
-  assert.equal(await fitsPreview(high, device(12)), false)
-  assert.equal(await fitsPreview(high, { ...device(7), compact: false }), true)
+  assert.equal(await viewport(high, device(12)), true)
+  assert.equal(await viewport(high, device(4)), false)
+  assert.equal(await viewport(high, { ...device(7), compact: false }), true)
   assert.equal(await fitsPreview({ ...high, height: 12000 }, { ...device(14), compact: false }), false)
   photo.edit.values.exposure = 1
-  assert.equal(await fitsPreview(photo, device(5), undefined, 2_000_000), true)
+  assert.equal(await viewport(photo, device(5)), true)
   assert.equal(await fitsPreview(photo, device(5)), false)
   photo.edit.values.grain = 1
-  assert.equal(await fitsPreview(photo, device(5), undefined, 2_000_000), false)
+  assert.equal(await viewport(photo, device(5)), false)
   assert.equal(await fitsPreview(photo, device(7)), true)
   photo.edit.develop = { ...developDefaults, neural: 0.6 }
-  assert.equal(await fitsPreview(photo, device(10)), false)
+  assert.equal(await fitsPreview(photo, device(10)), true)
+  assert.equal(await fitsPreview(photo, device(6)), false)
 })
 
 test('局部调色只接受已知逐像素参数，整幅效果及未来新增字段不能漏算', () => {
@@ -178,8 +194,9 @@ test('局部调色只接受已知逐像素参数，整幅效果及未来新增�
   assert.ok(usefulRegion(photo, view))
   photo.edit.manual = ['exposure']
   photo.edit.values.exposure = 1
-  assert.deepEqual(usefulRegion(photo, view, false, false, true), { x: 2152, y: 1552, w: 1016, h: 806 })
-  assert.equal(usefulRegion(photo, { ...view, x: 0, y: 0, w: 6000, h: 4000 }), undefined)
+  assert.deepEqual(usefulRegion(photo, view), { x: 2072, y: 1472, w: 1176, h: 966 })
+  assert.deepEqual(usefulRegion(photo, { ...view, x: 0, y: 0, w: 6000, h: 4000 }),
+    { x: 0, y: 0, w: 6040, h: 4032 })
   const unknown = { ...photo.edit.values, future: 0 }
   assert.ok(!pointwise({ ...photo, edit: { ...photo.edit, values: unknown } }))
   for (const v of ['sharpness', 'grain', 'vignette', 'smooth', 'future'])
@@ -222,9 +239,10 @@ test('识别抢占自动预览，清理旧帧不会移除新的预约', async ()
 test('PNG16 与相机原片按相同的视区和驻留预算显示 4K', () => {
   const photo = { width: 6144, height: 3904, precisionSource: 'png16', edit: blank() } as Photo
   const view = { x: 1200, y: 700, w: 2756, h: 1902, imageWidth: 6144, imageHeight: 3904 }
-  assert.deepEqual(usefulRegion(photo, view, true, false), usefulRegion(photo, view, true, true))
-  assert.deepEqual(usefulRegion(photo, view, true, true), { x: 1072, y: 572, w: 3012, h: 2158 })
+  const raw = { ...photo, precisionSource: 'raw' as const, raw: true }
   const uhd = { ...view, w: 3840, h: 2160 }
-  assert.equal(usefulRegion(photo, uhd, true, false), undefined)
-  assert.deepEqual(usefulRegion(photo, uhd, true, true), { x: 1072, y: 572, w: 4096, h: 2416 })
+  for (const p of [photo, raw]) {
+    assert.deepEqual(usefulRegion(p, view, true), { x: 1072, y: 572, w: 3012, h: 2158 })
+    assert.deepEqual(usefulRegion(p, uhd, true), { x: 1072, y: 572, w: 4096, h: 2416 })
+  }
 })

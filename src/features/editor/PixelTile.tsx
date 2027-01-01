@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react'
 import { sameEdit } from '../../core/equality'
+import { whiteBase } from '../../engine/sourcePixels'
 import { rasters } from '../../engine/rasterBudget'
 import type { Crop, Edit } from '../../core/model'
 import { windowSampler } from '../../engine/portrait/shapeWindow'
@@ -34,10 +35,13 @@ export default function PixelTile({ source, shape, tile, dpr, original, patch, d
     const canvas = node.current!
     if (canvas.width !== w) canvas.width = w
     if (canvas.height !== h) canvas.height = h
-    const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-    ctx.setTransform(a, b, c, d, e, f)
+    const ctx = canvas.getContext('2d')!
+    ctx.resetTransform()
     ctx.globalCompositeOperation = 'copy'
     if (original) {
+      whiteBase(ctx)
+      ctx.globalCompositeOperation = 'source-over'
+      ctx.setTransform(a, b, c, d, e, f)
       ctx.imageSmoothingEnabled = true
       if (patch) ctx.drawImage(source, patch.x, patch.y, patch.w, patch.h)
       else ctx.drawImage(source, 0, 0)

@@ -194,6 +194,8 @@ test('只预读一张，内存、前台任务及取消均可抢占，正式读�
   assert.ok(rasters.spare(memory) < free)
   // There is still room for one raster, but the optional budget has shrunk.
   sample({ ...memory, availableGiB: 3.25 }, 0, false)
+  assert.deepEqual(requests, ['a'])
+  sample({ ...memory, availableGiB: 3 }, 0, false)
   assert.deepEqual(requests, ['a', null])
   assert.ok(limits[0] > 0 && limits[0] <= 64 * 1024 ** 2 && limits[1] === 0)
   assert.equal(rasters.spare(memory), free)

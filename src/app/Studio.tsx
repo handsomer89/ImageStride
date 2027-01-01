@@ -1,5 +1,6 @@
 import { toolHistory } from '../features/editor/toolLabels'
 import { shortcut, tr } from '../i18n/index'
+import { displayDemand } from '../engine/displayDemand'
 import { windowGrade } from '../engine/nativeWindow'
 import { useEffect, useState, useRef, useMemo, useLayoutEffect } from 'react'
 import { useLookApplication } from './useLookApplication'
@@ -97,7 +98,6 @@ import { exposureRepair } from '../engine/develop/exposureRepair'
 import { flush, loadFile, keepFile, knownPresets, restoreLibrary } from '../platform/storage'
 import { desktop, type Source, type MemoryProfile } from '../platform/desktop'
 import { gpuInfo } from '../engine/gpu'
-import { exportStats } from '../engine/workerClient'
 import ModelCenter, { useModels, type OpenModels } from '../features/models/ModelCenter'
 import { initModels, models as modelLibrary } from '../platform/models'
 import VisionDevice from '../features/appearance/VisionDevice'
@@ -311,6 +311,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const file = useRef<HTMLInputElement>(null)
   const visibleIds = useRef<string[]>([])
   const filmKeys = useRef<((e: KeyboardEvent) => boolean) | null>(null)
+  const stage = useRef<HTMLDivElement>(null)
   const displayEdge = useRef(0)
   const zoomCommand = useRef<((key: ViewCommand) => void) | null>(null)
   // An immutable snapshot within this project, never the OS clipboard.
@@ -396,7 +397,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   // While a native window is actually visible, only its worker needs the
   // slider drafts. The normal workspace still owns the committed edit.
   const [windowId, setWindowId] = useState<string>()
-  const grading = current && panel !== '人像' && preview === edit && windowGrade({ edit, sample: current.sample })
+  const grading = current && preview === edit && windowGrade({ edit, sample: current.sample })
   const hold = grading && draft && windowId === current.id && !overlay && !comparing
   const {
     original,
@@ -1172,6 +1173,15 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     return photos.filter((p) => ids.has(p.id))
   }, [photos, selected.join()])
   const canEdit = !!current && !!original && !!processed
+  // Size the initial RGB16 grid from this pane, never the previous photo's
+  // zoom. Once mounted the viewer supplies its own exact crop and scale.
+  useLayoutEffect(() => {
+    const area = stage.current
+    if (canEdit || !current || !area) return
+    const { width, height } = sizeOf(current)
+    const scale = devicePixelRatio * Math.min(area.clientWidth / width, area.clientHeight / height)
+    displayEdge.current = displayDemand(width * scale, height * scale, current.edit.crop?.w, current.edit.crop?.h)
+  }, [current?.id, canEdit, gallery, home])
   const committed = current && preview === current.edit && !draft && !overlay && !comparing &&
     !looksJob.pending && !notice && !precisionPending ? processed : undefined
   const undo = history.position > 0,
@@ -1437,6 +1447,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           <>
             {desktop && maskProps && <SemanticPanel key={current.id} {...maskProps} />}
             <LocalPanel
+              base={current.edit.local}
               value={edit.local}
               overlay={overlay === true}
               onOverlay={(on) => {
@@ -1673,9 +1684,10 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                 />
               )}
               <div
+                ref={stage}
                 className={
                   'stage' +
-                  (current.transparent || edit.background?.mode === 'transparent' ? ' show-alpha' : '')
+                  (edit.background?.mode === 'transparent' ? ' show-alpha' : '')
                 }
               >
                 {canEdit ? (
@@ -1683,7 +1695,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     precisionPending={precisionPending}
                     precisionStatus={precisionStatus}
                     precisionWarning={precisionWarning}
-                    portraitDraft={panel === '人像' ? draft ?? undefined : undefined}
+                    portraitDraft={panel === '人像' && !grading ? draft ?? undefined : undefined}
                     onNativeWindow={setWindowId}
                     gradeDraft={grading && draft ? draft : undefined}
                     photo={
@@ -2248,7 +2260,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             onPage={setSettingsPage}
             openModels={openModels}
             openDevice={() => show('device')}
-            accelerated={hardware && device.available}
+            accelerated={hardware}
             renderer={device.renderer || device.reason}
           />
         </Popup>
@@ -2259,15 +2271,12 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             {tr('生成模型性能设置')}
           </button>
           <div className="device-info">
-            <b>{hardware && device.available ? tr('调色预览 · WebGL 2') : tr('调色预览 · CPU')}</b>
-            <p>{tr(device.renderer || device.reason || 'WebGL 预览设备不可用')}{device.renderer && device.reason && ' · ' + tr(device.reason)}</p>
+            <b>{precisionStatus ?? (hardware && device.available ? tr('调色预览 · WebGL 2') : tr('调色预览 · CPU'))}</b>
+            <p>WebGL · {tr(device.renderer || device.reason || 'WebGL 预览设备不可用')}{device.renderer && device.reason && ' · ' + tr(device.reason)}</p>
             <button className="primary" style={{ padding: '6px 12px' }} onClick={() => openModels()}>
               {tr('管理本地模型')}
             </button>
-            <p>
-              {tr('GPU 预览 {0} 次 · GPU 导出 {1} / {2} 张',
-                device.frames, exportStats.gpu, exportStats.total)}
-            </p>
+            {original && <p>{tr('当前工作图 {0} × {1} 像素', original.width, original.height)}</p>}
             <label>
               <input
                 type="checkbox"
@@ -2285,17 +2294,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             <p>
               {tr('生成模型单独选择设备。')}
             </p>
-            <p>
-              {tr('当前使用')}
-              {desktop?.compact
-                ? desktop.memoryProfile === 'auto' && !desktop.limitDetail
-                  ? tr('自动模式 · 2048 像素预览 · 按可用内存调整缓存')
-                  : tr('节省内存 · 2048 像素预览 · 48 MiB 预览缓存')
-                : desktop?.memoryProfile === 'auto'
-                  ? tr('自动模式 · 3072 像素预览 · 按可用内存调整缓存')
-                  : tr('标准模式 · 3072 像素预览 · 按可用内存调整缓存')}
-              {tr('。识别按需启动，导出逐张处理。')}
-            </p>
+            <p>{tr('缓存按可用内存调整。识别按需启动，导出逐张处理。')}</p>
             {desktop && (
               <>
                 <label>

@@ -155,7 +155,7 @@ await session(ctx, async ({ page, btn }) => {
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await openHardware(page)
   await expect(page.getByLabel('内存模式')).toHaveValue('compact')
-  await expect(page.locator('.device-info')).toContainText('2048 像素预览')
+  await expect(page.locator('.device-info')).toContainText('缓存按可用内存调整')
   await page.keyboard.press('Escape')
 })
 if (live)

@@ -1,9 +1,10 @@
 import { decodePhoto } from './decode'
-import { effectBudget } from '../previewMemory'
+import { effectBudget, precisionBytes } from '../previewMemory'
 import { rasters } from '../rasterBudget'
 import type { Crop, Photo } from '../../core/model.ts'
 import { fromRawFrame, type RawLinearFrame, type PrecisionSource } from './surface.ts'
 import { blank } from '../../core/model'
+import { sameEdit } from '../../core/equality'
 import { maxLinearBytes } from '../../../desktop/raw/linear-limit.mjs'
 import { thumbnailChannel } from './color'
 import { desktop } from '../../platform/desktop'
@@ -11,7 +12,7 @@ import { loadFile } from '../../platform/storage'
 import { decodeVariant } from '../develop/settings'
 import { fullSize } from '../fullSize'
 import { precisionBudget } from './policy'
-import { needsResidentRegion, previewInput } from './previewInput'
+import { previewInput } from './previewInput'
 import { DetailNoise, fitsDetailNoise } from './detailNoise'
 import type { WorkspaceHistory } from './workspace'
 
@@ -30,7 +31,7 @@ async function readSource(photo: Photo, signal: AbortSignal) {
 async function rawSource(photo: Photo, signal: AbortSignal, index = false) {
   const { fbdd = 0, recover = false } = photo.edit.develop ?? {}
   const response = await fetch('/linear/' + encodeURIComponent(photo.id) +
-    '?fbdd=' + fbdd + (recover ? '&recover=1' : '') + (index ? '&index=1' : ''), { signal })
+    '?fbdd=' + fbdd + (recover ? '&recover=1' : ''), { signal })
   if (!response.ok) throw Error('无法读取 16 位 RAW，请检查原片或使用普通导出')
   const info = JSON.parse(response.headers.get('X-ImageStride-Frame') ?? 'null')
   if (!info || (!index && (info.width !== photo.width || info.height !== photo.height)) ||
@@ -57,7 +58,7 @@ export async function withPrecisionBudget<T>(
   photo: Photo, signal: AbortSignal, task: (budget: Awaited<ReturnType<typeof budgetFor>>) => Promise<T>, priority = false,
 ) {
   const budget = await budgetFor(photo)
-  return rasters.run(photo.width * photo.height * 48, budget.allowed ? budget.memory : undefined, signal, async waited => {
+  return rasters.run(precisionBytes(photo.width * photo.height), budget.allowed ? budget.memory : undefined, signal, async waited => {
     const live = waited ? await budgetFor(photo) : budget
     signal.throwIfAborted()
     if (!live.allowed) throw Error('可用内存不足')
@@ -73,10 +74,12 @@ type Resident = { key: string; revision: string; source?: PrecisionSource }
 let current: (Resident & { unpin?: () => void; noise: DetailNoise }) | undefined
 
 let recent: (Pick<WorkspaceHistory, 'peek' | 'borrow'> & Partial<Pick<WorkspaceHistory, 'gpu' | 'initialEffects'>>) | undefined
-export function outputGpu(memory: import('../analysisSize').Memory | undefined, bytes: number, revoke: () => void) {
+export function outputGpu(memory: import('../analysisSize').Memory | undefined, bytes: number, revoke: () => void, screen = 0) {
   if (!recent?.gpu) return desktop?.previewMemory && effectBudget(memory, 0, false).effects < bytes
     ? 'memory' as const : undefined
   recent.initialEffects?.(memory)
+  // The optional display must never deny a tiled grade its smaller lease.
+  if (screen && !recent.gpu.blocked(bytes + screen)) bytes += screen
   return recent.gpu.request(bytes, revoke)
 }
 export function bindExportHistory(history: NonNullable<typeof recent>) {
@@ -141,9 +144,28 @@ function receive(entry: NonNullable<typeof current>, bytes: number) {
   }
 }
 
-type ReadOptions = { reuse?: boolean; area?: Crop; refill?: boolean; noiseKey?: string; output?: boolean }
+// A serial reader can transfer the same unedited RGB16 rectangle back and
+// forth. Keep only one patch, bound to the current source and revision.
+export class WindowInput {
+  private last?: { owner: WeakRef<Resident>; area: Crop; frame: PrecisionSource; release: () => void }
+  clear() {
+    this.last?.release()
+    this.last = undefined
+  }
+  take(owner: Resident, area: Crop) {
+    const last = this.last
+    this.clear()
+    if (last?.owner.deref() === owner && sameEdit(area, last.area)) return last.frame
+  }
+  keep(owner: Resident, area: Crop, frame: PrecisionSource) {
+    this.clear()
+    this.last = { owner: new WeakRef(owner), area, frame, release: rasters.retain(frame.data.byteLength) }
+  }
+}
+
+type ReadOptions = { reuse?: boolean; area?: Crop; region?: WindowInput; refill?: boolean; noiseKey?: string; output?: boolean }
 export async function openInput(photo: Photo, signal: AbortSignal,
-  { reuse = true, area, refill, noiseKey, output }: ReadOptions = {}): Promise<{
+  { reuse = true, area, region, refill, noiseKey, output }: ReadOptions = {}): Promise<{
   source: PrecisionSource
   revision?: string
   restore?: (source?: PrecisionSource) => void
@@ -166,7 +188,7 @@ export async function openInput(photo: Photo, signal: AbortSignal,
       // A warm display can outlive the sensor. Refill only for an admitted
       // detail job, never on a cache hit at fit size or a speculative read.
       // An absent source with a live reservation is on loan, not evicted.
-      if (!entry.source && !entry.unpin && refill && !(area && needsResidentRegion(photo, area.w * area.h))) {
+      if (!entry.source && !entry.unpin && refill) {
         const loaded = await decode()
         signal.throwIfAborted()
         if (current !== entry || loaded.revision !== revision) throw Error('原片已变化')
@@ -182,9 +204,13 @@ export async function openInput(photo: Photo, signal: AbortSignal,
       if (fullSize.automatic(signal)) {
         const noise = noiseKey && !area ? entry.noise.request(noiseKey, source.data.byteLength, signal) : undefined
         if (!noise) entry.noise.clear()
-        const copy = await previewInput(noise?.data ? { ...source, data: noise.data } : source, signal, area)
+        const copy = (area && region?.take(entry, area)) ??
+          await previewInput(noise?.data ? { ...source, data: noise.data } : source, signal, area)
         if (entry !== current || entry.source !== source) throw Error('当前资源不足')
-        return { source: copy, denoised: !!noise?.data, saveNoise: noise?.save }
+        const restore = area && region ? (frame?: PrecisionSource) => {
+          if (frame && !signal.aborted && entry === current && entry.source === source) region.keep(entry, area, frame)
+        } : undefined
+        return { source: copy, restore, denoised: !!noise?.data, saveNoise: noise?.save }
       }
       return borrowSensor(entry, photo.width * photo.height * 6) ?? decode()
     }
@@ -243,7 +269,7 @@ export async function importLinear(id: string, name: string): Promise<Photo | un
   if (!precisionBudget(maxLinearBytes / 6, memory, desktop.compact, desktop.memoryProfile === 'auto').allowed) return
   const photo: Photo = {
     id, name, width: 0, height: 0, raw: true, precisionSource: 'raw', thumb: '',
-    edit: blank(), exported: false, transparent: false,
+    edit: blank(), exported: false,
   }
   const { source, revision } = await rawSource(photo, new AbortController().signal, true)
   const { width, height, data } = fromRawFrame(source)

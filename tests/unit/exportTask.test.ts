@@ -48,13 +48,12 @@ test('后台完成保留新编辑、收藏、选择、当前项目和新导入�
   assert.equal(markExported(result, 'original', [a, b, c]), result)
 })
 
-test('移除、重新关联或切换透明状态后不为不同原片增加导出角标', () => {
+test('移除、重新关联或切换解码方式后不为不同原片增加导出角标', () => {
   const a = photo('a')
   for (const next of [
     [],
     [{ ...a, width: 641 }],
     [{ ...a, thumb: 'changed' }],
-    [{ ...a, transparent: true }],
     [{ ...a, precisionSource: 'png16' as const }],
   ]) {
     const active = library(next)

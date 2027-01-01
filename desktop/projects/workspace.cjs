@@ -516,8 +516,8 @@ function workspace(db, filename, layout, raw, compact, startup) {
       try { await upgrading?.catch(() => {}); await exportOwner(); await current.close() } finally { db.close() }
     },
   }
-  for (const method of ['read', 'original', 'reveal', 'originalAvailable', 'copy', 'discard', 'rawIndex', 'cameraInfo',
-    'readRawLinear', 'captureLinearImport', 'photoInfo', 'relocate', 'storeLayerMaster', 'loadLayerMaster']) {
+  for (const method of ['read', 'original', 'reveal', 'originalAvailable', 'copy', 'discard', 'photoIndex', 'cameraInfo',
+    'readRawLinear', 'photoInfo', 'relocate', 'storeLayerMaster', 'loadLayerMaster']) {
     api[method] = (...args) => {
       let owner = current
       if (exporting && current !== exporting.owner) {

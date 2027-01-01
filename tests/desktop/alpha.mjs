@@ -61,7 +61,7 @@ async function catalog(page) {
         .filter((p) => p.sample === undefined)
         .map((p) => [
           p.name,
-          { transparent: p.transparent, thumb: p.thumb, layers: p.edit.layers?.length ?? 0 },
+          { thumb: p.thumb, layers: p.edit.layers?.length ?? 0 },
         ]),
     )
   })
@@ -114,10 +114,7 @@ await session(ctx, async (opts) => {
   await btn('bands.png').click()
   await expect.poll(() => coverage(canvas)).toEqual([255, 127, 255, 191])
   const photos = await catalog(page)
-  for (const name of files) {
-    assert.equal(photos[name].transparent, false, name)
-    assert.ok(photos[name].thumb.startsWith('data:image/jpeg;base64,'))
-  }
+  for (const name of files) assert.ok(photos[name].thumb.startsWith('data:image/jpeg;base64,'))
   const dialog = await open(opts, true)
   await expect.poll(() => coverage(dialog.locator('.ex-image canvas'))).toEqual([255, 127, 255, 191])
   await btn('预览本张', dialog).click()
@@ -138,6 +135,18 @@ await session(ctx, async (opts) => {
     assert.equal(image.depth, 16)
     same(image, flatten(PNG.sync.read(inputs[name])))
   }
+
+  // A packaging error must not silently pass by falling back to full reads.
+  await choose([join(output, jpeg)])
+  const index = await page.evaluate(async () => {
+    const app = window.imageStride
+    const [entry] = await app.pickSources(false)
+    const result = await app.photoIndex(entry.id)
+    await app.discard([entry.id])
+    return result
+  })
+  assert.deepEqual([index.width, index.height], [opaque.width, opaque.height])
+  assert.match(index.thumb, /^data:image\/jpeg;base64,/)
 
   // Reimport actual exports, then add two translucent image layers to a virtual copy.
   await choose([join(output, original), join(output, jpeg)])
@@ -164,10 +173,7 @@ await session(ctx, async (opts) => {
   await expect.poll(() => coverage(canvas)).toEqual([255, 127, 127, 191])
   await opts.panel('调色')
   const saved = await catalog(page)
-  assert.equal(saved[original].transparent, false)
-  assert.equal(saved[copy].transparent, false)
   assert.equal(saved[copy].layers, 2)
-  assert.equal(saved[jpeg].transparent, false)
 })
 
 await session(ctx, async (opts) => {

@@ -12,10 +12,10 @@ if (process.env.IMAGESTRIDE_TEST_GENERATION !== '1')
 const ctx = await workspace('native-layers', ['segment', 'matte'])
 const base = PNG.sync.read(await readFile(join(root, 'src/assets/summer.png')))
 const { width, height } = base
-let material, skyFile
+let material, skyDigest
 const selectedModes = process.argv.length > 3 ? process.argv.slice(3) : ['insert', 'sky']
 const times = []
-await session(ctx, async ({ page, btn, panel, screenshot, work, digest, profile, savePng }) => {
+await session(ctx, async ({ page, btn, panel, screenshot, work, digest, savePng }) => {
   const dialog = page.getByRole('dialog', { name: '生成工作流' })
   const click = (n) => btn(n, dialog).click()
   const stage = dialog.locator('.gw-frame')
@@ -133,17 +133,17 @@ await session(ctx, async ({ page, btn, panel, screenshot, work, digest, profile,
     await click('看透明层')
     await screenshot('sky-alpha')
     const layer = await snap('sky-material')
-    await click('保存透明层')
+    await expect(btn('加入项目', dialog)).toHaveCount(0)
+    await click('添加为图层')
     await expect(dialog).toBeHidden()
-    await expect(page.locator('.isv-meta')).toContainText('ImageStride-')
-    await expect(page.locator('.stage.show-alpha')).toBeVisible()
+    await expect(page.locator('.cr-layers')).toBeVisible()
     await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible()
-    skyFile = await page.evaluate(async () => {
+    const src = await page.evaluate(async () => {
       const lib = await window.imageStride.load()
       const pj = lib.projects.find((p) => p.id === lib.active)
-      return pj.photos.find((p) => p.id === pj.current).name
+      return pj.photos.find((p) => p.id === pj.current).edit.layers.at(-1).src
     })
-    const saved = PNG.sync.read(await readFile(join(profile, 'generated', skyFile)))
+    const saved = PNG.sync.read(Buffer.from(src.split(',')[1], 'base64'))
     assert.deepEqual([saved.width, saved.height], [layer.width, layer.height])
     // A translucent canvas round trip can round RGB in the premultiplied
     // representation. Alpha, the clear background and solid colour stay exact.
@@ -159,7 +159,8 @@ await session(ctx, async ({ page, btn, panel, screenshot, work, digest, profile,
       }
     }
     console.log('透明通道逐像素一致，半透明边界 RGB 一档舍入数', rounding)
-    await screenshot('sky-only')
+    skyDigest = await digest()
+    await screenshot('sky-layer')
   }
   await btn('设置', page.locator('.head-right')).click()
   const settings = page.getByRole('dialog', { name: '设置', exact: true })
@@ -173,13 +174,13 @@ await session(ctx, async ({ page, btn, panel, screenshot, work, digest, profile,
   await expect(settings.locator('.is-cache-row')).toContainText('未驻留')
   await btn('关闭', settings).click()
 })
-await session(ctx, async ({ page, btn, panel, digest }) => {
-  if (skyFile) {
-    await expect(page.locator('.stage.show-alpha')).toBeVisible()
-    await expect(page.locator('.isv-meta')).toContainText(skyFile)
+await session(ctx, async ({ page, panel, digest }) => {
+  if (skyDigest) {
+    await expect.poll(digest).toBe(skyDigest)
+    await panel('图层')
+    await page.locator('.cr-layers').getByTitle('隐藏图层').first().click()
   }
   if (material) {
-    if (skyFile) await btn('IMG_3023.JPG', page.locator('.fs-root')).click()
     await panel('图层')
     await expect(page.locator('.cr-layers')).toContainText('添加花饰')
     await expect.poll(digest).toBe(material)

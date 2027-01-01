@@ -284,7 +284,7 @@ test('原片裁脸沿用创建该预览时的 RAW 解码、方向与镜像，不
   let closed = 0
   type Register = typeof import('../../src/engine/portrait/source.ts').registerPortraitSource
   const registrations: Parameters<Register>[] = []
-  const context = { drawImage() {}, translate() {}, scale() {}, rotate() {} }
+  const context = { drawImage() {}, fillRect() {}, translate() {}, scale() {}, rotate() {} }
   const { sourceFor } = load<typeof import('../../src/engine/render.ts')>(
     'engine/render',
     {
@@ -309,7 +309,7 @@ test('原片裁脸沿用创建该预览时的 RAW 解码、方向与镜像，不
       },
     },
     {
-      document: { createElement: () => ({ getContext: () => context }) },
+      document: { createElement: () => ({ getContext() { return { ...context, canvas: this } } }) },
       createImageBitmap: async () => ({ width: 6040, height: 4032, close: () => closed++ }),
     },
   )

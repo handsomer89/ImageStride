@@ -7,6 +7,8 @@ import { test, type TestContext } from 'node:test'
 import { LibRaw } from '@colorhythm/libraw-wasm'
 import { openLibrary } from '../../desktop/library.cjs'
 import { decodeRaw, indexRaw, rawExtensions } from '../../desktop/raw.cjs'
+import { decode } from '../../desktop/thumbnails.cjs'
+import sharp from 'sharp'
 import { sampleBytes } from '../../desktop/originals/sample.cjs'
 import { createRawCache } from '../../desktop/raw/startup-cache.cjs'
 import { makeDng } from '../fixtures/dng.mjs'
@@ -55,15 +57,15 @@ test('RAW 批量导入只返回缩略图，竖拍尺寸、抽样校验与正式�
   const lib = openLibrary(':memory:', { decodeRaw, indexRaw, rawExtensions })
   try {
     const [raw] = await lib.scan([name])
-    assert.equal(await lib.rawIndex(name), undefined)
-    const result = await lib.rawIndex(raw.id)
-    const thumbPng = Buffer.from(result.png)
+    assert.equal(await lib.photoIndex(name), undefined)
+    const result = await lib.photoIndex(raw.id)
+    const { width, height } = await sharp(decode(result.thumb).data).metadata()
     assert.deepEqual([result.width, result.height], [700, 1000])
-    assert.deepEqual([thumbPng.readUInt32BE(16), thumbPng.readUInt32BE(20)], [238, 340])
+    assert.deepEqual([width, height], [238, 340])
     assert.equal(result.camera.make, 'ImageStride')
     assert.deepEqual(lib.cameraInfo(raw.id), result.camera)
-    lib.save({ active: 'p', projects: [{ id: 'p', photos: [{ ...raw, thumb }] }] })
-    assert.equal(await lib.rawIndex(raw.id), undefined)
+    lib.save({ active: 'p', projects: [{ id: 'p', photos: [{ ...raw, ...result }] }] })
+    assert.equal(await lib.photoIndex(raw.id), undefined)
     const full = await lib.read(raw.id)
     assert.deepEqual([full.readUInt32BE(16), full.readUInt32BE(20)], [700, 1000])
     assert.deepEqual(await readFile(name), data)
@@ -95,10 +97,10 @@ test('快速缩略图失败时回到完整解码，读取期间变化的原片�
   try {
     const [first] = await lib.scan([name])
     assert.equal(first.raw, true)
-    assert.equal(await lib.rawIndex(first.id), undefined)
+    assert.equal(await lib.photoIndex(first.id), undefined)
     assert.equal(String(await lib.read(first.id)), 'normal')
     const [second] = await lib.scan([name])
-    await assert.rejects(lib.rawIndex(second.id), /发生了变化/)
+    await assert.rejects(lib.photoIndex(second.id), /发生了变化/)
     assert.equal(lib.cameraInfo(second.id), undefined)
   } finally {
     lib.close()

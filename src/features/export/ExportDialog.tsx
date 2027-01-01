@@ -5,7 +5,7 @@ import { exportController } from '../../platform/storage'
 import { exportQueue } from './exportQueue'
 import { exportReadAhead } from './readAhead'
 import { monitor } from '../../app/previewMonitor'
-import type { PrecisionBackend } from '../../engine/precision/pipeline'
+import { backendLabel } from '../../engine/precision/diagnostics'
 import { precisionPhoto } from '../../engine/precision/policy'
 import { presetTitle } from '../presets/display'
 import { recipeWarnings } from '../presets/feedback'
@@ -122,19 +122,6 @@ function archive() {
       return new Blob(chunks, { type: 'application/zip' })
     },
   }
-}
-
-function backendLabel(backend: PrecisionBackend) {
-  if (backend.kind === 'webgpu') return 'WebGPU · ' + tr('16F 纹理与精度补偿')
-  const reasons: Record<string, string> = {
-    disabled: '已关闭硬件加速',
-    memory: '可用内存不足',
-    software: '仅有软件适配器',
-    limits: '显卡资源或能力不足',
-    effects: '由 CPU 处理所选效果',
-    device: 'WebGPU 任务中断',
-  }
-  return 'CPU FP32 · ' + tr(reasons[backend.reason] ?? 'WebGPU 不可用')
 }
 
 function download(blob: Blob, name: string) {

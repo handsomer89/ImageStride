@@ -105,7 +105,7 @@ test('independent RGB16 tables match FP32 stripes for every code on every channe
     const input = { ...frame, transfer }
     const edit = blank()
     const compare = () => {
-      const direct = colorPipeline(input, edit, 256, 256, true)
+      const direct = colorPipeline(input, edit, 256, 256, { left: 0, top: 0, width: 256, height: 256 })
       assert.ok(direct instanceof Uint16Array)
       assert.notEqual(direct, frame.data)
       assert.deepEqual(direct, renderCpu(input, edit, 0, 3).data)
@@ -130,7 +130,7 @@ test('shared gains, profiles, spatial and cross-channel grades always retain a p
   const edit = blank()
   edit.curves = { green: [[0, 17], [255, 231]] }
   const check = (overrides: Partial<Edit>, source: LinearSurface = input) =>
-    assert.equal(typeof colorPipeline(source, { ...edit, ...overrides }, 2, 1, true), 'function')
+    assert.equal(typeof colorPipeline(source, { ...edit, ...overrides }, 2, 1, { left: 0, top: 0, width: 2, height: 1 }), 'function')
   check({}, { ...input, scale: 2 })
   check({}, { ...input, protect: true })
   check({ develop: { ...developDefaults, profile: { kind: 'portrait', amount: 1 } } })

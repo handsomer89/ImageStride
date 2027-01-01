@@ -164,6 +164,6 @@ npm run test:workflow
 - `dist/` 保存前端，`release/<版本号>/` 保存独立程序和安装包。`.local/` 保存隔离资料、样片、临时缓存、截图和报告。用户正式资料另存。不要提交上述产物、个人原片、模型权重或凭据。
 - `whole-looks.mjs` 在 `.local/whole-looks-*/` 输出练习原图、三份原尺寸 PNG、`metrics.json` 和 `compare.html`。对照为「合照自然精修」和[两款测试配方](../tests/fixtures/portrait-look.mjs)，分别检查 DRUNet 降噪与 AI 匀肤。文件名 `classic`、`neural`、`hybrid` 仅标识对照栏位。像素差值只能确认效果有变化，主观质量仍需看片判断。
 - `npm run benchmark:portrait` 将内置样片放大到 6000 × 4000，检查两种编辑器内存模式下的工作集、专用显存和导出。`-- --learned` 增加人像及选区模型，`-- --studio` 检查降噪、形变保护、光影与景深。`-- --look` 导入降噪测试配方，使用 `face pose-heavy yunet abpn segment drunet`。结果位于 `.local/perf-portrait-*/report.json`。
-- `npm run benchmark:win` 需要获准使用的 CR2 和 NEF，分别放在 `.local/raw-lab/sample0.CR2` 和 `.local/raw-lab/sample2.NEF`，结果位于 `.local/benchmark-*/report.json`。
+- `npm run benchmark:win -- <第一张原片> <第二张原片>` 使用两张获准测试、文件名不同的 RAW，结果位于 `.local/benchmark-*/report.json`。省略原片路径时读取 `.local/raw-lab/sample0.CR2` 和 `.local/raw-lab/sample2.NEF`。
 - [合成对照](../tests/desktop/composition-report.mjs)可复用真实生成验收的两份输出。执行 `node tests/desktop/composition-report.mjs <native-layers 目录> <variants 目录>` 检查三种合成的差异和中央人脸像素保护。
 - [人像效果对照](../tests/desktop/retouch-effects.mjs)和[姿态对照](pose-compare.md)会将原图和结果嵌入离线报告。只选可公开的测试图。将报告按[索引规则](../tests/desktop/report-index.mjs)放入 `.local/comparisons/`，执行 `node tests/desktop/report-index.mjs .local/comparisons` 和 `node tests/desktop/check-reports.mjs .local/comparisons`，检查页面与交互。

@@ -1,18 +1,6 @@
 import type { Crop } from '../../core/model.ts'
 import type { PrecisionSource } from './surface.ts'
 
-export const automaticPixels = 48_000_000
-export const automaticRegion = 8_000_000
-// At the 3072 px proxy boundary a 48 MP photo can need a 15 MP
-// source rectangle to fill a 2 MP pane. Only a resident source qualifies.
-export const residentRegion = 16_000_000
-
-// The larger route can only copy from an already resident sensor. Recheck
-// this at the read itself, since the display can outlive the RAW buffer.
-export function needsResidentRegion(source: { width: number; height: number }, pixels: number) {
-  return source.width * source.height > automaticPixels || pixels > automaticRegion
-}
-
 // A disposable preview worker must never own the only copy of the sensor.
 // Windowed edits include their filter margins in the RGB16 rectangle.
 // Whole-image effects copy in strips so pointer events can preempt the job.

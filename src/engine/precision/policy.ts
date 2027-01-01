@@ -1,7 +1,8 @@
 import { maxLinearBytes } from '../../../desktop/raw/linear-limit.mjs'
 import type { Edit, Photo } from '../../core/model.ts'
 import { previewEdge, type Memory } from '../analysisSize.ts'
-import { previewHeadroom } from '../previewMemory.ts'
+import { precisionBytes, previewHeadroom } from '../previewMemory.ts'
+import { rasterLimit } from '../rasterBudget.ts'
 import { unsupportedEdit } from './cpu.ts'
 
 export const effectLabels: Record<string, string> = {
@@ -18,16 +19,16 @@ export function usesByteAssets(edit: Edit) {
     edit.background?.mode === 'image' || edit.repair?.patches.length || edit.complexion?.patches.length)
 }
 
-export function precisionPhoto(photo: Partial<Pick<Photo, 'sample' | 'raw' | 'precisionSource' | 'transparent'>>) {
+export function precisionPhoto(photo: Partial<Pick<Photo, 'sample' | 'raw' | 'precisionSource'>>) {
   return !!photo.precisionSource && (photo.precisionSource === 'raw') === !!photo.raw &&
-    photo.sample === undefined && !photo.transparent
+    photo.sample === undefined
 }
 
-export function canUsePrecision(photo: Photo) {
+export function canUsePrecision(photo: Pick<Photo, 'width' | 'height' | 'edit' | 'sample' | 'raw' | 'precisionSource'>) {
   return precisionPhoto(photo) && !precisionFallbackReason(photo)
 }
 
-export function precisionFallbackReason(photo: Photo, error?: unknown): string | undefined {
+export function precisionFallbackReason(photo: Pick<Photo, 'width' | 'height' | 'edit'>, error?: unknown): string | undefined {
   if (photo.edit.develop?.neural && (Math.max(photo.width, photo.height) > 12000 ||
     photo.width * photo.height > 64_000_000)) return 'AI 降噪支持长边不超过 12000 像素且不超过 6400 万像素的照片'
   const blocked = unsupportedEdit(photo.edit)
@@ -40,16 +41,16 @@ export function precisionFallbackReason(photo: Photo, error?: unknown): string |
     ? error.message : '无法读取或处理高精度原片'
 }
 
-// Include the entire sensor even for a small crop. Leave space for decoder,
-// transport, FP32 strips, a potential warp surface and foreground output.
+// The browser lacks a live sample. Explicit compact mode still limits
+// retention. Auto mode charges the same buffers on every workstation.
 export function precisionBudget(pixels: number, memory: Memory | undefined, compact: boolean, automatic = false) {
-  const ram = memory?.ramGiB ?? 8
-  const free = memory?.availableGiB ?? 4
-  const minimum = Math.max(2.5, 2 + pixels * 48 / 1024 ** 3)
-  const allowed = pixels > 0 && pixels * 6 <= maxLinearBytes && ram >= 6 && free >= minimum &&
-    (pixels <= 25_000_000 || (!!memory && ram >= 14))
-  const capacity = compact && !(automatic && ram >= 14 && free >= 9) ? 160 * 1024 * 1024 : maxLinearBytes
-  const cache = allowed && free >= minimum + 0.5 && pixels * 6 <= capacity &&
-    (!memory || previewHeadroom(memory) >= pixels * 6)
-  return { allowed, cache, edge: previewEdge(compact || free < 7), draft: compact ? 512 : 640 }
+  const sample = memory ?? { ramGiB: 8, availableGiB: 4 }
+  const source = pixels * 6, work = precisionBytes(pixels)
+  // A foreground edit has the same limit as any other raster job. Exhausting
+  // the optional preview cache must not demote the current photo to 8-bit.
+  const allowed = Number.isSafeInteger(pixels) && pixels > 0 && source <= maxLinearBytes &&
+    sample.ramGiB >= 6 && sample.availableGiB >= 2.5 && rasterLimit(sample) >= work
+  const cache = allowed && previewHeadroom(sample, work) >= 2 * source &&
+    (!compact || automatic || source <= 160 * 1024 ** 2)
+  return { allowed, cache, edge: previewEdge(compact || sample.availableGiB < 7) }
 }

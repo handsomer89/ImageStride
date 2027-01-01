@@ -398,7 +398,7 @@ export function usePhoto(
     pointwise({ edit }) && gpuInfo().available
   // Even a proxy larger than the viewport can blur text when its sampling
   // grid changes. Keep the settled source throughout a geometry gesture.
-  const shaping = draft && hasShape(edit)
+  const shaping = draft && hasShape(edit, true)
   const draftEdge = shaping ? Infinity : Math.max(strip?.displayEdge?.current || edge,
     clearDraft ? 2048 : hardware ? (desktop?.compact ? 1024 : 1536) : 860)
   // Allocate a reduced input only while dragging and only if it saves
@@ -558,7 +558,7 @@ export function usePhoto(
     // An appended spot is local when nothing follows it. Reuse the existing
     // prepared-frame slot, never mutating a source, history or comparison.
     prepareSpot: (point: Spot) => {
-      if (!processed || !clean || draft || overlay || compare || current?.transparent ||
+      if (!processed || !clean || draft || overlay || compare ||
         edit !== current?.edit || edit.healing?.length || edit.finish) return
       let rendered: HTMLCanvasElement | undefined
       const spot = planSpot(processed, point, edit.spots, (patch, x, y) => {
