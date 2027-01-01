@@ -2,7 +2,7 @@ import type { Photo } from '../core/model.ts'
 import { previewEdge, type Memory } from '../engine/analysisSize.ts'
 import { previewHeadroom } from '../engine/previewMemory.ts'
 import { decodeVariant } from '../engine/develop/settings.ts'
-import { precisionFallbackReason, precisionRoute } from '../engine/precision/policy.ts'
+import { canUsePrecision } from '../engine/precision/policy.ts'
 import { sourceBytes, type ProxyFormat } from './photoSources.ts'
 
 export function previewPrefix(
@@ -38,7 +38,7 @@ export function previewNeighbors(
     if (!(width * height <= 25_000_000) || !Number.isFinite(sourceBytes(photo))) continue
     // The precision workspace has its own source. Its ordinary proxy would
     // occupy a cache slot without ever being shown during navigation.
-    if (precisionRoute(photo) === 'auto' && !precisionFallbackReason(photo)) continue
+    if (canUsePrecision(photo)) continue
     const edge = previewEdge(compact)
     const scale = Math.min(1, edge / Math.max(width, height))
     const bytes = sourceBytes({ width: Math.round(width * scale), height: Math.round(height * scale) })

@@ -1,8 +1,11 @@
 import type { Crop, Edit } from '../core/model'
 
-// A transferred bitmap is a disposable snapshot of the selected decode.
-// The renderer never transfers its own resident bitmap into this worker.
-export type EncodedSource = { file: Blob | ImageBitmap; width: number; height: number; untouched: boolean }
+export type EncodedSource = { file: Blob; width: number; height: number; untouched: boolean; opaque?: boolean }
+
+export function whiteBase(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D) {
+  ctx.fillStyle = 'white'
+  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height)
+}
 
 // Both the export canvas and the worker use oriented, uncropped sRGB pixels.
 export function orient(
@@ -18,20 +21,26 @@ export function orient(
   return rotation % 2 ? { w: height, h: width } : { w: width, h: height }
 }
 
+// Validate the uncropped image before applying any saved rotation or crop.
+// A changed file must not be stretched into the previous photo's grid.
+export async function sourceBitmap(file: Blob, width: number, height: number) {
+  const image = await createImageBitmap(file)
+  if (image.width === width && image.height === height) return image
+  image.close()
+  throw Error('原片尺寸已变化')
+}
+
 // Keep the automatic decode, draw and full RGBA readback off the UI thread.
 // A Blob is shared by structured clone and the worker can be terminated.
-export async function decodePixels({ file, width, height, untouched }: EncodedSource, edit: Edit) {
-  const image = file instanceof Blob ? await createImageBitmap(file) : file
+export async function decodePixels({ file, width, height, untouched, opaque }: EncodedSource, edit: Edit) {
   const turn = edit.rotation % 2
-  if (image.width !== (turn ? height : width) || image.height !== (turn ? width : height)) {
-    image.close()
-    throw Error('原片尺寸已变化')
-  }
-  if (untouched) return image
+  const image = await sourceBitmap(file, turn ? height : width, turn ? width : height)
+  if (untouched && !opaque) return image
   let canvas: OffscreenCanvas | undefined
   try {
     canvas = new OffscreenCanvas(width, height)
     const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+    if (opaque) whiteBase(ctx)
     const { w, h } = orient(ctx, width, height, edit)
     ctx.drawImage(image, -w / 2, -h / 2, w, h)
     return ctx.getImageData(0, 0, width, height)
@@ -44,7 +53,8 @@ export async function decodePixels({ file, width, height, untouched }: EncodedSo
 // A dedicated preview worker owns exactly one immutable decode. Neighboring
 // requests borrow it, never crop the last processed patch or decode again.
 export type RegionSource = {
-  file?: Blob | ImageBitmap
+  file?: Blob
+  opaque?: boolean
   width: number
   height: number
   region: Crop
@@ -52,16 +62,17 @@ export type RegionSource = {
 }
 export function regionReader() {
   let image: ImageBitmap | undefined
-  return async ({ file, width, height, patch }: RegionSource, edit: Edit) => {
+  return async ({ file, width, height, patch, opaque }: RegionSource, edit: Edit) => {
     const { domain: { x, y }, w, h } = patch
     if (file) {
       image?.close()
-      image = file instanceof Blob ? await createImageBitmap(file) : file
+      image = await createImageBitmap(file)
     }
     if (!image || image.width !== width || image.height !== height) throw Error('原片尺寸已变化')
     const canvas = new OffscreenCanvas(w, h)
     try {
       const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+      if (opaque) whiteBase(ctx)
       if (edit.rotation || edit.mirror) {
         ctx.translate(-x, -y)
         orient(ctx, patch.domain.width, patch.domain.height, edit)

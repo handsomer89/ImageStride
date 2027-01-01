@@ -8,12 +8,12 @@ import { decodeVariant, denoiseKey } from '../develop/settings'
 import { connectNoise } from './noiseBridge'
 import PreviewWorker from './previewWorker?worker&inline'
 import type { PreviewJob, SavedPixels } from './previewWorker'
-import type { Edit, Photo } from '../../core/model'
+import { blank, type Edit, type Photo } from '../../core/model'
 import type { PrecisionBackend } from './pipeline'
 import type { PrecisionSource } from './surface'
 import { fullSize } from '../fullSize'
-import { withPrecisionBudget, budgetFor, budgetFromSample, openInput, rememberRaw, revisionOf, sourceKey } from './input'
-import { RecentRaw, recentRawBudget } from './recent'
+import { withPrecisionBudget, budgetFor, budgetFromSample, openInput, rememberSource, revisionOf, sourceKey } from './input'
+import { RecentPhotos, recentPhotoBudget } from './recent'
 import type { Memory } from '../analysisSize'
 import { desktop } from '../../platform/desktop'
 
@@ -73,7 +73,7 @@ function park(worker: Worker, rendering: boolean): SavedProxy {
   return saved
 }
 
-export class WorkspaceHistory extends RecentRaw<Parked> {
+export class WorkspaceHistory extends RecentPhotos<Parked> {
   readonly gpu = new GpuBudget()
   private working = 0
   background = false
@@ -101,7 +101,7 @@ export class WorkspaceHistory extends RecentRaw<Parked> {
     // but should not bypass the shared monitor's gradual recovery.
     if (memory && this.monitored?.ramGiB === memory.ramGiB &&
         this.monitored.availableGiB < memory.availableGiB) memory = this.monitored
-    const budget = recentRawBudget(memory, desktop?.compact ?? true,
+    const budget = recentPhotoBudget(memory, desktop?.compact ?? true,
       desktop?.memoryProfile === 'auto' && !desktop.limitDetail, this.working, this.background)
     // Reserve part of the existing allowance for the current edit trail.
     this.undoBytes = this.background ? 0 : Math.min(128 * 1024 ** 2, Math.floor(budget.bytes / 16))
@@ -119,13 +119,13 @@ function proxySize(width: number, height: number, edge: number) {
   return w * h * 6
 }
 
-function canvasFor(bitmap: ImageBitmap) {
+function canvasFor(bitmap: ImageBitmap, draft = false) {
   try {
     const canvas = document.createElement('canvas')
     canvas.width = bitmap.width
     canvas.height = bitmap.height
-    // Several tools read the 2D context for inference or colour sampling.
-    canvas.getContext('2d', { willReadFrequently: true })!.drawImage(bitmap, 0, 0)
+    // Only committed canvases are read by the editor's colour and AI tools.
+    canvas.getContext('2d', { willReadFrequently: !draft })!.drawImage(bitmap, 0, 0)
     return canvas
   } finally {
     bitmap.close()
@@ -169,7 +169,7 @@ export class PrecisionWorkspace {
   private retained = 0
   private releaseEffects?: () => void
   private releaseNoise?: () => void
-  private resident?: ReturnType<typeof rememberRaw>
+  private resident?: ReturnType<typeof rememberSource>
   private key: string
   private revision?: string
   private edge = 0
@@ -184,7 +184,6 @@ export class PrecisionWorkspace {
     onRead?: () => void) {
     this.photo = photo
     this.recent = recent
-    recent.gpu.preview = this.allowance
     this.onFrame = onFrame
     this.onError = onError
     this.key = sourceKey(photo)
@@ -193,6 +192,14 @@ export class PrecisionWorkspace {
     const warm = this.pending?.display
     void fullSize.run(this.controller.signal, () => this.open(photo, recent, onRead),
       warm ? 0 : photo.width * photo.height * 48).catch(error => this.failed(error))
+  }
+
+  // Subscribe after decode. Fold any earlier pressure updates into the
+  // first allowance rather than sending stale budgets to an idle worker.
+  private startEffects(memory?: Memory) {
+    this.effects = this.recent.initialEffects(memory)
+    this.recent.gpu.preview = this.allowance
+    this.worker?.postMessage({ effects: this.effects } satisfies PreviewJob)
   }
 
   private async open(photo: Photo, recent: WorkspaceHistory, onRead?: () => void) {
@@ -212,7 +219,7 @@ export class PrecisionWorkspace {
       const { cache, memory, draft } = await budgetFor(photo)
       signal.throwIfAborted()
       recent.sample(memory)
-      this.effects = recent.initialEffects(memory)
+      this.startEffects(memory)
       this.edge = hit.display.edge
       this.draftEdge = draft
       this.paused = pixels
@@ -227,16 +234,14 @@ export class PrecisionWorkspace {
         recent.sample(memory)
         this.edge = edge
         this.draftEdge = draft
+        // Start the admitted worker while the original is being read.
+        this.worker = new PreviewWorker()
         if (!hit?.source) onRead?.()
         const input = hit?.source ? { source: hit.source, revision: hit.revision } :
           await openInput(photo, signal, { reuse: false })
         signal.throwIfAborted()
         revision = input.revision
-        // Pressure can arrive while the decoder still owns the source.
-        // A new worker has seen no budget yet, even when the value is unchanged.
-        this.effects = recent.initialEffects(memory)
-        this.worker = new PreviewWorker()
-        this.worker.postMessage({ effects: this.effects } satisfies PreviewJob)
+        this.startEffects(memory)
         const loaded = await this.request<{ original?: PrecisionSource; noise: NoiseMeasurement }>({
           source: input.source, width, height, edge: this.edge, draft, retain: cache && !!revision,
         })
@@ -253,7 +258,7 @@ export class PrecisionWorkspace {
     if (this.paused?.denoised) this.releaseNoise = rasters.retain(this.paused.denoised.input.data.byteLength)
     if (revision) {
       this.revision = revision
-      this.resident = rememberRaw(photo, original, revision)
+      this.resident = rememberSource(photo, original, revision)
     }
     releasePending?.()
     this.ready = true
@@ -297,7 +302,7 @@ export class PrecisionWorkspace {
         if (this.active) this.active.noise = noise
       }
       touch()
-      const transfer: Transferable[] = 'source' in data && !(data.source instanceof Blob) ? [data.source.data] : []
+      const transfer: Transferable[] = 'source' in data ? [data.source.data] : []
       if (noise) transfer.push(noise.link.port)
       worker.postMessage(noise ? { ...data, noise: noise.link } : data, transfer)
     }).finally(() => {
@@ -415,7 +420,10 @@ export class PrecisionWorkspace {
     const reason = typeof grant === 'string' ? grant : undefined
     const lease = typeof grant === 'object' ? grant : undefined
     this.lease = lease
-    const request = { ...job, edit, base, blocked: reason, probe: lease?.probe }
+    // A neutral, committed grid is already the original, including its
+    // orientation. Don't render a second copy on a different backend.
+    const neutral = base && !job.draft && sameEdit(edit, { ...blank(), rotation: edit.rotation, mirror: edit.mirror })
+    const request = { ...job, edit, base: base && !neutral, blocked: reason, probe: lease?.probe }
     void this.request<Bitmaps>(request).then(({ original, edited, backend, gpu, retained, hasSelected }) => {
       const revoked = lease && this.lease !== lease
       if (lease && !revoked) {
@@ -443,12 +451,9 @@ export class PrecisionWorkspace {
         this.flush()
         return
       }
-      const frame = {
-        ...job, backend,
-        original: original ? canvasFor(original) : last!.original,
-        processed: canvasFor(edited),
-      }
-      if (original && this.measurement) rememberLinearNoise(frame.original, this.measurement, decodeVariant(job.edit.develop))
+      const processed = canvasFor(edited, job.draft)
+      const frame = { ...job, backend, processed, original: neutral ? processed : original ? canvasFor(original) : last!.original }
+      if (base && this.measurement) rememberLinearNoise(frame.original, this.measurement, decodeVariant(job.edit.develop))
       this.publish(frame)
       this.flush()
     }).catch((error) => {
@@ -484,7 +489,7 @@ export class PrecisionWorkspace {
     if (!budgetFromSample(this.photo, live).cache && (background || !working || live.availableGiB < 1.75))
       this.resident.trim()
   }
-  dispose(recent?: RecentRaw<Parked>) {
+  dispose(recent?: RecentPhotos<Parked>) {
     if (this.controller.signal.aborted) return
     this.controller.abort()
     if (this.recent.gpu.preview === this.allowance) this.recent.gpu.preview = undefined
@@ -510,7 +515,7 @@ export class PrecisionWorkspace {
         // Even before the first committed display we can reuse the decoded
         // pixels. flush() validates the edit before publishing a saved frame.
         const frame = last?.draft ? undefined : last
-        const canvases = frame ? [frame.original, frame.processed].reduce((n, c) => n + c.width * c.height * 4, 0) : 0
+        const canvases = frame ? [...new Set([frame.original, frame.processed])].reduce((n, c) => n + c.width * c.height * 4, 0) : 0
         displayBytes = this.proxyBytes * (this.releaseNoise ? 2 : 1) + canvases
         entry.display = { proxy, edge, noise: measurement, frame, bytes: displayBytes }
       } else worker?.terminate()

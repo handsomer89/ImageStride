@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
-import { expect, session, workspace, openSettings, useOrdinaryRaw } from './session.mjs'
+import { expect, session, workspace } from './session.mjs'
 
 if (!process.env.IMAGESTRIDE_TEST_RAW) throw Error('Set IMAGESTRIDE_TEST_RAW to a local camera RAW file')
 const file = resolve(process.env.IMAGESTRIDE_TEST_RAW)
@@ -19,7 +19,6 @@ const ctx = await workspace('raw-first-photo')
 const before = await original()
 let first
 await session(ctx, async ({ page, btn, choose, canvas, digest }) => {
-  await useOrdinaryRaw(page)
   await choose([file])
   await btn('返回主页').click()
   await page.keyboard.press('Control+o')
@@ -44,20 +43,10 @@ await session(ctx, async ({ page, btn, choose, canvas, digest }) => {
   await expect.poll(() => canvas.evaluate((c) => Math.max(c.width, c.height))).toBeGreaterThan(340)
   const editableMs = Math.round(performance.now() - start)
   first = await digest()
-  // Opt in only after the first measurement, before the controlled restart.
-  const settings = await openSettings(page)
-  await btn('高级设置', settings).click()
-  const cache = settings.getByLabel('RAW 启动缓存')
-  await expect(cache).toBeEnabled()
-  await expect(cache).not.toBeChecked()
-  await cache.check()
-  await expect(cache).toBeEnabled()
-  await expect(cache).toBeChecked()
-  await page.keyboard.press('Escape')
+  await expect(page.locator('.isv-precision')).toHaveAttribute('title', /高精度/)
   console.log({ shown: await shown.jsonValue(), visibleMs, editableMs, canvas: await canvas.evaluate((c) => [c.width, c.height]) })
 })
-const cacheBytes = (await stat(join(ctx.profile, 'asset-cache', 'last-raw-v1.cache'))).size
-assert.ok(cacheBytes > 32)
+await assert.rejects(stat(join(ctx.profile, 'asset-cache', 'last-raw-v1.cache')), { code: 'ENOENT' })
 const start = performance.now()
 await session(ctx, async ({ page, canvas, digest }) => {
   await expect(page.locator('.isv-meta')).toContainText(basename(file))
@@ -65,6 +54,6 @@ await session(ctx, async ({ page, canvas, digest }) => {
   await expect.poll(() => canvas.evaluate((c) => Math.max(c.width, c.height))).toBeGreaterThan(340)
   const restartMs = Math.round(performance.now() - start)
   assert.equal(await digest(), first)
-  console.log({ restartMs, cacheBytes })
+  console.log({ restartMs })
 })
 assert.deepEqual(await original(), before)

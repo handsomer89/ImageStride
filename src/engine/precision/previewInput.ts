@@ -3,7 +3,9 @@ import type { PrecisionSource } from './surface.ts'
 
 export const automaticPixels = 48_000_000
 export const automaticRegion = 8_000_000
-export const residentRegion = 10_000_000
+// At the 3072 px proxy boundary a 48 MP photo can need a 15 MP
+// source rectangle to fill a 2 MP pane. Only a resident source qualifies.
+export const residentRegion = 16_000_000
 
 // The larger route can only copy from an already resident sensor. Recheck
 // this at the read itself, since the display can outlive the RAW buffer.
@@ -20,7 +22,7 @@ export async function previewInput(source: PrecisionSource, signal: AbortSignal,
   const sourceStride = source.width * 6
   if (![x, y, w, h].every(Number.isSafeInteger) || x < 0 || y < 0 || w <= 0 || h <= 0 ||
     x + w > source.width || y + h > source.height || (source.transfer !== 'srgb' && source.stride !== sourceStride) ||
-    source.data.byteLength !== sourceStride * source.height) throw Error('RAW 线性数据与请求不符')
+    source.data.byteLength !== sourceStride * source.height) throw Error('高精度像素格式无效')
   const stride = w * 6
   const data = new Uint8Array(stride * h)
   const input = new Uint8Array(source.data)

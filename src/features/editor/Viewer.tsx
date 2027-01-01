@@ -1,11 +1,10 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { paintSpot } from '../../engine/healing/spotPreview'
+import PhotoCanvas from './PhotoCanvas'
 import { monitor } from '../../app/previewMonitor'
 import { displayDemand } from '../../engine/displayDemand'
-import { inspectionLabel } from './toolLabels'
 import { tr } from '../../i18n/index'
 import type { MouseEvent } from 'react'
-import { Check, Eye, ImagePlus, Maximize, Minus, Plus, ScanSearch, X } from 'lucide-react'
+import { Check, Eye, ImagePlus, Maximize, Minus, Plus, X } from 'lucide-react'
 import './viewer.css'
 import { full } from './canvas/crop'
 import CropControls from './canvas/CropControls'
@@ -14,12 +13,12 @@ import FaceBoxes, { type FaceBoxLayer } from '../portrait/FaceBoxes'
 import { useCrop } from './canvas/useCrop'
 import type { MaskPoint } from '../../engine/masks/brush'
 import type { Warp } from '../../engine/liquify'
-import { hitLayer, paintWhenReady, renderLayers, reuseLayerImage, type Layer } from '../../engine/layers'
+import { hitLayer, reuseLayerImage, type Layer } from '../../engine/layers'
 import { layerPoint } from '../../engine/layerGeometry'
 import { decodeVariant } from '../../engine/develop/settings'
 import { useOriginalPatch, usePixelInspection } from './usePixelInspection'
 import { fitGrid } from './previewQuality'
-import { fitSurface, refineFitColor, type FitSurface } from './fitColor'
+import { fitSurface, type FitSurface } from './fitColor'
 import { originalWindow, visiblePixels } from './pixelWindow'
 import PixelTile from './PixelTile'
 
@@ -33,8 +32,7 @@ type ViewerProps = {
   gradeDraft?: Photo['edit']
   onNativeWindow?: (id?: string) => void
   displayEdge?: { current: number }
-  onFitHistogram?: (image?: HTMLCanvasElement) => void
-  fitGpu?: boolean
+  onFitFrame?: (image?: HTMLCanvasElement) => void
   fitColorReady?: boolean
   precisionStatus?: string
   precisionWarning?: boolean
@@ -112,63 +110,6 @@ function localPoint(event: MouseEvent, frame: Crop) {
   }
 }
 
-// Only refresh the pixel buffer on actual edits. Pan and zoom just transform it.
-function Preview({
-  image,
-  crop,
-  revision,
-  layers,
-  fitPhoto,
-  surface,
-  atFit,
-  fitGpu,
-}: {
-  image: HTMLCanvasElement
-  crop: Crop
-  revision: number
-  layers?: Layer[]
-  fitPhoto?: Photo
-  surface?: FitSurface
-  atFit: boolean
-  fitGpu?: boolean
-}) {
-  const ref = useRef<HTMLCanvasElement>(null)
-  const last = useRef<HTMLCanvasElement | null>(null)
-  const { x, y, w, h } = crop
-  useLayoutEffect(() => {
-    const canvas = ref.current!
-    const iw = image.width
-    const ih = image.height
-    if (!iw || !ih) return
-    return paintWhenReady(layers, () => {
-      // A local patch is valid only on the exact ungraded working frame.
-      const previous = canvas.dataset.colorFit ? null : last.current
-      last.current = !layers?.length && !x && !y && w === 1 && h === 1 ? image : null
-      if (previous && last.current && paintSpot(canvas, image, previous)) return
-      if (canvas.dataset.colorFit) delete canvas.dataset.colorFit
-      canvas.width = Math.max(1, Math.round(iw * w))
-      canvas.height = Math.max(1, Math.round(ih * h))
-      if (atFit && surface?.restore(canvas)) return
-      // A readback can otherwise switch Chromium's resampling backend between
-      // two revisions of the same translucent layer, diverging from PNG export.
-      canvas
-        .getContext('2d', { willReadFrequently: true })!
-        .drawImage(image, x * iw, y * ih, w * iw, h * ih, 0, 0, canvas.width, canvas.height)
-      if (layers?.length) renderLayers(canvas, layers, crop)
-    })
-  }, [image, x, y, w, h, revision, layers, surface])
-  useLayoutEffect(() => {
-    const canvas = ref.current!
-    return () => surface?.park(canvas)
-  }, [surface])
-  useLayoutEffect(() => {
-    // A pan outside the inspection tile may have remounted the proxy already.
-    if (atFit && surface?.restore(ref.current!)) return
-    if (fitPhoto && surface) return refineFitColor(fitPhoto, ref.current!, surface, fitGpu)
-  }, [fitPhoto, surface, atFit, fitGpu, image, x, y, w, h, revision, layers])
-  return <canvas ref={ref} />
-}
-
 export default function Viewer(props: ViewerProps) {
   // Drafts belong to one image and are discarded on cancel or image switch.
   return (
@@ -239,35 +180,36 @@ function Workspace(props: ViewerProps) {
   const [panning, setPanning] = useState(false)
   const viewportKey = useMemo(() => ({ position, area }), [position, area])
   const proxy = edited.width < width || edited.height < height
-  const ratio = proxy && mode === 'single' && !props.backgroundBusy
+  const ratio = proxy && mode !== 'reference' && !props.backgroundBusy
     ? Math.max(
         tile.imageWidth / Math.max(1, Math.round(edited.width * crop.w)),
         tile.imageHeight / Math.max(1, Math.round(edited.height * crop.h)),
       )
     : 0
-  // Only a presentation surface depends on the fitted physical size.
-  // Keep its identity through 100% inspection. Never replace the worker.
-  const atFit = view.zoom === 1 && !view.physical
-  const source = mode === 'single' && !originalVisible && !props.layers?.length &&
+  // Also calibrate intermediate zooms where a full native window would
+  // be wasteful. Keep the fit grid parked through 1:1 inspection.
+  const reduced = !proxy || (!view.physical && (view.zoom === 1 || (ratio > 0 && ratio <= 1)))
+  const source = mode === 'single' && !originalVisible &&
     !props.portraitDraft && props.fitColorReady ? photo : undefined
-  const fitEdge = area.w && area.h ? Math.round(Math.max(size.w, size.h) * base * dpr) : 0
+  const nativeEdge = Math.max(size.w, size.h)
+  const fitEdge = area.w && area.h ? Math.min(nativeEdge, Math.round(nativeEdge * base * dpr * (reduced ? view.zoom : 1))) : 0
   const [unavailable, permitDetail] = useState<FitSurface['grid']>()
   const surface = useMemo(() => {
     const grid = source && fitGrid(source, fitEdge)
-    if (source && grid) return fitSurface(source, grid, permitDetail, props.onFitHistogram)
+    if (source && grid) return fitSurface(source, grid, permitDetail, props.onFitFrame)
   }, [source?.id, source?.edit, source?.precisionSource, source?.width, source?.height, source?.raw,
-    source?.sample, source?.transparent, edited, props.fitGpu,
-    revision, props.renderSettings, props.onFitHistogram, fitEdge])
+    source?.sample, source?.transparent, edited,
+    revision, props.renderSettings, props.onFitFrame, fitEdge])
   useLayoutEffect(() => surface?.watch(), [surface])
   const inspection = usePixelInspection(photo, {
-    preferFit: atFit && surface?.preference(unavailable),
+    preferFit: reduced && surface?.preference(unavailable),
     actual: view.physical === 1,
     revision,
     settings: props.renderSettings,
     view: viewportKey,
     tile,
     ratio,
-    moving: panning || originalVisible || !!props.portraitDraft,
+    moving: panning || !!props.portraitDraft,
     portraitDraft: props.portraitDraft,
     gradeDraft: props.gradeDraft,
     onNativeWindow: props.onNativeWindow,
@@ -299,29 +241,19 @@ function Workspace(props: ViewerProps) {
   })
   const visible = cropping ? session.box : crop
   const dimensions = `${Math.max(1, Math.round(visible.w * width))} × ${Math.max(1, Math.round(visible.h * height))}`
-  const scaleHint =
-    !inspection.frame && proxy
-      ? '按原片比例显示 · 可用时自动加载高清，也可点击「原片检查」核对细节'
-      : '按实际像素显示 · Ctrl + 1'
-  const quality = originalVisible || !inspection.frame
-    ? inspection.loading && !originalVisible ? 'loading' : 'proxy'
-    : 'ready'
+  const quality = inspection.loading ? 'loading' : inspection.frame ? 'ready' : 'proxy'
   const fullOriginal =
     original.width === width &&
     original.height === height &&
     !(photo?.raw && decodeVariant(photo.edit.develop))
   const before =
-    inspection.active && inspection.frame && photo && (originalVisible || mode === 'compare')
+    inspection.frame && photo && (originalVisible || mode === 'compare')
       ? fullOriginal
         ? originalWindow(tile, crop, width, height, 0, false)
         : originalWindow(tile, crop, photo.width, photo.height, photo.edit.rotation, photo.edit.mirror)
       : undefined
-  const originalPatch = useOriginalPatch(
-    inspection.active && inspection.frame ? photo : undefined,
-    fullOriginal ? undefined : before,
-  )
-  const beforeSource = fullOriginal ? original : originalPatch.patch?.bitmap
-  const readingOriginal = !!before && !beforeSource
+  const originalPatch = useOriginalPatch(photo, fullOriginal ? undefined : before, inspection.signal)
+  const beforeSource = fullOriginal ? original : originalPatch?.bitmap
 
   useLayoutEffect(() => {
     const el = viewport.current!
@@ -354,16 +286,13 @@ function Workspace(props: ViewerProps) {
 
   function zoom(factor: number, point: Point = view) {
     const next = limit(view.zoom * factor, Math.min(actual, 1) / 4, Math.max(8 * actual, 2))
-    setView({ ...zoomAt(view, next, point), physical: inspection.active ? next / actual : undefined })
+    setView(zoomAt(view, next, point))
   }
   function actualPixels(anchor: Point = view) {
     setView({ ...zoomAt(view, actual, anchor), physical: 1 })
   }
   function fitWindow() {
-    const show = () => {
-      if (inspection.active) inspection.close()
-      setView(fit)
-    }
+    const show = () => setView(fit)
     if (surface) surface.returnToFit(show)
     else show()
   }
@@ -399,10 +328,10 @@ function Workspace(props: ViewerProps) {
     const healing = primary && (tool === 'heal' || warping || painting) && !originalVisible
     const frame = frameAt(pane, isRef && image ? { w: image.width, h: image.height } : size, view)
     const pixels = inspection.frame && !isRef && (useOriginal ? before && beforeSource : inspection.frame)
-    if (pixels || (surface && atFit)) {
+    if (pixels || (surface && reduced)) {
       frame.x = Math.round(frame.x * dpr) / dpr
       frame.y = Math.round(frame.y * dpr) / dpr
-      const grid = !pixels && atFit && surface?.grid
+      const grid = !pixels && reduced && fitEdge < nativeEdge && surface?.grid
       frame.w = (grid ? grid.width : tile.imageWidth) / dpr
       frame.h = (grid ? grid.height : tile.imageHeight) / dpr
     } else if (mode !== 'single') {
@@ -598,16 +527,14 @@ function Workspace(props: ViewerProps) {
                 dpr={dpr}
                 original={useOriginal ? before : undefined}
                 detail={!useOriginal && inspection.region ? { width: size.w, height: size.h, region: inspection.region } : undefined}
-                patch={useOriginal ? originalPatch.patch?.region : undefined}
+                patch={useOriginal ? originalPatch?.region : undefined}
               />
             ) : (
-              <Preview
-                key={atFit ? 'fit' : 'working'}
+              <PhotoCanvas
+                key={reduced ? 'fit' : 'working'}
                 image={image}
-                surface={surface}
-                atFit={atFit}
-                fitGpu={props.fitGpu}
-                fitPhoto={primary && !useOriginal && atFit && inspection.canRefine ? source : undefined}
+                surface={primary && !useOriginal && reduced ? surface : undefined}
+                refine={inspection.canRefine}
                 revision={revision}
                 crop={isRef ? full : crop}
                 layers={!useOriginal && !cropping ? props.layers : undefined}
@@ -636,7 +563,7 @@ function Workspace(props: ViewerProps) {
             onClick={onPickReference}
           >
             <ImagePlus size={15} />
-            {image ? (inspection.active ? tr('更换参考图 · 预览') : tr('更换参考图')) : tr('选择参考图')}
+            {image ? tr('更换参考图') : tr('选择参考图')}
           </button>
         ) : (
           (mode !== 'single' || originalVisible) && <span className="isv-tag">{tr(label)}</span>
@@ -657,42 +584,14 @@ function Workspace(props: ViewerProps) {
     <div
       className="isv-viewer"
       data-cropping={cropping}
-      data-preview={inspection.active ? undefined : proxy ? quality : 'native'}
-      data-limited={!inspection.active && !cropping && inspection.limited ? 'true' : undefined}
-      data-inspection={
-        inspection.active ? (inspection.failed ? 'error' : inspection.frame ? 'ready' : 'loading') : undefined
-      }
+      data-preview={proxy ? quality : 'native'}
+      data-limited={!cropping && inspection.limited ? 'true' : undefined}
       onKeyDown={cropping ? session.keyDown : undefined}
     >
       <div className="isv-viewport" ref={viewport} style={{ gap: divider }}>
         {mode !== 'single' && renderPane('left')}
         {renderPane('right')}
       </div>
-      {inspection.active && (
-        <div className="isv-options isv-inspection" role="status">
-          <span>
-            {inspectionLabel(readingOriginal ? originalPatch.error ?? '正在读取原图片段' : inspection.message ?? '')}
-            {!inspection.frame || readingOriginal
-              ? tr(' · 暂显预览')
-              : photo?.edit.detail
-                ? tr(' · 不含导出放大')
-                : ''}
-          </span>
-          {(inspection.failed || originalPatch.error) && (
-            <button type="button" onClick={originalPatch.error ? originalPatch.retry : inspection.start}>
-              {tr('重试')}
-            </button>
-          )}
-          <button
-            type="button"
-            aria-label={tr('关闭原片检查')}
-            title={tr('关闭原片检查 · Esc')}
-            onClick={inspection.close}
-          >
-            <X size={14} />
-          </button>
-        </div>
-      )}
       {props.pin && (
         <div className="isv-options isv-brush isv-hint">
           <span>
@@ -764,35 +663,9 @@ function Workspace(props: ViewerProps) {
               <Maximize size={13} />
               {tr('适应')}
             </button>
-            <button type="button" title={tr(scaleHint)} onClick={() => actualPixels()}>
+            <button type="button" title={tr('按实际像素显示 · Ctrl + 1')} onClick={() => actualPixels()}>
               100%
             </button>
-            {'photo' in props && (
-              <button
-                type="button"
-                className="isv-check"
-                aria-label={tr('原片检查')}
-                title={
-                  inspection.active
-                    ? tr('关闭原片检查 · Esc')
-                    : photo
-                      ? tr('读取完整原片，按实际像素查看当前编辑与图层')
-                      : tr('请结束当前操作，再检查完整原片')
-                }
-                disabled={!photo || !!props.portraitDraft}
-                aria-pressed={inspection.active}
-                onClick={() => {
-                  if (inspection.active) inspection.close()
-                  else {
-                    actualPixels()
-                    inspection.start()
-                  }
-                }}
-              >
-                <ScanSearch size={15} />
-                <span>{tr('原片检查')}</span>
-              </button>
-            )}
             <i />
             <button
               type="button"

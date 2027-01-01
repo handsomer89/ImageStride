@@ -18,8 +18,16 @@ const ramp = {
 }
 
 test('PNG encodes true big-endian RGB16 in one stream across IDAT boundaries with embedded ICC', async () => {
-  for (const frame of [small, ramp]) {
-    const blob = encodeRgb16(frame, 'png')
+  // Keep the compressed payload larger than one IDAT, independent of the codec.
+  let seed = 1
+  const noise = new Uint16Array(width * height * 3)
+  for (let i = 0; i < noise.length; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    noise[i] = seed >>> 16
+  }
+  const noisy = { width, height, data: noise }
+  for (const frame of [small, ramp, noisy]) {
+    const blob = await encodeRgb16(frame, 'png')
     assert.equal(blob.type, 'image/png')
     const bytes = Buffer.from(await blob.arrayBuffer())
     assert.ok(isPng(bytes))
@@ -45,13 +53,13 @@ test('PNG encodes true big-endian RGB16 in one stream across IDAT boundaries wit
       at = end + 4
     }
     assert.equal(profiles, 1)
-    if (frame === ramp) assert.ok(groups > 1)
+    if (frame === noisy) assert.ok(groups > 1)
   }
 })
 
 test('TIFF stores unsigned interleaved RGB16, contiguous strips and the same sRGB profile', async () => {
   for (const frame of [small, ramp]) {
-    const blob = encodeRgb16(frame, 'tiff')
+    const blob = await encodeRgb16(frame, 'tiff')
     assert.equal(blob.type, 'image/tiff')
     const file = await blob.arrayBuffer()
     const bytes = Buffer.from(file)
@@ -120,19 +128,19 @@ test('JPEG preserves JFIF and scan data, replacing any previous ICC exactly once
   assert.deepEqual(Buffer.concat([bytes.subarray(0, app), bytes.subarray(end)]), raw)
   assert.deepEqual(Buffer.from(await (await embedJpegSrgb(tagged)).arrayBuffer()), bytes)
   await assert.rejects(embedJpegSrgb(jpeg(raw.subarray(0, -2))))
-  await assert.rejects(embedJpegSrgb(encodeRgb16(small, 'png')))
+  await assert.rejects(embedJpegSrgb(await encodeRgb16(small, 'png')))
 })
 
 test('wrong pixel layout, dimensions, extension, TIFF headers and truncation fail closed', async (t) => {
   for (const override of [{ width: 0 }, { height: 2.5 }, { data: new Uint16Array(5) }, { data: new Uint8Array(6) }])
-    assert.throws(() => encodeRgb16({ ...small, ...override } as typeof small, 'png'))
+    await assert.rejects(encodeRgb16({ ...small, ...override } as typeof small, 'png'))
   const dir = await mkdtemp(join(tmpdir(), 'imagestride-tiff-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const exporter = createExporter({ window: {}, shell: {}, dialog: {
     showOpenDialog: async () => ({ filePaths: [dir] }),
   } })
   const folder = await exporter.pickExportFolder()
-  const data = Buffer.from(await encodeRgb16(small, 'tiff').arrayBuffer())
+  const data = Buffer.from(await (await encodeRgb16(small, 'tiff')).arrayBuffer())
   for (const offset of [0, 8, 18, 78, data.indexOf(profile)]) {
     const bad = Buffer.from(data)
     bad[offset] ^= 1
@@ -141,7 +149,7 @@ test('wrong pixel layout, dimensions, extension, TIFF headers and truncation fai
   }
   await assert.rejects(exporter.writeExport(folder, 'x.tif', data.subarray(0, -1)))
   await assert.rejects(exporter.writeExport(folder, 'x.png', data))
-  await assert.rejects(exporter.writeExport(folder, 'x.tif', new Uint8Array(await encodeRgb16(small, 'png').arrayBuffer())))
+  await assert.rejects(exporter.writeExport(folder, 'x.tif', new Uint8Array(await (await encodeRgb16(small, 'png')).arrayBuffer())))
   assert.deepEqual(await readdir(dir), [])
   for (const name of ['x.TIF', '照片.tiff']) {
     assert.equal(await exporter.writeExport(folder, name, data), name)

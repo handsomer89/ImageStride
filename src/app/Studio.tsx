@@ -125,6 +125,7 @@ import './windows.css'
 import Viewer, { type ViewCommand } from '../features/editor/Viewer'
 import Filmstrip from '../features/library/Filmstrip'
 import { Thumbnail } from '../features/library/Thumbnail'
+import PhotoCanvas from '../features/editor/PhotoCanvas'
 import ExportDialog, { ExportAction, type ExportTask } from '../features/export/ExportDialog'
 import SyncDialog from '../features/editor/SyncDialog'
 import { Adjust, Looks, MixPanel, type Panel } from '../features/editor/Adjust'
@@ -263,10 +264,11 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const [zen, setZen] = useState(false)
   const [guides, setGuides] = useState(false)
   const [cropGuides, setCropGuides] = useState(true)
-  // The calibrated surface is already cropped. It is read-only and only
-  // drives display statistics. The white-balance picker samples the original.
-  const [reportedFit, setFitHistogram] = useState<HTMLCanvasElement>()
-  const fitHistogram = reportedFit?.width && reportedFit.height ? reportedFit : undefined
+  // The fitted frame already contains the crop and overlays. Histograms
+  // exclude overlays, whereas the export dialog shows the complete photo.
+  const [reportedFit, setFitFrame] = useState<HTMLCanvasElement>()
+  const fitted = reportedFit?.width && reportedFit.height ? reportedFit : undefined
+  const fitHistogram = current?.edit.layers?.length ? undefined : fitted
   const [reload, setReload] = useState(0)
   const [comparison, setComparison] = useState<Comparison>(null)
   function compare(which: Comparison, active: boolean) {
@@ -409,7 +411,6 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     precisionStatus,
     precisionWarning,
     precisionPending,
-    fitGpu,
     fitColorReady,
     precisionFailed,
     healingInput,
@@ -435,7 +436,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     },
   )
   // A failed high-depth source has already switched to the standard frame.
-  // Keep the existing manual inspector usable on that same rendering path.
+  // Automatic detail must follow the same rendering decision.
   const inspectionPhoto = useMemo(
     () => precisionFailed && current ? { ...current, precisionSource: undefined } : current,
     [current, precisionFailed],
@@ -1171,6 +1172,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     return photos.filter((p) => ids.has(p.id))
   }, [photos, selected.join()])
   const canEdit = !!current && !!original && !!processed
+  const committed = current && preview === current.edit && !draft && !overlay && !comparing &&
+    !looksJob.pending && !notice && !precisionPending ? processed : undefined
   const undo = history.position > 0,
     redo = history.position < history.actions.length
   const pageTitle = saved === 'saved' ? '已保存到本机' : saved === 'saving' ? '正在保存' : '仅当前页面'
@@ -1232,7 +1235,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const looks = original && (presetStatus === 'unavailable'
     ? <div className="muted-note">{tr('个人预设暂不可用，项目可正常保存')}</div>
     : <Looks
-      frames={current && preview === current.edit && !draft && !overlay && !comparing && !looksJob.pending && !notice && !precisionPending && before && processed ? {before,after:processed} : undefined}
+      frames={committed && before ? { before, after: committed } : undefined}
       onDismiss={quickLooks ? closeLooks : undefined}
       onOtherPaste={presetPasteEnabled ? pasteEffects : undefined}
       photo={current}
@@ -1690,7 +1693,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                       !comparing &&
                       !looksJob.pending &&
                       !notice &&
-                      !modal &&
+                      (!modal || modal === 'export') &&
                       !home &&
                       !s.importing &&
                       exportTask?.kind !== 'running'
@@ -1700,9 +1703,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     faceBoxes={faceBoxes.layer?.source === original ? faceBoxes.layer : undefined}
                     zoomCommand={zoomCommand}
                     displayEdge={displayEdge}
-                    fitGpu={fitGpu}
                     fitColorReady={!draft && fitColorReady}
-                    onFitHistogram={setFitHistogram}
+                    onFitFrame={setFitFrame}
                     key={current.id}
                     original={before ?? original}
                     edited={processed}
@@ -1732,7 +1734,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     crop={tool === 'crop' ? edit.crop : preview.crop}
                     revision={reload}
                     renderSettings={renderSettings}
-                    backgroundBusy={!!s.backgroundImport || !!ws.preview || dragging || autoGuard.pending || panelBusy || busy.current}
+                    backgroundBusy={!!ws.preview || dragging || autoGuard.pending || panelBusy || busy.current}
                     mode={mode}
                     tool={tool}
                     showOriginal={peek}
@@ -2320,7 +2322,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     ? tr('无法保存设置，请检查本机目录权限。')
                     : memory !== desktop.memoryProfile
                       ? tr('已保存，重新打开软件后生效。')
-                      : tr('节省模式关闭自动高清，仍可手动检查原片。')}
+                      : tr('节省模式下使用工作图预览，原尺寸导出不受影响。')}
                 </small>
               </>
             )}
@@ -2393,7 +2395,10 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       {(modal === 'export' || exportTask) && (
         <ExportDialog
           items={batch}
-          activeId={current?.id}
+          active={current}
+          activePreview={committed && (fitted
+            ? <PhotoCanvas image={fitted} />
+            : <PhotoCanvas image={committed} crop={preview.crop ?? undefined} layers={preview.layers} />)}
           foreground={!!(draft || dragging || panelBusy || busy.current || autoGuard.pending || precisionPending ||
             finishPreview || quickLooks || ws.preview ||
             looksJob.pending || notice || s.importing || s.backgroundImport)}

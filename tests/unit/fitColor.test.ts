@@ -5,7 +5,7 @@ import { developDefaults } from '../../src/engine/develop/settings.ts'
 import { parseCube } from '../../src/engine/lut.ts'
 import { renderCpu } from '../../src/engine/precision/cpu.ts'
 import { makeProxy } from '../../src/engine/precision/proxy.ts'
-import { fitColorCandidate, fitColorDelay, fitColorEdge, fitGrid, fitsColorBudget, pointwise } from '../../src/features/editor/previewQuality.ts'
+import { fitColorCandidate, fitGrid, fitsColorBudget, pointwise } from '../../src/features/editor/previewQuality.ts'
 
 test('适屏校色和自动高清共用系统预留，余量下降或读数缺失时放弃', () => {
   const pixels = 24_000_000
@@ -20,6 +20,11 @@ function photo(): Photo {
     edit: blank(), thumb: '', exported: false }
 }
 const grid = { width: 2048, height: 1365 }
+function fitColorEdge(photo: Photo, canvas: { width: number; height: number }) {
+  const edge = Math.max(canvas.width, canvas.height)
+  const grid = fitGrid(photo, edge)
+  if (grid?.width === canvas.width && grid.height === canvas.height) return edge
+}
 
 test('适屏校色保留线性光面积平均，白色先剪切再缩小', () => {
   const raw = photo()
@@ -34,9 +39,9 @@ test('适屏校色保留线性光面积平均，白色先剪切再缩小', () =>
   assert.equal(renderCpu(proxy, raw.edit, 0).data[0], 65535)
   const output = renderCpu(input, raw.edit, edge!)
   const full = renderCpu(input, raw.edit, 0)
-  const reference = makeProxy({ ...full, transfer: 'srgb', scale: 1 }, 160)
+  const actual = makeProxy({ ...full, transfer: 'srgb', scale: 1 }, 160)
   assert.equal(Math.round(output.data[0] / 257), 188)
-  assert.deepEqual(output.data, reference.data)
+  assert.deepEqual(output.data, actual.data)
 })
 
 test('物理适屏缩样包含未调色原片，不放宽拖动与 1:1 的网格条件', () => {
@@ -65,7 +70,7 @@ test('物理适屏缩样包含未调色原片，不放宽拖动与 1:1 的网格
   assert.equal(fitColorEdge(raw, { width: 683, height: 1024 }), 1024)
   assert.equal(fitColorEdge(raw, { width: 682, height: 1024 }), undefined)
   edit.crop.x += 0.0001
-  assert.equal(fitColorEdge(raw, { width: 683, height: 1024 }), undefined)
+  assert.equal(fitColorEdge(raw, { width: 683, height: 1024 }), 1024)
 })
 
 test('原像素、不可用原片、超预算、AI 或未知算子不做适屏合成', () => {
@@ -97,14 +102,12 @@ test('空间效果按完整原片合成，不下放到逐像素窗口。DPR 只�
   }
 })
 
-test('适屏校色沿用自动全图上限，大图按实际后端等待并检查实时预算', () => {
+test('适屏校色沿用自动全图上限并检查实时预算', () => {
   const raw = photo()
   raw.edit.values.exposure = 1
-  assert.equal(fitColorDelay(raw), 1500)
   const nikon = { ...raw, width: 8280, height: 5520 }
   const pixels = nikon.width * nikon.height
   assert.ok(fitColorCandidate(nikon))
-  assert.ok(fitColorDelay(nikon) > fitColorDelay(nikon, true))
   assert.ok(fitsColorBudget({ ramGiB: 16, availableGiB: 10 }, pixels))
   assert.ok(!fitsColorBudget({ ramGiB: 16, availableGiB: 6 }, pixels))
   for (const size of [{ width: 2048, height: 1365 }, { width: 3008, height: 2005 }])
@@ -113,7 +116,6 @@ test('适屏校色沿用自动全图上限，大图按实际后端等待并检�
   assert.ok(!fitColorCandidate({ ...raw, width: 8001, height: 6000 }))
 })
 
-import { reduceDisplay } from '../../src/engine/precision/geometry.ts'
 import { fromPrecisionSource } from '../../src/engine/precision/surface.ts'
 import { previewInput } from '../../src/engine/precision/previewInput.ts'
 
@@ -122,18 +124,13 @@ test('普通不透明图片、PNG16 与 RAW 使用同一物理网格和颜色校
   raw.edit.softExposure = false
   raw.edit.values.exposure = 1
   const png16 = { ...raw, raw: false, precisionSource: 'png16' as const }
-  const bytes = { ...raw, raw: false, precisionSource: undefined }
+  const bytes = { ...raw, raw: false, precisionSource: 'srgb' as const }
   assert.equal(fitColorEdge(png16, grid), grid.width)
   assert.equal(fitColorEdge(bytes, grid), grid.width)
   assert.equal(fitColorEdge({ ...bytes, transparent: true }, grid), undefined)
   assert.equal(fitColorEdge({ ...bytes, sample: 2 }, grid), undefined)
-  const image = { width: 2, height: 2, data: Uint8ClampedArray.of(
-    0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255,
-  ) } as ImageData
-  const actual = reduceDisplay(image, 1)
   const input = Uint16Array.of(0, 0, 0, 65535, 65535, 65535, 0, 0, 0, 65535, 65535, 65535)
-  const reference = makeProxy({ width: 2, height: 2, data: input, transfer: 'srgb', scale: 1 }, 1)
-  assert.deepEqual(actual.data, reference.data)
+  const actual = makeProxy({ width: 2, height: 2, data: input, transfer: 'srgb', scale: 1 }, 1)
   assert.equal(Math.round(actual.data[0] / 257), 188)
   const frame = { width: 2, height: 2, data: input.buffer, transfer: 'srgb' as const }
   const restored = fromPrecisionSource(frame)

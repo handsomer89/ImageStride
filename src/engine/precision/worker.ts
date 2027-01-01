@@ -5,16 +5,15 @@ import { parallelDevelop } from './noiseParallel.ts'
 import { networkInput, type NoiseLink } from './noiseNetwork.ts'
 import type { Edit } from '../../core/model.ts'
 import { fromPrecisionSource, type PrecisionSource, type LinearSurface, type Rgb16 } from './surface.ts'
-import { readPng16 } from './png.ts'
 import { renderPrecision } from './pipeline.ts'
 import { createGpuSession, gpuSupports, type GpuSession } from './webgpu.ts'
 import type { GpuBlock } from './gpuBudget.ts'
-import { displayCanvas } from './display.ts'
+import { displayBitmap, displayCanvas } from './display.ts'
 import { embedJpegSrgb, encodeRgb16 } from './encode.ts'
 
 export type Job = {
   domain?: LinearSurface['domain']
-  source: PrecisionSource | Blob
+  source: PrecisionSource
   edit: Edit
   width: number
   height: number
@@ -27,6 +26,7 @@ export type Job = {
   background?: Blob
   noise?: NoiseLink
 }
+export type Display = { display: true; edge: number; discard: boolean }
 export type Compression = { format: 'image/png' | 'image/jpeg' | 'image/tiff'; quality: number }
 
 // One worker per active output frame. Keep only the packed RGB16 result for
@@ -37,10 +37,8 @@ let session: GpuSession | undefined
 let revoked = false
 let cancelled = false
 async function prepare({ source, domain, edit, width, height, maxEdge, hardware, background, noise, saveNoise, blocked, probe }: Job) {
-  const input = source instanceof Blob ? await readPng16(source, width, height) : fromPrecisionSource(source)
+  const input = fromPrecisionSource(source)
   if (input.width !== width || input.height !== height) throw Error('原片尺寸已变化')
-  // Only the serial window reader is reused. No input, graded surface or
-  // device survives a completed window.
   if (domain) {
     input.domain = domain
     revoked = false
@@ -52,20 +50,22 @@ async function prepare({ source, domain, edit, width, height, maxEdge, hardware,
   // A stack with classical detail is always graded on CPU. Keep that
   // choice even after the parallel pass has consumed the filter settings.
   const next = parallel ?? ready
+  const supported = !parallel && gpuSupports(next.edit)
   const { image, backend } = await withBackgroundMaster(next.edit.background, background, async () => {
     if (cancelled) throw Error('已取消')
-    const gpu = hardware && !parallel && !blocked && !revoked
-    if (gpu) session = createGpuSession(undefined, probe)
-    try {
-      return await renderPrecision(next.input, next.edit, maxEdge, gpu, session)
-    } finally {
+    const gpu = hardware && supported && !blocked && !revoked
+    if (gpu) session ??= createGpuSession(undefined, probe)
+    const result = await renderPrecision(next.input, next.edit, maxEdge, gpu, session)
+    if (domain && result.backend.kind === 'webgpu') session?.releaseTiles()
+    else {
       session?.dispose()
       session = undefined
     }
+    return result
   })
   if (cancelled) throw Error('已取消')
   if (hardware && backend.kind === 'cpu') {
-    if (parallel || !gpuSupports(next.edit)) backend.reason = 'effects'
+    if (!supported) backend.reason = 'effects'
     else if (revoked || blocked) backend.reason = blocked ?? 'memory'
   }
   output = image
@@ -73,7 +73,7 @@ async function prepare({ source, domain, edit, width, height, maxEdge, hardware,
   // have succeeded. Downstream passes read it and write separate surfaces.
   const denoised = saveNoise && noise && edit.develop?.neural && ready.input !== input
     ? ready.input.data : undefined
-  return { result: { width: image.width, height: image.height, backend }, denoised }
+  return { result: { width: output.width, height: output.height, backend }, denoised }
 }
 
 async function compress({ format, quality }: Compression) {
@@ -86,14 +86,15 @@ async function compress({ format, quality }: Compression) {
   return encodeRgb16(output, format === 'image/png' ? 'png' : 'tiff')
 }
 
-self.onmessage = async ({ data }: { data: Job | LayerPatch | Compression | { display: true; discard?: boolean } | { revoke: 'cancel' | 'memory' } }) => {
+self.onmessage = async ({ data }: { data: Job | LayerPatch | Compression | Display | { revoke: 'cancel' | 'memory' } }) => {
   if ('revoke' in data) {
     revoked = true
     cancelled = data.revoke === 'cancel'
     session?.dispose()
+    session = undefined
     return
   }
-  const original = 'source' in data && data.returnInput && !(data.source instanceof Blob) ? data.source : undefined
+  const original = 'source' in data && data.returnInput ? data.source : undefined
   try {
     if ('patch' in data) {
       if (!output || jpeg) throw Error('高精度像素格式无效')
@@ -101,7 +102,7 @@ self.onmessage = async ({ data }: { data: Job | LayerPatch | Compression | { dis
       self.postMessage({ result: true })
     } else if ('display' in data) {
       if (!output) throw Error('高精度像素格式无效')
-      const result = displayCanvas(output).transferToImageBitmap()
+      const result = displayBitmap(output, data.edge)
       if (data.discard) output = undefined
       self.postMessage({ result }, { transfer: [result] })
     } else if ('source' in data) {

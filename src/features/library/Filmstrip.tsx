@@ -2,6 +2,7 @@ import { tr } from '../../i18n/index'
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -416,20 +417,22 @@ export default function Filmstrip({
     if (!folded) windowed.reveal(position)
   }, [current.id, gallery, folded, side, size, filter, sort, position])
 
+  // One reflow handler for dock and rail. The selected item may already
+  // be outside the mounted rows, so anchor by position, never by DOM lookup.
+  const measure = useEffectEvent(() => {
+    const width = root.current?.clientWidth
+    if (!width) return
+    setTight(width < 640)
+    windowed.reveal(position)
+  })
   useLayoutEffect(() => {
     setPopup(null)
     const host = root.current
     if (!host || folded) return
-    // Moving/resizing a dock can change the number of columns without a
-    // window resize or a new selection. Reveal the same photo after reflow.
-    const measure = () => {
-      if (!host.clientWidth) return
-      setTight(host.clientWidth < 640)
-      windowed.active.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(host)
+    if (rail.current) observer.observe(rail.current)
     return () => observer.disconnect()
   }, [gallery, folded, side])
 

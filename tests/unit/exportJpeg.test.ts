@@ -121,7 +121,7 @@ test('编码器异常、过小目标、损坏数据不会被当作成功', async
 })
 
 function setup(revision?: () => Promise<string>) {
-  const codec = new OutputEncoder(undefined, revision)
+  const codec = new OutputEncoder(async () => assert.fail('旧照片应保留原有成片'), revision)
   const attempts: number[] = []
   const renders: string[] = []
   const request: OutputRequest = {
@@ -175,7 +175,7 @@ test('导出优先复用同一修订的试算，改尺寸、换编辑或临写�
 
 test('已编码成片先于驻留 RAW 写入，不等待其他原片查询；仅在后续顺序已知时预读', async () => {
   const { codec, request, run, attempts, renders } = setup(async () => 'same')
-  const item = (id: string) => ({ ...request, name: id + '.jpg', route: 'off' as const,
+  const item = (id: string) => ({ ...request, name: id + '.jpg',
     photo: { ...request.photo, id, raw: true, edit: blank() } })
   const a = item('A'), b = item('B'), c = item('C')
   const proof = await run(c)
@@ -249,11 +249,11 @@ test('RAW 缓存查询挂起不阻塞取消，超时按原顺序处理', async t
 
 test('混排 RAW 只按可用输入稳定提前，保留同名追加编号的写入顺序', async () => {
   const { codec, request } = setup()
-  const item = (id: string, route: 'auto' | 'off' = 'off') => ({
-    ...request, name: id + '.jpg', route,
-    photo: { ...request.photo, id, raw: true, width: 32, height: 24, edit: blank() },
+  const item = (id: string, high = false) => ({
+    ...request, name: id + '.jpg',
+    photo: { ...request.photo, id, raw: true, precisionSource: high ? 'raw' as const : undefined, width: 32, height: 24, edit: blank() },
   })
-  const a = item('A'), b = item('B', 'auto'), c = item('C'), d = item('D', 'auto')
+  const a = item('A'), b = item('B', true), c = item('C'), d = item('D', true)
   const raw = {
     cachedExportRaws: async (requests: { id: string }[]) => {
       assert.deepEqual(requests, ['A', 'C'].map(id => ({ id, fbdd: 0, recover: false })))
@@ -268,6 +268,40 @@ test('混排 RAW 只按可用输入稳定提前，保留同名追加编号的写
   assert.deepEqual(await order(a, child), [d, a, b, child])
   const parent = { ...a, name: 'c_10.jpg' }
   assert.deepEqual(await order(parent, c), [d, parent, b, c])
+})
+
+test('RAW、JPEG 和 PNG 只提前修订一致且仍驻留的 RGB16，未驻留的 JPEG 跳过编辑检查', async () => {
+  const { codec, request } = setup()
+  const item = (id: string, precisionSource?: Photo['precisionSource']) => ({
+    ...request, name: id + '.jpg',
+    photo: { ...request.photo, id, precisionSource, raw: precisionSource === 'raw', width: 32, height: 24, edit: blank() },
+  })
+  const legacy = item('legacy'), cold = item('cold', 'srgb'), jpeg = item('jpeg', 'srgb')
+  const replaced = item('replaced', 'png16'), png = item('png', 'png16'), evicted = item('evicted', 'srgb')
+  const raw = item('raw', 'raw'), doubled = { ...item('double', 'srgb'), detail: { model: 'bicubic' as const, strength: 0 } }
+  const batch = [legacy, cold, jpeg, replaced, png, evicted, raw, doubled]
+  const checked: string[] = [], standard: string[] = []
+  const edit = cold.photo.edit
+  let scans = 0
+  cold.photo.edit = { ...edit, get values() { scans++; return edit.values } }
+  const resident = new Set(batch.map(item => item.photo.id))
+  resident.delete('cold')
+  const result = await ordered(batch, codec, signal, {
+    resident: photo => resident.has(photo.id) ? 'v1' : undefined,
+    revision: async photo => {
+      checked.push(photo.id)
+      if (photo === evicted.photo) resident.delete(photo.id)
+      return photo === replaced.photo ? 'v2' : 'v1'
+    },
+    cachedExportRaws: async requests => {
+      standard.push(...requests.map(item => item.id))
+      return []
+    },
+  })
+  assert.deepEqual(checked, ['jpeg', 'replaced', 'png', 'evicted', 'raw'])
+  assert.equal(scans, 0)
+  assert.deepEqual(standard, [])
+  assert.deepEqual(result, [jpeg, png, raw, legacy, cold, replaced, evicted, doubled])
 })
 
 test('已知超限的试算不会因另有 RAW 缓存而抢先报错', async () => {

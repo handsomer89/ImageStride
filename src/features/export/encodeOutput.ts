@@ -1,4 +1,4 @@
-import { precisionRoute, precisionFallbackReason } from '../../engine/precision/policy.ts'
+import { precisionPhoto, precisionFallbackReason } from '../../engine/precision/policy.ts'
 import { embedJpegSrgb } from '../../engine/precision/encode.ts'
 import { tr } from '../../i18n/index.ts'
 import type { PrecisionFrame, preparePrecision } from '../../engine/precision/client'
@@ -27,8 +27,6 @@ export type OutputRequest = {
   detail?: DetailSettings
   format: OutputFormat
   precision?: true
-  // Snapshot the workspace preference at batch start, including background jobs.
-  route?: ReturnType<typeof precisionRoute>
   quality: number
   jpegLimit?: JpegLimit
   look?: OutputLook
@@ -59,25 +57,19 @@ function releaseFrame({ raster }: Frame) {
   else raster.width = raster.height = 0
 }
 
-// A dialog holds a fixed snapshot of each source. Path and naming affect only
-// delivery. A crop, enhancement, format, quality or byte change invalidates proof.
-function routeFor(request: OutputRequest) {
-  return request.precision ? 'required' : request.route ?? precisionRoute(request.photo)
-}
-
 // The output size setting replaces any enlargement saved on the photo.
 function fallbackReason(photo: Photo, error?: unknown) {
   if (!photo.edit.detail) return precisionFallbackReason(photo, error)
   return precisionFallbackReason({ ...photo, edit: { ...photo.edit, detail: undefined } }, error)
 }
 
-export function usesLinearInput(request: OutputRequest) {
-  const route = routeFor(request)
-  return route === 'required' || (route === 'auto' && !request.detail && !fallbackReason(request.photo))
+export function usesPrecisionInput(request: OutputRequest) {
+  return !!request.precision || (precisionPhoto(request.photo) && !request.detail && !fallbackReason(request.photo))
 }
 
+// Each cache entry is tied to an immutable photo. Naming and paths do not affect the pixels.
 function rasterKey(request: OutputRequest) {
-  return JSON.stringify([request.maxEdge, request.detail, request.look?.key, routeFor(request)])
+  return JSON.stringify([request.maxEdge, request.detail, request.look?.key, request.precision])
 }
 export function outputKey(request: OutputRequest) {
   const { format, quality, jpegLimit } = request
@@ -173,12 +165,12 @@ export class OutputEncoder {
   private frame?: Cached<Frame>
   private proof?: Cached<EncodedPhoto | JpegSizeError>
 
-  private readonly highDepth?: PrepareDepth
+  private readonly highDepth: PrepareDepth
 
   private readonly revisionOf?: Revision
   private revision?: string
 
-  constructor(highDepth?: PrepareDepth, revisionOf?: Revision) {
+  constructor(highDepth: PrepareDepth, revisionOf?: Revision) {
     this.highDepth = highDepth
     this.revisionOf = revisionOf
   }
@@ -228,12 +220,11 @@ export class OutputEncoder {
     trial = false,
   ): Promise<EncodedPhoto> {
     signal.throwIfAborted()
-    const { photo, format } = request
-    if (format === 'image/tiff' && !request.precision) throw Error('高精度像素格式无效')
-    const route = routeFor(request)
-    if (route === 'required' && request.detail)
+    const { photo, format, precision } = request
+    if (format === 'image/tiff' && !precision) throw Error('高精度像素格式无效')
+    if (precision && request.detail)
       throw Error('高精度处理仅支持原尺寸和限制长边，请切换输出尺寸')
-    if (trial || this.proof?.photo === photo || this.frame?.photo === photo) {
+    if (trial || this.hasTrial(photo)) {
       await this.checkRevision(photo, signal)
       signal.throwIfAborted()
     }
@@ -247,7 +238,7 @@ export class OutputEncoder {
     }
     const retained = this.frame?.photo === photo && this.frame.key === frameKey ? this.frame.value : undefined
     if (retained) this.frame = undefined // transfer ownership without terminating its worker
-    if (trial || retained || this.frame?.photo === photo || this.proof?.photo === photo) this.clear()
+    if (trial || retained || this.hasTrial(photo)) this.clear()
     const finish = async (frame: Frame) => {
       try {
         const value = await encodeFrame(frame, request, signal, report)
@@ -279,11 +270,10 @@ export class OutputEncoder {
     const prepared = { photo: resolved.photo, warnings: resolved.warnings }
     let { decoded } = resolved
     let fallback: string | undefined
-    if (route === 'auto' || route === 'required') {
-      if (route === 'auto' && !retained)
+    if (precision || precisionPhoto(photo)) {
+      if (!precision && !retained)
         fallback = request.detail ? '放大 2 倍' : fallbackReason(prepared.photo)
-      if (!this.highDepth) fallback = '高精度处理不可用'
-      if (this.highDepth && !fallback) {
+      if (!fallback) {
         // A preset can prepare a canvas for inference. Never use it as RGB16 input.
         if (decoded) {
           decoded.width = decoded.height = 0
@@ -296,13 +286,13 @@ export class OutputEncoder {
           return await finish(frame)
         } catch (error) {
           signal.throwIfAborted()
-          if (route === 'required' || error instanceof JpegSizeError ||
-              (error instanceof Error && error.name === 'AbortError'))
+          if (precision || error instanceof JpegSizeError ||
+              (error instanceof Error && (error.name === 'AbortError' || error.message === '原片已变化' || error.message === '原片尺寸已变化')))
             throw error
           fallback = frame ? '高精度编码失败' : fallbackReason(prepared.photo, error) ?? '无法读取或处理高精度原片'
         }
       }
-      if (route === 'required') throw Error(fallback)
+      if (precision) throw Error(fallback)
       report(tr('已切换为普通导出 · {0}', tr(fallback)), 0)
     }
     const raster = await standardRaster({ ...prepared, decoded }, request, render, signal, report)

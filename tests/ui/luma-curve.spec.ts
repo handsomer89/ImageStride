@@ -80,7 +80,7 @@ test('明度曲线沿用拖动、数值、键盘与历史，保存重开后可�
   await expect(rail).toHaveAttribute('data-adjusted', 'false')
 })
 
-test('窄面板的中英文通道顺序一致，直方图按线性亮度编码并跳过透明像素', async ({ page }) => {
+test('窄面板的中英文通道顺序一致，直方图按线性亮度编码并统计铺白的透明区域', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 })
   const bars = new PNG({ width: 1024, height: 320 })
   bars.data.fill(0)
@@ -94,7 +94,7 @@ test('窄面板的中英文通道顺序一致，直方图按线性亮度编码�
     const d = (await histogram.getAttribute('d'))!
     return [...d.matchAll(/L(\d+),([\d.]+)/g)].filter(m => +m[2] < 255).map(m => +m[1])
   }
-  await expect.poll(peaks).toEqual([76, 127, 220])
+  await expect.poll(peaks).toEqual([76, 127, 220, 255])
   // A centred square now contains just the blue and green bars.
   await page.getByRole('button', { name: '裁剪', exact: true }).click()
   await page.getByLabel('裁剪比例').selectOption('1:1')
@@ -116,7 +116,7 @@ test('窄面板的中英文通道顺序一致，直方图按线性亮度编码�
 test('明度曲线保留 PNG16 精度，导出逐像素匹配高精度工作区显示', async ({ page }) => {
   const width = 367, height = 205
   const data = Uint16Array.from({ length: 3 * width * height }, (_, i) => (151 * i) & 65535)
-  const source = encodeRgb16({ width, height, data }, 'png')
+  const source = await encodeRgb16({ width, height, data }, 'png')
   const { panel } = await openLuma(page, Buffer.from(await source.arrayBuffer()))
   await panel.getByRole('button', { name: '对比', exact: true }).click()
   const status = page.locator('.isv-meta .isv-precision')
@@ -140,7 +140,7 @@ test('明度曲线保留 PNG16 精度，导出逐像素匹配高精度工作区�
 test('HSL 饱和红色暗部经明度曲线后在工作区和 PNG16 中保留', async ({ page }) => {
   const width = 256, height = 64
   const data = Uint16Array.from({ length: 3 * width * height }, (_, i) => i % 3 ? 0 : (i / 3 % 256) * 257)
-  const source = encodeRgb16({ width, height, data }, 'png')
+  const source = await encodeRgb16({ width, height, data }, 'png')
   const { panel } = await openLuma(page, Buffer.from(await source.arrayBuffer()))
   await panel.getByRole('button', { name: '对比', exact: true }).click()
   await page.locator('.panel-rail button[data-panel="混色"]').click()

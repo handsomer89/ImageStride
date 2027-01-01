@@ -241,7 +241,7 @@ export default function DevelopPanel({
           </button>
         </div>
         <div className="ac-hist">
-          <Histogram image={processed} />
+          <Histogram image={processed} dragging={edit !== base} />
           <button
             title={tr('显示阴影剪切 · 蓝色')}
             aria-label={tr('阴影剪切警告')}

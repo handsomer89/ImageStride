@@ -46,7 +46,7 @@ export function interactivePreview(stable: LinearSurface, draftEdge: number, edg
     accelerated = false
   }
   function canPresent(input: LinearSurface, edit: Edit) {
-    return input === stable && accelerated && edge > 2048 && !stable.transfer &&
+    return input === stable && accelerated && edge > 2048 &&
       (pointwise({ edit }) || recoveredOnly(edit))
   }
   return { select, record, finish, reset, canPresent }

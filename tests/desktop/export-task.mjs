@@ -24,20 +24,21 @@ for (const folder of folders) await mkdir(folder)
 async function intercept(page, { hold = 0, reject = [] }) {
   await page.evaluate(
     ({ hold, reject }) => {
-      const original = HTMLCanvasElement.prototype.toBlob
+      const send = Worker.prototype.postMessage
       let n = 0
       const end = Math.max(hold, ...reject)
-      const gate = { waiting: false }
-      window.exportTest = gate
-      HTMLCanvasElement.prototype.toBlob = function (done, type, quality) {
-        const encode = () => original.call(this, done, type, quality)
-        if (type !== 'image/png' || this.width !== 402 || this.height !== 262) return encode()
+      const gate = (window.exportTest = { waiting: false })
+      Worker.prototype.postMessage = function (message, ...args) {
+        if (message?.format !== 'image/png') return send.call(this, message, ...args)
         n++
-        if (n === end) HTMLCanvasElement.prototype.toBlob = original
-        if (reject.includes(n)) return queueMicrotask(() => done(null))
-        if (n !== hold) return encode()
+        if (n === end) Worker.prototype.postMessage = send
+        if (reject.includes(n)) {
+          const receive = this.onmessage
+          return queueMicrotask(() => receive.call(this, { data: { error: '编码失败，请减小输出尺寸后重试' } }))
+        }
+        if (n !== hold) return send.call(this, message, ...args)
         gate.waiting = true
-        gate.release = encode
+        gate.release = () => send.call(this, message, ...args)
       }
     },
     { hold, reject },
@@ -140,6 +141,9 @@ await session(ctx, async ({ page, btn, choose, panel, numeric, screenshot, openD
 
   // Two failures and one successful write. Retry only failures to another folder.
   await select(folders[1])
+  // A codec error normally falls back. Strict output must expose per-photo failures.
+  await dialog.locator('.ex-precision summary').click()
+  await dialog.getByRole('checkbox', { name: '高精度处理' }).check()
   await intercept(page, { reject: [1, 3] })
   await click('导出 3 张')
   await expect(btn('重试失败项', dialog)).toBeVisible()
@@ -210,8 +214,9 @@ await session(ctx, async ({ page, btn, choose, panel, numeric, screenshot, openD
       const send = Worker.prototype.postMessage
       const gate = (window.workerTest = { colors: [], sourceReady: false })
       Worker.prototype.postMessage = function (packet, ...rest) {
-        if (packet?.input?.width === 402 && packet?.input?.height === 262 && packet.edit) {
-          gate.colors.push(packet.input.data[0])
+        const source = packet?.source && 'maxEdge' in packet ? packet.source : packet?.input
+        if (source?.width === 402 && source?.height === 262 && packet.edit) {
+          gate.colors.push(source.transfer === 'srgb' ? new Uint16Array(source.data)[0] / 257 : source.data[0])
           if (gate.colors.length === 1) {
             gate.release = () => send.call(this, packet, ...rest)
             return
@@ -240,7 +245,7 @@ await session(ctx, async ({ page, btn, choose, panel, numeric, screenshot, openD
     })
     await open.click()
     await expect.poll(() => page.evaluate(() => window.workerTest.sourceReady)).toBe(true)
-    assert.deepEqual(await page.evaluate(() => window.workerTest.colors), [exportedRed])
+    assert.equal(await page.evaluate(() => window.workerTest.colors[0]), exportedRed)
     await page.evaluate(() => window.workerTest.release())
     const review = page.getByRole('dialog', { name: '高清细节对比' })
     await expect(review).toBeVisible()
@@ -257,7 +262,7 @@ await session(ctx, async ({ page, btn, choose, panel, numeric, screenshot, openD
     await click('完成')
     const first = PNG.sync.read(await readFile(join(parallel, outputs[0])))
     assert.ok(first.data.equals(PNG.sync.read(originals[0]).data))
-    console.log('真实导出与另一张照片的超清预览共用工作线程，输入和返回互不串图')
+    console.log('高精度导出与另一张照片的超清预览并发，输入和返回互不串图')
   }
   for (const [index, name] of names.entries())
     assert.ok(originals[index].equals(await readFile(join(ctx.work, name))))

@@ -1,11 +1,11 @@
-import type { Photo } from '../../core/model'
+import type { exportResidentRevision, revisionOf } from '../../engine/precision/input'
 import type { DesktopBridge } from '../../platform/desktop'
-import { usesLinearInput, type OutputEncoder, type OutputRequest } from './encodeOutput.ts'
+import { usesPrecisionInput, type OutputEncoder, type OutputRequest } from './encodeOutput.ts'
 
 type Request = OutputRequest & { name: string }
-type RawCache = Pick<DesktopBridge, 'cachedExportRaws'> & {
-  resident: (photo: Photo) => string | undefined
-  revision: (photo: Photo, signal: AbortSignal) => Promise<string>
+type SourceCache = Pick<DesktopBridge, 'cachedExportRaws'> & {
+  resident: typeof exportResidentRevision
+  revision: typeof revisionOf
 }
 
 // Exclusive writes can turn A.jpg into A_2.jpg if A.jpg already exists.
@@ -34,38 +34,41 @@ function prioritize<T extends Request>(batch: T[], hits: Set<string>, desktop: b
 // Hints never pin a frame, start a decode or replace the checks on the actual
 // read. In the browser only the single output proof can move ahead.
 export async function* exportQueue<T extends Request>(
-  batch: T[], encoder: OutputEncoder, signal: AbortSignal, raw?: RawCache,
+  batch: T[], encoder: OutputEncoder, signal: AbortSignal, cache?: SourceCache,
 ) {
   const trial = encoder.beginBatch(batch)
   const hits = new Set<string>()
   const checked = batch.length > 1 && trial && await encoder.checkRevision(trial.pending.photo, signal).catch(() => false)
   if (checked && !trial.failed) hits.add(trial.pending.photo.id)
 
-  // Release an exact encoded proof to the writer before waiting for RAW
+  // Release an exact encoded proof to the writer before waiting for source
   // metadata. A conflicting name must stay in the ordinary stable queue.
-  const first = raw && checked && trial.exact && !trial.failed &&
+  const first = cache && checked && trial.exact && !trial.failed &&
     prioritize(batch, hits, true)[0] === trial.pending ? trial.pending : undefined
   const rest = first ? batch.filter(item => item !== first) : batch
   async function rank(signal: AbortSignal) {
-    if (rest.length < 2 || !raw) return prioritize(rest, hits, !!raw)
-    const standard = []
+    if (rest.length < 2 || !cache) return prioritize(rest, hits, !!cache)
+    const standardRaws = []
     for (const request of rest) {
       if (signal.aborted) return rest
       const { photo } = request
-      // An unresolved delivery preset can change the RAW decode and route.
-      // An exact failed trial also consumes no RAW. Keep its original position.
-      if (!photo.raw || request.look || (checked && trial?.pending === request)) continue
-      if (usesLinearInput(request)) {
-        const revision = raw.resident(photo)
-        if (revision && revision === await raw.revision(photo, signal).catch(() => undefined) &&
-            revision === raw.resident(photo)) hits.add(photo.id)
-      } else {
+      // A delivery preset can change the input. A verified trial needs no
+      // source, even if it already failed the requested JPEG limit.
+      if (request.look || (checked && trial?.pending === request)) continue
+      // Checking effects can unpack a LUT. Only RAW has a second cache
+      // worth checking when there is no resident RGB16 source.
+      const revision = cache.resident(photo)
+      if (!revision && !photo.raw) continue
+      if (usesPrecisionInput(request)) {
+        if (revision && revision === await cache.revision(photo, signal).catch(() => undefined) &&
+            revision === cache.resident(photo)) hits.add(photo.id)
+      } else if (photo.raw) {
         const { fbdd = 0, recover = false } = photo.edit.develop ?? {}
-        standard.push({ id: photo.id, fbdd, recover })
+        standardRaws.push({ id: photo.id, fbdd, recover })
       }
     }
-    if (standard.length && !signal.aborted && raw.cachedExportRaws) {
-      const cached = await raw.cachedExportRaws(standard).catch(() => [])
+    if (standardRaws.length && !signal.aborted && cache.cachedExportRaws) {
+      const cached = await cache.cachedExportRaws(standardRaws).catch(() => [])
       for (const id of cached) hits.add(id)
     }
     return prioritize(rest, hits, true)

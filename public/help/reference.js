@@ -169,7 +169,7 @@ window.ImageStrideHelp.push(
       <h3>输出格式和质量</h3>
       <ul>
         <li><strong>JPEG。</strong> 适合一般分享。图片质量范围 1%–100%，初始为 95%。质量越高通常体积越大。开启「限制文件大小」后，此数值改为质量上限。</li>
-        <li><strong>PNG。</strong> 无损保存本次渲染像素，保留透明度。选中照片中只要有一张含透明区域或使用透明背景，整批会切到 PNG，JPEG 和大小限制停用。想让其他照片保持 JPEG，请拆成两批。</li>
+        <li><strong>PNG。</strong> 无损保存本次渲染像素，保留透明度。选中照片中只要有一张使用透明背景或保留旧项目的透明区域，整批会切到 PNG，JPEG 和大小限制停用。想让其他照片保持 JPEG，请拆成两批。</li>
       </ul>
       <p>普通导出为 8 位。想保留细微色阶，请看<a href="#precision-export">16 位 PNG 和 TIFF</a>。导出不保留完整 EXIF，也不提供 ICC 软打样，请保管好原片。</p>
       <h3>输出尺寸</h3>
@@ -201,31 +201,31 @@ window.ImageStrideHelp.push(
       </ol>
       <h3 id="precision-export">自动选择精度与高级输出 · 16 位 PNG、TIFF</h3>
       <ol>
-        <li><strong>日常使用。</strong> 新导入的兼容 RAW 和 16 位 RGB PNG 默认在工作区和导出时优先使用高精度。旧照片沿用原处理方式。按 <kbd>Ctrl+E</kbd>，选「原尺寸」或「限制长边」。直接选 PNG 可获得 16 位无损成片，JPEG 为 8 位有损。二者都可能因编辑或资源限制切换为普通导出。</li>
+        <li><strong>日常使用。</strong> 新导入的 RAW、JPEG、PNG 等兼容照片默认在工作区和导出时优先使用高精度。旧照片沿用原处理方式。按 <kbd>Ctrl+E</kbd>，选「原尺寸」或「限制长边」。直接选 PNG 可获得 16 位无损成片，JPEG 为 8 位有损。二者都可能因编辑或资源限制切换为普通导出。</li>
         <li><strong>必须高精度时。</strong> 展开「高级输出」，勾选「高精度处理 · 不允许回退」。此时还可选 16 位无压缩 TIFF。遇到不兼容的照片、效果或资源限制时，该张会报错并停止。要保留效果继续导出，可取消勾选。导出方案会记住这项要求。</li>
         <li><strong>核对结果。</strong> 点「预览本张」或「试算本张」，再点「放大检查」。左侧显示实际处理方式和文件位深。自动切到普通导出时会说明原因，成片为 8 位。完成后选中清单里的文件复查，桌面端可点「精度回退」筛选。</li>
       </ol>
-      <p>三种高精度输出都嵌入 sRGB ICC。自动回退的 JPEG 也嵌入该配置文件，文件大小限制包含这些字节。TIFF 仅供输出。工作区显示和切换方法见<a href="#precision-preview">画布精度</a>及<a href="#precision-settings">高级设置</a>。</p>
+      <p>三种高精度输出都嵌入 sRGB ICC。自动回退的 JPEG 也嵌入该配置文件，文件大小限制包含这些字节。TIFF 仅供输出。工作区处理规则见<a href="#precision-preview">画布精度</a>及<a href="#precision-settings">图像处理精度</a>。</p>
       <h3 id="precision-limits">WebGPU、CPU 和普通处理分别适合哪些照片</h3>
-      <p>原片可用三通道相机 RAW，或静态、非交错、无透明通道和 EXIF 的 16 位 RGB PNG。PNG 无标记时按 sRGB 处理，支持标准 sRGB 标记和本软件写出的 ICC。其他 ICC、广色域、HDR 标记、8 位照片和示例图请用普通处理。</p>
+      <p>相机 RAW 解码为线性 RGB16。JPEG、PNG、WebP 等解码为 sRGB 后共用同一高精度工作区。8 位原片的色阶不会凭空增加。作为底片导入时，透明区域自动铺白，水印与图层可以保留透明度。静态、非交错且不带 EXIF 的 16 位 RGB 或 RGBA PNG 可保留 16 位输入，支持无标记 sRGB、标准 sRGB 标记与本软件写出的 ICC。其他 16 位色彩配置、广色域或 HDR 标记可能触发普通处理。</p>
       <p>线性 RAW 不自动提亮。需要保留白纱或花瓣层次时，先试<a href="#raw">高光保护</a>，再调整曝光。普通处理与高精度处理的亮度可能不同，切换后请重新预览。</p>
       <ul>
-        <li><strong>WebGPU。</strong> 显卡、资源和所有编辑均适用时，使用 16F 纹理加精度补偿。RAW 基础调色可直接更新工作图预览，只开启高光保护时也可以使用。导出仍从原片计算。内存紧张时可暂用高精度 CPU，余量稳定后会在后续操作中尝试恢复硬件加速，无需更改设置。支持旋转、翻转、裁剪、缩小、曝光、白平衡、曲线、Cube 滤镜及径向、线性和亮度范围局部调色。羽化为 0 时转 CPU。</li>
+        <li><strong>WebGPU。</strong> 显卡、资源和所有编辑均适用时，使用 16F 纹理加精度补偿。基础调色可直接更新工作图预览，只开启高光保护时也可以使用。导出仍从原片计算。内存紧张时可暂用高精度 CPU，余量稳定后会在后续操作中尝试恢复硬件加速，无需更改设置。支持旋转、翻转、裁剪、缩小、曝光、白平衡、曲线、Cube 滤镜及径向、线性和亮度范围局部调色。羽化为 0 时转 CPU。</li>
         <li><strong>CPU FP32。</strong> WebGPU 不可用或中断时仍可高精度计算。RAW 影调、基础锐化与颗粒、混色、蒙版笔刷、智能选区调色、五官和脸型调整、身体塑形、手动液化与后调色可由 CPU 处理。人像形变沿用已定位的关键点。不透明原背景可保留液化保护和冻结区域。</li>
-        <li><strong>降噪、修饰和景深。</strong> 在「调色 → 细节 · 降噪」选择经典、AI 或混合。经典亮度和颜色降噪、锐化、美肤、肤色、衣物、发丝、补光、景深、背景模糊、污点修复和仿制都能保留底图精度。点「100% 对比」检查细纹，或点「原片检查」核对调整后的原尺寸画面。</li>
+        <li><strong>降噪、修饰和景深。</strong> 在「调色 → 细节 · 降噪」选择经典、AI 或混合。经典亮度和颜色降噪、锐化、美肤、肤色、衣物、发丝、补光、景深、背景模糊、污点修复和仿制都能保留底图精度。点「100% 对比」检查细纹，或点「100%」核对调整后的原尺寸画面。</li>
         <li><strong>局部素材。</strong> 图层、换入的背景照片和保存的模型修饰图仍用 8 位素材。即使输出 16 位，也无法增加这些素材自身的色阶。它们与高精度底图混合，未覆盖处保留底图精度。悬停照片尺寸或看导出预览中的「含 8 位局部素材或修饰图」。</li>
-        <li><strong>普通处理。</strong> 透明输出、放大或资源不够时自动保留效果并提示。透明照片使用普通 PNG。AI 降噪限长边 12000 像素且不超过 6400 万像素，更大的 RAW 可选经典降噪。缺少模型时按原入口提示确认下载，或在「设置 → 高级设置 → 模型与算法」中查看。</li>
+        <li><strong>普通处理。</strong> 透明输出、放大或资源不够时自动保留效果并提示。透明背景或旧版透明照片使用普通 PNG。AI 降噪限长边 12000 像素且不超过 6400 万像素，更大的 RAW 可选经典降噪。缺少模型时按原入口提示确认下载，或在「设置 → 高级设置 → 模型与算法」中查看。</li>
       </ul>
       <p>每张原文件最多 512 MiB，单边最多 65535 像素。RGB16 原图缓冲上限为 576 MiB，按宽 × 高 × 6 字节计算。输出、解码和暂存另占内存。裁剪或缩小仍需读取完整原片，实际可用尺寸还取决于解码器和剩余内存。内存紧张时先关闭占用较大的程序。</p>
       <div lang="en">
         <h3 id="precision-english">Automatic precision · RAW, 16-bit PNG, TIFF and WebGPU</h3>
         <ol>
-          <li><strong>Start with a new import.</strong> Compatible RAW and 16-bit RGB PNG files use high precision automatically. Existing photos keep their previous processing. To switch it off, open Settings → Advanced settings → Advanced · Image precision and clear Automatic precision. In a browser, skip Advanced settings.</li>
-          <li><strong>Check the canvas.</strong> Hover over the photo dimensions to see High precision · CPU or WebGPU. Basic RAW adjustments can use the full working preview on a fast GPU, including when Protect highlights is the only RAW development setting. This keeps export precision unchanged. More demanding edits may temporarily use a smaller preview. Inspect Original renders at full size when resources allow. The canvas and landmark previews use 8-bit images. Linear RAW skips automatic brightening. Try Develop → RAW tone → Protect highlights before adjusting exposure.</li>
+          <li><strong>Start with a new import.</strong> RAW, JPEG, PNG and other supported photos share an RGB16 workspace. An 8-bit input retains its original range of codes. Base photos use a white background for transparency. Watermarks and image layers keep their alpha. Older photos without precision metadata retain their original rendering.</li>
+          <li><strong>Check the canvas.</strong> Hover over the photo dimensions to see High precision · CPU or WebGPU. Basic adjustments can use the full working preview on a fast GPU, including when Protect highlights is the only RAW development setting. This keeps export precision unchanged. More demanding edits may temporarily use a smaller preview. Zoom to 100% to see actual pixels. Full detail loads automatically when resources allow. The canvas and landmark previews use 8-bit images. Linear RAW skips automatic brightening. Try Develop → RAW tone → Protect highlights before adjusting exposure.</li>
           <li><strong>Export.</strong> Press <kbd>Ctrl+E</kbd> and choose Original size or Limit long edge. High precision produces 16-bit PNG or 8-bit JPEG with an sRGB ICC profile. For uncompressed 16-bit TIFF or a strict requirement, select Advanced output → High-precision processing · No fallback. Incompatible photos stop with an error.</li>
           <li><strong>Verify.</strong> Select Preview photo or Estimate photo, then Zoom in. Check the backend and bit depth. Automatic mode uses standard 8-bit export for transparency, upscaling or insufficient resources. Check Precision fallback in the desktop export list.</li>
         </ol>
-        <p><strong>Switching photos.</strong> When memory permits, ImageStride keeps the decoded RAW preview even if you leave while an effect is updating. You can reuse cached AI denoising when adjusting exposure, contrast or shadows. Automatic high-resolution previews keep a full-size denoised image only for the current RAW. Changing Protect highlights or choosing Strong · on decode under RAW denoise requires a fresh decode unless that combination is already cached.</p>
+        <p><strong>Switching photos.</strong> When memory permits, ImageStride keeps the decoded preview even if you leave while an effect is updating. You can reuse cached AI denoising when adjusting exposure, contrast or shadows. Automatic high-resolution previews keep a full-size denoised image only for the current photo. Changing Protect highlights or choosing Strong · on decode under RAW denoise requires a fresh decode unless that combination is already cached.</p>
         <p><strong>Noise reduction.</strong> In Develop, open Detail · Denoise. Classic luminance and color filters work on floating-point samples. NAFNet and DRUNet receive normalized floating-point RGB from the high-depth source. Use 100% view to check fine textures. AI denoise supports up to 64 million pixels and 12,000 pixels per side. For larger files choose Classic. Open Settings → Advanced settings → Models &amp; Algorithms to manage downloads.</p>
         <p><strong>History and retries.</strong> Choosing an earlier step cancels any AI Denoise pass it no longer needs. If processing times out, the high-precision workspace keeps the last completed image. If no image is ready yet, it shows your other edits and a message about the missing denoise pass. Click Retry to run AI Denoise again using the decoded image.</p>
         <p><strong>Portraits.</strong> If Group Enhancement fails, use the basic detection results or click Retry Group Enhancement. For saved landmarks, use Detect again. Failed detection keeps your previous landmarks and individual edits. Natural Skin removes blemishes, evens skin tone and smooths skin for the selected person or everyone. You can undo all three in one step. If an AI step fails, it keeps its previous settings. Basic smoothing and tone adjustments still apply. Follow the tip, then click Natural Skin again.</p>
@@ -385,9 +385,9 @@ window.ImageStrideHelp.push(
       <h3>导出和交付</h3>
       <dl>
         <dt>为什么 JPEG 变灰、放大选不了？</dt>
-        <dd>先检查透明图、透明背景和临时预设，必要时分批。放大需检查最终裁剪尺寸以及所选模型。<a href="#export">查看格式和尺寸限制</a>。</dd>
+        <dd>先检查透明背景、旧版透明照片和临时预设，必要时分批。放大需检查最终裁剪尺寸以及所选模型。<a href="#export">查看格式和尺寸限制</a>。</dd>
         <dt>预览清楚，导出不一样。</dt>
-        <dd>核对输出长边、放大方式、JPEG 质量限制和临时预设。重新点「预览本张」或「试算本张」后再「放大检查」。画布和原片检查都不包含最终压缩。另请核对预览中的位深和<a href="#precision-limits">精度回退原因</a>，以及「预设提示」中跳过的步骤。</dd>
+        <dd>核对输出长边、放大方式、JPEG 质量限制和临时预设。重新点「预览本张」或「试算本张」后再「放大检查」。编辑画布不包含最终压缩。另请核对预览中的位深和<a href="#precision-limits">精度回退原因</a>，以及「预设提示」中跳过的步骤。</dd>
         <dt>部分文件失败，要重导整批吗？</dt>
         <dd>按 Ctrl+S 找到当前任务，点「失败」查原因。修复目录权限、找回原片或调整剩余项后点「重试失败项」。临时预设要换款时另开批次。<a href="#batch">查看任务处理</a>。</dd>
       </dl>

@@ -1,6 +1,4 @@
 import type { Edit } from '../core/model'
-import { reduceDisplay } from './precision/geometry'
-import { displayCanvas } from './precision/display'
 import { renderPixels, renderShape, setHardware } from './pipeline'
 import { gpuInfo, gpuPortrait, releasePortrait } from './gpu'
 import { decodePixels, regionReader, type EncodedSource, type RegionSource } from './sourcePixels'
@@ -31,7 +29,6 @@ self.onmessage = async ({
     backgroundPng?: Blob
     preview: boolean
     automatic?: boolean
-    fitEdge?: number
   }
 }) => {
   try {
@@ -82,9 +79,6 @@ self.onmessage = async ({
     const accelerated = device && device.frames > frames
     if ('close' in image) {
       self.postMessage({ image, accelerated, portrait: true }, { transfer: [image] })
-    } else if (data.fitEdge) {
-      const bitmap = displayCanvas(reduceDisplay(image, data.fitEdge)).transferToImageBitmap()
-      self.postMessage({ image: bitmap, accelerated }, { transfer: [bitmap] })
     } else if (data.automatic || data.draft) {
       // Chromium can still deserialize a whole ImageData on the UI thread
       // even with its buffer in the transfer list. Hand over a drawable.

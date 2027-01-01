@@ -177,7 +177,7 @@ export type Photo = {
   sample?: number
   raw?: boolean
   /** Import provenance. Absent on older photos, which keep their original rendering. */
-  precisionSource?: 'raw' | 'png16'
+  precisionSource?: 'raw' | 'srgb' | 'png16'
   camera?: CameraInfo
   copyOf?: string
   /** Original basename for virtual copies, independent of the editable catalog name. */

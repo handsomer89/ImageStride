@@ -5,7 +5,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { makeDng } from '../fixtures/dng.mjs'
 import { importLooks, noiseLook, rawLook } from '../fixtures/portrait-look.mjs'
-import { expect, offlineHub, session, useOrdinaryRaw, workspace } from './session.mjs'
+import { expect, offlineHub, session, reopenLegacyFixture, workspace } from './session.mjs'
 import { findPresets, hoverUnchanged, inspectPreset } from './preset-steps.mjs'
 
 const ctx = await workspace('preset-preview', ['face', 'segment'])
@@ -205,9 +205,6 @@ async function pauseDecode(page) {
 
 await session(ctx, async ({ app, page, btn, panel, choose, digest, screenshot, canvas }) => {
   await offlineHub(app)
-  // pauseDecode intercepts the ordinary bitmap path. A high-precision
-  // workspace goes straight to RGB16 and never creates that bitmap.
-  await useOrdinaryRaw(page)
   const names = ['解码失败.dng', '关闭列表.dng', '切换照片.dng', '快速换款.dng', '主动取消.dng', '窄窗切栏.dng']
   const paths = names.map((name) => join(ctx.work, name))
   for (const path of paths) await writeFile(path, makeDng(6))
@@ -218,6 +215,7 @@ await session(ctx, async ({ app, page, btn, panel, choose, digest, screenshot, c
   // The first thumbnail can be ready while other imports still decode
   // same-size bitmaps. Never inject a recipe failure into an import.
   await expect(btn('停止后续导入')).toBeHidden()
+  await reopenLegacyFixture(page)
   for (const name of names) await expect(btn(name, page.locator('.fs-root'))).toBeVisible()
   await expect(page.locator('.stage-progress')).toBeHidden()
   await panel('预设')

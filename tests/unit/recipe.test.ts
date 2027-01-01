@@ -264,6 +264,20 @@ test('大幅相机的近景人脸保留归一化修饰范围，祛瑕最长 1280
   assert.ok(a.w > 0.62 && a.w < 0.64)
 })
 
+test('读取方向校正后的原片尺寸与图库不符时关闭位图并拒绝拉伸', async () => {
+  let closed = 0
+  const { sourceBitmap } = load<typeof import('../../src/engine/sourcePixels.ts')>(
+    'engine/sourcePixels', {}, {
+      createImageBitmap: async () => ({ width: 6040, height: 4032, close: () => closed++ }),
+    },
+  )
+  const file = new Blob()
+  await assert.rejects(sourceBitmap(file, 4032, 6040), /原片尺寸已变化/)
+  const valid = await sourceBitmap(file, 6040, 4032)
+  assert.equal(closed, 1)
+  valid.close()
+})
+
 test('原片裁脸沿用创建该预览时的 RAW 解码、方向与镜像，不持有过期请求信号', async () => {
   const reads: unknown[][] = []
   const file = new Blob(['decoded frame'])
@@ -275,7 +289,6 @@ test('原片裁脸沿用创建该预览时的 RAW 解码、方向与镜像，不
     'engine/render',
     {
       './pipeline': {},
-      './byteResident': { readByte: async () => undefined, beginByte: async () => undefined, byteCandidate: () => false, currentByteRevision: () => undefined, noteBytePreview: () => {} },
       './precision/input': { revisionOf: async () => '' },
       './detail': {},
       './develop/neural': {},

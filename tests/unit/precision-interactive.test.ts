@@ -56,7 +56,7 @@ test('稳定 RAW 草稿只在原工作图上直接显示，保护标记与解码
     const p = interactivePreview(source, 640, 3072)
     p.record(source, true)
     assert(!p.canPresent(source, edit))
-    if (source.transfer) assert(!p.canPresent(source, blank()))
+    if (source.transfer) assert(p.canPresent(source, blank()))
   }
   policy.reset()
   assert(!policy.canPresent(protectedRaw, edit))

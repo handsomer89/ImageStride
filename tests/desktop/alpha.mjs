@@ -70,24 +70,35 @@ function same(image, expected) {
   assert.deepEqual([image.width, image.height], [expected.width, expected.height])
   assert.ok(image.data.equals(expected.data), 'RGBA 像素发生变化')
 }
+// Base images lose alpha once, when decoded, while the two watermarks
+// below still blend using their original alpha channels.
+function flatten(image) {
+  const out = Buffer.from(image.data)
+  for (let i = 0; i < out.length; i += 4) {
+    const a = out[i + 3]
+    for (let c = i; c < i + 3; c++) out[c] = Math.round(out[c] * a / 255 + 255 - a)
+    out[i + 3] = 255
+  }
+  return { ...image, data: out }
+}
 function coverage(target) {
   return target.evaluate((canvas) => {
     const row = canvas.getContext('2d').getImageData(0, 48, 128, 1).data
-    return [5, 32, 64, 119].map((x) => row[4 * x + 3])
+    return [5, 32, 64, 119].map((x) => row[4 * x + 2])
   })
 }
-async function open({ page, btn }, alpha) {
+async function open({ page, btn }, png) {
   await page.locator('.export-action').click()
   const dialog = page.getByRole('dialog', { name: '导出照片' })
   await expect(dialog).toBeVisible()
-  await expect(btn(alpha ? 'PNG' : 'JPEG', dialog)).toHaveAttribute('aria-pressed', 'true')
-  if (alpha) await expect(btn('JPEG', dialog)).toBeDisabled()
-  else await expect(btn('JPEG', dialog)).toBeEnabled()
+  await expect(btn('JPEG', dialog)).toBeEnabled()
+  if (png) await btn('PNG', dialog).click()
+  await expect(btn(png ? 'PNG' : 'JPEG', dialog)).toHaveAttribute('aria-pressed', 'true')
   return dialog
 }
-async function exportSelected(opts, count, alpha) {
+async function exportSelected(opts, count, png) {
   const { btn, choose } = opts
-  const dialog = await open(opts, alpha)
+  const dialog = await open(opts, png)
   await choose([output])
   await btn('选择文件夹', dialog).click()
   await btn('导出 ' + count + ' 张', dialog).click()
@@ -101,20 +112,21 @@ await session(ctx, async (opts) => {
   await page.keyboard.press('Control+o')
   for (const name of files) await expect(btn(name)).toBeVisible()
   await btn('bands.png').click()
-  await expect.poll(() => coverage(canvas)).toEqual([255, 128, 0, 64])
+  await expect.poll(() => coverage(canvas)).toEqual([255, 127, 255, 191])
   const photos = await catalog(page)
   for (const name of files) {
-    const alpha = name !== 'opaque.png'
-    assert.equal(photos[name].transparent, alpha, name)
-    assert.ok(photos[name].thumb.startsWith('data:image/' + (alpha ? 'png' : 'jpeg') + ';base64,'))
+    assert.equal(photos[name].transparent, false, name)
+    assert.ok(photos[name].thumb.startsWith('data:image/jpeg;base64,'))
   }
-  same(PNG.sync.read(Buffer.from(photos['bands.png'].thumb.split(',')[1], 'base64')), bands)
   const dialog = await open(opts, true)
-  await expect.poll(() => coverage(dialog.locator('.ex-image canvas'))).toEqual([255, 128, 0, 64])
+  await expect.poll(() => coverage(dialog.locator('.ex-image canvas'))).toEqual([255, 127, 255, 191])
+  await btn('预览本张', dialog).click()
+  await expect(dialog.locator('.ex-png-thumbnail')).toBeVisible()
+  await expect.poll(() => coverage(dialog.locator('.ex-png-thumbnail'))).toEqual([255, 127, 255, 191])
   await screenshot('alpha-export')
   await btn('取消', dialog).click()
 
-  // The active photo stays opaque. Another selected photo still forces lossless PNG.
+  // JPEG remains available even in a mixed selection.
   await btn('opaque.png').click()
   await exportSelected(opts, 1, false)
   const jpg = await readFile(join(output, jpeg))
@@ -123,7 +135,8 @@ await session(ctx, async (opts) => {
   await exportSelected(opts, files.length, true)
   for (const name of files) {
     const image = PNG.sync.read(await readFile(join(output, exported(name))))
-    same(image, PNG.sync.read(inputs[name]))
+    assert.equal(image.depth, 16)
+    same(image, flatten(PNG.sync.read(inputs[name])))
   }
 
   // Reimport actual exports, then add two translucent image layers to a virtual copy.
@@ -145,14 +158,14 @@ await session(ctx, async (opts) => {
       buffer,
     })
     await expect(layers.locator('.cr-item')).toHaveCount(i)
-    await expect.poll(() => coverage(canvas)).toEqual([255, 128, i === 1 ? 128 : 192, 64])
+    await expect.poll(() => coverage(canvas)).toEqual([255, 127, i === 1 ? 127 : 63, 191])
   }
   await layers.getByTitle('隐藏图层').first().click()
-  await expect.poll(() => coverage(canvas)).toEqual([255, 128, 128, 64])
+  await expect.poll(() => coverage(canvas)).toEqual([255, 127, 127, 191])
   await opts.panel('调色')
   const saved = await catalog(page)
-  assert.equal(saved[original].transparent, true)
-  assert.equal(saved[copy].transparent, true)
+  assert.equal(saved[original].transparent, false)
+  assert.equal(saved[copy].transparent, false)
   assert.equal(saved[copy].layers, 2)
   assert.equal(saved[jpeg].transparent, false)
 })
@@ -160,33 +173,38 @@ await session(ctx, async (opts) => {
 await session(ctx, async (opts) => {
   const { page, canvas, btn, savePng } = opts
   await expect(page.locator('.isv-meta')).toContainText(copy)
-  async function preview(alpha) {
-    const expected = [255, 128, alpha, 64]
+  async function preview(centerBlue) {
+    const expected = [255, 127, centerBlue, 191]
     await expect.poll(() => coverage(canvas)).toEqual(expected)
-    await expect.poll(() => coverage(btn(copy).locator('canvas'))).toEqual(expected)
+    // The catalog uses a 340px JPEG. The layer center must still match
+    // exactly. Base primaries may move two codes through JPEG compression.
+    await expect.poll(async () => {
+      const codes = await coverage(btn(copy).locator('canvas'))
+      return codes.every((code, i) => Math.abs(code - expected[i]) <= (i === 2 ? 0 : 2))
+    }).toBe(true)
   }
-  await preview(128)
+  await preview(127)
   await opts.panel('图层')
   await page.locator('.cr-layers').getByTitle('显示图层').click()
-  await preview(192)
+  await preview(63)
   await page.keyboard.press('Control+z')
-  await preview(128)
+  await preview(127)
   await page.keyboard.press('Control+y')
-  await preview(192)
+  await preview(63)
   await opts.panel('调色')
+  await expect(canvas).toHaveAttribute('data-color-fit', 'true')
   const shown = await canvas.evaluate((c) => c.toDataURL('image/png').split(',')[1])
   const layered = await savePng(output, 'layered')
   same(layered, PNG.sync.read(Buffer.from(shown, 'base64')))
-  assert.equal(layered.data[4 * (48 * 128 + 64) + 3], 192)
-  assert.equal(layered.data[4 * (48 * 128 + 32) + 3], 128)
-  assert.equal(layered.data[4 * (5 * 128 + 64) + 3], 0)
+  assert.equal(layered.data[4 * (48 * 128 + 64) + 2], 63)
+  assert.ok(layered.data.every((code, i) => i % 4 !== 3 || code === 255))
   await btn(original).click()
-  await expect.poll(() => coverage(canvas)).toEqual([255, 128, 0, 64])
+  await expect.poll(() => coverage(canvas)).toEqual([255, 127, 255, 191])
   const dialog = await open(opts, true)
   await btn('取消', dialog).click()
-  same(await savePng(output, 'reopened'), bands)
+  same(await savePng(output, 'reopened'), flatten(bands))
   await btn(jpeg).click()
   await btn('取消', await open(opts, false)).click()
   for (const name of files) assert.ok((await readFile(join(ctx.work, name))).equals(inputs[name]))
 })
-console.log('透明 PNG、逐像素检查、混合导出、JPEG、缩略图、叠加图层、虚拟副本与重开验证通过')
+console.log('PNG 白底合成、逐像素检查、混合导出、JPEG、缩略图、叠加图层、虚拟副本与重开验证通过')

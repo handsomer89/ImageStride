@@ -6,11 +6,11 @@ import { exportQueue } from './exportQueue'
 import { exportReadAhead } from './readAhead'
 import { monitor } from '../../app/previewMonitor'
 import type { PrecisionBackend } from '../../engine/precision/pipeline'
-import { precisionRoute } from '../../engine/precision/policy'
+import { precisionPhoto } from '../../engine/precision/policy'
 import { presetTitle } from '../presets/display'
 import { recipeWarnings } from '../presets/feedback'
 import { tr } from '../../i18n/index'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronLeft, ChevronRight, Download, FolderOpen, TriangleAlert, X } from 'lucide-react'
 import { Zip, ZipPassThrough } from 'fflate'
@@ -38,7 +38,7 @@ import {
   type OutputRequest,
 } from './encodeOutput'
 import { fileSize, readLimit } from './jpegLimit'
-import JpegLimitControls, { EncodedThumbnail, type LimitInput } from './JpegLimitControls'
+import JpegLimitControls, { type LimitInput } from './JpegLimitControls'
 import OutputProof from './OutputProof'
 import ModelCenter, { useModels } from '../models/ModelCenter'
 import { desktop } from '../../platform/desktop'
@@ -72,7 +72,8 @@ type Props = {
   presets: Preset[]
   accelerated: boolean
   foreground?: boolean
-  activeId?: string
+  active?: Photo
+  activePreview?: ReactNode
   open: boolean
   projectId: string
   projectName: string
@@ -154,7 +155,8 @@ export default function ExportDialog({
   presets,
   accelerated,
   foreground = false,
-  activeId,
+  active,
+  activePreview,
   projectId,
   projectName,
   open,
@@ -240,7 +242,7 @@ export default function ExportDialog({
   useEffect(() => {
     busy.current = foreground
     ahead.current?.cancel()
-  }, [activeId, projectId, foreground])
+  }, [active?.id, projectId, foreground])
   const [index, setIndex] = useState(0)
   const transparent = items.some((item) => keepsAlpha(item, look))
   const [selectedFormat, setFormat] = useState<OutputFormat>('image/jpeg')
@@ -360,7 +362,6 @@ export default function ExportDialog({
   const intensiveHint = intensive ? '包含 AI 降噪或超清，原尺寸处理可能需要较长时间' : undefined
   const requestFor = (photo: Photo): OutputRequest => ({
     photo,
-    route: precisionRoute(photo),
     detail: settingsFor(photo),
     maxEdge,
     format,
@@ -375,7 +376,7 @@ export default function ExportDialog({
       ? proof
       : undefined
   const outcome = receipt ?? currentProof?.file
-  const automatic = !precision && sample && precisionRoute(sample) === 'auto'
+  const automatic = !precision && sample && precisionPhoto(sample)
   const fileBytes = receipt?.bytes ?? currentProof?.file?.blob.size
   const fileQuality = receipt?.quality ?? currentProof?.file?.quality
   // Only retain the id in a long-running batch. The encoder releases the proof
@@ -574,7 +575,7 @@ export default function ExportDialog({
       let single: Blob | undefined
       if (zip && batch.length >= 65535) throw new Error('照片过多，请分批导出')
       if (desktop?.prepareExport && monitor && batch.length > 1)
-        ahead.current = exportReadAhead(desktop.prepareExport, monitor, signal)
+        ahead.current = exportReadAhead(desktop.prepareExport, monitor, signal, exportResidentRevision)
       const queue = exportQueue(batch, encoder, signal, desktop ? {
         cachedExportRaws: desktop.cachedExportRaws, resident: exportResidentRevision, revision: revisionOf,
       } : undefined)
@@ -832,19 +833,18 @@ export default function ExportDialog({
                 : undefined
             }
           >
-            <Thumbnail thumb={photo.thumb} edit={thumbnail} gallery />
+            {!look && activePreview && projectId === source.projectId && active === sample
+              ? activePreview
+              : <Thumbnail key={[photo.id, look?.id, look?.protect].join('/')} thumb={photo.thumb} edit={thumbnail} gallery />}
             {currentProof?.file ? (
-              <>
-                <EncodedThumbnail file={currentProof.file} />
-                <OutputProof
-                  key={currentProof.key}
-                  file={currentProof.file}
-                  name={filename}
-                  quality={quality}
-                  look={look && presetTitle(look.preset)}
-                  disabled={preparing || !!progress || picking || done || !!receipt}
-                />
-              </>
+              <OutputProof
+                key={currentProof.key}
+                file={currentProof.file}
+                name={filename}
+                quality={quality}
+                look={look && presetTitle(look.preset)}
+                disabled={preparing || !!progress || picking || done || !!receipt}
+              />
             ) : !listing && !receipt && !done ? (
               <small className="ex-look-thumb">{tr('缩略图仅供构图与调色参考')}</small>
             ) : null}

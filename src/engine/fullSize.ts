@@ -40,12 +40,6 @@ export class FullSizeJobs {
     return true
   }
 
-  // Hand off an already completed frame to explicit inspection. It now
-  // has the same lifetime as a manually loaded frame.
-  claim(controller: AbortController) {
-    if (this.preview === controller) this.preview = undefined
-  }
-
   automatic(signal?: AbortSignal) {
     return !!signal && signal === this.preview?.signal
   }

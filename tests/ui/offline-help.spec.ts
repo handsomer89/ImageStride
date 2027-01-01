@@ -282,14 +282,14 @@ test('窄屏目录与深色阅读可用，章节不撑宽页面，打印时只�
   await expect(page.locator('#turn')).toBeHidden()
 })
 
-test('离线搜索可找到自动高清限制、原片检查、图库缓存与旧 RAW 清理步骤', async ({ page }) => {
+test('离线搜索可找到自动高清限制、实际像素、图库缓存与旧 RAW 清理步骤', async ({ page }) => {
   await page.goto(manual)
   const search = page.getByRole('combobox', { name: '搜索帮助文档' })
   for (const [term, id, content] of [
-    ['自动高清与手动原片检查', 'tools', '100% 旁的「原片检查」'],
-    ['局部细节就绪', 'tools', '650 毫秒'],
+    ['自动高清与实际像素', 'tools', '自动从原片补足细节'],
+    ['原尺寸区域就绪', 'tools', '批量导入期间也能查看当前照片的高清细节'],
     ['大图库与预览缓存', 'library', '340 像素'],
-    ['工作图还在且匹配', 'library', '先释放底片'],
+    ['工作图还在且匹配', 'library', '若完整底片已释放'],
     ['清除本机保留的旧 RAW 缓存', 'raw', '默认关闭'],
   ]) {
     await search.fill(term)

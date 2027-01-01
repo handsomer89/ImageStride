@@ -10,7 +10,7 @@ import { retouchSkin } from '../../src/engine/portrait/repair.ts'
 import { valuesFor } from '../../src/engine/portrait/settings.ts'
 import type { PortraitEdit, PortraitPatch } from '../../src/engine/portrait/types.ts'
 import { renderCpu, unsupportedEdit } from '../../src/engine/precision/cpu.ts'
-import { makeProxy, readProxy } from '../../src/engine/precision/proxy.ts'
+import { makeProxy } from '../../src/engine/precision/proxy.ts'
 import { fabric16, needsFabric, needsSkin, skin16 } from '../../src/engine/precision/retouch.ts'
 import { code, level } from '../../src/engine/precision/retouchSurface.ts'
 import type { Rgb16 } from '../../src/engine/precision/surface.ts'
@@ -249,7 +249,7 @@ test('portrait + per-layer texture + garment + liquify replays in order across F
   }
   assert.equal(unsupportedEdit(edit), undefined)
   const full = renderCpu(source, edit, 0, 27)
-  const proxy = renderCpu(readProxy(makeProxy(source, 512)), edit, 0, 1)
+  const proxy = renderCpu(makeProxy(source, 512), edit, 0, 1)
   assert.deepEqual(proxy, full)
   assert.equal(full.width, source.height)
   const crop = { x: 16 / 256, y: 45 / 352, w: 196 / 256, h: 189 / 352 }

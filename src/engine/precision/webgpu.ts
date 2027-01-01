@@ -389,6 +389,15 @@ export function createGpuSession(stablePreview?: LinearSurface, probe = false) {
     blocked ??= { reason }
     return blocked
   }
+  function releaseTiles(resource = current) {
+    if (!resource) return
+    for (const buffer of resource.buffers.values()) buffer.destroy()
+    resource.buffers.clear()
+    resource.high?.destroy()
+    resource.high = undefined
+    resource.resident = undefined
+    resource.luma = undefined
+  }
   function dispose() {
     blocked = { reason: 'device' }
     const resource = current
@@ -396,9 +405,7 @@ export function createGpuSession(stablePreview?: LinearSurface, probe = false) {
     current = undefined
     resource.released = true
     releaseDisplay(resource)
-    for (const buffer of resource.buffers.values()) buffer.destroy()
-    resource.buffers.clear()
-    resource.high?.destroy()
+    releaseTiles(resource)
     resource.device.destroy()
   }
 
@@ -522,7 +529,7 @@ export function createGpuSession(stablePreview?: LinearSurface, probe = false) {
     }
   }
   return {
-    run, dispose, prepareDisplay, displayReady: () => !!current?.present,
+    run, dispose, releaseTiles, prepareDisplay, displayReady: () => !!current?.present,
     allocated: () => busy || !!current, presenting: () => !!current?.display,
     releaseDisplay: () => { if (!busy) releaseDisplay(current) },
   }

@@ -8,7 +8,7 @@ import { blank, type Photo } from '../../src/core/model.ts'
 import { developDefaults } from '../../src/engine/develop/settings.ts'
 import { maxLinearBytes } from '../../desktop/raw/linear-limit.mjs'
 import { checkDimensions } from '../../src/engine/precision/surface.ts'
-import { precisionBudget, precisionFallbackReason, precisionRoute } from '../../src/engine/precision/policy.ts'
+import { precisionBudget, precisionFallbackReason, precisionPhoto } from '../../src/engine/precision/policy.ts'
 import { translate } from '../../src/i18n/index.ts'
 import { makeDng } from '../fixtures/dng.mjs'
 
@@ -45,13 +45,13 @@ test('RGB16 byte limit includes sensor shift optical margins and remains indepen
 })
 
 test('legacy marker, mismatched metadata and sample images never silently promote an old project', () => {
-  assert.equal(precisionRoute(raw), 'auto')
+  assert.equal(precisionPhoto(raw), true)
   for (const changes of [{ sample: 0 }, { precisionSource: undefined }, { raw: false }, { transparent: true }])
-    assert.equal(precisionRoute({ ...raw, ...changes }), 'legacy')
+    assert.equal(precisionPhoto({ ...raw, ...changes }), false)
   const reason = precisionFallbackReason(raw, Error('C:/sensitive-path'))
   assert.equal(reason, '无法读取或处理高精度原片')
   for (const label of [reason, '可用内存不足', 'PNG 色彩信息不兼容', '普通处理 · {0}', '高精度 · {0}',
-    '高级 · 图像处理精度', '超出 RGB16 576 MiB 或单边 65535 像素'])
+    '超出 RGB16 576 MiB 或单边 65535 像素'])
     assert.doesNotMatch(translate('en-US', label), /\p{Script=Han}/u)
 })
 
@@ -76,7 +76,7 @@ test('pending linear imports keep relocation checks, camera info and precision p
   catalog = openLibrary(db, config)
   const saved = catalog.load().projects[0].photos[0]
   assert.deepEqual(saved.camera, camera)
-  assert.equal(precisionRoute(saved), 'auto')
+  assert.equal(precisionPhoto(saved), true)
   await assert.rejects(catalog.captureLinearImport(id, camera))
   assert.equal(await linearRevision(catalog, id), before)
   await writeFile(path, makeDng(1, 122, 80))

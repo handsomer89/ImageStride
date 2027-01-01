@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { blank, type Photo } from '../../src/core/model'
 import { setHardware } from '../../src/engine/render'
 import { fullSize } from '../../src/engine/fullSize'
-import { hasResident, rememberRaw } from '../../src/engine/precision/input'
+import { hasResident, rememberSource } from '../../src/engine/precision/input'
 import Viewer from '../../src/features/editor/Viewer'
 
 const root = createRoot(document.body)
@@ -15,7 +15,7 @@ const otherPreview = new AbortController()
 export const holdPreview = () => fullSize.reserve(otherPreview)
 export const releasePreview = () => otherPreview.abort()
 let histogram: HTMLCanvasElement | undefined
-const onFitHistogram = (display?: HTMLCanvasElement) => { histogram = display }
+const onFitFrame = (display?: HTMLCanvasElement) => { histogram = display }
 export function statistic() {
   return histogram?.width ? [histogram.width, histogram.height,
     histogram.getContext('2d')!.getImageData(0, 0, 1, 1).data[0]] : null
@@ -45,7 +45,7 @@ export function mount(mode: 'raw' | 'cold' | 'png16' | 'png16-cold' | 'large' | 
   if (mode === 'raw' || color) {
     const data = new Uint16Array(3 * width * height)
     for (let i = 0; i < data.length; i++) data[i] = color ? Math.floor(i / 3) % 2 * 65535 : sample(i)
-    rememberRaw(photo, {
+    rememberSource(photo, {
       width, height, data: data.buffer, channels: 3, stride: 6 * width, byteOrder: 'le',
       transfer: 'linear', colorSpace: 'linear-srgb', format: 'rgb16', orientation: 1,
       blackLevel: 0, whiteLevel: 65535, variant: { decoder: 'libraw-native', version: 'fixture', fbdd: 0, recover: false },
@@ -54,7 +54,7 @@ export function mount(mode: 'raw' | 'cold' | 'png16' | 'png16-cold' | 'large' | 
     // Unified selected PNG16 is now decoded and reserved by its precision
     // workspace before Viewer mounts; a cold source remains explicit.
     const data = new Uint16Array(3 * width * height).fill(32768)
-    rememberRaw(photo, { width, height, data: data.buffer, transfer: 'srgb' }, 'cached')
+    rememberSource(photo, { width, height, data: data.buffer, transfer: 'srgb' }, 'cached')
   }
   const proxy = document.createElement('canvas')
   proxy.width = 1024
@@ -69,7 +69,7 @@ export function mount(mode: 'raw' | 'cold' | 'png16' | 'png16-cold' | 'large' | 
   original = photo
   draw = () => root.render(
     <Viewer photo={photo} width={width} height={height} original={proxy} edited={proxy} fitColorReady={color}
-      crop={photo.edit.crop} onFitHistogram={onFitHistogram} filename={photo.name} mode="single" tool="hand" showOriginal={false}
+      crop={photo.edit.crop} onFitFrame={onFitFrame} filename={photo.name} mode="single" tool="hand" showOriginal={false}
       onWarp={noop} onCrop={noop} onCancel={noop} onHeal={noop} onPickReference={noop} revision={revision} />,
   )
   draw()
@@ -96,52 +96,41 @@ export function measure(tile: HTMLCanvasElement) {
 
 // Actual selected-source and preview worker paths: the only difference
 // from Electron is the intercepted local-original and memory bridge.
-import { selectByte, canReadByte, trimByte } from '../../src/engine/byteResident'
-import { sourceFor, read, pixelsCanvas } from '../../src/engine/render'
-import { renderPixels } from '../../src/engine/pipeline'
 import { PrecisionWorkspace, WorkspaceHistory } from '../../src/engine/precision/workspace'
-let closeSelected: (() => void) | undefined
 let workspace: PrecisionWorkspace | undefined
 export async function mountUnified(kind: 'png16' | 'png8' | 'jpeg', width = 6144, height = 4000) {
-  closeSelected?.()
   workspace?.dispose()
   setHardware(false)
   const edit = blank()
   edit.softExposure = false
   edit.values.exposure = 1
-  photo = { id: 'grid', name: kind, width, height, precisionSource: kind === 'png16' ? 'png16' : undefined,
+  photo = { id: 'grid', name: kind, width, height, precisionSource: 'srgb',
     transparent: false, thumb: '', exported: false, edit }
   const selected = photo
-  closeSelected = selectByte(kind === 'png16' ? undefined : photo)
   const paint = (base: HTMLCanvasElement, edited: HTMLCanvasElement) => {
     const noop = () => {}
     root.render(<Viewer photo={selected} width={width} height={height} original={base} edited={edited}
-      fitColorReady={true} crop={null} onFitHistogram={onFitHistogram} filename={selected.name}
+      fitColorReady={true} crop={null} onFitFrame={onFitFrame} filename={selected.name}
       mode="single" tool="hand" showOriginal={false} onWarp={noop} onCrop={noop}
       onCancel={noop} onHeal={noop} onPickReference={noop} revision={revision} />)
   }
-  if (kind === 'png16') {
-    const recent = new WorkspaceHistory()
-    await new Promise<void>((resolve, reject) => {
-      workspace = new PrecisionWorkspace(selected, recent, frame => {
-        paint(frame.original, frame.processed)
-        resolve()
-      }, reject)
-      workspace.render(edit, false, false)
-    })
-  } else {
-    const base = await sourceFor(selected, 1024)
-    paint(base, pixelsCanvas(renderPixels(read(base), edit)))
-  }
+  const recent = new WorkspaceHistory()
+  await new Promise<void>((resolve, reject) => {
+    workspace = new PrecisionWorkspace(selected, recent, frame => {
+      paint(frame.original, frame.processed)
+      resolve()
+    }, reject)
+    workspace.render(edit, false, false)
+  })
 }
-export function unifiedResident() { return hasResident(photo) || canReadByte(photo) }
+export function unifiedResident() { return hasResident(photo) }
 
-import { fitColorCandidate, fitColorEdge } from '../../src/features/editor/previewQuality'
+import { fitColorCandidate, fitGrid } from '../../src/features/editor/previewQuality'
 export function unifiedDebug() {
   const c = document.querySelector<HTMLCanvasElement>('.isv-photo canvas')
-  return { color: !!c && fitColorCandidate(photo), edge: c && fitColorEdge(photo, c),
-    resident: unifiedResident(), warm: canReadByte(photo, true), focus: document.hasFocus(),
+  return { color: !!c && fitColorCandidate(photo), grid: c && fitGrid(photo, Math.max(c.width, c.height)),
+    resident: unifiedResident(), focus: document.hasFocus(),
     hidden: document.hidden, busy: fullSize.busy(), pixel: c?.getContext('2d')?.getImageData(0, 0, 1, 1).data[0] }
 }
 
-export const unifiedTrim = () => trimByte({ ramGiB: 16, availableGiB: 1.25 }, 0, false)
+export const unifiedTrim = () => workspace?.pressure({ ramGiB: 16, availableGiB: 1.25 }, 0, false)

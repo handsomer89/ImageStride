@@ -22,11 +22,11 @@ async function openFrame(photo: Photo, signal: AbortSignal) {
     signal.throwIfAborted()
     worker = new NoiseWorker()
   } catch (error) {
-    if (!(source instanceof Blob)) restore?.(source)
+    restore?.(source)
     throw error
   }
   let serial = 0
-  const failure = () => Error('RAW 降噪解码失败，请切换档位后重试。')
+  const failure = () => Error('无法读取或处理高精度原片')
   const close = () => {
     if (!restore) return worker.terminate()
     // A failed transfer still owns the original here. After transfer, keep
@@ -38,7 +38,7 @@ async function openFrame(photo: Photo, signal: AbortSignal) {
       worker.terminate()
       restore(frame)
     }
-    if (!(source instanceof Blob) && source.data.byteLength) return finish(source)
+    if (source.data.byteLength) return finish(source)
     worker.onmessage = ({ data }) => { if (data.source) finish(data.source) }
     worker.onerror = worker.onmessageerror = () => finish()
     try { worker.postMessage('release') } catch { finish() }
@@ -51,7 +51,7 @@ async function openFrame(photo: Photo, signal: AbortSignal) {
     deadline = window.setTimeout(() => reject(failure()), 300_000)
     worker.onerror = worker.onmessageerror = () => reject(failure())
     worker.onmessage = ({ data }) => data.measurement ? resolve(data.measurement) : reject(failure())
-    worker.postMessage({ source, width, height }, source instanceof Blob ? [] : [source.data])
+    worker.postMessage({ source, width, height }, [source.data])
   }).catch(error => {
     close()
     throw error

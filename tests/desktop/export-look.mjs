@@ -66,20 +66,16 @@ await session(ctx, async ({ page, btn, choose, panel, numeric, screenshot }) => 
   await expect(dialog.locator('.ex-look')).toContainText('基础调色')
   await dialog.getByRole('checkbox', { name: '限制文件大小' }).check()
   await page.evaluate(() => {
-    const encode = HTMLCanvasElement.prototype.toBlob
+    const send = Worker.prototype.postMessage
     window.exportLookProof = []
-    HTMLCanvasElement.prototype.toBlob = function (done, type, quality) {
-      if (type !== 'image/jpeg' || this.width !== 408 || this.height !== 254)
-        return encode.call(this, done, type, quality)
-      return encode.call(
-        this,
-        (blob) => {
-          window.exportLookProof.push(blob)
-          done(blob)
-        },
-        type,
-        quality,
-      )
+    Worker.prototype.postMessage = function (message, ...args) {
+      if (message?.format === 'image/jpeg')
+        this.addEventListener('message', e => window.exportLookProof.push(e.data.result), { once: true })
+      if (message?.format === 'image/png' && window.failPng) {
+        window.failPng = false
+        return queueMicrotask(() => this.onmessage({ data: { error: '高精度编码失败' } }))
+      }
+      return send.call(this, message, ...args)
     }
   })
   const trial = async () => {
@@ -121,7 +117,10 @@ await session(ctx, async ({ page, btn, choose, panel, numeric, screenshot }) => 
   await expect(dialog.locator('.ex-look')).toContainText('可复用本张照片已有的相应选区')
   await expect(dialog.locator('.ex-look')).toContainText('无法计算的步骤会跳过')
   await expect(dialog.locator('.ex-look')).not.toContainText('混合祛瑕')
-  await expect(btn('JPEG', dialog)).toBeDisabled()
+  await expect(btn('JPEG', dialog)).toBeEnabled()
+  await click('PNG')
+  await dialog.locator('.ex-precision summary').click()
+  await dialog.getByRole('checkbox', { name: '高精度处理' }).check()
   await expect(btn('PNG', dialog)).toHaveAttribute('aria-pressed', 'true')
   await page.setViewportSize({ width: 1024, height: 668 })
   await pick()
@@ -146,13 +145,7 @@ await session(ctx, async ({ page, btn, choose, panel, numeric, screenshot }) => 
     ),
   )
   await page.evaluate(() => {
-    const encode = HTMLCanvasElement.prototype.toBlob
-    HTMLCanvasElement.prototype.toBlob = function (done, type, quality) {
-      if (type !== 'image/png' || this.width !== 408 || this.height !== 254)
-        return encode.call(this, done, type, quality)
-      HTMLCanvasElement.prototype.toBlob = encode
-      queueMicrotask(() => done(null))
-    }
+    window.failPng = true
     const decode = window.createImageBitmap
     window.exportLookReads = 0
     window.createImageBitmap = async (...args) => {
@@ -181,10 +174,10 @@ await session(ctx, async ({ page, btn, choose, panel, numeric, screenshot }) => 
   await expect(dialog.locator('.ex-run-items .partial')).toHaveCount(2)
   await expect(dialog.locator('.ex-status')).toContainText('2 张有预设提示')
   await screenshot('partial-receipts')
-  assert.equal(await page.evaluate(() => window.exportLookReads), 3, '分析和正式渲染应共享同次解码')
+  assert.equal(await page.evaluate(() => window.exportLookReads), 3, '每次分析只应读取一次，重试复用已生成的成片')
   await click('完成')
   assert.equal((await readdir(output)).length, 3)
-  assert.equal(PNG.sync.read(await readFile(join(output, '半透明_精修.png'))).data[3], 128)
+  assert.equal(PNG.sync.read(await readFile(join(output, '半透明_精修.png'))).data[3], 255)
   assert.deepEqual(await catalog(), original)
-  console.log('修图预设、手调保护、临时导出与重试、跳过项、单次解码、透明度及试算字节一致')
+  console.log('修图预设、手调保护、临时导出与重试、跳过项、白底及试算字节一致')
 })

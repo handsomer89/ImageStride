@@ -149,6 +149,7 @@ await session(ctx, async ({ app, page, btn, choose, openDevelop, numeric }) => {
       const image = PNG.sync.read(bytes, { skipRescale: true })
       assert.deepEqual([image.width, image.height, image.depth], [80, 120, 16])
       assert.ok(new Set(image.data).size > 256)
+      assert.ok(image.data.every((code, i) => proof[i] === Math.round(code / 257)))
     } else {
       assert.equal(bytes.readUInt16BE(0), 0xffd8)
       assert.ok(bytes.includes(outputSrgbIcc))

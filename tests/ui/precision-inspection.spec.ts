@@ -10,6 +10,7 @@ declare global {
     fitBudgetReads: number
     fitFreeGiB: number
     returnedFrames: ImageBitmap[]
+    regionWorkers: Set<Worker>
   }
 }
 
@@ -44,13 +45,14 @@ async function open(page: Page, mode: Parameters<Window['inspectTest']['mount']>
     if (mode !== 'png16' && mode !== 'png16-cold') return route.fulfill({ status: 404 })
     const width = 1536, height = 960
     const data = new Uint16Array(width * height * 3).fill(32768)
-    const png = encodeRgb16({ width, height, data }, 'png')
+    const png = await encodeRgb16({ width, height, data }, 'png')
     return route.fulfill({ contentType: 'image/png', body: Buffer.from(await png.arrayBuffer()) })
   })
   await page.goto(url)
   await page.evaluate(() => {
     window.memoryReads = 0
     window.returnedFrames = []
+    window.regionWorkers = new Set()
     Object.assign(window, { imageStride: { compact: false, async previewMemory() {
       window.memoryReads++
       // Test the bounded region cache independently of the idle full frame.
@@ -58,6 +60,7 @@ async function open(page: Page, mode: Parameters<Window['inspectTest']['mount']>
     } } })
     const send = Worker.prototype.postMessage
     Worker.prototype.postMessage = function (message, ...args) {
+      if (message.source && message.domain) window.regionWorkers.add(this)
       if (message.display) this.addEventListener('message', ({ data }) => {
         if (data.result instanceof ImageBitmap) window.returnedFrames.push(data.result)
       }, { once: true })
@@ -120,7 +123,7 @@ test('A new gesture preempts idle colour work before the sensor copy', async ({ 
   await page.mouse.down()
   resume()
   await page.mouse.up()
-  await page.waitForTimeout(900)
+  await page.waitForTimeout(100)
   expect(await page.evaluate(() => window.returnedFrames.length)).toBe(0)
   expect(await page.evaluate(() => window.inspectTest.resident())).toBe(true)
   // This click did not change the edit. The same view should still settle.
@@ -176,10 +179,10 @@ async function blockFirstColorPass(page: Page, cause: 'memory' | 'slot') {
 }
 
 for (const cause of ['memory', 'slot'] as const) {
-  test('One fit pass after all three attempts were blocked by ' + cause, async ({ page }) => {
+  test('One fit pass on recovery without polling during persistent ' + cause, async ({ page }) => {
     const { reads, sample } = await blockFirstColorPass(page, cause)
     await page.clock.runFor(15_000)
-    expect(await page.evaluate(() => window.fitBudgetReads)).toBe(3)
+    expect(await page.evaluate(() => window.fitBudgetReads)).toBe(1)
     expect(await sample()).toEqual([true, 1024, 672, 255, 255, 255, 255])
     await page.evaluate(cause => {
       if (cause === 'memory') window.fitFreeGiB = 6
@@ -225,9 +228,9 @@ test('A new gesture and photo switch cancel deferred fit colour', async ({ page 
 
 test('Idle RAW grade stops retrying under persistent memory pressure', async ({ page }) => {
   const { reads, sample } = await blockFirstColorPass(page, 'memory')
-  // Initial attempt plus two delayed retries. Do not poll forever.
+  // A pressure subscription replaces blind retries.
   await page.clock.runFor(35_000)
-  expect(await page.evaluate(() => window.fitBudgetReads)).toBe(3)
+  expect(await page.evaluate(() => window.fitBudgetReads)).toBe(1)
   expect(await sample()).toEqual([true, 1024, 672, 255, 255, 255, 255])
   expect(await page.evaluate(() => window.returnedFrames.length)).toBe(0)
   expect(await page.evaluate(() => window.inspectTest.resident())).toBe(true)
@@ -235,13 +238,30 @@ test('Idle RAW grade stops retrying under persistent memory pressure', async ({ 
 })
 
 const tile = '.isv-pixel-tile[data-side=edited]'
-async function manual(page: Page) {
-  await expect(page.locator('button.isv-check')).toBeVisible()
-  await page.getByRole('button', { name: '原片检查', exact: true }).click()
-}
+test('1:1 waits for the RGB16 budget before retrying the same view', async ({ page }) => {
+  await page.clock.install()
+  // Enough for a small preview, below the RGB16 minimum of 2.5 GiB.
+  await page.addInitScript(() => { window.fitFreeGiB = 2.35 })
+  const reads = await open(page, 'png16')
+  await expect(page.locator('.isv-viewer')).toHaveAttribute('data-limited', 'true')
+  await page.evaluate(() => {
+    window.fitBudgetReads = 0
+    Object.assign((window as Window & { imageStride: object }).imageStride, { async previewMemory() {
+      window.fitBudgetReads++
+      return { ramGiB: 16, availableGiB: window.fitFreeGiB }
+    } })
+  })
+  await page.clock.runFor(10_000)
+  expect(await page.evaluate(() => window.fitBudgetReads)).toBe(0)
+  await page.evaluate(() => { window.fitFreeGiB = 6 })
+  await page.clock.runFor(3000)
+  await expect(page.locator(tile)).toBeVisible()
+  expect(await page.evaluate(() => window.returnedFrames.length)).toBe(1)
+  expect(reads).toEqual([])
+})
 
 for (const mode of ['raw', 'png16'] as const) {
-  test('High-depth inspection · ' + mode + ' automatic, pan, manual 1:1 and release', async ({ page }) => {
+  test('High-depth inspection · ' + mode + ' automatic 1:1, pan and release', async ({ page }) => {
     const reads = await open(page, mode)
     const inspect = () => page.locator(tile).evaluate((canvas: HTMLCanvasElement) => window.inspectTest.measure(canvas))
     await expect(page.locator(tile)).toBeVisible()
@@ -258,8 +278,8 @@ for (const mode of ['raw', 'png16'] as const) {
     const sizes = await page.evaluate(() => window.returnedFrames.map(frame => [frame.width, frame.height]))
     if (mode === 'raw') {
       expect(sizes).toHaveLength(2)
-      // The first region stays within the byte budget until manual
-      // inspection takes over. Return to it without another worker render.
+      expect(await page.evaluate(() => window.regionWorkers.size)).toBe(1)
+      // The first region fits the cache. Returning needs no worker render.
       expect(sizes[0][0] * sizes[0][1] * 4).toBeLessThanOrEqual(32 * 1024 ** 2)
       expect(sizes[0][0]).toBeGreaterThan(0)
       await page.mouse.down()
@@ -273,14 +293,9 @@ for (const mode of ['raw', 'png16'] as const) {
       expect(sizes[1][0]).toBeLessThan(3201)
       expect(sizes[1][1]).toBeLessThan(2201)
     }
-    await manual(page)
-    await expect(page.locator('.isv-viewer')).toHaveAttribute('data-inspection', 'ready')
-    if (mode === 'raw') {
-      expect(await page.evaluate(() => window.returnedFrames.map(frame => frame.width))).toEqual([0, 0, 3201])
-    }
     expect((await inspect()).error).toBeLessThanOrEqual(1)
     expect(await page.evaluate(() => window.inspectTest.resident())).toBe(true)
-    await page.keyboard.press('Escape')
+    await page.evaluate(() => window.inspectTest.mount('cold', 'other'))
     await expect(page.locator(tile)).toHaveCount(0)
     expect(reads).toEqual([])
     const released = await page.evaluate(() => window.returnedFrames.map(frame => frame.width))
@@ -289,28 +304,15 @@ for (const mode of ['raw', 'png16'] as const) {
   })
 }
 
-test('Cold PNG16 avoids speculative decode but manual 1:1 still works', async ({ page }) => {
-  const reads = await open(page, 'png16-cold')
-  await expect(page.locator(tile)).toHaveCount(0)
-  expect(reads).toEqual([])
-  await manual(page)
-  await expect(page.locator('.isv-viewer')).toHaveAttribute('data-inspection', 'ready')
-  const result = await page.locator(tile).evaluate((canvas: HTMLCanvasElement) => window.inspectTest.measure(canvas))
-  expect(result.error).toBeLessThanOrEqual(1)
-  expect(reads).toEqual(['/photo/grid'])
-})
-
-for (const mode of ['cold', 'stale', 'large'] as const) {
+for (const mode of ['cold', 'stale', 'large', 'png16-cold'] as const) {
   test('Automatic inspection avoids speculative decode · ' + mode, async ({ page }) => {
     const reads = await open(page, mode === 'stale' ? 'raw' : mode, 'changed')
     await expect.poll(() => page.evaluate(() => window.memoryReads)).toBeGreaterThan(0)
     if (mode === 'stale') await expect.poll(() => page.evaluate(() => window.inspectTest.resident())).toBe(false)
     await expect(page.locator('.isv-viewer')).toHaveAttribute('data-preview', 'proxy')
     expect(reads).toEqual([])
-    await manual(page)
-    await expect(page.locator('.isv-viewer')).toHaveAttribute('data-inspection', 'error')
     await expect(page.locator(tile)).toHaveCount(0)
-    expect(reads).toEqual([mode === 'large' ? '/photo/grid' : '/linear/grid'])
+    await expect(page.locator('.isv-check')).toHaveCount(0)
   })
 }
 
@@ -319,11 +321,9 @@ test('Busy fit colour worker is terminated on pointerdown without consuming the 
   await page.evaluate(() => {
     const send = Worker.prototype.postMessage, terminate = Worker.prototype.terminate
     const mark = document.body.dataset
-    const bounds = document.querySelector('.isv-photo')!.getBoundingClientRect()
-    const physicalEdge = Math.round(Math.max(bounds.width, bounds.height) * devicePixelRatio)
     let rendering: Worker | undefined
     Worker.prototype.postMessage = function (job, ...rest) {
-      if (job.source?.data instanceof ArrayBuffer && job.maxEdge === physicalEdge && !job.returnInput) {
+      if (job.source?.data instanceof ArrayBuffer && job.maxEdge === 0 && !job.returnInput && !job.domain) {
         rendering = this
         const buffer = job.source.data
         const sent = Reflect.apply(send, this, [job, ...rest])
@@ -380,7 +380,8 @@ test('Return to calibrated fit uses the first visible grid without another worke
   expect(await page.evaluate(() => window.inspectTest.statistic())).toEqual(expected)
   await page.getByRole('button', { name: '100%', exact: true }).click()
   await expect(page.locator(tile)).toBeVisible()
-  expect(await page.evaluate(() => window.inspectTest.statistic())).toBeNull()
+  // The same committed photo keeps its calibrated whole-image histogram while magnified.
+  expect(await page.evaluate(() => window.inspectTest.statistic())).toEqual(expected)
   expect(await page.evaluate(() => window.returnedFrames.length)).toBe(before)
   expect(reads).toEqual([])
 })
@@ -447,7 +448,7 @@ test('A later gesture cancels pending fit validation and keeps the active tile',
   await expect.poll(() => readFit(page)).toEqual(expected)
 })
 
-test('A slow but current file revision preserves calibrated fit before the first paint', async ({ page }) => {
+for (const delay of [100, 350]) test('Fit validates the source without blocking navigation · ' + delay, async ({ page }) => {
   const { expected } = await calibratedTile(page)
   await page.clock.install()
   await page.clock.pauseAt(new Date(Date.now() + 2000))
@@ -460,9 +461,16 @@ test('A slow but current file revision preserves calibrated fit before the first
   })
   await fitAgain(page)
   await pending
-  await page.clock.fastForward(350)
-  await expect(page.locator(tile)).toBeVisible()
-  resume()
+  await page.clock.fastForward(delay)
+  if (delay > 150) {
+    await expect(page.locator(tile)).toHaveCount(0)
+    await expect(page.locator('.isv-photo canvas')).not.toHaveAttribute('data-color-fit', 'true')
+    resume()
+    await page.clock.resume()
+  } else {
+    await expect(page.locator(tile)).toBeVisible()
+    resume()
+  }
   await expect.poll(() => readFit(page)).toEqual(expected)
 })
 
@@ -474,7 +482,7 @@ for (const kind of ['png8', 'png16', 'jpeg'] as const) {
     let bytes: Buffer
     if (kind === 'png16') {
       const data = Uint16Array.from({ length: width * height * 3 }, (_, i) => Math.floor(i / 3) % 2 ? 65535 : 0)
-      bytes = Buffer.from(await encodeRgb16({ width, height, data }, 'png').arrayBuffer())
+      bytes = Buffer.from(await (await encodeRgb16({ width, height, data }, 'png')).arrayBuffer())
     } else {
       const png = new PNG({ width, height })
       for (let i = 0; i < png.data.length; i += 4) {
@@ -544,7 +552,7 @@ for (const kind of ['png8', 'png16', 'jpeg'] as const) {
 test('Unified PNG16 resumes fit colour after temporary competing work without rereading', async ({ page }) => {
   const width = 6144, height = 1024
   const data = Uint16Array.from({ length: width * height * 3 }, (_, i) => Math.floor(i / 3) % 2 ? 65535 : 0)
-  const bytes = Buffer.from(await encodeRgb16({ width, height, data }, 'png').arrayBuffer())
+  const bytes = Buffer.from(await (await encodeRgb16({ width, height, data }, 'png')).arrayBuffer())
   let reads = 0
   await page.route(url, route => route.fulfill({ contentType: 'text/html',
     body: '<!doctype html><body style="height:100vh;margin:0">' }))
@@ -577,7 +585,7 @@ test('Unified PNG16 resumes fit colour after temporary competing work without re
 })
 
 for (const cause of ['revision', 'pressure', 'limited fit budget'] as const) {
-  test('Unified byte source uses only verified pixels after ' + cause, async ({ page }) => {
+  test('Selected RGB16 source uses only verified pixels after ' + cause, async ({ page }) => {
     const width = 2048, height = 1344
     const png = new PNG({ width, height })
     for (let i = 0; i < png.data.length; i += 4) {
@@ -604,9 +612,14 @@ for (const cause of ['revision', 'pressure', 'limited fit budget'] as const) {
     await page.evaluate(({ width, height }) => window.inspectTest.mountUnified('png8', width, height), { width, height })
     expect(await page.evaluate(() => window.inspectTest.unifiedResident())).toBe(true)
     if (cause === 'limited fit budget') {
-      // The cache admission requires 3 GiB, this small native output needs less.
+      // The RGB16 working image is already native. Even when fit colour
+      // has no room, 100% must keep the full grid without another decode.
       await page.evaluate(() => { window.fitFreeGiB = 2.8 })
-      await expect(page.locator(tile)).toBeVisible({ timeout: 30_000 })
+      await page.getByRole('button', { name: '100%', exact: true }).click()
+      await expect(page.locator('.isv-viewer')).toHaveAttribute('data-preview', 'native')
+      const grid = await page.locator('.isv-photo canvas').evaluate((c: HTMLCanvasElement) =>
+        [c.width, c.height, ...c.getContext('2d')!.getImageData(0, 0, 2, 1).data])
+      expect(grid).toEqual([width, height, 0, 0, 0, 255, 255, 255, 255, 255])
       expect(reads).toBe(1)
       return
     }

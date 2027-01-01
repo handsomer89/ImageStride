@@ -34,7 +34,7 @@ test('PNG16 exposure drag presents new pixels at the physical display resolution
   await expect(page.locator('.isv-photo canvas')).toBeVisible()
   const width = 3000, height = 2000
   const data = new Uint16Array(3 * width * height).fill(0x8080)
-  const png = encodeRgb16({ width, height, data }, 'png')
+  const png = await encodeRgb16({ width, height, data }, 'png')
   await page.locator('input[type=file][accept*="image/avif"]').first().setInputFiles({
     name: 'exposure-dpr.png', mimeType: 'image/png', buffer: Buffer.from(await png.arrayBuffer()),
   })

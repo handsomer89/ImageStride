@@ -221,7 +221,6 @@ export function useStudio(initial: Library, persistent: boolean) {
     importRun.current = run
     const started = performance.now()
     desktop?.diagnosticEvent?.('import.start', { count: files.length })
-    const progressive = files.length > 1 && files.some((file) => 'raw' in file && file.raw)
     const pending: Photo[] = []
     let target = project.id,
       count = 0,
@@ -280,8 +279,9 @@ export function useStudio(initial: Library, persistent: boolean) {
         } catch {
           /* Skip damaged or unsupported originals without aborting the batch. */
         }
-        if ((createFile && !count && pending.length) ||
-          (progressive && (!count || pending.length >= 12 || performance.now() - last > 750))) await publish()
+        // Show the first usable photo at once. Bound full-library saves by
+        // time even when hundreds of small images finish in a burst.
+        if (!count || performance.now() - last >= 1500) await publish()
       }
       await publish()
     } finally {

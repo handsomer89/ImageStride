@@ -167,7 +167,7 @@ test('导出预检保留被跳过的 RAW 专属配方下原有的 AI 降噪模�
 const signal = new AbortController().signal
 const noop = () => {}
 function setup() {
-  const encoder = new OutputEncoder()
+  const encoder = new OutputEncoder(async () => assert.fail('旧照片应保留原有成片'))
   const photo = frame()
   const stats = { analyses: 0, renders: 0, encodes: 0 }
   const decoded = {} as HTMLCanvasElement

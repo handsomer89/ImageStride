@@ -24,7 +24,7 @@ await session(ctx, async ({ app }) => {
   assert.ok((await page.title()).includes('ImageStride ' + version))
   const search = page.locator('[role=combobox]').first()
   const result = []
-  for (const [keyword,id] of [['自动选择精度 TIFF','precision-export'],['原片检查 物理像素 自动整图高清','precision-preview'],['Automatic precision WebGPU','precision-english'],
+  for (const [keyword,id] of [['自动选择精度 TIFF','precision-export'],['实际像素 物理像素 自动整图高清','precision-preview'],['Automatic precision WebGPU','precision-english'],
     ['8 位局部素材 景深','precision-limits'], ['DRUNet Denoise overlays','precision-english'],
     ['千问 迁移模型','model-folders'], ['Move models Qwen','model-folders-english'],
     ['增量保存','projects'], ['分块写入','batch'], ['旧迁移副本','storage'],

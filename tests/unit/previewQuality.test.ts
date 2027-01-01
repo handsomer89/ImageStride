@@ -3,8 +3,10 @@ import test from 'node:test'
 import { blank, type Photo } from '../../src/core/model.ts'
 import { FullSizeJobs, directPreview } from '../../src/engine/fullSize.ts'
 import { developDefaults } from '../../src/engine/develop/settings.ts'
-import { fitsPreview, needsDetail, usefulRegion, pointwise, previewPlan } from '../../src/features/editor/previewQuality.ts'
+import { needsDetail, usefulRegion, pointwise, previewPlan } from '../../src/features/editor/previewQuality.ts'
 import { visiblePixels } from '../../src/features/editor/pixelWindow.ts'
+
+const fitsPreview = async (...args: Parameters<typeof previewPlan>) => !!await previewPlan(...args)
 
 test('按裁切后物理像素判断是否放大了代理，临界缩放不反复切换', () => {
   const frame = { x: -320, y: -50, w: 1250, h: 860 }
@@ -13,11 +15,11 @@ test('按裁切后物理像素判断是否放大了代理，临界缩放不反�
   assert.equal(needsDetail(ratio(1), false), false)
   assert.equal(needsDetail(ratio(1.5), false), true)
   assert.equal(needsDetail(ratio(1.25), true), true)
-  assert.equal(needsDetail(ratio(1.25), false), false)
+  assert.equal(needsDetail(ratio(1.25), false), true)
   assert.equal(needsDetail(ratio(1), true), false)
-  assert.equal(needsDetail(3200 / 3072, false), false)
-  assert.equal(needsDetail(3200 / 3072, false, true), true)
-  assert.equal(needsDetail(1, false, true), false)
+  assert.equal(needsDetail(3200 / 3072, false), true)
+  assert.equal(needsDetail(1, false), false)
+  assert.equal(needsDetail(1, true), true)
 })
 
 test('普通图非整像素裁切保留完整画布，RGB16 使用原有面积采样', () => {
@@ -206,22 +208,23 @@ test('人像和导出交叠期间只通知一次繁忙和一次空闲，后台�
   assert.deepEqual(changes, [true, false])
 })
 
-test('已就绪的整帧转入手动检查后不受识别抢占，清理旧帧不会移除新的预约', async () => {
+test('识别抢占自动预览，清理旧帧不会移除新的预约', async () => {
   const jobs = new FullSizeJobs()
   const frame = new AbortController()
   assert.ok(jobs.reserve(frame))
-  jobs.claim(frame)
-  await jobs.run(undefined, async () => assert.equal(frame.signal.aborted, false))
+  await jobs.run(undefined, async () => assert.ok(frame.signal.aborted))
   const next = new AbortController()
   assert.ok(jobs.reserve(next))
   frame.abort()
   await jobs.run(undefined, async () => assert.ok(next.signal.aborted))
 })
 
-test('驻留 PNG16 在高分屏缩减视野外余量，仍受普通原寸窗口上限约束', () => {
+test('PNG16 与相机原片按相同的视区和驻留预算显示 4K', () => {
   const photo = { width: 6144, height: 3904, precisionSource: 'png16', edit: blank() } as Photo
   const view = { x: 1200, y: 700, w: 2756, h: 1902, imageWidth: 6144, imageHeight: 3904 }
-  assert.equal(usefulRegion(photo, view, true, false), undefined)
+  assert.deepEqual(usefulRegion(photo, view, true, false), usefulRegion(photo, view, true, true))
   assert.deepEqual(usefulRegion(photo, view, true, true), { x: 1072, y: 572, w: 3012, h: 2158 })
-  assert.equal(usefulRegion(photo, { ...view, w: 3840, h: 2160 }, true, true), undefined)
+  const uhd = { ...view, w: 3840, h: 2160 }
+  assert.equal(usefulRegion(photo, uhd, true, false), undefined)
+  assert.deepEqual(usefulRegion(photo, uhd, true, true), { x: 1072, y: 572, w: 4096, h: 2416 })
 })

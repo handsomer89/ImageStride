@@ -16,7 +16,7 @@ export function noiseMode(photo?: Photo): 'combined' | 'neural' | 'classic' | un
 function context(photo: Photo) {
   const settings = photo.edit.develop
   return {
-    format: photo.raw ? 'raw' : 'png', megapixels: photo.width * photo.height / 1e6,
+    format: photo.raw ? 'raw' : /\.([a-z0-9]{2,4})$/i.exec(photo.name)?.[1].toLowerCase(), megapixels: photo.width * photo.height / 1e6,
     noise: noiseMode(photo), model: settings?.neural ? settings.model ?? 'denoise' : undefined,
   }
 }

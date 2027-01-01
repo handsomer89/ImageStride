@@ -115,10 +115,7 @@ for (const hardware of [false, true]) {
     await page.getByRole('button', { name: '100%', exact: true }).click()
     const tile = page.locator('.isv-pixel-tile[data-side=edited]')
     await expect(tile).toBeVisible()
-    const inspect = page.getByRole('button', { name: '原片检查', exact: true })
-    await expect(inspect).toBeVisible()
-    await expect(inspect).toHaveAttribute('aria-pressed', 'false')
-    await expect(page.locator('.isv-options > button.isv-check')).toHaveCount(1)
+    await expect(page.getByRole('button', { name: '原片检查' })).toHaveCount(0)
     const compare = () => tile.evaluate((node: HTMLCanvasElement) => window.hdFixture.compare(node))
     const center = await compare()
     await expect(tile).toHaveAttribute('data-image-width', String(center.width))
@@ -153,7 +150,7 @@ for (const hardware of [false, true]) {
   })
 }
 
-test('高清图层母版离线时保留代理，恢复后仍可手动检查完整画面', async ({ page }) => {
+test('高清图层母版离线时保留代理，恢复后重新定位到 100% 可自动显示完整画面', async ({ page }) => {
   await page.evaluate(async ([width, height]) => {
     await window.hdFixture.mount(width, height, false)
     window.missingPatch = true
@@ -169,8 +166,8 @@ test('高清图层母版离线时保留代理，恢复后仍可手动检查完�
   await page.evaluate(() => (window.missingPatch = false))
   await expect(viewer).toHaveAttribute('data-limited', 'true')
   await expect(viewer.locator('.isv-quality')).toHaveCount(0)
-  await viewer.getByRole('button', { name: '原片检查', exact: true }).click()
-  await expect(viewer).toHaveAttribute('data-inspection', 'ready')
+  await viewer.getByRole('button', { name: '100%', exact: true }).click()
+  await expect(viewer).toHaveAttribute('data-preview', 'ready')
   const restored = await tile.evaluate((node: HTMLCanvasElement) => window.hdFixture.compare(node))
   expect(restored.changed).toBe(0)
   expect(restored.patch).toBeGreaterThan(100)
@@ -229,7 +226,7 @@ function holdFirstRender() {
   }
 }
 
-test('高清加载时反复缩放、平移和短暂适应仍完成原请求，手动检查复用就绪帧', async ({ page }) => {
+test('高清加载时反复缩放、平移和短暂适应仍完成原请求，往返复用就绪帧，前台任务结束自动恢复', async ({ page }) => {
   await page.clock.install()
   await page.evaluate(([w, h]) => window.hdFixture.mountLifecycle(w, h), [width, height])
   await page.evaluate(holdFirstRender)
@@ -255,20 +252,22 @@ test('高清加载时反复缩放、平移和短暂适应仍完成原请求，�
   await expect(viewer).toHaveAttribute('data-preview', 'ready')
   expect(await page.evaluate(() => window.memoryChecks)).toBe(1)
   await expect(viewer.locator('output')).toHaveText('80%')
-  await viewer.getByRole('button', { name: '原片检查', exact: true }).click()
-  await expect(viewer).toHaveAttribute('data-inspection', 'ready')
-  await expect(viewer.locator('output')).toHaveText('100%')
-  // An explicit inspection survives a model job even if it adopted the automatic frame.
-  await page.evaluate(() => window.hdFixture.fullSize.run(undefined, async () => {}))
-  await expect(viewer).toHaveAttribute('data-inspection', 'ready')
-  await page.keyboard.press('Escape')
-  await page.clock.fastForward(1000)
-  await expect(viewer).toHaveAttribute('data-preview', 'proxy')
-  await expect(viewer.locator('.isv-pixel-tile')).toHaveCount(0)
+  for (let i = 0; i < 5; i++) {
+    await viewer.getByRole('button', { name: '适应', exact: true }).click()
+    await actual.click()
+    await expect(viewer).toHaveAttribute('data-preview', 'ready')
+  }
   expect(await page.evaluate(() => window.renders)).toHaveLength(1)
+  await page.evaluate(() => {
+    void window.hdFixture.fullSize.run(undefined, () => new Promise<void>(done => { window.unblock = done }))
+  })
+  await expect(viewer.locator('.isv-pixel-tile')).toHaveCount(0)
+  await page.evaluate(() => window.unblock())
+  await expect(viewer).toHaveAttribute('data-preview', 'ready')
+  expect(await page.evaluate(() => window.renders)).toHaveLength(2)
 })
 
-test('自动高清遇到临时内存不足会复查一次，持续不足时停住，下一次缩放可恢复', async ({ page }) => {
+test('自动高清等待内存恢复，持续不足时不轮询，停在原视图即可重新变清晰', async ({ page }) => {
   await page.clock.install()
   await page.evaluate(([w, h]) => {
     window.availableGiB = 3
@@ -280,7 +279,7 @@ test('自动高清遇到临时内存不足会复查一次，持续不足时停�
   await expect(viewer).toHaveAttribute('data-preview', 'proxy')
   await expect(viewer.locator('.isv-quality')).toHaveCount(0)
   await page.evaluate(() => window.availableGiB = 8)
-  await page.clock.fastForward(2000)
+  await page.clock.runFor(5000)
   await expect(viewer).toHaveAttribute('data-preview', 'ready')
   expect(await page.evaluate(() => window.memoryChecks)).toBe(2)
   await page.evaluate(() => {
@@ -288,15 +287,14 @@ test('自动高清遇到临时内存不足会复查一次，持续不足时停�
     window.hdFixture.update('reload')
   })
   await expect(viewer).toHaveAttribute('data-limited', 'true')
-  await expect.poll(() => page.evaluate(() => window.memoryChecks)).toBe(4)
-  await page.clock.fastForward(10000)
+  await page.clock.runFor(10000)
   await expect(viewer).toHaveAttribute('data-limited', 'true')
-  expect(await page.evaluate(() => window.memoryChecks)).toBe(4)
+  expect(await page.evaluate(() => window.memoryChecks)).toBe(3)
   expect(await page.evaluate(() => window.renders)).toHaveLength(1)
   await page.evaluate(() => window.availableGiB = 8)
-  await viewer.getByTitle('缩小', { exact: true }).click()
+  await page.clock.runFor(5000)
   await expect(viewer).toHaveAttribute('data-preview', 'ready')
-  expect(await page.evaluate(() => window.memoryChecks)).toBe(5)
+  expect(await page.evaluate(() => window.memoryChecks)).toBe(4)
 })
 
 for (const hardware of [false, true]) {

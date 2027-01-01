@@ -6,8 +6,8 @@ import { join } from 'node:path'
 import { makeDng } from '../fixtures/dng.mjs'
 import { importLooks, rawLook } from '../fixtures/portrait-look.mjs'
 import { hoverUnchanged } from './preset-steps.mjs'
-import { expect, offlineHub, workspace, session, useOrdinaryRaw } from './session.mjs'
-const precise = process.env.IMAGESTRIDE_TEST_LINEAR === '1'
+import { expect, offlineHub, workspace, session, reopenLegacyFixture } from './session.mjs'
+const precise = process.env.IMAGESTRIDE_TEST_LINEAR !== '0'
 const ctx = await workspace('raw-profiles')
 const source = join(ctx.work, 'portrait.dng')
 const bytes = makeDng(6)
@@ -18,12 +18,12 @@ await session(
   ctx,
   async ({ app, page, choose, canvas, btn, panel, openDevelop, numeric, digest, savePng, screenshot, work }) => {
     await offlineHub(app)
-    if (!precise) await useOrdinaryRaw(page)
     const raw = page.locator('.ac-profile')
     await expect(raw).toHaveCount(0)
     await choose([source])
     await page.keyboard.press('Control+o')
     await expect(page.locator('.isv-meta')).toContainText('portrait.dng')
+    if (!precise) await reopenLegacyFixture(page)
     await openDevelop('RAW 影调')
     await expect(raw).toBeVisible()
     const ready = async () => {

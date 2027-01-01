@@ -1,11 +1,11 @@
 import { tr } from '../../i18n/index'
 export { default as Looks } from '../presets/LookBook'
-import { useEffect, useRef, useState, useMemo, type ReactNode, type CSSProperties } from 'react'
+import { memo, useEffect, useRef, useState, useMemo, type ReactNode, type CSSProperties } from 'react'
 import { ChevronDown, ChevronRight, RotateCcw, WandSparkles, UserRound, UsersRound } from 'lucide-react'
 import { defaults, type Adjustments } from '../../engine/imaging'
 import { activeValues, sameFace, groups, labels, type Key, type Edit } from '../../core/model'
 import { colorNames, type Mixer } from '../../engine/mixer'
-import { read, resize } from '../../engine/render'
+import { histogramSample, read, resize } from '../../engine/render'
 import type { Face } from '../../engine/faces'
 import { histogram } from '../../engine/imaging'
 import { useFoldOpen } from '../develop/DevelopFolds'
@@ -154,16 +154,12 @@ export function Fold({
   )
 }
 
-export function Histogram({ image }: { image: HTMLCanvasElement }) {
+// A histogram readback should never hold up a slider gesture. Keep the
+// last committed plot until the corresponding edited frame arrives.
+export const Histogram = memo(function Histogram({ image }: { image: HTMLCanvasElement; dragging?: boolean }) {
   const d = useMemo(() => {
-    const series = histogram(read(resize(image, 420)))
-    const peak = Math.max(
-      1,
-      ...series
-        .flat()
-        .sort((a, b) => b - a)
-        .slice(4, 5),
-    )
+    const series = histogram(histogramSample(image, 420))
+    const peak = Math.max(1, series.flat().sort((a, b) => b - a)[4])
     return series.map((line) => {
       let path = 'M0,80'
       line.forEach((n, i) => {
@@ -193,7 +189,7 @@ export function Histogram({ image }: { image: HTMLCanvasElement }) {
       </svg>
     </div>
   )
-}
+}, (_, next) => !!next.dragging)
 
 export const grad: Partial<Record<Key, string>> = {
   temp: 'linear-gradient(90deg,#6099ff,#ceb9b2 50%,#f2cb52)',

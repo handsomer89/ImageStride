@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { crc32, deflateSync } from 'node:zlib'
 import { blank, type Photo } from '../../src/core/model.ts'
-import { precisionRoute, setPrecisionEnabled } from '../../src/engine/precision/policy.ts'
 import { developDefaults } from '../../src/engine/develop/settings.ts'
 import { JpegSizeError } from '../../src/features/export/jpegLimit.ts'
 import { readPng16 } from '../../src/engine/precision/png.ts'
@@ -49,14 +48,50 @@ function png(extra: Buffer[] = [], modify?: (bytes: Buffer) => void) {
 
 test('non-interlaced PNG16 handles all filters, consecutive IDAT and the embedded sRGB profile', async () => {
   const data = Uint16Array.from({ length: 30 }, (_, i) => [1, 2, 3, 65533, 65534, 65535][i % 6])
-  for (const image of [png(), png([chunk('sRGB', Buffer.of(1))]), encodeRgb16({ width: 2, height: 5, data }, 'png')]) {
+  for (const image of [png(), png([chunk('sRGB', Buffer.of(1))]), await encodeRgb16({ width: 2, height: 5, data }, 'png')]) {
     const input = await readPng16(image, 2, 5)
     assert.equal(input.transfer, 'srgb')
     assert.deepEqual(input.data, data)
   }
 })
 
-test('invalid PNG, changing dimensions, alpha, foreign transfer and unrecognized ICC fail closed', async () => {
+test('PNG16 checks a large IDAT and headers or CRCs split across read windows', async () => {
+  const width = 1024, height = 700
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width)
+  header.writeUInt32BE(height, 4)
+  header.set([16, 2], 8)
+  const start = new Blob([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', header)])
+  const end = chunk('IEND', Buffer.alloc(0))
+  const pixels = Buffer.alloc((width * 6 + 1) * height)
+  pixels.writeUInt16BE(0x1234, pixels.length - 2)
+  const stream = deflateSync(pixels, { level: 0 })
+  const boundary = 8 + 4 * 1024 * 1024
+  const full = chunk('IDAT', stream)
+  for (const split of [0, boundary - start.size - 10, boundary - start.size - 14]) {
+    const parts = split ? [chunk('IDAT', stream.subarray(0, split)), chunk('IDAT', stream.subarray(split))] : [full]
+    const input = await readPng16(new Blob([start, ...parts, end]), width, height)
+    assert.equal(input.data.at(-1), 0x1234)
+  }
+  full[full.length - 1] ^= 1
+  await assert.rejects(readPng16(new Blob([start, full, end]), width, height))
+})
+
+test('RGBA16 直接合成白底，保留不透明像素的低位和半透明边缘', async () => {
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(3)
+  header.writeUInt32BE(1, 4)
+  header.set([16, 6], 8)
+  const row = Buffer.alloc(25)
+  const codes = [1, 2, 3, 65535, 22, 50, 77, 0, 0, 1, 65534, 32768]
+  for (let i = 0; i < codes.length; i++) row.writeUInt16BE(codes[i], 1 + 2 * i)
+  const file = new Blob([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', header),
+    chunk('IDAT', deflateSync(row)), chunk('IEND', Buffer.alloc(0))])
+  const source = await readPng16(file, 3, 1)
+  assert.deepEqual([...source.data], [1, 2, 3, 65535, 65535, 65535, 32767, 32768, 65534])
+})
+
+test('invalid PNG, changing dimensions, color keys, foreign transfer and unrecognized ICC fail closed', async () => {
   const bad = new Uint8Array(await png().arrayBuffer())
   bad[36] ^= 1
   const icc = Buffer.from(outputSrgbIcc)
@@ -150,7 +185,7 @@ const standard = async () => ({
   toBlob(done: BlobCallback, type: string) { done(new Blob(['8-bit'], { type })) },
 }) as HTMLCanvasElement
 
-test('new RAW and RGB16 PNG use precision automatically, old photos and disabled workspaces keep standard output', async () => {
+test('RAW, JPEG and RGB16 PNG use precision automatically while legacy edits retain their appearance', async () => {
   const attempts: Photo[] = []
   const encoder = new OutputEncoder(async prepared => {
     attempts.push(prepared)
@@ -173,21 +208,9 @@ test('new RAW and RGB16 PNG use precision automatically, old photos and disabled
     assert.equal(file.backend, undefined)
     assert.equal(file.fallback, undefined)
   }
-  const key = outputKey(automatic)
-  const snapshot = { ...automatic, route: precisionRoute(raw) }
-  assert.equal(outputKey(snapshot), key)
-  try {
-    setPrecisionEnabled(false)
-    assert.notEqual(outputKey(automatic), key)
-    assert.equal(outputKey(snapshot), key)
-    const ordinary = await encoder.prepare(automatic, standard, signal, noop, true)
-    assert.equal(ordinary.backend, undefined)
-    assert.equal(ordinary.fallback, undefined)
-    assert.ok((await encoder.prepare(snapshot, neverCanvas, signal, noop)).backend)
-  } finally {
-    setPrecisionEnabled(true)
-  }
-  assert.deepEqual(attempts, [raw, png16, raw])
+  const jpegPhoto: Photo = { ...photo, name: 'a.jpg', precisionSource: 'srgb' }
+  assert.ok((await encoder.prepare({ ...automatic, photo: jpegPhoto }, neverCanvas, signal, noop)).backend)
+  assert.deepEqual(attempts, [raw, png16, jpegPhoto])
 })
 
 test('incompatible export look keeps its analysis, every edit and warnings on standard fallback', async () => {
@@ -261,6 +284,13 @@ test('automatic fallback covers decoder errors and codec failure after a retaine
     const file = await failed.prepare(spec, render, signal, noop)
     assert.equal(file.fallback, reason)
     await assert.rejects(failed.prepare({ ...spec, precision: true }, neverCanvas, signal, noop), { message })
+  }
+})
+
+test('export stops on a changed original instead of retrying against a different file', async () => {
+  for (const message of ['原片已变化', '原片尺寸已变化']) {
+    const encoder = new OutputEncoder(async () => { throw Error(message) })
+    await assert.rejects(encoder.prepare(automatic, neverCanvas, signal, noop), { message })
   }
 })
 

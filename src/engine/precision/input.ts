@@ -1,3 +1,4 @@
+import { decodePhoto } from './decode'
 import { effectBudget } from '../previewMemory'
 import { rasters } from '../rasterBudget'
 import type { Crop, Photo } from '../../core/model.ts'
@@ -9,19 +10,21 @@ import { desktop } from '../../platform/desktop'
 import { loadFile } from '../../platform/storage'
 import { decodeVariant } from '../develop/settings'
 import { fullSize } from '../fullSize'
-import { precisionBudget, precisionEnabled } from './policy'
+import { precisionBudget } from './policy'
 import { needsResidentRegion, previewInput } from './previewInput'
 import { DetailNoise, fitsDetailNoise } from './detailNoise'
 import type { WorkspaceHistory } from './workspace'
 
-// PNG16 is retained after its first lossless decode in the preview worker.
-// The same file identity check applies to native and encoded originals.
-async function readSource(photo: Photo, signal: AbortSignal): Promise<{ source: Source; revision?: string }> {
+// The rest of the engine sees one transferable RGB16 source. Only the
+// decoder knows whether it came from a camera or a display-referred file.
+async function readSource(photo: Photo, signal: AbortSignal) {
   if (photo.raw) return rawSource(photo, signal)
-  const before = desktop ? await revisionOf(photo, signal) : undefined
-  const source = await loadFile(photo.id, 0, false, signal)
-  if (before && before !== await revisionOf(photo, signal)) throw Error('原片已变化')
-  return { source, revision: before }
+  const revision = await revisionOf(photo, signal)
+  const file = await loadFile(photo.id, 0, false, signal)
+  signal.throwIfAborted()
+  const source = await decodePhoto(file, photo, signal)
+  if (revision !== await revisionOf(photo, signal)) throw Error('原片已变化')
+  return { source, revision }
 }
 
 async function rawSource(photo: Photo, signal: AbortSignal, index = false) {
@@ -63,10 +66,9 @@ export async function withPrecisionBudget<T>(
 }
 
 export function sourceKey(photo: Photo) {
-  return JSON.stringify([photo.id, photo.width, photo.height, photo.precisionSource, !!photo.raw, decodeVariant(photo.edit.develop)])
+  return JSON.stringify([photo.id, photo.width, photo.height, photo.precisionSource, photo.raw ? decodeVariant(photo.edit.develop) : null])
 }
 
-type Source = Blob | PrecisionSource
 type Resident = { key: string; revision: string; source?: PrecisionSource }
 let current: (Resident & { unpin?: () => void; noise: DetailNoise }) | undefined
 
@@ -85,20 +87,20 @@ export function bindExportHistory(history: NonNullable<typeof recent>) {
 // A scheduling hint only. The actual loan rechecks identity and revision
 // after foreground admission, which can itself evict parked originals.
 export function exportResidentRevision(photo: Photo): string | undefined {
-  if (!photo.raw && photo.precisionSource !== 'png16') return
   const key = sourceKey(photo)
   const entry = current?.key === key ? current : recent?.peek(key)
   return entry?.source?.data.byteLength === photo.width * photo.height * 6 ? entry.revision : undefined
 }
 
 export async function revisionOf(photo: Photo, signal: AbortSignal) {
+  if (!desktop) return photo.id // Browser imports store an immutable Blob under a fresh UUID.
   const response = await fetch('/linear-revision/' + encodeURIComponent(photo.id), { signal, cache: 'no-store' })
   if (!response.ok) throw Error('无法读取或处理高精度原片')
   return response.text()
 }
 
 // Only return a loan to the workspace and reservation that issued it.
-export function rememberRaw(photo: Photo, source: PrecisionSource | undefined, revision: string) {
+export function rememberSource(photo: Photo, source: PrecisionSource | undefined, revision: string) {
   current?.noise.dispose()
   const bytes = photo.width * photo.height * 6
   const entry = { key: sourceKey(photo), source, revision, noise: new DetailNoise(),
@@ -142,14 +144,13 @@ function receive(entry: NonNullable<typeof current>, bytes: number) {
 type ReadOptions = { reuse?: boolean; area?: Crop; refill?: boolean; noiseKey?: string; output?: boolean }
 export async function openInput(photo: Photo, signal: AbortSignal,
   { reuse = true, area, refill, noiseKey, output }: ReadOptions = {}): Promise<{
-  source: Source
+  source: PrecisionSource
   revision?: string
   restore?: (source?: PrecisionSource) => void
   denoised?: boolean
   saveNoise?: (pixels: Uint16Array) => void
 }> {
   signal.throwIfAborted()
-  if (!photo.raw && photo.precisionSource !== 'png16') return { source: await loadFile(photo.id, 0, false, signal) }
   const decode = () => readSource(photo, signal)
   const key = sourceKey(photo)
   if (!fullSize.automatic(signal) && incoming?.key === key && incoming.source) {
@@ -165,9 +166,8 @@ export async function openInput(photo: Photo, signal: AbortSignal,
       // A warm display can outlive the sensor. Refill only for an admitted
       // detail job, never on a cache hit at fit size or a speculative read.
       // An absent source with a live reservation is on loan, not evicted.
-      if (photo.raw && !entry.source && !entry.unpin && refill && !(area && needsResidentRegion(photo, area.w * area.h))) {
+      if (!entry.source && !entry.unpin && refill && !(area && needsResidentRegion(photo, area.w * area.h))) {
         const loaded = await decode()
-        if (loaded.source instanceof Blob) throw Error('当前资源不足')
         signal.throwIfAborted()
         if (current !== entry || loaded.revision !== revision) throw Error('原片已变化')
         if (entry.unpin) throw Error('当前资源不足')
@@ -180,7 +180,7 @@ export async function openInput(photo: Photo, signal: AbortSignal,
         return decode()
       }
       if (fullSize.automatic(signal)) {
-        const noise = photo.raw && noiseKey && !area ? entry.noise.request(noiseKey, source.data.byteLength, signal) : undefined
+        const noise = noiseKey && !area ? entry.noise.request(noiseKey, source.data.byteLength, signal) : undefined
         if (!noise) entry.noise.clear()
         const copy = await previewInput(noise?.data ? { ...source, data: noise.data } : source, signal, area)
         if (entry !== current || entry.source !== source) throw Error('当前资源不足')
@@ -211,38 +211,6 @@ export async function openInput(photo: Photo, signal: AbortSignal,
   return decode()
 }
 
-// A manually opened original may use a different RAW variant from the
-// editor. Temporarily lend its unmodified sensor during one comparison.
-// Do not evict the edited variant or retain a second large camera frame.
-export function originalLoan() {
-  let saved: Resident | undefined
-  let unpin: (() => void) | undefined
-  function clear() {
-    unpin?.()
-    unpin = undefined
-    saved = undefined
-  }
-  async function read(photo: Photo, signal: AbortSignal, cache: boolean): ReturnType<typeof openInput> {
-    const key = sourceKey(photo)
-    const entry = saved
-    clear()
-    const eligible = cache && (photo.raw || photo.precisionSource === 'png16') && photo.width * photo.height <= 25_000_000
-    if (!eligible) return openInput(photo, signal)
-    const hold = (revision: string) => (source?: PrecisionSource) => {
-      if (!source || signal.aborted) return
-      clear()
-      saved = { source, revision, key }
-      unpin = rasters.retain(source.data.byteLength)
-    }
-    if (entry?.source && entry.key === key && await revisionOf(photo, signal) === entry.revision)
-      return { source: entry.source, restore: hold(entry.revision) }
-    const input = await openInput(photo, signal)
-    if (input.revision && !input.restore) input.restore = hold(input.revision)
-    return input
-  }
-  return { read, clear }
-}
-
 // A cached inspection rectangle must belong to the same sensor revision
 // as a fresh loan. Never keep the sensor ArrayBuffer alive via this closure.
 export function residentRevision(photo: Photo) {
@@ -250,12 +218,6 @@ export function residentRevision(photo: Photo) {
   return async (signal: AbortSignal) => !!revision && hasResident(photo) &&
     current?.revision === revision && revision === await revisionOf(photo, signal) &&
     current?.revision === revision && hasResident(photo)
-}
-
-// A returned display with the right key can request its original on demand.
-// openInput must still validate the revision and the live memory budget.
-export function canReadDetail(photo: Photo) {
-  return current?.key === sourceKey(photo)
 }
 
 export function hasResident(photo: Photo) {
@@ -268,7 +230,7 @@ export function hasResident(photo: Photo) {
 export function canRefineColor(photo: Photo, allowLoan = false) {
   // An outstanding loan may schedule a retry, never a read or a restore.
   return !current?.noise.bytes && (hasResident(photo) ||
-    (allowLoan && !!current?.unpin && !current.source && canReadDetail(photo)))
+    (allowLoan && !!current?.unpin && !current.source && current.key === sourceKey(photo)))
 }
 
 // On cameras without a small index, use the linear decode itself to build
@@ -276,7 +238,7 @@ export function canRefineColor(photo: Photo, allowLoan = false) {
 // Reserve against the maximum frame before its dimensions are known.
 let incoming: Resident | undefined
 export async function importLinear(id: string, name: string): Promise<Photo | undefined> {
-  if (!desktop || !precisionEnabled()) return
+  if (!desktop) return
   const memory = await desktop.previewMemory()
   if (!precisionBudget(maxLinearBytes / 6, memory, desktop.compact, desktop.memoryProfile === 'auto').allowed) return
   const photo: Photo = {

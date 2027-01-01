@@ -11,32 +11,6 @@ export const effectLabels: Record<string, string> = {
   finish: '后调色', detail: '超清放大', layers: '图层',
 }
 
-// Persist a local rendering preference, never an edit or a preset field.
-const key = 'imagestride.precision'
-const listeners = new Set<() => void>()
-let enabled: boolean | undefined
-export function precisionEnabled() {
-  if (enabled !== undefined) return enabled
-  try {
-    enabled = localStorage.getItem(key) !== 'off'
-    return enabled
-  } catch {
-    return true
-  }
-}
-export function setPrecisionEnabled(value: boolean) {
-  enabled = value
-  try {
-    if (value) localStorage.removeItem(key)
-    else localStorage.setItem(key, 'off')
-  } catch { /* Keep this session usable in restricted browser profiles. */ }
-  for (const notify of listeners) notify()
-}
-export function observePrecision(notify: () => void) {
-  listeners.add(notify)
-  return () => { listeners.delete(notify) }
-}
-
 // Precision describes the photograph. Imported assets and saved model
 // corrections retain their own range even inside a 16-bit output file.
 export function usesByteAssets(edit: Edit) {
@@ -44,10 +18,13 @@ export function usesByteAssets(edit: Edit) {
     edit.background?.mode === 'image' || edit.repair?.patches.length || edit.complexion?.patches.length)
 }
 
-export function precisionRoute(photo: Photo): 'auto' | 'legacy' | 'off' {
-  if (photo.precisionSource !== (photo.raw ? 'raw' : 'png16') ||
-    photo.sample !== undefined || photo.transparent) return 'legacy'
-  return precisionEnabled() ? 'auto' : 'off'
+export function precisionPhoto(photo: Partial<Pick<Photo, 'sample' | 'raw' | 'precisionSource' | 'transparent'>>) {
+  return !!photo.precisionSource && (photo.precisionSource === 'raw') === !!photo.raw &&
+    photo.sample === undefined && !photo.transparent
+}
+
+export function canUsePrecision(photo: Photo) {
+  return precisionPhoto(photo) && !precisionFallbackReason(photo)
 }
 
 export function precisionFallbackReason(photo: Photo, error?: unknown): string | undefined {

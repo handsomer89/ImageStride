@@ -7,7 +7,7 @@ import { setImmediate } from 'node:timers/promises'
 import { openLibrary } from '../../desktop/library.cjs'
 import { exportReadAhead } from '../../src/features/export/readAhead.ts'
 import type { OutputRequest } from '../../src/features/export/encodeOutput.ts'
-import type { Photo } from '../../src/core/model.ts'
+import { blank, type Photo } from '../../src/core/model.ts'
 import type { Memory } from '../../src/engine/analysisSize.ts'
 import { fullSize } from '../../src/engine/fullSize.ts'
 import { rasters } from '../../src/engine/rasterBudget.ts'
@@ -132,6 +132,34 @@ test('预读拒绝超出预算的原片、RAW、已删除的副本和未知 ID',
   await assert.rejects(output('unknown'), /未找到原片/)
 })
 
+test('已驻留的 JPEG 和 PNG 不预读也不占预算，移出缓存后可再预读', t => {
+  const memory = { ramGiB: 16, availableGiB: 8 }
+  const free = rasters.spare(memory)
+  const requests: (string | null)[] = []
+  const resident = new Set(['jpeg', 'png'])
+  const ahead = exportReadAhead(async id => { requests.push(id) }, listener => {
+    listener(memory, 0, false)
+    return () => {}
+  }, new AbortController().signal, photo => resident.has(photo.id) ? 'v1' : undefined)
+  t.after(ahead.close)
+  let scans = 0
+  function prepare(id: string, precisionSource: Photo['precisionSource']) {
+    const edit = blank()
+    const photo = { id, precisionSource, width: 6000, height: 4000,
+      edit: { ...edit, get values() { scans++; return edit.values } } } as Photo
+    ahead.prepare({ photo, maxEdge: 0, format: 'image/jpeg', quality: 95 }, 1024 ** 2)
+  }
+  prepare('jpeg', 'srgb')
+  prepare('png', 'png16')
+  assert.deepEqual(requests, [])
+  assert.equal(rasters.spare(memory), free)
+  resident.delete('png')
+  scans = 0
+  prepare('png', 'png16')
+  assert.equal(scans, 0)
+  assert.deepEqual(requests, ['png'])
+})
+
 test('只预读一张，内存、前台任务及取消均可抢占，正式读取保留预算到接收完成', async t => {
   const job = new AbortController()
   let sample!: (memory: Memory | undefined, working: number, background: boolean) => void
@@ -144,7 +172,7 @@ test('只预读一张，内存、前台任务及取消均可抢占，正式读�
   }, listener => {
     sample = listener
     return () => { stopped = true }
-  }, job.signal)
+  }, job.signal, () => undefined)
   t.after(() => { if (!stopped) ahead.close() })
   const memory = { ramGiB: 16, availableGiB: 8 }
   const free = rasters.spare(memory)

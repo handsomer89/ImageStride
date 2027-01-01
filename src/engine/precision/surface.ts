@@ -4,8 +4,8 @@ import { maxLinearBytes } from '../../../desktop/raw/linear-limit.mjs'
 // views. Never infer transfer, white point, orientation or range from pixels.
 import type { RawLinearFrame } from '../rawLinear.ts'
 export type { RawLinearFrame } from '../rawLinear.ts'
-export type PngLinearFrame = { width: number; height: number; data: ArrayBuffer; transfer: 'srgb' }
-export type PrecisionSource = RawLinearFrame | PngLinearFrame
+export type SrgbFrame = { width: number; height: number; data: ArrayBuffer; transfer: 'srgb' }
+export type PrecisionSource = RawLinearFrame | SrgbFrame
 export function fromPrecisionSource(frame: PrecisionSource): LinearSurface {
   if (frame.transfer !== 'srgb') return fromRawFrame(frame)
   if (!(frame.data instanceof ArrayBuffer)) throw Error('高精度像素格式无效')
@@ -16,7 +16,7 @@ export function fromPrecisionSource(frame: PrecisionSource): LinearSurface {
 }
 export type Rgb16 = { width: number; height: number; data: Uint16Array }
 // RAW values represent input * scale / 65535 in linear sRGB (D65).
-// Keep non-linear PNG codes losslessly until conversion into the FP32 tile.
+// Keep sRGB codes intact until conversion into the FP32 tile.
 export type LinearSurface = Rgb16 & {
   domain?: import('../nativeWindow.ts').Domain
   scale: 1 | 2

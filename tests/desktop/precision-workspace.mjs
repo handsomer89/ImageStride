@@ -57,7 +57,7 @@ await session(ctx, async ({ app, page, choose, openDevelop, numeric, btn }) => {
     ...await window.imageStride.previewMemory(), compact: window.imageStride.compact,
   }))
   report.memory = memory
-  if (report.full[0] * report.full[1] <= 25e6) {
+  if (report.full[0] * report.full[1] <= (memory.compact ? 25e6 : 48e6)) {
     const scale = viewer.locator('.isv-footer output')
     const fit = await scale.innerText()
     const zoom = async () => {
@@ -187,8 +187,9 @@ await session(ctx, async ({ app, page, choose, openDevelop, numeric, btn }) => {
       const { width, height, data } = PNG.sync.read(Buffer.from(png, 'base64'))
       const edge = Math.max(width, height)
       const input = graded ? raw : edge === Math.max(...report.proxy) ? stable : makeProxy(stable, edge)
-      const { image } = await renderPrecision(input, edit, graded ? edge : 0, false)
-      const output = decodeOwnTiff(await encodeRgb16(image, 'tiff').arrayBuffer())
+      const { image: codes } = await renderPrecision(input, edit, 0, false)
+      const image = graded ? makeProxy({ ...codes, transfer: 'srgb', scale: 1 }, edge) : codes
+      const output = decodeOwnTiff(await (await encodeRgb16(image, 'tiff')).arrayBuffer())
       assert.deepEqual([width, height], [output.width, output.height])
       let peak = 0
       for (let i = 0, j = 0; i < data.length; i += 4) {
@@ -203,17 +204,17 @@ await session(ctx, async ({ app, page, choose, openDevelop, numeric, btn }) => {
   await ready()
   assert.equal(report.linear, 1)
   const inspect = performance.now()
-  await page.locator('.isv-check').click()
-  await expect(page.locator('.isv-viewer')).toHaveAttribute('data-inspection', 'ready', wait)
-  report.manualMs = Math.round(performance.now() - inspect)
+  await btn('100%', viewer).click()
+  await expect(viewer).toHaveAttribute('data-preview', 'ready', wait)
+  report.editedMs = Math.round(performance.now() - inspect)
   await expect(page.locator('.isv-pixel-tile[data-side=edited]')).toBeVisible()
   await page.keyboard.down('Space')
   await expect(viewer.locator('.isv-pixel-tile[data-side=original]')).toBeVisible(wait)
   await page.keyboard.up('Space')
   await expect(viewer.locator('.isv-pixel-tile[data-side=edited]')).toBeVisible(wait)
-  await page.keyboard.press('Escape')
+  await btn('适应', viewer).click()
   await ready()
-  console.log('inspection', JSON.stringify(report))
+  console.log('auto zoom', JSON.stringify(report))
   assert.equal(report.ordinary, 0)
   assert.equal(report.linear, 1)
 })

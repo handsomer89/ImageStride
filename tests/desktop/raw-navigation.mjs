@@ -27,7 +27,7 @@ await session(ctx, async ({ app, page, choose, btn, numeric, digest }) => {
     await expect(viewer.locator('.isv-meta')).toContainText(name, wait)
     await expect(status).toHaveAttribute('title', /高精度/, wait)
     await expect(status).toHaveAttribute('aria-busy', 'false', wait)
-    await expect(viewer.locator('.isv-check')).toBeEnabled(wait)
+    await expect(btn('100%', viewer)).toBeEnabled(wait)
   }
   await choose(files)
   await page.keyboard.press('Control+o')
@@ -103,7 +103,7 @@ await session(ctx, async ({ app, page, choose, btn, numeric, digest }) => {
   await page.waitForFunction(() => !!window.resumeRaw)
   await numeric('曝光', 0.25)
   await ready(names[0])
-  await expect(viewer).toHaveAttribute('data-preview', 'ready')
+  await expect(viewer).toHaveAttribute('data-preview', 'loading')
   assert.equal(await digest(), initialDisplay)
   const before = await page.evaluate(() => {
     const count = window.displays.length
@@ -111,6 +111,7 @@ await session(ctx, async ({ app, page, choose, btn, numeric, digest }) => {
     return count
   })
   await expect.poll(digest).not.toBe(initialDisplay)
+  await expect(viewer).toHaveAttribute('data-preview', 'ready')
   await page.waitForFunction(n => window.displays.length >= n + 2, before)
   assert.equal(await page.evaluate(() => window.displays.length), before + 2)
   assert.equal(reads.linear, 1)

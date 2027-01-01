@@ -4,7 +4,6 @@ import { blank, type Photo } from '../../src/core/model.ts'
 import { developDefaults } from '../../src/engine/develop/settings.ts'
 import { PhotoSources } from '../../src/app/photoSources.ts'
 import { FullSizeJobs } from '../../src/engine/fullSize.ts'
-import { setPrecisionEnabled } from '../../src/engine/precision/policy.ts'
 import { canPreload, preloadNeighbors, previewCacheBudget, previewNeighbors, previewPrefix } from '../../src/app/previewNeighbors.ts'
 
 test('普通工作图按预留后的余量比例增长，4 GiB 附近可稳定切换两张，节省模式仍受限', () => {
@@ -94,7 +93,7 @@ test('按筛选排序后的相邻两张预取，识别 RAW 变体、方向、重
   assert.deepEqual(previewNeighbors(photos, view, 'c', 1, false), [])
 })
 
-test('高精度邻片不重复预读 8 位图，效果不兼容或关闭自动精度才走普通路径', () => {
+test('高精度邻片不重复预读 8 位图，效果不兼容或旧项目才走普通路径', () => {
   const photos: Photo[] = ['png', 'selected', 'raw'].map(id => ({
     id, width: 3000, height: 2000, edit: blank(), thumb: '', name: id, exported: false,
   }))
@@ -106,12 +105,8 @@ test('高精度邻片不重复预读 8 位图，效果不兼容或关闭自动�
   assert.deepEqual(neighbors(), [])
   photos[2].edit.detail = { model: 'bicubic', strength: 0 }
   assert.deepEqual(neighbors(), ['raw'])
-  setPrecisionEnabled(false)
-  try {
-    assert.deepEqual(neighbors(), ['raw', 'png'])
-  } finally {
-    setPrecisionEnabled(true)
-  }
+  delete photos[0].precisionSource
+  assert.deepEqual(neighbors(), ['raw', 'png'])
 })
 
 test('邻片只借用已完成的 RAW 缓存，自动高清和前台整图操作优先并可中断预载', async () => {

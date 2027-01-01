@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { openLibrary } from '../../desktop/library.cjs'
 import { createAssetSession } from '../../src/platform/assets.ts'
-import { makeProxy, readProxy } from '../../src/engine/precision/proxy.ts'
+import { checkSurface } from '../../src/engine/precision/surface.ts'
+import { makeProxy } from '../../src/engine/precision/proxy.ts'
 import { blank } from '../../src/core/model.ts'
 import { renderCpu } from '../../src/engine/precision/cpu.ts'
 
@@ -28,13 +29,13 @@ function cpu() {
   const times = []
   for (let i = 0; i < 11; i++) {
     const t = performance.now()
-    const read = readProxy(proxy)
+    checkSurface(proxy)
     times.push(performance.now() - t)
-    assert.deepEqual(read.data, data)
+    assert.deepEqual(proxy.data, data)
   }
   const bytes = Object.values(proxy).reduce((n, a) => n + (a?.byteLength || 0), 0)
   console.log({ setup, read: stats(times), bytes })
-  const small = readProxy(makeProxy(source, 960))
+  const small = makeProxy(source, 960)
   const edit = blank()
   edit.values.smooth = 24
   const cache = {}

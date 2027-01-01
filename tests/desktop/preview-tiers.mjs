@@ -1,6 +1,6 @@
 // node tests/desktop/preview-tiers.mjs [executable|-]
 // Synthetic PNGs, isolated profiles. Use at least 14 GiB RAM and 8 GiB free.
-// Set IMAGESTRIDE_TEST_MP=96 to add the 96 MP manual inspection.
+// Set IMAGESTRIDE_TEST_MP=96 to check the automatic size limit.
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -85,14 +85,6 @@ for (const profile of ['auto', 'standard']) {
         await expect(viewer).toHaveAttribute('data-limited', 'true')
         await expect(tile).toHaveCount(0)
         console.log({ profile, w, proxy, limited: true })
-        if (profile === 'standard') {
-          await btn('原片检查', viewer).click()
-          await expect(viewer).toHaveAttribute('data-inspection', 'ready')
-          await read(w, h)
-          await page.keyboard.press('Escape')
-          await expect(tile).toHaveCount(0)
-          console.log('96 MP 手动原片检查像素通过')
-        }
       } else {
         const firstMs = await timed()
         await read(w, h)

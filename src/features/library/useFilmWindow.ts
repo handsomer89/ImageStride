@@ -16,7 +16,9 @@ export function useFilmWindow(count: number, grid: boolean) {
 
   const refresh = useCallback((target = -1) => {
     const list = rail.current
-    if (!limited || !list || !list.clientWidth) return
+    // Scrolling the old spacers can race a resize. Finish mounting the
+    // selected row before accepting another scroll-driven range.
+    if (!limited || !list || !list.clientWidth || (target < 0 && revealing.current)) return
     const box = list.querySelector('.fs-item')?.getBoundingClientRect()
     if (!box?.width || !box.height) return
     const css = getComputedStyle(list)
@@ -40,41 +42,27 @@ export function useFilmWindow(count: number, grid: boolean) {
     const after = Math.max(0, (rows - last) * step - gap)
     const prev = requested.current
     if (prev && prev.start === start && prev.end === end && prev.before === before && prev.after === after)
-      return false
+      return
     requested.current = { start, end, before, after }
     setRange(requested.current)
-    return true
   }, [count, grid, limited])
 
-  const reveal = useCallback((position: number) => {
-    // The card can already be mounted but in the wrong place while the old
-    // spacers are being replaced (for example after changing thumbnail size).
-    revealing.current = position >= 0 && !!refresh(position)
-    if (position >= 0 && !revealing.current)
-      active.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [refresh])
+  function scrollActive() {
+    if (!revealing.current || !active.current || range !== requested.current) return
+    revealing.current = false
+    active.current.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+  function reveal(position: number) {
+    revealing.current = position >= 0
+    refresh(position)
+    scrollActive()
+  }
 
+  useLayoutEffect(() => { refresh() }, [refresh])
   useLayoutEffect(() => {
-    const list = rail.current
-    if (!list || !limited) return
-    refresh()
-    const observer = new ResizeObserver(() => {
-      if (active.current) reveal(Number(active.current.getAttribute('aria-posinset')) - 1)
-      else refresh()
-    })
-    observer.observe(list)
-    return () => observer.disconnect()
-  }, [limited, refresh, reveal])
-
-  useLayoutEffect(() => {
-    const item = active.current
-    if (!item) return
-    if (revealing.current) {
-      item.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-      revealing.current = false
-    }
-    if (focus.current) {
-      item.querySelector<HTMLButtonElement>('.fs-photo')?.focus({ preventScroll: true })
+    scrollActive()
+    if (focus.current && active.current && !revealing.current) {
+      active.current.querySelector<HTMLButtonElement>('.fs-photo')?.focus({ preventScroll: true })
       focus.current = false
     }
   })

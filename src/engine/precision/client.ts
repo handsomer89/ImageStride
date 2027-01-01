@@ -9,7 +9,7 @@ import { denoiseKey } from '../develop/settings'
 import { fitsDetailNoise } from './detailNoise'
 import { checkNoiseModel, connectNoise } from './noiseBridge'
 import PrecisionWorker from './worker?worker&inline'
-import type { Job, Compression } from './worker'
+import type { Job, Compression, Display } from './worker'
 import type { Crop, Photo } from '../../core/model'
 import { nativeWindow, windowGrade } from '../nativeWindow'
 import type { PrecisionBackend } from './pipeline'
@@ -19,7 +19,7 @@ import { fullSize } from '../fullSize'
 import { hardwareEnabled } from '../pipeline'
 import { tr } from '../../i18n/index'
 import { tileBytes } from './gpuBudget'
-import { withPrecisionBudget, hasResident, openInput, outputGpu, type originalLoan } from './input'
+import { withPrecisionBudget, openInput, outputGpu } from './input'
 import { effectLabels, usesByteAssets } from './policy'
 
 export type PrecisionFrame = {
@@ -27,7 +27,7 @@ export type PrecisionFrame = {
   height: number
   backend: PrecisionBackend
   encode: (format: Compression['format'], quality: number, signal: AbortSignal) => Promise<Blob>
-  display: (signal: AbortSignal) => Promise<ImageBitmap>
+  display: (signal: AbortSignal, edge: number) => Promise<ImageBitmap>
   release: () => void
 }
 
@@ -47,17 +47,29 @@ function reclaim(worker: Worker, restore: (frame?: PrecisionSource) => void) {
   })
 }
 
+// One serial region reader per selected source and geometry. It owns only
+// the worker and compiled shaders between requests, never a full image.
+export class PrecisionReader {
+  private thread?: Worker
+  get worker() {
+    return this.thread ??= new PrecisionWorker()
+  }
+  close() {
+    this.thread?.terminate()
+    this.thread = undefined
+  }
+}
+
 export function preparePrecision(
   photo: Photo, maxEdge: number, signal: AbortSignal,
-  { original, area, idle, output, reader }: {
-    reader?: Worker
-    original?: ReturnType<typeof originalLoan>; area?: Crop; idle?: boolean; output?: boolean
+  { area, idle, output, reader }: {
+    reader?: PrecisionReader
+    area?: Crop; idle?: boolean; output?: boolean
   } = {},
 ): Promise<PrecisionFrame> {
   const run = (cancel: (reason: unknown) => void) => fullSize.run<PrecisionFrame>(signal, async () => {
     const { width, height } = photo
-    if (area && (!fullSize.automatic(signal) || !windowGrade(photo) ||
-        (!photo.raw && (photo.precisionSource !== 'png16' || !hasResident(photo))))) throw Error('当前资源不足')
+    if (area && (!fullSize.automatic(signal) || !windowGrade(photo))) throw Error('当前资源不足')
     // Output size overrides per-photo enlargement. Active enlargement is
     // rejected in the output encoder before this point.
     const patch = area && nativeWindow(photo, area)
@@ -65,7 +77,7 @@ export function preparePrecision(
     checkDimensions(width, height)
     checkNoiseModel(edit, width, height)
     if (photo.sample !== undefined || photo.transparent)
-      throw Error('需要无透明通道、非交错的 16 位 sRGB PNG 或相机 RAW')
+      throw Error('内置样片或旧版透明照片请使用普通导出')
     const blocked = unsupportedEdit(edit)
     if (blocked) {
       const label = effectLabels[blocked]
@@ -76,11 +88,10 @@ export function preparePrecision(
     return withPrecisionBudget(photo, signal, async ({ cache, memory }) => {
       const background = await loadBackgroundMaster(edit.background, desktop?.loadLayerMaster)
       const automatic = fullSize.automatic(signal)
-      const adapter = automatic && !maxEdge && !area && photo.raw && edit.develop?.neural &&
+      const adapter = automatic && !maxEdge && !area && edit.develop?.neural &&
         cache && fitsDetailNoise(memory, width * height * 6) ? preferredAdapter() : undefined
       const pass = adapter && denoiseKey(edit, hardwareEnabled(), adapter)
-      const input = await (original ? original.read(photo, signal, cache) :
-        openInput(photo, signal, { area: patch?.input, refill: automatic && cache && !idle, noiseKey: pass, output }))
+      const input = await openInput(photo, signal, { area: patch?.input, refill: automatic && cache && !idle, noiseKey: pass, output })
       const { source, denoised, saveNoise } = input
       let { restore } = input
       const matches = () => pass === denoiseKey(edit, hardwareEnabled(), preferredAdapter())
@@ -88,13 +99,13 @@ export function preparePrecision(
       try {
         signal.throwIfAborted()
         if (pass && !matches()) throw Error('当前资源不足')
-        worker = patch && reader ? reader : new PrecisionWorker()
+        worker = reader?.worker ?? new PrecisionWorker()
       } catch (error) {
-        if (!(source instanceof Blob)) restore?.(source)
+        restore?.(source)
         throw error
       }
-      const release = () => { if (worker !== reader) worker.terminate() }
-      function send<T>(data: Job | LayerPatch | Compression | { display: true; discard?: boolean }, signal: AbortSignal): Promise<T> {
+      const release = () => { if (!reader) worker.terminate() }
+      function send<T>(data: Job | LayerPatch | Compression | Display, signal: AbortSignal): Promise<T> {
         let teardown: () => void = () => {}
         return new Promise<T>((resolve, reject) => {
           signal.throwIfAborted()
@@ -124,7 +135,7 @@ export function preparePrecision(
             worker.onmessage = worker.onerror = worker.onmessageerror = null
           }
           try {
-            const transfer: Transferable[] = 'source' in data && !(data.source instanceof Blob) ? [data.source.data] : []
+            const transfer: Transferable[] = 'source' in data ? [data.source.data] : []
             if ('patch' in data) transfer.push(data.patch.data.buffer)
             if (noise) transfer.push(noise.link.port)
             worker.postMessage(noise ? { ...data, noise: noise.link } : data, transfer)
@@ -136,8 +147,7 @@ export function preparePrecision(
       const hardware = hardwareEnabled()
       const w = patch?.input.w ?? width
       const h = patch?.input.h ?? height
-      const grant = hardware ? outputGpu(memory, tileBytes(w, h),
-        () => worker.postMessage({ revoke: 'memory' })) : undefined
+      const grant = hardware && outputGpu(memory, tileBytes(w, h), () => worker.postMessage({ revoke: 'memory' }))
       const lease = typeof grant === 'object' ? grant : undefined
       try {
         // A hit supplies the network's exact linear output. Keep every
@@ -148,24 +158,23 @@ export function preparePrecision(
             maxEdge, returnInput: !!restore, hardware, probe: lease?.probe, blocked: typeof grant === 'string' ? grant : undefined }, signal,
         )
         lease?.result(info.backend)
-        lease?.release()
         if (usesByteAssets(edit)) info.backend.byteAssets = true
         await paintLayers(edit, info.width, info.height, signal, patch => send<void>(patch, signal))
         const unpin = rasters.retain(info.width * info.height * 6)
         return {
           ...info, release: () => { release(); unpin() },
-          display: (nextSignal) => send<ImageBitmap>({ display: true, discard: !!reader }, nextSignal),
+          display: (nextSignal, edge) => send<ImageBitmap>({ display: true, edge, discard: !!reader }, nextSignal),
           encode: (format, quality, nextSignal) => send<Blob>({ format, quality }, nextSignal),
         }
       } catch (error) {
-        if (restore && !(source instanceof Blob) && !source.data.byteLength && signal.aborted) {
+        if (restore && !source.data.byteLength && signal.aborted) {
           // Notify the caller now, but keep both reservations until the worker exits.
           cancel(error)
           if (lease) worker.postMessage({ revoke: 'cancel' })
           await reclaim(worker, restore)
         } else {
           release()
-          restore?.(!(source instanceof Blob) && source.data.byteLength ? source : undefined)
+          restore?.(source.data.byteLength ? source : undefined)
         }
         throw error
       } finally {
@@ -174,6 +183,20 @@ export function preparePrecision(
     })
   }, photo.width * photo.height * 48)
   return new Promise<PrecisionFrame>((resolve, reject) => { run(reject).then(resolve, reject) })
+}
+
+// Every automatic view releases RGB16 storage as soon as its bitmap is ready.
+export async function precisionDisplay(photo: Photo, signal: AbortSignal,
+  { edge = 0, area, reader }: { edge?: number; area?: Crop; reader?: PrecisionReader } = {}) {
+  let frame: PrecisionFrame | undefined
+  try {
+    frame = await preparePrecision(photo, 0, signal, { area, reader, idle: !!edge })
+    return await frame.display(signal, edge)
+  } catch (error) {
+    // Never let a cancelled worker reply to a later view.
+    reader?.close()
+    throw error
+  } finally { frame?.release() }
 }
 
 // Only the output encoder takes this path. The same underlying renderer is

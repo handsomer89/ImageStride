@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Edit, Photo } from '../core/model'
 import { decodeVariant, denoiseKey } from '../engine/develop/settings'
 import { noiseMode, reportBlocked, reportPrecision } from '../engine/precision/diagnostics'
 import { bindExportHistory, sourceKey } from '../engine/precision/input'
-import { usesByteAssets, observePrecision, precisionEnabled, precisionFallbackReason, precisionRoute } from '../engine/precision/policy'
+import { usesByteAssets, precisionFallbackReason, precisionPhoto } from '../engine/precision/policy'
 import { PrecisionWorkspace, WorkspaceHistory, type Preview } from '../engine/precision/workspace'
 import { monitor } from './previewMonitor'
 import { preferredAdapter } from '../platform/models'
@@ -14,11 +14,9 @@ export function usePrecisionPhoto(
   current: Photo | undefined, edit: Edit, draft: boolean, hardware: boolean,
   reload: number, visible: boolean, comparison: boolean, missingModel: boolean, project?: string, displayEdge?: { current: number },
 ) {
-  const enabled = useSyncExternalStore(observePrecision, precisionEnabled)
   const [recent] = useState(() => new WorkspaceHistory())
   const photo = current && { ...current, edit }
-  const route = photo && precisionRoute(photo)
-  const source = visible && photo && route === 'auto' ? sourceKey(photo) : ''
+  const source = visible && photo && precisionPhoto(photo) ? sourceKey(photo) : ''
   const key = source && JSON.stringify([source, reload, project])
   const [failed, setFailed] = useState<{ key: string; reason: string }>()
   const failure = failed?.key === key ? failed.reason : undefined
@@ -55,7 +53,7 @@ export function usePrecisionPhoto(
   useEffect(() => {
     const unbind = bindExportHistory(recent)
     return () => { unbind(); recent.clear() }
-  }, [recent, project, reload, enabled])
+  }, [recent, project, reload])
   useEffect(() => monitor?.((memory, working, background) => {
     recent.pressure(working, background, memory)
     session.current?.pressure(memory, working, background)
@@ -72,7 +70,7 @@ export function usePrecisionPhoto(
     }, 8000)
     return () => window.clearTimeout(timer)
   }, [active, key])
-  useEffect(() => { neutral.current = undefined }, [orientation, visible, route])
+  useEffect(() => { neutral.current = undefined }, [orientation, visible])
   useEffect(() => {
     if (!photo || !active) {
       session.current?.suspend()
@@ -140,8 +138,7 @@ export function usePrecisionPhoto(
     : blocked?.startsWith('AI 降噪支持长边') ? tr('超出 AI 降噪尺寸')
     : blocked?.startsWith('超出 RGB16') ? tr('超出高精度尺寸')
     : blocked === '无法读取或处理高精度原片' ? tr('原片处理失败') : tr(blocked)
-  const status = route === 'off' ? tr('普通处理 · 已关闭自动精度')
-    : blocked ? tr('普通处理 · {0}', warning)
+  const status = blocked ? tr('普通处理 · {0}', warning)
     : frame ? tr('高精度 · {0}', backend) + (usesByteAssets(edit) ? ' · ' + tr('含 8 位局部素材或修饰图') : '') : undefined
   const notice = noiseFailure && noiseError?.partial
     ? noiseFailure === 'AI 降噪超时，预览尚未更新'

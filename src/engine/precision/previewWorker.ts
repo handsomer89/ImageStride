@@ -2,19 +2,18 @@ import { measureLinearNoise } from './noise.ts'
 import { previewNoise, type CachedNoise } from './noisePreview.ts'
 import type { NoiseLink } from './noiseNetwork.ts'
 import { blank, type Edit } from '../../core/model.ts'
-import { checkSurface, fromPrecisionSource, type LinearSurface, type PrecisionSource, type PngLinearFrame } from './surface.ts'
-import { readPng16 } from './png.ts'
+import { checkSurface, fromPrecisionSource, type LinearSurface, type PrecisionSource } from './surface.ts'
 import { makeProxy } from './proxy.ts'
 import { interactivePreview } from './interactive.ts'
 import type { SkinCache, ManualWarpCache } from './cpu.ts'
 import { manualLiquifyPreview } from '../liquifyPreview.ts'
 import { renderPrecision } from './pipeline.ts'
-import { displayCanvas } from './display.ts'
+import { displayBitmap } from './display.ts'
 import { tileBytes, presentationBytes, type GpuBlock } from './gpuBudget.ts'
 import { createGpuSession, gpuSupports, type GpuSession } from './webgpu.ts'
 
 type Init = {
-  source: PrecisionSource | Blob
+  source: PrecisionSource
   width: number
   height: number
   edge: number
@@ -66,14 +65,11 @@ function trimEffects(reserve = 0) {
   manual.limit = Math.max(0, budget - used - prepareNoise.bytes())
   return used + warpBytes + prepareNoise.bytes() + gpu
 }
-async function load({ source, width, height, edge, draft, retain }: Init) {
-  const input = source instanceof Blob ? await readPng16(source, width, height) : fromPrecisionSource(source)
+function load({ source, width, height, edge, draft, retain }: Init) {
+  const input = fromPrecisionSource(source)
   if (input.width !== width || input.height !== height) throw Error('原片尺寸已变化')
   setGrid(makeProxy(input, edge), draft, edge)
-  const original: PrecisionSource | undefined = retain ? source instanceof Blob
-    ? { width, height, data: input.data.buffer as ArrayBuffer, transfer: 'srgb' } satisfies PngLinearFrame
-    : source : undefined
-  return { original, noise: measureLinearNoise(input) }
+  return { original: retain ? source : undefined, noise: measureLinearNoise(input) }
 }
 
 self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
@@ -118,7 +114,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
       resetGpu()
       manual.entry = undefined
       trimEffects()
-      const { original, noise } = await load(data)
+      const { original, noise } = load(data)
       self.postMessage({ original, noise }, { transfer: original ? [original.data] : [] })
       return
     }
@@ -135,9 +131,9 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     // Viewer applies the crop in display coordinates. The actual output
     // renderer crops once, after all edits in the full oriented domain.
     const { rotation, mirror } = edit
-    original = base ? displayCanvas((await renderPrecision(
+    original = base ? displayBitmap((await renderPrecision(
       stable, { ...blank(), rotation, mirror }, 0, false,
-    )).image).transferToImageBitmap() : undefined
+    )).image) : undefined
     const ready = await prepareNoise(input, edit, hardware, draft, data.noise)
     const grade = { ...ready.edit, crop: null, layers: undefined }
     // A pressure message can interrupt noise preparation, adapter/device
@@ -145,7 +141,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
     const supported = gpuSupports(grade)
     const gpu = permitted() && input === stable && supported
     if (gpu) session ??= createGpuSession(stable, data.probe)
-    const direct = gpu && draft && input === ready.input && canDisplay() &&
+    const direct = gpu && input === ready.input && canDisplay() &&
       session?.displayReady() && interactive.canPresent(input, edit)
     if (!direct) session?.releaseDisplay()
     trimEffects(gpu ? tile + (direct ? screen : 0) : 0)
@@ -167,7 +163,7 @@ self.onmessage = async ({ data }: MessageEvent<PreviewJob>) => {
       else if (slot) backend.reason = 'proxy'
       if (effects !== undefined && (backend.reason === 'device' || backend.reason === 'unavailable')) resetGpu()
     }
-    const edited = 'close' in image ? image : displayCanvas(image).transferToImageBitmap()
+    const edited = 'close' in image ? image : displayBitmap(image)
     interactive.record(input, backend.kind === 'webgpu')
     if (!draft && backend.kind === 'webgpu' && input === ready.input && canDisplay() && interactive.canPresent(input, edit))
       session?.prepareDisplay()

@@ -8,7 +8,7 @@ import { blank, type Edit, type Photo } from '../../src/core/model.ts'
 import { rasters } from '../../src/engine/rasterBudget.ts'
 import { effectBudget } from '../../src/engine/previewMemory.ts'
 import { GpuBudget, tileBytes } from '../../src/engine/precision/gpuBudget.ts'
-import { RecentRaw, recentRawBudget } from '../../src/engine/precision/recent.ts'
+import { RecentPhotos, recentPhotoBudget } from '../../src/engine/precision/recent.ts'
 import { sameEdit } from '../../src/core/equality.ts'
 import { denoiseKey, developDefaults } from '../../src/engine/develop/settings.ts'
 
@@ -19,7 +19,7 @@ function loadWorkspace(inputs: object) {
   })
   const api = {} as typeof import('../../src/engine/precision/workspace.ts')
   const globals = { window: globalThis, document: { createElement: () => ({ getContext: () => ({ drawImage() {} }) }) } }
-  compileFunction(outputText, ['require', 'exports'], { contextExtensions: [globals] })(() => ({ ...inputs, GpuBudget, tileBytes }), api)
+  compileFunction(outputText, ['require', 'exports'], { contextExtensions: [globals] })(() => ({ ...inputs, GpuBudget, tileBytes, blank }), api)
   return api
 }
 
@@ -46,7 +46,7 @@ test('同一稳定网格撤销重做直接复用画布，草稿、不同设备�
     terminate() {}
   }
   const api = loadWorkspace({
-    default: Worker, RecentRaw, recentRawBudget, sameEdit, denoiseKey, effectBudget,
+    default: Worker, RecentPhotos, recentPhotoBudget, sameEdit, denoiseKey, effectBudget,
     desktop: { compact: true, memoryProfile: 'auto' },
     sourceKey: () => 'raw', revisionOf: async () => 'r', connectNoise: () => undefined,
     fullSize: { run: (_: unknown, task: () => unknown) => task() },
@@ -58,7 +58,7 @@ test('同一稳定网格撤销重做直接复用画布，草稿、不同设备�
     },
     openInput: async () => { reads++; return { source: sensor, revision: 'r' } },
     budgetFromSample: (_: unknown, sample: typeof memory) => ({ cache: sample.availableGiB > 4 }),
-    rememberRaw: () => ({ release() {}, trim() { trimmed++ } }),
+    rememberSource: () => ({ release() {}, trim() { trimmed++ } }),
   })
   const a = blank(), b = blank(), c = blank()
   b.values.exposure = 0.5
@@ -156,7 +156,7 @@ test('同一稳定网格撤销重做直接复用画布，草稿、不同设备�
 })
 
 test('浏览器没有内存采样时复用高精度设备探测，桌面明确收紧预算后再释放', async t => {
-  const { WorkspaceHistory } = loadWorkspace({ RecentRaw: class {}, effectBudget })
+  const { WorkspaceHistory } = loadWorkspace({ RecentPhotos: class {}, effectBudget })
   const history = new WorkspaceHistory()
   const replies: { error?: string; retained?: number }[] = []
   const worker = {
@@ -248,7 +248,7 @@ test('高精度降噪撤回时取消过期任务，超时后同一工作区可�
   }
   const inputs = {
     default: PreviewWorker, sameEdit, denoiseKey, effectBudget,
-    RecentRaw: class { take() {} resize() {} }, recentRawBudget: () => 0,
+    RecentPhotos: class { take() {} resize() {} }, recentPhotoBudget: () => 0,
     fullSize: { run: (_: unknown, task: () => unknown) => task() },
     rasters: { retain: () => () => {} },
     sourceKey: () => 'photo',
