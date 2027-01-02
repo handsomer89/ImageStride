@@ -1,6 +1,11 @@
 import type { Memory } from './analysisSize.ts'
 
 const GiB = 1024 ** 3
+// The high precision renderer reserves the entire sensor, including
+// decoder, transfers, floating-point strips, warp and output surfaces.
+export const precisionBytes = (pixels: number) => pixels * 48
+export const effectStep = 8 * 1024 ** 2
+export const sampleInterval = 2000
 
 // Account for other applications and the next operation before spending
 // any memory on optional previews. Never treat an unknown sample as free RAM.
@@ -94,10 +99,11 @@ export function rawDecodeBudget(memory: Memory | undefined, working: number, bac
 export function effectBudget(memory: Memory | undefined, working: number, background: boolean) {
   // Optional passes only. Keep room for the actual frame and transient buffers.
   const room = background ? 0 : previewHeadroom(memory, working)
-  const MiB = 1024 ** 2
+  // These are shared ceilings, never allocations per photo. Consumers charge
+  // actual bytes and retain only the current plate and a short history.
   return {
-    layers: Math.floor(Math.min(96 * MiB, room * 0.015)),
-    effects: Math.floor(Math.min(192 * MiB, room * 0.05) / (8 * MiB)) * 8 * MiB,
+    layers: Math.floor(room * 0.015),
+    effects: Math.floor(room * 0.10 / effectStep) * effectStep,
   }
 }
 
@@ -123,7 +129,7 @@ export function memoryMonitor(read: () => Promise<Memory>) {
     if (clients.size === 1) {
       stop = observePreviewPressure(publish)
       void sample()
-      timer = setInterval(sample, 2000)
+      timer = setInterval(sample, sampleInterval)
     } else client(memory, working, background)
     return () => {
       clients.delete(client)

@@ -23,7 +23,8 @@ export function copyNameContext(photos: readonly Photo[], photo: Photo) {
   const used = new Set<string>()
   for (const p of photos) if (p.id !== photo.id) used.add(key(splitPhotoName(p.name).stem))
   if (source) used.add(key(splitPhotoName(source).stem))
-  return { ...splitPhotoName(photo.name), source, used }
+  const { stem, extension } = splitPhotoName(photo.name)
+  return { stem, extension, source, taken: (input = stem) => used.has(key(input)) }
 }
 
 export function checkCopyName(context: ReturnType<typeof copyNameContext>, input: string) {
@@ -37,6 +38,6 @@ export function checkCopyName(context: ReturnType<typeof copyNameContext>, input
   if (reserved.test(canonical.split('.')[0].trim())) return '该名称由系统保留，请换一个名称'
   if (/\.[a-z][a-z0-9]{1,8}$/i.test(canonical) || canonical.endsWith('.3fr'))
     return '只填写副本名称，无需输入扩展名'
-  if (context.used.has(canonical)) return '项目中已有同名照片，请换一个名称'
+  if (context.taken(stem)) return '项目中已有同名照片，请换一个名称'
   return ''
 }

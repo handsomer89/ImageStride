@@ -1,19 +1,25 @@
 import assert from 'node:assert/strict'
+import { effectBudget, precisionBytes, reservePreviewMemory } from '../../src/engine/previewMemory.ts'
+import { tileBytes } from '../../src/engine/precision/gpuBudget.ts'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { compileFunction } from 'node:vm'
 import ts from 'typescript'
 import { blank, type Photo } from '../../src/core/model.ts'
-import { decodeVariant, denoiseKey, developDefaults, type DevelopSettings } from '../../src/engine/develop/settings.ts'
+import { denoiseKey, developDefaults, type DevelopSettings } from '../../src/engine/develop/settings.ts'
 import { fullSize } from '../../src/engine/fullSize.ts'
-import { reservePreviewMemory } from '../../src/engine/previewMemory.ts'
 import { rasters } from '../../src/engine/rasterBudget.ts'
-import { DetailNoise, fitsDetailNoise } from '../../src/engine/precision/detailNoise.ts'
+import { PreparedPixels } from '../../src/engine/precision/preparedPixels.ts'
+import { gradePlan } from '../../src/engine/precision/cpu.ts'
+import { sendJob } from '../../src/engine/precision/sendJob.ts'
 import { precisionBudget } from '../../src/engine/precision/policy.ts'
 import { previewInput } from '../../src/engine/precision/previewInput.ts'
-import { RecentRaw } from '../../src/engine/precision/recent.ts'
+import { RecentPhotos } from '../../src/engine/precision/recent.ts'
 import type { RawLinearFrame } from '../../src/engine/precision/surface.ts'
+
+const area = { x: 0, y: 0, w: 2, h: 1 }
+const frame = (size = 12) => ({ width: 2, height: 1, transfer: 'srgb' as const, data: new ArrayBuffer(size) })
 
 test('自动高清仅记账一份完整 RGB16，压力、取消和失效后到达的像素不能再驻留', t => {
   let retained = 0
@@ -21,32 +27,32 @@ test('自动高清仅记账一份完整 RGB16，压力、取消和失效后到�
     retained += bytes
     return () => { retained -= bytes }
   })
-  const cache = new DetailNoise()
+  const cache = new PreparedPixels()
   const controller = new AbortController()
-  const request = (key: string) => cache.request(key, 12, controller.signal)
+  const request = (key: string) => cache.request(key, area, controller.signal)
   try {
     const stale = request('old')!
     const pass = request('new')!
-    stale.save!(new Uint16Array(6))
-    pass.save!(new Uint16Array(5))
-    pass.save!(new Uint16Array(7).subarray(0, 6))
+    stale.save!(frame())
+    pass.save!(frame(10))
+    pass.save!({ ...frame(), width: 1, height: 2 })
     assert.equal(retained, 0)
-    pass.save!(new Uint16Array(6))
+    pass.save!(frame())
     assert.equal(retained, 12)
-    assert.equal(request('new')!.data?.byteLength, 12)
+    assert.equal(request('new')!.frame?.data.byteLength, 12)
     const release = reservePreviewMemory(1024)
     assert.equal(retained, 0)
     assert.equal(request('new'), undefined)
     release()
     const late = request('late')!
     cache.clear()
-    late.save!(new Uint16Array(6))
+    late.save!(frame())
     const aborted = request('aborted')!
     controller.abort()
-    aborted.save!(new Uint16Array(6))
+    aborted.save!(frame())
     assert.equal(retained, 0)
-    assert.equal(fitsDetailNoise({ ramGiB: 32, availableGiB: 3 }, 144_000_000), false)
-    assert.equal(fitsDetailNoise({ ramGiB: 32, availableGiB: 9 }, 144_000_000), true)
+    assert.equal(precisionBudget(24_000_000, { ramGiB: 32, availableGiB: 3 }, false).cache, false)
+    assert.equal(precisionBudget(24_000_000, { ramGiB: 32, availableGiB: 9 }, false).cache, true)
   } finally {
     cache.dispose()
   }
@@ -57,24 +63,24 @@ test('进入后台立即释放自动高清降噪，离开后台后只接受新�
   const window = Object.assign(new EventTarget(), { clearTimeout })
   Object.assign(globalThis, { document, window })
   const signal = new AbortController().signal
-  const cache = new DetailNoise()
+  const cache = new PreparedPixels()
   try {
-    const request = () => cache.request('pass', 12, signal)
-    request()!.save!(new Uint16Array(6))
-    assert.equal(cache.bytes, 12)
+    const request = () => cache.request('pass', area, signal)
+    request()!.save!(frame())
+    assert.equal(cache.denoised, true)
     document.hidden = true
     document.dispatchEvent(new Event('visibilitychange'))
-    assert.equal(cache.bytes, 0)
+    assert.equal(cache.denoised, false)
     assert.equal(request(), undefined)
     document.hidden = false
     document.dispatchEvent(new Event('visibilitychange'))
-    request()!.save!(new Uint16Array(6))
-    assert.equal(cache.bytes, 12)
-    await fullSize.run(undefined, async () => assert.equal(cache.bytes, 0), 0)
+    request()!.save!(frame())
+    assert.equal(cache.denoised, true)
+    await fullSize.run(undefined, async () => assert.equal(cache.denoised, false), 0)
     const pending = request()!
     cache.dispose()
-    pending.save!(new Uint16Array(6))
-    assert.equal(cache.bytes, 0)
+    pending.save!(frame())
+    assert.equal(cache.denoised, false)
   } finally {
     cache.dispose()
     Reflect.deleteProperty(globalThis, 'document')
@@ -82,7 +88,7 @@ test('进入后台立即释放自动高清降噪，离开后台后只接受新�
   }
 })
 
-test('自动高清改对比度复用未调色 AI 像素。模型、强度、设备和原片修订分别核验，手动检查仍从原片开始', async () => {
+test('自动高清改对比度复用未调色 AI 像素。模型、强度、设备和原片修订分别核验，前台输出仍从原片开始', async () => {
   const frames: Array<{ neural: number; contrast: number; pixel: number }> = []
   let revision = 'initial', adapter = 'auto', hardware = true
   const photo = { id: 'test', width: 16, height: 8, raw: true, edit: blank() } as Photo
@@ -99,13 +105,13 @@ test('自动高清改对比度复用未调色 AI 像素。模型、强度、设�
       this.onmessage({ data: {
         result: { width: 16, height: 8, backend: { kind: 'cpu' } },
         original: job.returnInput ? job.source : undefined,
-        denoised: job.saveNoise ? new Uint16Array(data.length).fill(456) : undefined,
+        prepared: job.save === 'noise' ? { ...job.source, data: new Uint16Array(data.length).fill(456).buffer } : undefined,
       } })
     }
     terminate() {}
   }
   const { input, client } = loadClient(Worker, () => revision, () => hardware, () => adapter)
-  const resident = input.rememberRaw(photo, { width: 16, height: 8, stride: 96, data: data.buffer } as any, revision)
+  const resident = input.rememberSource(photo, { width: 16, height: 8, stride: 96, data: data.buffer } as any, revision)
   const run = async (automatic = true) => {
     const controller = new AbortController()
     if (automatic) assert.ok(fullSize.reserve(controller))
@@ -118,7 +124,14 @@ test('自动高清改对比度复用未调色 AI 像素。模型、强度、设�
     }
   }
   try {
+    const loan = resident.borrow()!
+    assert.equal(input.canRefineColor(photo), false)
+    assert.equal(input.canRefineColor(photo, true), true, '借出时只允许排队重试')
+    assert.equal(input.canRefineColor({ ...photo, id: 'other' }, true), false)
+    loan.restore(loan.source)
+    assert.equal(input.canRefineColor(photo), true)
     assert.deepEqual(await run(), { neural: 60, contrast: 0, pixel: 123 })
+    assert.equal(input.canRefineColor(photo), false)
     photo.edit.values.contrast = 15
     assert.deepEqual(await run(), { neural: 0, contrast: 15, pixel: 456 })
     develop.neural = 30
@@ -130,15 +143,13 @@ test('自动高清改对比度复用未调色 AI 像素。模型、强度、设�
     hardware = false
     assert.equal((await run())?.neural, 30)
     assert.equal((await run())?.pixel, 456)
-    develop.fbdd = 1
-    await assert.rejects(run(), /当前资源不足/)
-    develop.fbdd = 0
     assert.equal((await run())?.pixel, 456)
     assert.deepEqual(await run(false), { neural: 30, contrast: 15, pixel: 123 })
     assert.equal((await run())?.neural, 30)
     revision = 'replaced'
     await assert.rejects(run(), /当前资源不足/)
     assert.equal(input.hasResident(photo), false)
+    assert.equal(input.canRefineColor(photo, true), false)
     assert.equal(data[0], 123)
   } finally {
     resident.release()
@@ -147,8 +158,8 @@ test('自动高清改对比度复用未调色 AI 像素。模型、强度、设�
 
 function loadClient(Worker: object, revision: () => string, hardwareEnabled = () => false, preferredAdapter = () => 'auto') {
   const deps = {
-    default: Worker, fullSize, rasters, DetailNoise, fitsDetailNoise, precisionBudget,
-    previewInput, denoiseKey, decodeVariant, preferredAdapter, hardwareEnabled,
+    default: Worker, tileBytes, effectBudget, precisionBytes, fullSize, rasters, PreparedPixels, littleEndian: true, precisionBudget, gradePlan, sendJob,
+    previewInput, denoiseKey, preferredAdapter, hardwareEnabled,
     desktop: { compact: false, previewMemory: async () => ({ ramGiB: 32, availableGiB: 12 }) },
     checkDimensions() {}, checkNoiseModel() {}, unsupportedEdit() {}, paintLayers() {}, reportOutputError() {},
     loadBackgroundMaster() {}, connectNoise() {}, usesByteAssets() { return false },
@@ -169,7 +180,7 @@ function loadClient(Worker: object, revision: () => string, hardwareEnabled = ()
   const input = load<typeof import('../../src/engine/precision/input.ts')>('input')
   Object.assign(deps, input)
   const client = load<typeof import('../../src/engine/precision/client.ts')>('client')
-  return { input, client }
+  return { input, client, deps }
 }
 
 test('前台导出抢占高清，取消和渲染失败后归还转移的 RAW，不重读原片', async () => {
@@ -190,8 +201,8 @@ test('前台导出抢占高清，取消和渲染失败后归还转移的 RAW，�
     terminate() { terminated++ }
   }
   const { input, client } = loadClient(Worker, () => 'rev')
-  const active = input.rememberRaw(photo, raw, 'rev')
-  const history = new RecentRaw<{ revision: string; source?: RawLinearFrame }>(() => {})
+  const active = input.rememberSource(photo, raw, 'rev')
+  const history = new RecentPhotos<{ revision: string; source?: RawLinearFrame }>(() => {})
   const unbind = input.bindExportHistory(history)
   const preview = new AbortController()
   const controller = new AbortController()
@@ -209,7 +220,7 @@ test('前台导出抢占高清，取消和渲染失败后归还转移的 RAW，�
     reply()
     assert.equal(terminated, 1)
     assert.ok(input.hasResident(photo))
-    history.resize({ bytes: 1024, count: 1, originals: 1, sensorBytes: 768 })
+    history.resize({ bytes: 1024, count: 1, sourceBytes: 768 })
     history.store(input.sourceKey(photo), { revision: 'rev', source: active.release() }, 20)
     await assert.rejects(client.prepareOutput(photo, 0, new AbortController().signal), /渲染失败/)
     assert.equal(input.exportResidentRevision(photo), 'rev')
@@ -238,12 +249,11 @@ test('取消立即返回，但借出 RAW 的 Worker 结束前仍占用整图预�
     reply() { this.onmessage({ data: { original: this.source, error: '渲染失败' } }) }
     terminate() { workers.delete(this) }
   }
-  const { client } = loadClient(Worker, () => 'rev')
-  const original = {
-    clear() {},
-    read: async () => ({ source: { data: new ArrayBuffer(6) } as RawLinearFrame, restore() {} }),
-  }
-  const run = (signal: AbortSignal) => client.prepareOutput(photo, 0, signal, { original })
+  const { client, deps } = loadClient(Worker, () => 'rev')
+  Object.assign(deps, {
+    openInput: async () => ({ source: { data: new ArrayBuffer(6) } as RawLinearFrame, restore() {} }),
+  })
+  const run = (signal: AbortSignal) => client.prepareOutput(photo, 0, signal)
   // The mock desktop has 10 GiB of raster headroom. Leave room for just one job.
   const release = rasters.retain(10 * 1024 ** 3 - photo.width * photo.height * 48)
   const states = []

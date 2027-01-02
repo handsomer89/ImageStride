@@ -265,7 +265,7 @@ export function SyncSummary({ report, close }: { report: SyncReport; close: () =
         ))}
       </ul>
       <footer>
-        <span>{report.applied ? tr('已生效的调整可用 Ctrl+Z 整批撤销。') : tr('本次未修改任何照片。')}</span>
+        <span>{report.applied ? tr('可在每张照片上按 Ctrl+Z 撤销调整。') : tr('本次未修改任何照片。')}</span>
         <button type="button" className="primary" onClick={close}>
           {report.applied ? tr('完成') : tr('返回核对')}
         </button>

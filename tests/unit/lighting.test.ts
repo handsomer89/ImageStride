@@ -133,11 +133,39 @@ test('布光预设只包含参数，可互换但不携带人物、深度与背�
       { temperature: 200 },
       { kind: 'noise' },
       { shadows: 101 },
+      { shadowBase: -1 },
+      { shadowBase: 101 },
+      { shadowBase: '55' },
+      { kind: 'spot', shadowBase: 40 },
       { elevation: 91 },
       { softness: -1 },
     ].map((p) => ({ ...setup, lights: [{ ...light, ...p }] })),
   ])
     assert.equal(validLighting(invalid), false)
+})
+
+test('补光和闪光的阴影强度在正面打光时仍有层次，预设和旧灯保持原有曝光', () => {
+  for (const kind of ['fill', 'flash'] as const) {
+    const preset = lightPreset(kind)
+    assert.equal(preset.shadowBase, preset.shadows)
+    const saved = { ...preset }
+    delete saved.shadowBase
+    assert.ok(validLighting({ ...lightingPreset(kind), lights: [saved] }))
+    for (const useDepth of [false, true]) {
+      const edit = { ...lightingPreset(kind, useDepth), depth: useDepth ? sphere : undefined }
+      const render = (light: Light) => applyLighting(gray, { ...edit, lights: [light] })
+      assert.deepEqual(render(preset).data, render(saved).data)
+      const low = render(lightPreset(kind, { shadows: 0 }))
+      const mid = render(lightPreset(kind, { shadows: 50 }))
+      const high = render(lightPreset(kind, { shadows: 100 }))
+      let stepped = 0
+      for (let i = 0; i < low.data.length; i += 4) {
+        if (low.data[i] > mid.data[i] && mid.data[i] > high.data[i]) stepped++
+      }
+      assert.ok(stepped > width * height / 3)
+      assert.ok(delta(low, high).peak >= 6)
+    }
+  }
 })
 
 test('零强度、停用、缺少蒙版或定位时不会把局部灯光套用到全图', () => {

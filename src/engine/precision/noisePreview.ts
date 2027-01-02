@@ -1,20 +1,20 @@
 import type { Edit } from '../../core/model.ts'
-import { denoiseKey, developDefaults, hasNoise, hasMicro } from '../develop/settings.ts'
+import { denoiseKey, hasDetails } from '../develop/settings.ts'
 import { developPrecision } from './noise.ts'
 import { networkInput, type NoiseLink } from './noiseNetwork.ts'
-import { makeProxy } from './proxy.ts'
 import type { LinearSurface } from './surface.ts'
 
 export type CachedNoise = { key: string; input: LinearSurface }
 
 function geometry(input: LinearSurface) {
-  return [input.width, input.height, input.scale, input.transfer, input.protect].join('/')
+  return [input.width, input.height, input.scale, input.transfer].join('/')
 }
 
-// One closure per source revision and decode variant. Only committed passes
-// enter the short history. The currently selected AI pass is separately
-// accounted for by the workspace and is the only pass allowed to park.
+// Every drag now runs on the same immutable grid as the final grade.
+// Cache only finished passes. Only the selected AI result travels with
+// the grid when its worker is parked, outside the short history budget.
 export function previewNoise(restored?: CachedNoise) {
+  let source: WeakRef<LinearSurface> | undefined
   let selected = restored
   const recent = new Map<string, LinearSurface>()
   let bytes = 0, limit = 40 * 1024 ** 2
@@ -37,55 +37,31 @@ export function previewNoise(restored?: CachedNoise) {
     bytes += value.data.byteLength
     resize(limit)
   }
-  let draftAiKey = '', draftClassicKey = ''
   const prepare = async (input: LinearSurface, edit: Edit, hardware: boolean, draft: boolean, link?: NoiseLink) => {
+    if (source?.deref() !== input) {
+      // Only a restored pass can belong to a new worker's first grid.
+      if (source || (selected && geometry(selected.input) !== geometry(input))) selected = undefined
+      source = new WeakRef(input)
+      recent.clear()
+      bytes = 0
+    }
     const d = edit.develop
-    const size = geometry(input)
     const key = denoiseKey(edit, hardware, link?.adapter)
-    const id = 'ai/' + size + '/' + key
-    if (!draft) {
-      take('draft-ai')
-      take('draft-classic')
-    }
-    if (key) {
-      if (selected?.key === key && geometry(selected.input) === size) input = selected.input
-      // An exact history hit stays charged to history during the gesture.
-      else if (draft && recent.has(id)) input = recent.get(id)!
-      else {
-        const hit = draft ? draftAiKey === id && take('draft-ai') : take(id)
-        if (hit) input = hit
-        else if (draft && selected?.key === key && selected.input.width >= input.width &&
-          selected.input.height >= input.height && selected.input.scale === input.scale &&
-          selected.input.transfer === input.transfer && selected.input.protect === input.protect) {
-          input = makeProxy(selected.input, Math.max(input.width, input.height))
-        } else input = (await networkInput(input, edit, link)).input
-        if (draft) {
-          draftAiKey = id
-          remember('draft-ai', input)
-        }
-      }
-    }
-    if (!draft && (!key || selected?.input !== input)) {
-      if (selected) remember('ai/' + geometry(selected.input) + '/' + selected.key, selected.input)
+    if (key) input = selected?.key === key ? selected.input : take(key) ?? (await networkInput(input, edit, link)).input
+    if (!draft && key !== selected?.key) {
+      if (selected) remember(selected.key, selected.input)
       selected = key ? { key, input } : undefined
     }
     if (!d) return { input, edit }
-    const { profile, recover, fbdd, model, ...filters } = d
-    if (hasNoise(d) || d.blotches || hasMicro(d)) {
-      const signature = JSON.stringify([size, key, filters])
-      const hit = take(signature)
-      if (hit || !draft) {
-        input = hit ?? developPrecision(input, d)
-        remember(signature, input)
-      } else {
-        const last = draftClassicKey === signature && take('draft-classic')
-        input = last || developPrecision(input, d)
-        draftClassicKey = signature
-        remember('draft-classic', input)
-      }
+    const base = input
+    if (hasDetails(d)) {
+      const signature = JSON.stringify([key, d])
+      input = take(signature) ?? developPrecision(input, d)
+      remember(signature, input)
     }
-    // Highlight compression and profiles stay downstream of denoising.
-    return { input, edit: { ...edit, develop: { ...developDefaults, profile, recover, fbdd, model } } }
+    // With room for one pass, retain the model output over a cheap filter.
+    if (draft && key && key !== selected?.key) remember(key, base)
+    return { input, edit: { ...edit, develop: undefined } }
   }
   return Object.assign(prepare, {
     denoised: () => selected,

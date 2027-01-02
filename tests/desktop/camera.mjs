@@ -1,5 +1,5 @@
 // Offline checks. IMAGESTRIDE_TEST_RAW may point at a disposable high-ISO
-// Bayer RAW. Never copy its image or any of its derivatives into reports.
+// RAW. Never copy its image or any of its derivatives into reports.
 import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join, basename, resolve } from 'node:path'
@@ -255,11 +255,22 @@ await session(
       await btn('关闭本图对比', comparison).click()
       await btn('关闭', algorithms).click()
       assert.equal(await digest(), base)
-      const field = page.getByLabel('RAW 降噪', { exact: true })
-      await field.selectOption('1')
+      // Compare both sides on the same display grid, even when the automatic
+      // fit calibration differs from the ordinary comparison canvas.
+      await btn('对比降噪前后').click()
+      await expect(page.locator('.isv-tag').first()).toHaveText('降噪前')
       await expect(loading).toBeHidden()
+      const ordinary = await digest()
+      await btn('对比降噪前后').click()
+      const status = page.locator('.isv-precision')
+      await expect(status).toHaveAttribute('aria-busy', 'false')
+      await btn('经典', tab).click()
+      await numeric('亮度降噪', 15)
+      await numeric('颜色降噪', 40)
+      await expect(loading).toBeHidden()
+      await expect(status).toHaveAttribute('aria-busy', 'false')
       await expect.poll(digest).not.toBe(base)
-      const f1 = await digest()
+      const light = await digest()
       await btn('对比降噪前后').click()
       await expect
         .poll(() =>
@@ -273,19 +284,21 @@ await session(
                 .data.reduce((s, v) => (Math.imul(31, s) + v) | 0, 3),
             ),
         )
-        .toBe(base)
+        .toBe(ordinary)
       await btn('对比降噪前后').click()
-      await field.selectOption('2')
+      await numeric('颜色降噪', 65)
       await expect(loading).toBeHidden()
-      await expect.poll(digest).not.toBe(f1)
+      await expect(status).toHaveAttribute('aria-busy', 'false')
+      await expect.poll(digest).not.toBe(light)
       await page.keyboard.press('Control+z')
-      await expect.poll(digest).toBe(f1)
+      await expect(slider('颜色降噪')).toHaveValue('40')
+      await expect.poll(digest).toBe(light)
       await method('DRUNet')
       await btn('细节 · 降噪', tab).click()
       await btn('一键降噪', tab).click()
       await waitNeural()
       const changed = await digest()
-      assert.notEqual(changed, f1)
+      assert.notEqual(changed, light)
       await btn('100% 对比').click()
       await expect(btn('应用', review)).toBeEnabled()
       const reviewBytes = await right.evaluate((c) => ({
@@ -312,7 +325,7 @@ await session(
       assert.equal(
         reviewBytes.hash,
         sample.data.reduce((s, n) => (Math.imul(31, s) + n) | 0, 1),
-        'the RAW FBDD and neural crop matches its full-resolution export',
+        'the AI noise reduction crop matches its full-resolution RAW export',
       )
       assert.equal(await hash(raw), originalHash)
       console.log('RAW verified', png.width, png.height, await tab.locator('.ac-meta').textContent())

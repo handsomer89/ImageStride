@@ -116,6 +116,7 @@ test('zero adjustments, missing landmarks and off-image faces leave the input un
   const raw = sample()
   assert.equal(run(raw, {}), raw)
   assert.equal(run(raw, { acne: 0, teeth: 0 }), raw)
+  assert.equal(run(raw, { acne: 100, spots: 100 }), raw)
   for (const points of [[], mesh().slice(0, 12), mesh().map((p) => ({ ...p, x: p.x + 2 }))]) {
     assert.equal(enhanceSkin(raw, [{ points, params: { spots: 100 } }]), raw)
   }
@@ -140,6 +141,59 @@ test('red and dark blemishes respond independently without smoothing healthy tex
     if (both.data[i + 1] !== before[i + 1]) changed++
   }
   assert.equal(changed, 26)
+})
+
+test('soft red and dark marks respond across preview sizes without a hard rim', () => {
+  const gains: number[][] = [[], []]
+  for (const scale of [0.5, 1, 2]) {
+    const size = 256 * scale
+    const raw = new ImageData(size, size)
+    const skin = [198, 148, 121, 255]
+    for (let i = 0; i < raw.data.length; i += 4) raw.data.set(skin, i)
+    const marks = [[78, 18, -14, -8], [166, -34, -34, -34]]
+    for (const [cx, dr, dg, db] of marks) {
+      for (let y = 132 * scale; y < 156 * scale; y++) {
+        for (let x = (cx - 12) * scale; x < (cx + 12) * scale; x++) {
+          const d2 = ((x + 0.5) / scale - cx) ** 2 + ((y + 0.5) / scale - 144) ** 2
+          const w = Math.exp(-d2 / (2 * 3.3 ** 2))
+          raw.data.set([198 + dr * w, 148 + dg * w, 121 + db * w], 4 * (y * size + x))
+        }
+      }
+    }
+    const out = run(raw, { acne: 100, spots: 100 })
+    for (const [index, [cx]] of marks.entries()) {
+      let before = 0, after = 0
+      for (let y = 132 * scale; y < 156 * scale; y++) {
+        let previous = 0
+        for (let x = cx * scale; x < (cx + 12) * scale; x++) {
+          const i = 4 * (y * size + x)
+          const error = (p: Uint8ClampedArray) => Math.abs(index ? p[i + 1] - 148 : p[i] - p[i + 1] - 50)
+          before += error(raw.data)
+          const residual = error(out.data)
+          after += residual
+          if (x > cx * scale) assert.ok(residual - previous <= 9)
+          previous = residual
+        }
+      }
+      gains[index].push(1 - after / before)
+    }
+  }
+  for (const values of gains) {
+    assert.ok(Math.min(...values) > 0.24)
+    assert.ok(Math.max(...values) - Math.min(...values) < 0.16)
+  }
+})
+
+test('slightly larger marks can be repaired without lightening a deep centre with a soft border', () => {
+  const raw = sample()
+  dot(raw, 78, 144, [226, 93, 93], 5)
+  dot(raw, 166, 145, [135, 87, 66], 5)
+  dot(raw, 128, 53, [135, 87, 66], 3)
+  dot(raw, 128, 53, [46, 32, 25], 1)
+  const out = run(raw, { acne: 100, spots: 100 })
+  assert.ok(pixel(out, 78, 144)[1] > 135)
+  assert.ok(pixel(out, 166, 145)[0] > 187)
+  for (let x = 124; x <= 132; x++) assert.deepEqual(pixel(out, x, 53), pixel(raw, x, 53))
 })
 
 test('textureKeep preserves fine luminance detail within repaired spots without restoring the blemish', () => {

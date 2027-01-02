@@ -51,8 +51,6 @@ export function xmpExport(input: Preset) {
   if (p.softExposure) skipped.add('柔和曝光曲线（仅写入曝光值）')
 
   const d = p.develop
-  if (d?.profile?.amount) skipped.add('RAW 影调配置')
-  if (d?.recover) skipped.add('RAW 高光保护')
   if (d?.blotches) skipped.add('减少彩斑')
   if (d?.brightDetail) skipped.add('亮部细节')
   if (d && (d.luminance || d.colorNoise)) {
@@ -75,7 +73,7 @@ export function xmpExport(input: Preset) {
     field('细节锐化', 'SharpenEdgeMasking', d.masking)
     if (values.sharpness) skipped.add('单独的质感锐化')
   } else field('锐化', 'Sharpness', values.sharpness)
-  if (d?.fbdd || d?.neural) skipped.add('解码降噪与 AI 降噪')
+  if (d?.neural) skipped.add('AI 降噪')
   p.mixer?.forEach(({ hue, sat, lum }, i) => {
     field('HSL', 'HueAdjustment' + bands[i], hue)
     field('HSL', 'SaturationAdjustment' + bands[i], sat)

@@ -20,6 +20,8 @@ export type Light = {
   radius: number
   softness: number
   shadows: number
+  // Front lights retain the original exposure at this slider position.
+  shadowBase?: number
   temperature: number
   color: string
 }
@@ -71,8 +73,18 @@ const recipes: Record<LightKind, Partial<Light>> = {
   rim: { angle: -43, elevation: 14, radius: 90, softness: 62, intensity: 90, temperature: 35, shadows: 0 },
 }
 
+function frontLight(kind: unknown) {
+  return kind === 'fill' || kind === 'flash'
+}
+
+// Anchor a new lamp at its preset. Older lamps keep their saved appearance
+// until the user adjusts shadows, then keep that same anchor across edits.
+export function withShadowBase(light: Light): Light {
+  return frontLight(light.kind) && light.shadowBase === undefined ? { ...light, shadowBase: light.shadows } : light
+}
+
 export function lightPreset(kind: LightKind, patch: Partial<Light> = {}): Light {
-  return { ...lightDefaults, kind, ...recipes[kind], ...patch }
+  return { ...withShadowBase({ ...lightDefaults, kind, ...recipes[kind] }), ...patch }
 }
 
 export function lightingPreset(kind: LightKind, useDepth = false): LightingSettings {
@@ -264,6 +276,8 @@ function position(v: unknown) {
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1
 }
 
+const frontFields = { ...lightDefaults, shadowBase: 0 }
+
 export function validLighting(value: unknown): value is LightingSettings {
   if (
     !fields(value, lightingDefaults) ||
@@ -281,7 +295,7 @@ export function validLighting(value: unknown): value is LightingSettings {
     lamps.length <= maxLights &&
     Array.from(lamps).every(
       (l) =>
-        fields(l, lightDefaults) &&
+        (fields(l, lightDefaults) || (fields(l, frontFields) && frontLight(l.kind) && range(l.shadowBase))) &&
         typeof l.enabled === 'boolean' &&
         lightKinds.includes(l.kind as LightKind) &&
         targets.includes(l.target as LightTarget) &&

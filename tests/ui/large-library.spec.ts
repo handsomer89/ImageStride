@@ -60,8 +60,12 @@ test('大图库按可见区域挂载，跨屏选片、缩放和停靠保持完�
     expect(await cards.count()).toBeLessThan(100)
   }
 
-  await page.setViewportSize({ width: 1180, height: 760 })
-  await expect(current).toBeInViewport()
+  // Reflow across multiple column counts while the last item is selected.
+  for (const width of [1180, 1490, 1024, 1180]) {
+    await page.setViewportSize({ width, height: 760 })
+    await expect(active).toHaveAttribute('aria-label', 'zz-499.png')
+    await expect(current).toBeInViewport()
+  }
 
   // Scroll independently of the active photo, then span unmounted rows.
   await rail.evaluate((list) => { list.scrollTop = 0 })

@@ -1,4 +1,4 @@
-import { proofBitmap } from '../../engine/precision/display'
+import { decodeProof, type Proof } from '../../engine/precision/decode'
 import { tr } from '../../i18n/index'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
@@ -17,6 +17,7 @@ export default function OutputProof(props: Props & { disabled: boolean }) {
   const [open, inspect] = useState(false)
   return (
     <>
+      <EncodedThumbnail file={props.file} paused={open} />
       <button
         type="button"
         className="ex-proof-open"
@@ -36,13 +37,79 @@ export default function OutputProof(props: Props & { disabled: boolean }) {
   )
 }
 
+// Opening the inspector cancels an unfinished thumbnail decode. A ready
+// thumbnail survives the round trip without retaining its ImageBitmap.
+function EncodedThumbnail({ file, paused }: { file: EncodedPhoto; paused: boolean }) {
+  const [loaded, setLoaded] = useState<Blob | null>()
+  const ready = loaded === file.blob
+  const png = file.blob.type === 'image/png'
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    if (paused || ready) return
+    const controller = new AbortController()
+    const { signal } = controller
+    decodeProof(file, signal, { mode: 'fit', edge: 640 }).then(({ bitmap }) => {
+      try {
+        if (signal.aborted) return
+        const canvas = ref.current!
+        canvas.width = bitmap.width
+        canvas.height = bitmap.height
+        canvas.getContext('2d')!.drawImage(bitmap, 0, 0)
+        setLoaded(file.blob)
+      } finally { bitmap.close() }
+    }).catch(() => { if (!signal.aborted) setLoaded(null) })
+    return () => controller.abort()
+  }, [file, paused, ready])
+  return (
+    <>
+      <canvas
+        ref={ref}
+        hidden={!ready}
+        className={png ? 'ex-png-thumbnail' : 'ex-jpeg-thumbnail'}
+        aria-label={tr(file.blob.type === 'image/tiff' ? 'TIFF 成片预览'
+          : png ? 'PNG 成片预览' : file.quality ? 'JPEG 试算预览' : 'JPEG 成片预览')}
+      />
+      {loaded === null && <small role="alert" className="ex-look-thumb">{tr('预览读取失败，当前为缩略图')}</small>}
+    </>
+  )
+}
+
+// A resize may change the linear-light reduction, never the full-size
+// pixels. Keep the latter alive for immediate panning and 100% inspection.
+function useProof(file: EncodedPhoto, edge: number) {
+  const [proof, setProof] = useState<Proof | null>()
+  const bitmap = proof?.bitmap
+  const fit = proof?.fit
+  useLayoutEffect(() => () => bitmap?.close(), [bitmap])
+  useLayoutEffect(() => () => fit?.close(), [fit])
+  useEffect(() => {
+    if (!edge || proof === null) return
+    if (bitmap && edge >= Math.max(file.width, file.height)) return
+    if (fit && edge === Math.max(fit.width, fit.height)) return
+    const controller = new AbortController()
+    const { signal } = controller
+    const load = () => decodeProof(file, signal, { mode: bitmap ? 'fit' : 'inspect', edge }).then(next => {
+      if (signal.aborted) {
+        next.bitmap.close()
+        next.fit?.close()
+      } else setProof(bitmap ? { bitmap, fit: next.bitmap } : next)
+    }, () => { if (!signal.aborted) setProof(null) })
+    const timer = bitmap ? window.setTimeout(load, 150) : undefined
+    if (!bitmap) void load()
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [file, edge, proof])
+  return { proof, setProof }
+}
+
 function Inspector({ file, name, quality, look, close }: Props & { close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const drag = useRef<{ id: number; start: Point; origin: Point } | null>(null)
-  const [bitmap, setBitmap] = useState<ImageBitmap | null>()
-  const [view, measure] = useState({ width: 1, height: 1, dpr: 1 })
+  const [view, measure] = useState({ width: 0, height: 0, dpr: 1 })
   const [center, setCenter] = useState<Point | null>(null)
   const { width, height, blob } = file
   const png = blob.type === 'image/png'
@@ -51,6 +118,7 @@ function Inspector({ file, name, quality, look, close }: Props & { close: () => 
   useLayoutEffect(() => {
     const node = dialog.current!
     const area = viewport.current!
+    const surface = canvas.current!
     node.showModal()
     area.focus({ preventScroll: true })
     const resize = () => {
@@ -70,44 +138,19 @@ function Inspector({ file, name, quality, look, close }: Props & { close: () => 
     return () => {
       observer.disconnect()
       window.removeEventListener('resize', resize)
+      surface.width = surface.height = 1
       node.close()
     }
   }, [])
 
-  useEffect(() => {
-    const controller = new AbortController()
-    let disposed = false
-    let decoded: ImageBitmap | undefined
-    const surface = canvas.current!
-    // Decode the actual compressed bytes, never the catalog thumbnail or
-    // uncompressed renderer cache. No URL or second full-size canvas is needed.
-    proofBitmap({ blob, width, height }, controller.signal).then(
-      (image) => {
-        if (disposed || image.width !== width || image.height !== height) {
-          image.close()
-          if (!disposed) setBitmap(null)
-          return
-        }
-        decoded = image
-        setBitmap(image)
-      },
-      () => {
-        if (!disposed) setBitmap(null)
-      },
-    )
-    return () => {
-      disposed = true
-      controller.abort()
-      decoded?.close()
-      surface.width = surface.height = 1
-    }
-  }, [blob, width, height])
-
-  // Work in display device pixels, including under Windows fractional scaling.
-  // 100% reads an integral window, 1 file pixel per backing-store pixel.
+  // Both the decoder and the canvas use the same rounded device pixels.
+  // Moving between fit and 100% reuses both images without a second decode.
   const fit = Math.min(view.width / width, view.height / height)
   const w = center ? Math.min(width, view.width) : Math.max(1, Math.round(width * fit))
   const h = center ? Math.min(height, view.height) : Math.max(1, Math.round(height * fit))
+  const edge = file.backend && !center ? Math.max(w, h) : Math.max(width, height)
+  const { proof, setProof } = useProof(file, view.width ? edge : 0)
+  const bitmap = proof?.bitmap
   const left = center ? clamp(Math.round(center.x - w / 2), width - w) : 0
   const top = center ? clamp(Math.round(center.y - h / 2), height - h) : 0
   const actual = !!center
@@ -119,14 +162,15 @@ function Inspector({ file, name, quality, look, close }: Props & { close: () => 
     if (surface.height !== h) surface.height = h
     const ctx = surface.getContext('2d')
     if (!ctx) {
-      setBitmap(null)
+      setProof(null)
       return
     }
     ctx.clearRect(0, 0, w, h)
     ctx.imageSmoothingEnabled = !actual
     ctx.imageSmoothingQuality = 'high'
-    ctx.drawImage(bitmap, left, top, actual ? w : width, actual ? h : height, 0, 0, w, h)
-  }, [bitmap, left, top, actual, w, h, width, height])
+    if (actual) ctx.drawImage(bitmap, left, top, w, h, 0, 0, w, h)
+    else ctx.drawImage(proof?.fit && proof.fit.width === w && proof.fit.height === h ? proof.fit : bitmap, 0, 0, w, h)
+  }, [proof, bitmap, left, top, actual, w, h])
 
   function pan(x: number, y: number) {
     setCenter({ x: clamp(x, width - w) + w / 2, y: clamp(y, height - h) + h / 2 })
@@ -248,8 +292,8 @@ function Inspector({ file, name, quality, look, close }: Props & { close: () => 
             drag.current = null
           }}
         />
-        {bitmap === undefined && <span role="status">{tr('正在读取成片…')}</span>}
-        {bitmap === null && <span role="alert">{tr('无法放大此成片。请返回导出设置后重试。')}</span>}
+        {proof === undefined && <span role="status">{tr('正在读取成片…')}</span>}
+        {proof === null && <span role="alert">{tr('无法放大此成片。请返回导出设置后重试。')}</span>}
       </div>
       <footer>
         <div className="ep-zoom" role="group" aria-label={tr('查看比例')}>

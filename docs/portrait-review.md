@@ -15,7 +15,7 @@
 
 ## 判断依据
 
-读取未裁剪、经旋转与镜像校正的原片预览，长边最多 960 像素。已有面部关键点时复用，否则调用本地 Face Landmarker。已安装并开启合照增强时，YuNet 为小脸补充候选区域。复核不加载姿态模型，也不自动下载新权重。
+读取未裁剪、经旋转与镜像校正的原片预览，长边最多 1600 像素，小图不放大。下表的像素门槛按这张预览计算。已有面部关键点时复用，否则调用本地 Face Landmarker。已安装并开启合照增强时，YuNet 为小脸补充候选区域。复核不加载姿态模型，也不自动下载新权重。
 
 | 项目 | 计算方法与适用范围 |
 | --- | --- |
@@ -33,7 +33,7 @@
 
 近黑占比条件要求平均亮度低于 95，近白条件要求平均亮度高于 165。眼部几何测量参考 [Soukupová 与 Čech 的眼睛开合比方法](https://cmp.felk.cvut.cz/ftp/articles/cech/Soukupova-CVWW-2016.pdf)，点位来自 [MediaPipe 连接定义](https://github.com/google-ai-edge/mediapipe/blob/master/mediapipe/tasks/web/vision/face_landmarker/face_landmarks_connections.ts)。单张照片缺少视频中的时间信息，以上阈值只是筛选提示，无法据此确定动作或曝光是否需要修正。
 
-## 内置样片复核
+## 内置样片复核（早期 960 像素版本）
 
 在隔离的 Windows 测试项目中，先用 Face Landmarker 检查「夏日原野」的 13 张图，再加入 YuNet 重测。仅人脸模型得到 8 张带人脸的照片，合照增强得到 9 张。额外检出的 `IMG_3028.JPG` 是小尺寸侧脸，未强行计算闭眼和清晰度。两种配置都把 `IMG_3022.JPG`、`IMG_3033.JPG` 标为疑似闭眼。默认大笑豁免保留了 `IMG_3025.JPG` 的自然表情，关闭豁免、将敏感度调到强后可在闭眼组中复核它。
 

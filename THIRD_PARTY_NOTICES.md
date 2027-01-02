@@ -8,6 +8,10 @@
 
 Linux x64 原生解码器静态链接 [GCC libgomp](https://gcc.gnu.org/git/?p=gcc.git;a=tree;f=libgomp)，采用 [GPLv3](third_party/openmp/COPYING3) 加 [GCC Runtime Library Exception 3.1](third_party/openmp/COPYING.RUNTIME)。AppImage 使用 [type2-runtime 20251108](https://github.com/AppImage/type2-runtime/tree/20251108)，见[许可、作者与静态依赖](third_party/appimage/LICENSE)。macOS arm64 随附 [LLVM OpenMP](https://github.com/llvm/llvm-project/tree/main/openmp)，见 [Apache-2.0 with LLVM Exceptions](third_party/openmp/LICENSE.llvm)。具体分发前请记录实际编译器和运行库版本，按上游许可提供相应源码、重链接材料及声明。
 
+## 图库缩略图
+
+[sharp 0.35.6](https://github.com/lovell/sharp/tree/v0.35.6) 由 Lovell Fuller 和贡献者开发，采用 Apache-2.0。图库缩图使用该组件与 [libvips 8.18.8](https://github.com/libvips/libvips/tree/v8.18.8)。各平台预编译组件由 [sharp-libvips](https://github.com/lovell/sharp-libvips) 提供，包含 LGPLv3 组件。安装目录 `resources/licenses/sharp/` 中提供 sharp 许可、各平台组件的上游声明和版本清单。随 Electron 提供的 `LICENSES.chromium.html` 包含 GNU GPL 与 GNU LGPL 第 3 版全文。重新分发前请按实际平台和版本检查组件清单、对应源码与重新链接材料。
+
 ## 桌面本地推理运行库
 
 - Windows 和 Linux 的可选 CUDA 执行器使用 Microsoft ONNX Runtime 1.31.1，需用户确认后下载。常规 AI 基础包不含 CUDA、cuDNN 或 NVIDIA 驱动。macOS 版通过系统 Core ML 框架工作，见[运行库清单](third_party/onnxruntime/NOTICE.md)。

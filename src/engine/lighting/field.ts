@@ -67,6 +67,11 @@ function draw(layer: Layer, light: Light, surface: Surface, opacity: number) {
   const feather = 1 / Math.max(0.025, soft * 0.95)
   const spread = 0.16 + soft * 0.69
   const shadow = light.shadows / 100
+  // A frontal light casts almost no geometric shadow on a flat image.
+  // Vary how much it lifts dark tones (fill) or reaches the edges (flash).
+  const contrast = (light.shadows - (light.shadowBase ?? light.shadows)) / 100
+  const fillLift = 1.2 - contrast
+  const flashFalloff = 2 ** (1 + 2 * contrast)
   const rim = kind === 'rim'
   const depth = !!shape && scale > 0
   const cast = depth && !rim && kind !== 'soften' && shadow > 0 && light.elevation < 89
@@ -126,11 +131,11 @@ function draw(layer: Layer, light: Light, surface: Surface, opacity: number) {
         const shade = shadow * (1 - visibility * diffuse)
         if (kind === 'fill') {
           const dark = 1 - Math.sqrt(frame!.luma[i])
-          ev = direct * (0.77 + 1.2 * dark) + 0.1 * dark - 0.12 * shade
+          ev = direct * (0.77 + fillLift * dark) + 0.1 * dark - 0.12 * shade
         } else if (kind === 'flash') {
           const specular = Math.max(0, (incidence + nz) * halfLight) ** (28 - 16 * soft)
           const near = depth ? 0.47 + z * 1.03 : 1
-          ev = (near * (1.46 * direct + 0.58 * specular * visibility)) / (1 + 2 * r2) - shade * 0.4
+          ev = (near * (1.46 * direct + 0.58 * specular * visibility)) / (1 + flashFalloff * r2) - shade * 0.4
         } else if (kind === 'window') {
           // A projected four-pane gobo. Penumbra increases with distance from
           // the virtual frame. Gradual transitions avoid single-pixel hard bars.

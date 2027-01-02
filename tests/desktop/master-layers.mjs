@@ -4,6 +4,8 @@ import assert from 'node:assert/strict'
 import { writeFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { PNG } from 'pngjs'
+import { makeProxy } from '../../src/engine/precision/proxy.ts'
+import { readPng16 } from '../../src/engine/precision/png.ts'
 import { expect, session, workspace } from './session.mjs'
 
 const ctx = await workspace('layer-master')
@@ -62,7 +64,7 @@ function verify(out) {
   console.log('full resolution probes', width, height, checked)
 }
 let descriptor
-await session(ctx, async ({ page, panel, choose, numeric, savePng, screenshot }) => {
+await session(ctx, async ({ page, btn, panel, choose, numeric, savePng, screenshot }) => {
   await choose([board])
   await page.keyboard.press('Control+o')
   await expect(page.locator('.isv-meta')).toContainText('board.png')
@@ -85,7 +87,22 @@ await session(ctx, async ({ page, panel, choose, numeric, savePng, screenshot })
   assert.deepEqual(await read(page), descriptor)
   await panel('调色')
   await expect(page.locator('.ac-panel')).toBeVisible()
+  const canvas = page.locator('.isv-photo canvas')
+  await expect(canvas).toHaveAttribute('data-color-fit', 'true', { timeout: 90000 })
+  const capture = async node => PNG.sync.read(Buffer.from(await node.evaluate(c => c.toDataURL().split(',')[1]), 'base64'))
+  const shown = await capture(canvas)
+  await page.locator('.export-action').click()
+  const dialog = page.getByRole('dialog', { name: '导出照片' })
+  const preview = await capture(dialog.locator('.ex-image > canvas').first())
+  assert.deepEqual([preview.width, preview.height], [shown.width, shown.height])
+  assert.ok(preview.data.equals(shown.data), '打开导出窗口不应再次叠加图层或改用 JPEG 缩略图')
+  await btn('取消', dialog).click()
   verify(await savePng(ctx.work, 'first'))
+  const result = await readPng16(new Blob([await readFile(file('first'))]), width, height)
+  const expected = makeProxy(result, Math.max(shown.width, shown.height))
+  assert.deepEqual([shown.width, shown.height], [expected.width, expected.height])
+  assert.ok(expected.data.every((v, i) => Math.round(v / 257) === shown.data[i + Math.floor(i / 3)]),
+    '适屏预览应先按原尺寸合成高清图层，再缩至物理尺寸')
 })
 await session(ctx, async ({ page, savePng, btn, panel }) => {
   assert.deepEqual(await read(page), descriptor)

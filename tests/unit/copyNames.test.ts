@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { checkCopyName, copyNameContext, splitPhotoName } from '../../src/core/copyNames.ts'
-import { cloneName, prepareChange, replay } from '../../src/core/photoHistory.ts'
+import { cloneName, prepareChange, jumpTo, recordChange, rememberExports } from '../../src/core/photoHistory.ts'
 import { blank, type Library, type Photo } from '../../src/core/model.ts'
 import { photoInfoRows } from '../../src/features/library/photoInfoRows.ts'
 import { markExported } from '../../src/features/export/exportTask.ts'
@@ -94,6 +94,9 @@ test('拒绝路径、伪装扩展名、设备名、空白及规范化后与项�
   }
   const others = copyNameContext([copy, { ...source, name: 'Café.JPG' }], copy)
   assert.ok(checkCopyName(others, 'CAFE\u0301'))
+  assert.equal(context.taken(), false)
+  const claimed = { ...sibling, name: 'studio.02_副本.JPG' }
+  assert.equal(copyNameContext([source, copy, claimed], copy).taken(), true)
 })
 
 test('重命名仅作用于副本，不改变编辑、原片、其他副本或已导出状态', () => {
@@ -111,8 +114,12 @@ test('重命名仅作用于副本，不改变编辑、原片、其他副本或�
     project.id,
     [copy],
   )
-  const undo = replay(saved.projects[0].photos, [transaction.action], 1, 0)
-  assert.deepEqual(undo.photos, [source, { ...copy, exported: true }, sibling])
-  assert.equal(undo.selection, undefined)
-  assert.deepEqual(replay(undo.photos, [transaction.action], 0, 1).photos, saved.projects[0].photos)
+  const histories = new Map()
+  recordChange(histories, transaction.action)
+  rememberExports(histories, [copy])
+  const active = { ...saved.projects[0], current: copy.id }
+  assert.equal(jumpTo(histories, saved.projects[0], 0), undefined)
+  const undo = jumpTo(histories, active, 0)!
+  assert.deepEqual(undo, [source, { ...copy, exported: true }, sibling])
+  assert.deepEqual(jumpTo(histories, { ...active, photos: undo }, 1), active.photos)
 })

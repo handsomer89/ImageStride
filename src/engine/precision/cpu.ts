@@ -1,10 +1,10 @@
 import { sameEdit } from '../../core/equality.ts'
 import { blank, type Edit } from '../../core/model.ts'
-import { validProfile } from '../develop/profile.ts'
-import { heal } from '../healing/pixels.ts'
+import { hasDetails } from '../develop/settings.ts'
+import { replaySpot } from '../healing/spot.ts'
 import { validHealing } from '../healing/stroke.ts'
 import { replayStroke } from '../healing/replay.ts'
-import { validFinish } from '../finishing/settings.ts'
+import { hasFinish, validFinish } from '../finishing/settings.ts'
 import type { Raster } from '../masks/raster.ts'
 import { hasGarment } from '../garment/settings.ts'
 import { defaults } from '../imaging.ts'
@@ -14,12 +14,14 @@ import { applyScene, hasScene, unsupportedScene } from './scene.ts'
 import { developPrecision } from './noise.ts'
 import { validLut } from '../lut.ts'
 import { hasPortrait } from '../portrait/settings.ts'
-import { skinParams, warpBaseKey } from '../portrait/warpBase.ts'
+import { hasShape, skinParams, warpBaseKey } from '../portrait/warpBase.ts'
 import { colorPipeline } from './color.ts'
 import { precisionFinish } from './finish.ts'
 import { inputSteps, outputGeometry, outputRows } from './geometry.ts'
-import { needsShoulder, checkSurface, type LinearSurface, type Rgb16 } from './surface.ts'
+import { checkSurface, type LinearSurface, type Rgb16 } from './surface.ts'
 import { prepareWarp, supportsGuard, supportsPortrait } from './warp.ts'
+import { appendedWarpRows, type Warp } from '../liquify.ts'
+import { manualLiquifyPreview } from '../liquifyPreview.ts'
 
 // Explicitly list bookkeeping alongside effects. A new edit field needs an
 // operator or a fallback decision before it can enter either backend.
@@ -42,7 +44,6 @@ export function unsupportedEdit(edit: Edit, external = true): string | undefined
   if (Object.entries(a).some(([key, v]) => !Object.hasOwn(defaults, key) || !Number.isFinite(v)))
     return 'adjustments'
   if (!external && d?.neural) return 'neural'
-  if (d?.profile && !validProfile(d.profile)) return 'profile'
   if (edit.portrait && !supportsPortrait(edit.portrait)) return 'portrait'
   if (edit.repair && (!Array.isArray(edit.repair.patches) ||
     edit.repair.patches.some(p => p.map?.planes !== 6 || !edit.portrait?.landmarks.faces[p.face]))) return 'repair'
@@ -67,9 +68,86 @@ export function unsupportedEdit(edit: Edit, external = true): string | undefined
 // Only a preview worker owns these slots. Source identity includes the RAW
 // variant, scale, AI and classic noise result. No export caches a full frame.
 export type SkinCache = { last?: { source: WeakRef<LinearSurface>; params: unknown[]; result: LinearSurface } }
-const slotBytes = 40 * 1024 * 1024
+// The private preview worker consumes the returned image before the next
+// request. Both these RGB16 frames count against its existing effect budget.
+export type ManualWarpCache = { limit: number; entry?: {
+  source: WeakRef<LinearSurface>
+  params: Edit
+  base: Uint16Array
+  image: Rgb16
+  warps: Warp[]
+} }
 
-export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, tileRows = 64, skin?: SkinCache): Rgb16 {
+// Keep the dependency list and the remaining edit together. Only linear
+// RAW consumes white balance and hard exposure before retouching.
+function skinPass(edit: Edit, raw: boolean, deferGlobal = false) {
+  const { temp = 0, tint = 0, exposure = 0 } = edit.values
+  const gains = raw && { temp, tint, exposure: edit.softExposure ? 0 : exposure }
+  const cleared = { ...edit.values, smooth: 0, even: 0, brighten: 0 }
+  const base = deferGlobal ? { ...edit, values: cleared } : edit
+  const { smooth, even, brighten } = base.values
+  const params = [edit.rotation, edit.mirror, edit.develop, skinParams(edit.portrait), edit.individuals,
+    edit.repair, edit.complexion, smooth, even, brighten, gains]
+  const values = deferGlobal ? { ...edit.values } : cleared
+  if (raw) Object.assign(values, { temp: 0, tint: 0, exposure: edit.softExposure ? exposure : 0 })
+  const grade = { ...edit, values, rotation: 0, mirror: false, develop: undefined,
+    face: null, individuals: [], portrait: undefined, repair: undefined, complexion: undefined,
+    guard: undefined, guardPaused: undefined }
+  return { base, params, gains, grade }
+}
+
+// A native window can reuse this one RGB16 result across downstream edits.
+// The same split is used on a cache miss, in the workspace and for export.
+export function gradePlan(edit: Edit, raw: boolean) {
+  if (needsSkin(edit) && !hasShape(edit) && !needsFabric(edit) && !hasScene(edit) && !unsupportedEdit(edit, false))
+    return skinPass(edit, raw, !edit.individuals.length)
+  const d = edit.develop
+  if (!d || !hasDetails(d)) return { grade: edit }
+  return { params: [d], grade: { ...edit, develop: undefined } }
+}
+
+export function prepareGrade(frame: { input: LinearSurface; edit: Edit }, skin?: SkinCache) {
+  const plan = gradePlan(frame.edit, !frame.input.transfer)
+  const input = developPrecision(frame.input, frame.edit.develop)
+  if ('base' in plan) return applySkin(input, plan, skin)
+  return input === frame.input ? frame : { input, edit: plan.grade }
+}
+
+export function prepareSkin(source: LinearSurface, edit: Edit, skin?: SkinCache) {
+  return applySkin(source, skinPass(edit, !source.transfer), skin)
+}
+
+function applySkin(source: LinearSurface, { base: edit, params, gains, grade }: ReturnType<typeof skinPass>, skin?: SkinCache) {
+  const { fullWidth, fullHeight } = outputGeometry(source, edit, 0)
+  const last = skin?.last
+  let input = source
+  if (last && last.source.deref() === source && sameEdit(last.params, params)) {
+    input = last.result
+  } else {
+    if (skin) skin.last = undefined
+    const read = colorPipeline(source, {
+      ...blank(), develop: edit.develop, softExposure: false, values: { ...defaults, ...gains },
+    }, fullWidth, fullHeight, edit.rotation || edit.mirror ? undefined :
+      { left: 0, top: 0, width: fullWidth, height: fullHeight })
+    const data = read instanceof Uint16Array ? read : new Uint16Array(source.data.length)
+    if (!(read instanceof Uint16Array)) {
+      const { start, step, row } = inputSteps(source, edit)
+      const pixel = new Float32Array(3)
+      for (let y = 0, j = 0; y < fullHeight; y++) {
+        for (let x = 0, i = start + y * row; x < fullWidth; x++, i += step) {
+          read(i, pixel, 0, x, y)
+          for (let c = 0; c < 3; c++) data[j++] = Math.round(pixel[c] * 257)
+        }
+      }
+    }
+    input = { width: fullWidth, height: fullHeight, transfer: 'srgb', scale: 1, data, domain: source.domain }
+    skin16(input, edit)
+    if (skin) skin.last = { source: new WeakRef(source), params, result: input }
+  }
+  return { input, edit: grade }
+}
+
+export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, tileRows = 64, skin?: SkinCache, manual?: ManualWarpCache): Rgb16 {
   checkSurface(input)
   const reason = unsupportedEdit(edit, false)
   if (reason) throw Error('Unsupported precision operation: ' + reason)
@@ -80,62 +158,44 @@ export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, til
   input = source
   const fabric = needsFabric(edit), scene = hasScene(edit)
   const healing = !!(edit.spots.length || edit.healing?.length)
-  const prepare = prepareWarp(fullWidth, fullHeight, edit)
+  const prepare = hasShape(edit) ? prepareWarp(fullWidth, fullHeight, edit) : undefined
   const retouch = needsSkin(edit)
   // A single portrait pass reads the graded plate and writes only to the tile.
   // The combined portrait/manual path and scene operators can overwrite it.
-  const baseKey = skin && prepare && !edit.warps.length && !scene && !fabric && !healing &&
-    source.data.byteLength <= slotBytes ? ['warp', retouch, warpBaseKey(edit)] : undefined
-  const base = baseKey && skin?.last?.source.deref() === source && sameEdit(skin.last.params, baseKey)
-    ? skin.last.result.data : undefined
-  // The face operators run after development and before the global grade.
-  // Preserve the RAW shoulder's upstream EV and WB without applying them
-  // a second time after portrait retouch. Orientation is baked in once.
-  let grade = fabric ? { ...edit, semantic: undefined } : edit
-  if (!base && !retouch && skin) skin.last = undefined
+  const baseKey = skin && prepare && !edit.warps.length && !scene && !fabric && !healing
+    ? ['warp', retouch, warpBaseKey(edit)] : undefined
+  // Reuse only a complete, unscaled, manually warped preview. The
+  // classified source and every other edit field must match exactly.
+  const manualParams = manual && prepare && !retouch && !scene && !fabric &&
+    !edit.crop && maxEdge === 0 && 2 * source.data.byteLength <= manual.limit &&
+    manualLiquifyPreview(edit) ? { ...edit, warps: [] } : undefined
+  const lastWarp = manualParams && manual?.entry?.source.deref() === source &&
+    sameEdit(manual.entry.params, manualParams) ? manual.entry : undefined
+  if (manual) manual.entry = undefined
+  const base = lastWarp?.base ?? (baseKey && skin?.last?.source.deref() === source && sameEdit(skin.last.params, baseKey)
+    ? skin.last.result.data : undefined)
+  let grade = edit
   if (!base && retouch) {
-    const protectedRaw = needsShoulder(input)
-    // WB and EV affect skin upstream only on protected RAW. All local
-    // masks, grading, warps and repairs after this stage still run in order.
-    const { smooth, even, brighten, temp, tint, exposure } = edit.values
-    const params = [edit.rotation, edit.mirror, edit.develop, skin && skinParams(edit.portrait), edit.individuals,
-      edit.repair, edit.complexion, smooth, even, brighten,
-      ...(protectedRaw ? [temp, tint, edit.softExposure ? 0 : exposure] : [])]
-    const last = skin?.last
-    if (last && last.source.deref() === input && sameEdit(last.params, params)) {
-      input = last.result
-    } else {
-      if (skin) skin.last = undefined
-      const { start, step, row } = inputSteps(input, edit)
-      const values = protectedRaw && !edit.softExposure ? edit.values : { ...edit.values, exposure: 0 }
-      const read = colorPipeline(input, {
-        ...blank(), develop: edit.develop, softExposure: false,
-        values: { ...defaults, ...(protectedRaw && { temp: values.temp, tint: values.tint, exposure: values.exposure }) },
-      }, fullWidth, fullHeight)
-      const data = new Uint16Array(input.data.length), pixel = new Float32Array(3)
-      for (let y = 0, j = 0; y < fullHeight; y++) {
-        for (let x = 0, i = start + y * row; x < fullWidth; x++, i += step) {
-          read(i, pixel, 0, x, y)
-          for (let c = 0; c < 3; c++) data[j++] = Math.round(pixel[c] * 257)
-        }
-      }
-      input = { width: fullWidth, height: fullHeight, transfer: 'srgb', scale: 1, data }
-      skin16(input, edit)
-      if (skin && !baseKey && input.data.byteLength <= slotBytes)
-        skin.last = { source: new WeakRef(source), params, result: input }
-    }
-    grade = { ...grade, develop: undefined, rotation: 0, mirror: false,
-      values: protectedRaw ? { ...edit.values, temp: 0, tint: 0,
-        exposure: edit.softExposure ? edit.values.exposure : 0 } : edit.values }
-  }
+    const prepared = prepareSkin(source, edit, baseKey ? undefined : skin)
+    input = prepared.input
+    grade = prepared.edit
+  } else if (!base && skin) skin.last = undefined
+  if (fabric) grade = { ...grade, semantic: undefined }
   const { start, step, row } = inputSteps(input, grade)
-  const color = base ? undefined : colorPipeline(input, grade, fullWidth, fullHeight)
+  const direct = !prepare && !scene && !fabric && !healing && !hasFinish(edit.finish) &&
+    !grade.rotation && !grade.mirror && Number.isInteger(geometry.left) && Number.isInteger(geometry.top) &&
+    geometry.stepX === 1 && geometry.stepY === 1 ? geometry : undefined
+  const { x: ox, y: oy, width: gradeWidth, height: gradeHeight } = input.domain ??
+    { x: 0, y: 0, width: fullWidth, height: fullHeight }
+  const color = base ? undefined : colorPipeline(input, grade, gradeWidth, gradeHeight, direct)
+  if (color instanceof Uint16Array) return { width, height, data: color }
   const stride = fullWidth * 3
   // At most 8 MiB of floating-point tile storage, even for a wide panorama.
   const rows = Math.min(tileRows, fullHeight, Math.floor((8 * 1024 * 1024) / (4 * stride)))
   const tile = new Float32Array(rows * stride)
   const cache = base ?? (prepare || scene || fabric || healing ? new Uint16Array(fullHeight * stride) : undefined)
-  const image = { width, height, data: new Uint16Array(width * height * 3) }
+  const dirty = lastWarp && appendedWarpRows(fullWidth, fullHeight, lastWarp.warps, edit.warps, rows)
+  const image = dirty ? lastWarp!.image : { width, height, data: new Uint16Array(width * height * 3) }
   const output = outputRows(geometry, image)
   const finish = precisionFinish(edit)
   // Grain advances in full-image scan order. Warps can source arbitrary
@@ -161,7 +221,7 @@ export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, til
     for (let y = top; y < end; y++) {
       const offset = (y - top) * stride
       let src = start + y * row + left * step
-      for (let x = left; x < right; x++, src += step) color(src, tile, offset + x * 3, x, y)
+      for (let x = left; x < right; x++, src += step) color(src, tile, offset + x * 3, x + ox, y + oy)
       if (cache) {
         for (let i = 0; i < stride; i++) cache[y * stride + i] = Math.round(tile[offset + i] * 257)
       } else emit(offset, y)
@@ -186,14 +246,19 @@ export function renderCpu(input: LinearSurface, edit: Edit, maxEdge: number, til
       }
       oriented.data = displaced
     }
-    for (const spot of edit.spots) heal(oriented, spot)
+    for (const spot of edit.spots) replaySpot(oriented, spot)
     for (const stroke of edit.healing ?? []) replayStroke(oriented, stroke)
   }
-  for (let top = cropTop; top < cropBottom; top += rows) {
-    const end = Math.min(top + rows, cropBottom)
+  const outputBottom = dirty?.[1] ?? cropBottom
+  for (let top = dirty?.[0] ?? cropTop; top < outputBottom; top += rows) {
+    const end = Math.min(top + rows, outputBottom)
     if (warp && !healing) warp(top, end)
     else for (let i = 0; i < (end - top) * stride; i++) tile[i] = oriented.data[top * stride + i] / 257
     for (let y = top; y < end; y++) emit((y - top) * stride, y)
+  }
+  if (manual && manualParams) manual.entry = {
+    source: new WeakRef(source), params: manualParams, base: cache, image,
+    warps: edit.warps.map(stroke => ({ ...stroke })),
   }
   return image
 }

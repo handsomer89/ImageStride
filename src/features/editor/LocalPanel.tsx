@@ -5,6 +5,7 @@ import { localDefaults, type LocalAdjust } from '../../engine/localAdjust'
 import './local.css'
 
 type Props = {
+  base?: LocalAdjust
   value?: LocalAdjust
   onChange: (value: LocalAdjust | undefined, commit: boolean) => void
   overlay: boolean
@@ -17,11 +18,12 @@ const choices = [
 ] as const
 type Numeric = Exclude<keyof LocalAdjust, 'kind' | 'invert'>
 
-export default function LocalPanel({ value, onChange, overlay, onOverlay }: Props) {
+export default function LocalPanel({ base = localDefaults, value, onChange, overlay, onOverlay }: Props) {
   const p = value ?? localDefaults
   const adjusted = !!(p.exposure || p.temp || p.saturation)
   function update(key: Numeric, v: number, done: boolean) {
-    const next = { ...p, [key]: v }
+    // Moving a threshold back across its neighbour must undo the temporary push.
+    const next = { ...base, [key]: v }
     if (key === 'low') next.high = Math.max(next.high, v)
     if (key === 'high') next.low = Math.min(next.low, v)
     onChange(next, done)

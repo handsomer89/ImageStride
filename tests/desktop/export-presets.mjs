@@ -147,7 +147,8 @@ await session(ctx, async (args) => {
   await btn(inputs.at(-1)).click({ modifiers: ['Control'] })
   await open(args)
   await plan.selectOption({ label: preset })
-  await expect(btn('JPEG', dial)).toBeDisabled()
+  await expect(btn('JPEG', dial)).toHaveAttribute('aria-pressed', 'true')
+  await click('PNG')
   await expect(btn('PNG', dial)).toHaveAttribute('aria-pressed', 'true')
   await expect(list).toContainText('礼_宴_0042.png')
   await choose([folder])
@@ -162,7 +163,8 @@ await session(ctx, async (args) => {
     ),
   )
   assert.ok(pngs.every((image) => image.width === 128 && image.height === 64))
-  assert.ok(pngs.some((image) => image.data[3] === 0 && image.data[4 * 100 + 3] === 128))
+  assert.ok(pngs.some(image => image.data[0] === 255 && image.data[4 * 100] >= 201))
+  assert.ok(pngs.every(image => image.data.every((v, i) => i % 4 !== 3 || v === 255)))
 
   await open(args)
   await plan.selectOption({ label: preset })

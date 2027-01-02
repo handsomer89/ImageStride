@@ -5,34 +5,31 @@ import { previewHeadroom } from '../previewMemory.ts'
 const MiB = 1024 ** 2
 
 // Cache ceilings, never preallocation. The ordinary cache has a separate
-// allowance. A returning user should not trigger a burst of RAW reads.
-export function recentRawBudget(
+// allowance. A returning user should not trigger a burst of full-resolution reads.
+export function recentPhotoBudget(
   memory: Memory | undefined, compact: boolean, automatic: boolean, workingBytes = 0, background = false,
 ) {
   const room = previewHeadroom(memory, workingBytes)
   if (!room || !memory || (compact && !automatic))
-    return { bytes: 0, count: 0, originals: 0, sensorBytes: 0 }
-  const small = compact || memory.ramGiB < 14
-  const limit = Math.min(background ? 256 : small ? 2048 : 8192, memory.ramGiB * 256)
+    return { bytes: 0, count: 0, sourceBytes: 0 }
+  const limit = background ? 256 : memory.ramGiB * 256
   const bytes = Math.floor(Math.min(limit * MiB, room * (background ? 0.15 : 0.45)))
   return {
     bytes,
-    count: background ? 2 : small ? 12 : 32,
-    originals: background ? 0 : small ? 6 : 16,
-    sensorBytes: background ? 0 : Math.floor(bytes * 0.75),
+    // Bound unmeasured canvas/worker bookkeeping even for tiny proxies.
+    // A typical 2048 x 1365 RGB16 proxy + both canvases already costs 37 MiB.
+    count: Math.ceil(bytes / (32 * MiB)),
+    sourceBytes: background ? 0 : Math.floor(bytes * 0.75),
   }
 }
 
-// A fit worker can still own the sensor as its photo moves into history.
-// Move its return address together with the display, never by photo id alone.
-export type Returning<F> = { bytes: number; restore(frame?: F): void }
 type Entry<T> = { value: T; bytes: number; unpin: () => void; loan?: number }
 
-// Preserve the ready view ahead of its much larger sensor buffer. Taking an
-// entry hands the worker and any retained RAW back to the active workspace.
-export class RecentRaw<T extends { source?: { data: ArrayBuffer }; returning?: Returning<T['source']> }> {
+// Preserve the ready view ahead of its much larger RGB16 buffer. Taking an
+// entry hands the worker and any retained source back to the active workspace.
+export class RecentPhotos<T extends { source?: { data: ArrayBuffer } }> {
   private entries = new Map<string, Entry<T>>()
-  private budget = recentRawBudget(undefined, false, false)
+  private budget = recentPhotoBudget(undefined, false, false)
   private release: (value: T) => void
   private selected?: string
   private used = 0
@@ -46,7 +43,7 @@ export class RecentRaw<T extends { source?: { data: ArrayBuffer }; returning?: R
   // retires. Even a one-photo budget can then handle A → B → A.
   select(key?: string) { this.selected = key }
 
-  resize(budget: ReturnType<typeof recentRawBudget>) {
+  resize(budget: ReturnType<typeof recentPhotoBudget>) {
     this.budget = budget
     this.trim()
   }
@@ -61,7 +58,7 @@ export class RecentRaw<T extends { source?: { data: ArrayBuffer }; returning?: R
     release()
   }
 
-  // Only the display stays parked while the output worker owns the sensor.
+  // Only the display stays parked while the output worker owns the source.
   // A switch, replacement or pressure trim permanently cancels its return.
   borrow(key: string) {
     const entry = this.entries.get(key)
@@ -81,39 +78,26 @@ export class RecentRaw<T extends { source?: { data: ArrayBuffer }; returning?: R
       } else if (!entry.bytes) this.drop(key)
     } }
   }
-  take(key: string) {
+  take(key: string, handoff?: (unpin: () => void) => void) {
     const entry = this.entries.get(key)
     if (!entry) return
     this.entries.delete(key)
     this.used -= entry.bytes
-    entry.unpin()
+    if (handoff) handoff(entry.unpin)
+    else entry.unpin()
     return entry.value
   }
   private drop(key: string) {
     const value = this.take(key)
-    if (value) {
-      if (value.returning) value.returning.restore = () => {}
-      this.release(value)
-    }
+    if (value) this.release(value)
   }
   store(key: string, value: T, display: number) {
     this.drop(key)
-    const pending = value.returning
-    const bytes = display + (value.source?.data.byteLength ?? pending?.bytes ?? 0)
-    if (!Number.isSafeInteger(bytes) || bytes <= 0 || display > this.budget.bytes || !this.budget.count) {
-      if (pending) pending.restore = () => {}
+    const bytes = display + (value.source?.data.byteLength ?? 0)
+    if (!Number.isSafeInteger(bytes) || bytes <= 0 || display > this.budget.bytes || !this.budget.count)
       return this.release(value)
-    }
     const entry = { value, bytes, unpin: rasters.retain(bytes) }
     this.entries.set(key, entry)
-    // Charge the same sensor once, including during A → B → A. After take()
-    // the new workspace owns value while it validates the saved revision.
-    if (pending) pending.restore = frame => {
-      if (value.returning !== pending) return
-      value.returning = undefined
-      if (frame?.data.byteLength === pending.bytes) value.source = frame
-      else if (this.entries.get(key) === entry) this.adjust(entry, -pending.bytes)
-    }
     this.used += bytes
     this.trim(this.selected)
   }
@@ -121,30 +105,28 @@ export class RecentRaw<T extends { source?: { data: ArrayBuffer }; returning?: R
     const keys = [...this.entries.keys()].filter(key => key !== destination)
     const limit = this.budget.bytes + (destination ? this.entries.get(destination)?.bytes ?? 0 : 0)
     while (keys.length > this.budget.count) this.drop(keys.shift()!)
-    const sizeOf = ({ source, returning }: T) => source?.data.byteLength ?? returning?.bytes ?? 0
+    const sizeOf = ({ source }: T) => source?.data.byteLength ?? 0
     const originals = keys.filter(key => sizeOf(this.entries.get(key)!.value))
-    let sensors = originals.reduce((n, key) => n + sizeOf(this.entries.get(key)!.value), 0)
-    let count = originals.length
+    let originalBytes = originals.reduce((n, key) => n + sizeOf(this.entries.get(key)!.value), 0)
+    const newest = this.entries.get(keys.at(-1)!)
     for (const key of originals) {
-      if (this.used <= limit && sensors <= this.budget.sensorBytes &&
-        count <= this.budget.originals) break
       const entry = this.entries.get(key)!
       const size = sizeOf(entry.value)
-      if (entry.value.returning) {
-        entry.value.returning.restore = () => {}
-        entry.value.returning = undefined
-      }
+      // Preserve a recent working set for fit colour and export. Prefer
+      // dropping stale displays if another eviction would bring the source buffers
+      // below half the allowance. An oversized pair can still shed its source.
+      const keep = newest && newest.bytes <= this.budget.bytes && originalBytes - size < this.budget.bytes / 2
+      if (originalBytes <= this.budget.sourceBytes && (this.used <= limit || keep)) break
       entry.value.source = undefined
-      sensors -= size
-      count--
+      originalBytes -= size
       this.adjust(entry, -size)
       if (!entry.bytes) this.drop(key)
     }
     for (const key of keys) {
       const entry = this.entries.get(key)
       if (!entry) continue
-      if (entry.loan && (this.used + entry.loan > limit || sensors + entry.loan > this.budget.sensorBytes ||
-        count >= this.budget.originals)) entry.loan = undefined
+      if (entry.loan && (this.used + entry.loan > limit || originalBytes + entry.loan > this.budget.sourceBytes))
+        entry.loan = undefined
       if (this.used > limit || (!entry.bytes && !entry.loan)) this.drop(key)
     }
   }

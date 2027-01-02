@@ -28,7 +28,7 @@ test('诊断字段只保留可识别值和清单版本，异常消息、路径�
     version: '0.22.3-Release', fallback: false,
   }), {
     model: 'denoise', modelVersion: revision, format: 'rw2', backend: 'DirectML', task: 'denoise',
-    ms: 12, compact: true, linear: false, fbdd: 2, version: '0.22.3-Release', fallback: false,
+    ms: 12, compact: true, linear: false, version: '0.22.3-Release', fallback: false,
   })
   assert.deepEqual(safeFields({
     ...personal, model: personal.path, code: personal.stack, format: personal.path, task: personal.prompt,

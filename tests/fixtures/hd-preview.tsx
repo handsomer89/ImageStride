@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { blank, sizeOf, type Photo } from '../../src/core/model'
 import { developDefaults } from '../../src/engine/develop/settings'
+import { localDefaults } from '../../src/engine/localAdjust'
 import { generatedLayerImage } from '../../src/engine/layers'
 import { photoFrame } from '../../src/engine/layerGeometry'
 import { parseCube } from '../../src/engine/lut'
@@ -22,7 +23,6 @@ import {
 } from '../../src/engine/render'
 import Viewer from '../../src/features/editor/Viewer'
 export { fullSize } from '../../src/engine/fullSize'
-export { exportStats } from '../../src/engine/workerClient'
 
 let reference: HTMLCanvasElement
 export async function mount(width: number, height: number, hardware: boolean) {
@@ -31,7 +31,7 @@ export async function mount(width: number, height: number, hardware: boolean) {
   edit.rotation = 1
   edit.mirror = true
   edit.crop = { x: 0.067, y: 0.041, w: 0.839, h: 0.906 }
-  edit.develop = { ...developDefaults, fbdd: 1, recover: true, texture: 13 }
+  edit.develop = { ...developDefaults, texture: 13 }
   Object.assign(edit.values, { exposure: 0.23, sharpness: 38, grain: 57 })
   edit.curves = { red: [[0, 0], [130, 167], [255, 255]] }
   edit.lut = parseCube('LUT_3D_SIZE 2\n0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1')
@@ -59,7 +59,7 @@ export async function mount(width: number, height: number, hardware: boolean) {
   patch.photoFrame = photoFrame({ x: 0.41, y: 0.42, w: 0.08, h: 0.19 })
   patch.master = { id: 'patch', width: 64, height: 64 }
   edit.layers = [patch]
-  // The desktop bridge returns a decoded PNG for this synthetic RAW variant.
+  // The desktop bridge returns a decoded PNG for this synthetic RAW.
   const photo: Photo = {
     id: 'grid', name: 'grid.dng', width, height, edit, thumb: '', exported: false, raw: true,
   }
@@ -67,7 +67,7 @@ export async function mount(width: number, height: number, hardware: boolean) {
   await show(photo, hardware)
 }
 
-export async function mountRegion(width: number, height: number, hardware: boolean) {
+export async function mountRegion(width: number, height: number, hardware: boolean, spatial = false) {
   setHardware(hardware)
   const edit = blank()
   edit.manual = ['exposure']
@@ -75,6 +75,20 @@ export async function mountRegion(width: number, height: number, hardware: boole
     exposure: 0.44, contrast: 12, highlights: -16, shadows: 22, whites: -18, blacks: 10,
     temp: 17, tint: -8, vibrance: 8, saturation: 6,
   })
+  if (spatial) {
+    edit.rotation = 3
+    edit.mirror = true
+    edit.crop = { x: 111 / height, y: 139 / width, w: 1230 / height, h: 1771 / width }
+    edit.develop = { ...developDefaults, clarity: 12, amount: 23 }
+    Object.assign(edit.values, { sharpness: 30, vignette: 25 })
+    edit.mixer = [{ hue: -27, sat: 32, lum: 11 }]
+    edit.curves = { red: [[0, 0], [130, 167], [255, 255]] }
+    edit.local = { ...localDefaults, angle: 33, exposure: -.6 }
+    edit.semantic = {
+      map: pack(3, 1, 2, Uint8Array.of(6, 6, 6, 0, 255, 0)),
+      layers: [{ ...defaultRegion, exposure: -.52, temp: 17 }],
+    }
+  }
   const photo = { id: 'grid', name: 'grid.png', width, height, edit, thumb: '', exported: false }
   reference = await outputFor(photo, 0, false)
   await show(photo, hardware)

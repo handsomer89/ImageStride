@@ -6,26 +6,38 @@ import { join } from 'node:path'
 import { makeDng } from '../fixtures/dng.mjs'
 import { importLooks, rawLook } from '../fixtures/portrait-look.mjs'
 import { hoverUnchanged } from './preset-steps.mjs'
-import { expect, offlineHub, workspace, session, useOrdinaryRaw } from './session.mjs'
-const precise = process.env.IMAGESTRIDE_TEST_LINEAR === '1'
+import { expect, offlineHub, workspace, session, reopenLegacyFixture } from './session.mjs'
+const precise = process.env.IMAGESTRIDE_TEST_LINEAR !== '0'
 const ctx = await workspace('raw-profiles')
 const source = join(ctx.work, 'portrait.dng')
 const bytes = makeDng(6)
 await writeFile(source, bytes)
 const hash = (image) => image.data.reduce((n, b) => (Math.imul(31, n) + b) | 0, 3)
 let result
+// Exercise the on-disk boundary, including settings no longer exposed in the UI.
+async function savedDetails(page, legacy = false) {
+  return page.evaluate(async old => {
+    const lib = await window.imageStride.load()
+    const project = lib.projects.find(p => p.id === lib.active)
+    const { develop } = project.photos.find(row => row.id === project.current).edit
+    if (old) {
+      Object.assign(develop, { fbdd: 2, profile: { kind: 'portrait', amount: 80 }, recover: true })
+      await window.imageStride.save(lib)
+    }
+    return develop
+  }, legacy)
+}
 await session(
   ctx,
   async ({ app, page, choose, canvas, btn, panel, openDevelop, numeric, digest, savePng, screenshot, work }) => {
     await offlineHub(app)
-    if (!precise) await useOrdinaryRaw(page)
-    const raw = page.locator('.ac-profile')
-    await expect(raw).toHaveCount(0)
     await choose([source])
     await page.keyboard.press('Control+o')
     await expect(page.locator('.isv-meta')).toContainText('portrait.dng')
-    await openDevelop('RAW 影调')
-    await expect(raw).toBeVisible()
+    if (!precise) await reopenLegacyFixture(page)
+    await openDevelop('细节 · 降噪')
+    await expect(page.locator('.ac-profile, .ac-raw-start, .ac-recover')).toHaveCount(0)
+    await expect(page.getByLabel('RAW 降噪', { exact: true })).toHaveCount(0)
     const ready = async () => {
       await expect(page.locator('.stage-progress')).toBeHidden()
       if (precise) {
@@ -37,96 +49,68 @@ await session(
     }
     await ready()
     const original = await digest()
-    const profile = raw.getByLabel('RAW 影调', { exact: true })
-    const protect = raw.getByRole('checkbox', { name: /高光保护/ })
-    await expect(profile).toHaveValue('')
-    await expect(protect).not.toBeChecked()
-    // Hover is read-only. Clicking the whole recipe requests the protected
-    // source once. A later direct toggle can reuse that same decode.
-    const recovered = []
-    page.on('request', (r) => {
+    const reads = []
+    page.on('request', r => {
       const url = new URL(r.url())
-      if (url.pathname.startsWith(precise ? '/linear/' : '/photo/') && url.searchParams.get('recover') === '1')
-        recovered.push(url.searchParams.get('fbdd'))
+      if (url.pathname.startsWith(precise ? '/linear/' : '/photo/')) reads.push(url.pathname)
     })
     await panel('预设')
     const book = page.locator('.lb-book')
     await importLooks(book, rawLook)
     const look = btn(rawLook.name, book)
     await hoverUnchanged(look, digest)
-    assert.deepEqual(recovered, [], '悬停不应触发 RAW 重新解码')
+    assert.deepEqual(reads, [], '悬停不应触发 RAW 重新解码')
     await look.click()
     await expect(look).toHaveAttribute('aria-pressed', 'true')
     await expect(page.locator('[data-look-pending]')).toHaveCount(0)
     await expect.poll(digest).not.toBe(original)
-    assert.deepEqual(recovered, ['0'])
     await page.keyboard.press('Control+z')
     await expect.poll(digest).toBe(original)
     await panel('调色')
-    await openDevelop('RAW 影调')
-    await expect(protect).not.toBeChecked()
-    await protect.check()
-    await ready()
+    await openDevelop('细节 · 降噪')
+    await numeric('亮度降噪', 42)
     await expect.poll(digest).not.toEqual(original)
-    const lit = await digest()
-    // Undo parks the protected frame in the same project's history.
-    // The direct toggle should reuse this small unchanged variant too.
-    assert.deepEqual(recovered, ['0'])
-    await profile.selectOption('portrait')
-    await expect.poll(digest).not.toEqual(lit)
-    await numeric('影调强度', 67)
-    await expect(raw.getByLabel('影调强度数值')).toHaveValue('67')
     await ready()
-    await screenshot('profiles')
     const defined = await digest()
     await page.keyboard.press('Control+z')
-    await expect(raw.getByLabel('影调强度数值')).toHaveValue('100')
+    await expect.poll(digest).toBe(original)
     await page.keyboard.press('Control+y')
     await expect.poll(digest).toBe(defined)
-    await openDevelop('细节 · 降噪')
-    const chips = page.getByRole('group', { name: 'RAW 细节起点' })
-    for (const item of ['标准', '高感人像', '原始']) {
-      await btn(item, chips).click()
-      await expect(btn(item, chips)).toHaveAttribute('aria-pressed', 'true')
-      await expect(protect).toBeChecked()
-      await expect(profile).toHaveValue('portrait')
-      await expect(raw.getByLabel('影调强度数值')).toHaveValue('67')
-    }
-    await expect.poll(digest).toBe(defined)
+    assert.deepEqual(reads, [], '预设、调节和撤销不重新解码 RAW')
     await numeric('亮部细节', 83)
     await expect.poll(digest).not.toBe(defined)
     await btn('重置锐化').click()
     await expect(page.getByLabel('亮部细节数值')).toHaveValue('0')
     await expect.poll(digest).toBe(defined)
-    await page.getByLabel('RAW 降噪', { exact: true }).selectOption('1')
+    await numeric('颜色降噪', 63)
     await ready()
     await expect.poll(digest).not.toEqual(defined)
-    await screenshot('starting-points')
-    const out = await savePng(work, 'recovered')
+    await screenshot('raw-details-panel')
+    const out = await savePng(work, 'raw-details')
     assert.deepEqual([out.width, out.height], [80, 120])
     result = hash(out)
     assert.equal(result, await digest())
-    await profile.selectOption('')
-    await protect.uncheck()
-    await page.getByLabel('RAW 降噪', { exact: true }).selectOption('0')
+    await btn('重置细节与降噪').click()
     await ready()
     await expect.poll(digest).toBe(original)
     await page.keyboard.press('Control+z')
-    await expect(page.getByLabel('RAW 降噪', { exact: true })).toHaveValue('1')
-    await page.keyboard.press('Control+z')
-    await expect(protect).toBeChecked()
-    await page.keyboard.press('Control+z')
-    await expect(profile).toHaveValue('portrait')
     await expect.poll(digest).toBe(result)
     await ready()
+    const legacy = await savedDetails(page, true)
+    assert.deepEqual(await savedDetails(page), legacy)
   },
 )
-await session(ctx, async ({ page, digest, openDevelop }) => {
+await session(ctx, async ({ page, digest, openDevelop, numeric }) => {
   await expect(page.locator('.isv-meta')).toContainText('portrait.dng')
-  await openDevelop('RAW 影调')
-  await expect(page.getByLabel('RAW 影调', { exact: true })).toHaveValue('portrait')
-  await expect(page.locator('.ac-profile input[type=checkbox]')).toBeChecked()
+  await openDevelop('细节 · 降噪')
+  await expect(page.getByLabel('亮度降噪数值')).toHaveValue('42')
+  await expect(page.getByLabel('颜色降噪数值')).toHaveValue('63')
   await expect.poll(digest).toBe(result)
+  await numeric('亮度降噪', 43)
+  await expect.poll(async () => {
+    const d = await savedDetails(page)
+    return [d.luminance, d.colorNoise, 'fbdd' in d, 'profile' in d, 'recover' in d]
+  }).toEqual([43, 63, false, false, false])
 })
 assert.deepEqual(await readFile(source), bytes)
-console.log('RAW 线性高光保护、三组影调、三种细节起点、解码组合、预览导出与重开通过')
+console.log('RAW 统一解码、后期降噪、撤销、预览导出与重开通过')

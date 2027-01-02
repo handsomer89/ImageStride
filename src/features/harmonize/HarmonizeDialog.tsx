@@ -287,7 +287,7 @@ export default function HarmonizeDialog({ current, photos, selected, onApply, on
       </div>
       <footer className="hm-foot">
         <div>
-          <span>{tr('参考图保持不变，应用后可整批撤销')}</span>
+          <span>{tr('参考图保持不变，应用后可逐张撤销')}</span>
           {!!batch.skipped && <span className="hm-warn">{tr('已跳过')} {tr('{0} 张', batch.skipped)}</span>}
           {!!batch.protectedCount && <span>{tr('保留手调')} {tr('{0} 张', batch.protectedCount)}</span>}
           {!!batch.unchanged && <span>{tr('无变化')} {tr('{0} 张', batch.unchanged)}</span>}

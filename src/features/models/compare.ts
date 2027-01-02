@@ -3,6 +3,7 @@ import type { ModelId, PixelRect } from '../../platform/modelTypes'
 import { applyBackdrop, backgroundDefaults } from '../../engine/masks/backdrop.ts'
 import { sampleMap, unpack, type Raster } from '../../engine/masks/raster.ts'
 import { applyLighting, lightingPreset } from '../../engine/lighting/index.ts'
+import { portraitEdge } from '../../engine/analysisSize.ts'
 import { inheritPortraitSource } from '../../engine/portrait/source.ts'
 
 export const comparisonFeatures = [
@@ -76,7 +77,7 @@ export function comparisonBox(
 export function frameFor(image: Size, feature: ComparisonFeature, box: PixelRect): Frame {
   const { width, height } = image
   if (!localFeature(feature)) {
-    const edge = feature === 'faces' ? 1600 : 1536
+    const edge = feature === 'faces' || feature === 'pose' || skinFeature(feature) ? portraitEdge : 1536
     const scale = Math.min(1, edge / Math.max(width, height))
     const w = Math.max(1, Math.round(width * scale)),
       h = Math.max(1, Math.round(height * scale))

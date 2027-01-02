@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronRight, Heart, ScanFace, ScanSearch, Settings2, X } from 'lucide-react'
 import { sizeOf, type Photo } from '../../core/model'
 import { measure, recommend, type Measurement } from '../../engine/culling'
+import { portraitEdge } from '../../engine/analysisSize'
 import { sourceFor, read } from '../../engine/render'
 import { hardwareEnabled } from '../../engine/pipeline'
 import { analyze } from '../../engine/portrait/detect'
@@ -14,6 +15,7 @@ import {
   type ReviewRules,
 } from '../../engine/portrait/review'
 import { desktop } from '../../platform/desktop'
+import { whiteBase } from '../../engine/sourcePixels'
 import { loadFile } from '../../platform/storage'
 import { isThumbnailURL } from '../../../desktop/thumbnail-url.mjs'
 import { installed } from '../../platform/models'
@@ -61,7 +63,7 @@ function inGroup(status: PortraitFilter, result?: Summary) {
 // Reuse saved meshes but measure the unedited photo. Do not retain any canvas
 // or set of landmarks in this dialog after the current frame has been read.
 async function inspect(photo: Photo, signal: AbortSignal): Promise<Scan> {
-  const image = await sourceFor(photo, 960).catch(() => null)
+  const image = await sourceFor(photo, portraitEdge).catch(() => null)
   if (!image) return { faces: [], error: '原片读取失败' }
   try {
     if (signal.aborted) return { faces: [] }
@@ -316,7 +318,7 @@ function FaceDetail({
     const { width, height } = sizeOf(photo, false)
     const factor = zoom || c.width / (face.size * width * 1.45)
     ctx.resetTransform()
-    ctx.clearRect(0, 0, c.width, c.height)
+    whiteBase(ctx)
     ctx.imageSmoothingQuality = 'high'
     ctx.translate(c.width / 2, c.height / 2)
     ctx.scale(factor, factor)

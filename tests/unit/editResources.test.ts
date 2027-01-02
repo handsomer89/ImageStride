@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { blank } from '../../src/core/model.ts'
-import { RecentRegions } from '../../src/features/editor/inspectionQueue.ts'
+import { recentRegions } from '../../src/features/editor/inspectionQueue.ts'
 import { RasterBudget } from '../../src/engine/rasterBudget.ts'
 import { renderCpu, type SkinCache } from '../../src/engine/precision/cpu.ts'
 
@@ -35,15 +35,22 @@ test('large rasters share a byte budget, prioritize active edits, release on fai
   assert.equal(await pool.run(7 * GiB, host, undefined, async () => 1), 1)
 })
 
-test('recent detail windows require exact bounds and return ownership once, without joining tiles', () => {
+test('recent detail windows reuse one covering grid with its original bounds and return ownership once', () => {
   const closed: number[] = []
-  const regions = new RecentRegions<{ width: number; height: number; id: number }>(800, f => closed.push(f.id))
+  const regions = recentRegions<{ width: number; height: number; id: number }>(800, f => closed.push(f.id))
   const put = (x: number, w = 10) => regions.store({ x, y: 0, w, h: 10 }, { width: w, height: 10, id: x })
   put(0)
   put(10)
   put(20)
-  assert.equal(regions.take({ x: 10, y: 0, w: 9, h: 10 }), undefined)
-  assert.equal(regions.take({ x: 10, y: 0, w: 10, h: 10 })?.id, 10)
+  assert.equal(regions.take({ x: 11, y: 0, w: 10, h: 10 }), undefined, 'never join adjacent regions')
+  assert.equal(regions.take({ x: 10, y: 0, w: 10, h: 10, grid: { width: 70, height: 55 } }), undefined)
+  const partial = { x: 11, y: 1, w: 9, h: 8 }
+  const visible = regions.snapshot()
+  const hit = regions.take(partial)
+  assert.equal(visible[1]?.frame.id, 10, 'the visible snapshot survives an in-flight revision check')
+  assert.equal(hit?.frame.id, 10)
+  assert.deepEqual(hit?.region, { x: 10, y: 0, w: 10, h: 10 })
+  assert.equal(regions.take(partial), undefined)
   put(30, 11)
   put(40, 30)
   regions.clear()

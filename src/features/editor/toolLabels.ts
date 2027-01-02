@@ -14,17 +14,6 @@ export function toolLabel(name: string) {
     .join(' · ')
 }
 
-// Layer names inside errors can themselves contain dots, braces and UI terms.
-// Keep them opaque when switching languages during a manual inspection.
-export function inspectionLabel(message: string) {
-  if (locale() === 'zh-CN') return message
-  const error = /^(原片检查失败|无法读取原图) · ([\s\S]+)$/.exec(message)
-  if (!error) return toolLabel(message)
-  const layer = /^无法读取高清图层「([\s\S]*)」，请恢复该图层或隐藏后重试。$/.exec(error[2])
-  const reason = layer ? tr('无法读取高清图层「{0}」，请恢复该图层或隐藏后重试。', layer[1]) : tr(error[2])
-  return tr(error[1] + ' · {0}', reason)
-}
-
 export function toolList(labels: readonly string[]) {
   return labels.map(toolLabel).join(locale() === 'en-US' ? ', ' : '、')
 }
@@ -43,7 +32,6 @@ function controlTitle(name: string) {
 }
 
 const countedActions: readonly [RegExp, string][] = [
-  [/^创建 (\d+) 张虚拟副本$/, '创建 {0} 张虚拟副本'],
   [/^粘贴效果到 (\d+) 张$/, '粘贴效果到 {0} 张'],
   [/^批量同步 (\d+) 张$/, '批量同步 {0} 张'],
   [/^重置人物 (\d+)$/, '重置人物 {0}'],

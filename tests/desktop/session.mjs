@@ -11,7 +11,6 @@ export const root = fileURLToPath(new URL('../../', import.meta.url))
 export const expect = baseExpect.configure({ timeout: 45000 })
 const developFields = new Map(
   Object.entries({
-    'RAW 影调': ['影调强度'],
     白平衡: ['色温', '色调'],
     光线: ['曝光', '对比度', '高光', '阴影', '白色色阶', '黑色色阶'],
     颜色: ['自然饱和度', '饱和度'],
@@ -50,18 +49,21 @@ export async function openSettings(page) {
   return dialog
 }
 
-// Exercise the byte-based camera cache and existing-project appearance
-// through the supported preference, without editing the catalogue.
-export async function useOrdinaryRaw(page) {
-  const settings = await openSettings(page)
-  await settings.getByRole('button', { name: '高级设置', exact: true }).click()
-  await settings.getByText('高级 · 图像处理精度', { exact: true }).click()
-  const auto = settings.getByLabel('自动选择精度')
-  await expect(auto).toBeChecked()
-  await auto.uncheck()
-  await expect(auto).not.toBeChecked()
-  await page.keyboard.press('Escape')
-  await expect(settings).toBeHidden()
+// Reopen a real saved fixture without precision metadata, matching the
+// project layout from before RGB16 imports. Never alter a user catalogue.
+export async function reopenLegacyFixture(page) {
+  await expect(page.getByText('已保存到本机', { exact: true })).toBeAttached()
+  await page.evaluate(async () => {
+    const lib = await window.imageStride.load()
+    const photos = lib.projects.find(p => p.id === lib.active).photos.filter(p => p.sample === undefined)
+    if (!photos.length || photos.some(p => !p.raw)) throw Error('Expected a RAW fixture')
+    for (const photo of photos) delete photo.precisionSource
+    await window.imageStride.save(lib)
+  })
+  await page.reload()
+  await openTestProject(page)
+  await expect(page.locator('.isv-photo canvas').last()).toBeVisible()
+  await expect(page.locator('.isv-precision')).toHaveCount(0)
 }
 
 export async function openModels(page) {

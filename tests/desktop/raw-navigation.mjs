@@ -27,7 +27,7 @@ await session(ctx, async ({ app, page, choose, btn, numeric, digest }) => {
     await expect(viewer.locator('.isv-meta')).toContainText(name, wait)
     await expect(status).toHaveAttribute('title', /高精度/, wait)
     await expect(status).toHaveAttribute('aria-busy', 'false', wait)
-    await expect(viewer.locator('.isv-check')).toBeEnabled(wait)
+    await expect(btn('100%', viewer)).toBeEnabled(wait)
   }
   await choose(files)
   await page.keyboard.press('Control+o')
@@ -91,22 +91,29 @@ await session(ctx, async ({ app, page, choose, btn, numeric, digest }) => {
   await expect(viewer.locator('output')).toHaveText('125%')
   const tile = viewer.locator('.isv-pixel-tile')
   assert.ok(Number(await tile.getAttribute('data-offset-x')) > 2000)
-  if (memory.ramGiB >= 24 && memory.availableGiB >= 9) {
-    await page.waitForFunction(() => window.displays.some(([w, h]) => w === 4200 && h === 2800))
-    const sizes = await page.evaluate(() => window.displays)
-    assert.ok(sizes[0][0] < 4200 && sizes[0][1] < 2800)
-    console.log('可见区域先显示，随后补整帧', sizes)
-    assert.equal(reads.linear, 1)
-  }
-  // An actual cancellation (new edit) is different from moving a viewport.
-  // Make the first worker lose its transferred RGB16 payload entirely.
+  // Headroom must not promote this reader to an idle full-image pass.
+  const initialDisplay = await digest()
+  await page.waitForTimeout(900)
+  const sizes = await page.evaluate(() => window.displays)
+  assert.ok(sizes.length && sizes.every(([w, h]) => w < 4200 && h < 2800))
+  // Hold an old edit until a newer commit has arrived. A late completion
+  // cannot replace the visible tile, and the latest edit must still run.
   await stall()
   await numeric('曝光', 0.6)
   await page.waitForFunction(() => !!window.resumeRaw)
   await numeric('曝光', 0.25)
   await ready(names[0])
+  await expect(viewer).toHaveAttribute('data-preview', 'loading')
+  assert.equal(await digest(), initialDisplay)
+  const before = await page.evaluate(() => {
+    const count = window.displays.length
+    window.resumeRaw()
+    return count
+  })
+  await expect.poll(digest).not.toBe(initialDisplay)
   await expect(viewer).toHaveAttribute('data-preview', 'ready')
-  await page.evaluate(() => { window.resumeRaw = null })
+  await page.waitForFunction(n => window.displays.length >= n + 2, before)
+  assert.equal(await page.evaluate(() => window.displays.length), before + 2)
   assert.equal(reads.linear, 1)
   await btn('适应', viewer).click()
   await expect(viewer).toHaveAttribute('data-preview', 'proxy')

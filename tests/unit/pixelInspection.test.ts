@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { clearFrame, InspectionQueue } from '../../src/features/editor/inspectionQueue.ts'
-import { covers, originalWindow, patchFor, visiblePixels } from '../../src/features/editor/pixelWindow.ts'
+import { covers, coversRegion, detailPlacement, originalWindow, patchFor, visiblePixels } from '../../src/features/editor/pixelWindow.ts'
+import { detailRegion } from '../../src/features/editor/previewQuality.ts'
 
 const full = { x: 0, y: 0, w: 1, h: 1 }
 const closeTo = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-7, a + ' != ' + b)
@@ -93,6 +94,38 @@ test('downscaled original does not retain a 45MP comparison buffer or serve it a
   const patch = patchFor(originalWindow(zoomed, full, w, h, 0, false), w, h)
   assert.equal(patch.region.x + patch.region.w, w)
   assert.equal(patch.region.y + patch.region.h, h)
+})
+
+test('88% ↔ 131% keeps the same source coordinates without promoting a different grid to ready', () => {
+  const size = { width: 3201, height: 2201 }
+  const pane = { w: 720, h: 431 }
+  const at = (zoom: number, pan = 0) => {
+    const w = size.width * zoom, h = size.height * zoom
+    return visiblePixels({ x: (pane.w - w) / 2 - pan, y: (pane.h - h) / 2, w, h }, pane, 1)
+  }
+  const native = detailRegion(at(1), size, 128, true)
+  const small = detailRegion(at(.88), size, 128, true)
+  assert.ok(coversRegion(native, detailRegion(at(1.31), size, 2, true)))
+  assert.ok(coversRegion(small, detailRegion(at(.88, 95), size, 2, true)))
+  assert.ok(!coversRegion(small, detailRegion(at(.87), size, 2, true)))
+  assert.ok(!coversRegion(native, detailRegion(at(.88), size, 2, true)))
+  assert.ok(!coversRegion(small, detailRegion(at(1), size, 2, true)))
+
+  for (const source of [native, small]) {
+    const { width, height } = source.grid ?? size
+    for (const zoom of [.88, 1.31, .88, 1.31, 1]) {
+      const view = at(zoom)
+      const { sx, sy, covered } = detailPlacement(view, source, width, height)
+      assert.ok(covered)
+      // A fixed photograph point lands on the same screen pixel when the
+      // window is reused, regardless of any intermediate scale or pan.
+      const u = .473, v = .512
+      const localX = u * width - source.x, localY = v * height - source.y
+      closeTo((source.x + localX) * sx - view.x, u * view.imageWidth - view.x)
+      closeTo((source.y + localY) * sy - view.y, v * view.imageHeight - view.y)
+    }
+    assert.equal(detailPlacement(at(1, 510), source, width, height).covered, false)
+  }
 })
 
 test('close and switch discard late frames and skip obsolete jobs without concurrent full images', async () => {

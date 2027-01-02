@@ -1,5 +1,5 @@
 import { locale, tr } from '../../i18n/index'
-import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
 import { RotateCcw, Trash2 } from 'lucide-react'
 import { full } from '../../core/cropGeometry.ts'
 import type { Crop } from '../../core/model.ts'
@@ -11,6 +11,7 @@ import {
   type CurvePoint,
   type Curves,
 } from '../../engine/curves.ts'
+import { histogramSample } from '../../engine/render'
 import { lumaCode } from '../../engine/luma.ts'
 import './curves.css'
 
@@ -76,17 +77,7 @@ function path(points: CurvePoint[]) {
 // adjacent saturated colours separate instead of inventing a new midpoint.
 function lumaHistogram(image: HTMLCanvasElement, crop: Crop) {
   if (!image.width || !image.height) return
-  const w = image.width * crop.w
-  const h = image.height * crop.h
-  const thumb = document.createElement('canvas')
-  const scale = Math.min(1, 320 / Math.max(w, h))
-  thumb.width = Math.max(1, Math.round(w * scale))
-  thumb.height = Math.max(1, Math.round(h * scale))
-  const ctx = thumb.getContext('2d', { willReadFrequently: true })
-  if (!ctx) return
-  ctx.imageSmoothingEnabled = false
-  ctx.drawImage(image, image.width * crop.x, image.height * crop.y, w, h, 0, 0, thumb.width, thumb.height)
-  const { data } = ctx.getImageData(0, 0, thumb.width, thumb.height)
+  const { data } = histogramSample(image, 320, crop)
   const bins = new Uint32Array(256)
   for (let i = 0; i < data.length; i += 4) {
     if (data[i + 3]) bins[Math.round(lumaCode(data[i], data[i + 1], data[i + 2]))]++
@@ -100,7 +91,7 @@ function lumaHistogram(image: HTMLCanvasElement, crop: Crop) {
 
 function LumaHistogram({ preview, crop }: Pick<Props, 'preview' | 'crop'>) {
   const [d, setPath] = useState<string>()
-  useEffect(() => {
+  useLayoutEffect(() => {
     // The parent omits transient drag frames. Keep the previous chart until
     // a stable preview arrives, but clear it while switching photographs.
     if (preview !== undefined) setPath(preview ? lumaHistogram(preview, crop ?? full) : undefined)

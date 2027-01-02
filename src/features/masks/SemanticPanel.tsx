@@ -13,7 +13,6 @@ import {
   targetName,
   effectiveTargets,
   trimRetouch,
-  hasLocalRetouch,
   hairKeys,
   bodyKeys,
   localRetouchKeys,
@@ -40,8 +39,9 @@ export default function SemanticPanel(props: MaskProps) {
   const map = edit.semantic?.map ?? garmentMask(base.garment)
   const haveModel = state.segment?.state === 'ready'
   const activeBits = current ? effectiveTargets(current) : 0
-  const hair = current && (activeBits === 2 || hasLocalRetouch(current, 2))
-  const skin = current && (activeBits === 4 || hasLocalRetouch(current, 4))
+  // Keep linked controls mounted through zero so releasing the pointer commits the edit.
+  const hair = activeBits === 2 || (!!(activeBits & 2) && hairKeys.some((key) => current[key] !== undefined))
+  const skin = activeBits === 4 || (!!(activeBits & 4) && bodyKeys.some((key) => current[key] !== undefined))
   const empty = useMemo(
     () => map && current && !hasRetouchArea(map, current),
     [map, current?.custom, current?.bits, current?.invert],

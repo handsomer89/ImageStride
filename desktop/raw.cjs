@@ -4,7 +4,6 @@ const { extname, join } = require('node:path')
 const { existsSync } = require('node:fs')
 const { Worker } = require('node:worker_threads')
 const { expectedRawVariant } = require('./raw/native.cjs')
-const { checkFbdd } = require('./raw/camera.cjs')
 const { nativeVersion, wasmVersion } = require('./raw/variant.cjs')
 const { rawExtensions } = require('./raw/extensions.cjs')
 // The standalone decoder fixture contains only raw.cjs and the raw/ directory.
@@ -30,12 +29,27 @@ function report(request, event, backend, fields) {
   const extension = extname(request.file).slice(1).toLowerCase()
   diagnostics.record(event, {
     ...(rawExtensions.includes(extension) ? { format: extension } : {}),
-    fbdd: request.fbdd,
-    recover: request.recover,
     linear: request.linear === true,
     ...(backend ? { backend, version: backend === 'libraw-native' ? nativeVersion : wasmVersion } : {}),
     ...fields,
   })
+}
+
+// One idle reader across a burst of camera JPEGs. It owns no photos, child
+// process or open handles. Drop its WASM heap as soon as the burst ends.
+let takeReader
+function parkReader(worker) {
+  if (takeReader || shutdown.signal.aborted) return void worker.terminate()
+  const drop = () => {
+    clearTimeout(timer)
+    takeReader = undefined
+    worker.off('exit', drop).off('error', drop)
+    return worker
+  }
+  const timer = setTimeout(() => drop().terminate(), 1000)
+  timer.unref()
+  worker.once('exit', drop).once('error', drop).unref()
+  takeReader = drop
 }
 
 function run(request, signal) {
@@ -43,7 +57,11 @@ function run(request, signal) {
     const started = performance.now()
     let worker, result, error, backend, local = false
     try {
-      worker = new Worker(workerEntry, { workerData: request })
+      if (request.embedded) worker = takeReader?.()
+      if (worker) {
+        worker.ref()
+        worker.postMessage(request)
+      } else worker = new Worker(workerEntry, { workerData: request })
     } catch (cause) {
       report(request, 'raw.failed', undefined, { code: 'ERR_PROCESS_START' })
       return reject(cause)
@@ -53,7 +71,9 @@ function run(request, signal) {
       else worker.postMessage('cancel')
     }
     signal.addEventListener('abort', cancel, { once: true })
-    worker.on('message', (message) => {
+    worker.on('message', receive).once('error', failed).once('exit', finish)
+    function failed(err) { error = err }
+    function receive(message) {
       if (message.local) {
         // No child remains. WASM and synchronous PNG work can be terminated.
         local = true
@@ -67,16 +87,24 @@ function run(request, signal) {
           })
         }
         if (signal?.aborted) cancel()
-      } else result = message
-    })
-    worker.once('error', (err) => { error = err })
-    worker.once('exit', (code) => {
+      } else {
+        result = message
+        if (message.reusable) {
+          if (signal.aborted) return void worker.terminate()
+          worker.off('message', receive).off('error', failed).off('exit', finish)
+          parkReader(worker)
+          finish(0)
+        }
+      }
+    }
+    function finish(code) {
       signal.removeEventListener('abort', cancel)
       if (signal?.aborted) return reject(cancelled())
       const ms = Math.round(performance.now() - started)
       if (result?.native) backend = 'libraw-native'
       else if (result?.frame) backend = result.frame.variant?.decoder ?? backend
-      if (code === 0 && (request.linear ? result?.frame : result?.png || (request.thumbnail && result?.fallback))) {
+      const valid = request.linear ? result?.frame : result?.png || (request.thumbnail && (result?.preview || result?.fallback))
+      if (code === 0 && valid) {
         report(request, 'raw.done', backend, {
           ms, fallback: result.variant?.fallback === true || (request.linear === true && backend === 'libraw-wasm'),
         })
@@ -93,8 +121,21 @@ function run(request, signal) {
         })
       }
       reject(error || new Error(result?.error || 'RAW 解码器意外退出'))
-    })
+    }
   })
+}
+
+// Keep the resize inside the same job as the decoder. A corrupt or cropped
+// JPEG may still have a usable sensor, so retry only that case at half size.
+async function index(request, signal) {
+  const { thumbnail } = require('./raw/thumbnail.cjs')
+  for (const embedded of [true, false]) {
+    const image = await run({ ...request, embedded }, signal)
+    if (!image.preview) return
+    const result = await thumbnail(image.preview, image).catch(() => undefined)
+    signal.throwIfAborted()
+    if (result || image.pixels) return result
+  }
 }
 
 // A full sensor, demosaic buffers and the result can take hundreds of MB.
@@ -103,9 +144,7 @@ const shutdown = new AbortController()
 let ready = Promise.resolve()
 let thumbnails = Promise.resolve()
 function schedule(request, signal, compact = false) {
-  const { file, fbdd, recover, thumbnail } = request
-  checkFbdd(fbdd)
-  if (typeof recover !== 'boolean') throw new TypeError('高光设置无效')
+  const { file, thumbnail } = request
   if (typeof file !== 'string' || !file) throw new TypeError('需要本地 RAW 文件路径')
   if (signal?.aborted || shutdown.signal.aborted) throw cancelled()
   const separate = thumbnail && !compact
@@ -118,7 +157,8 @@ function schedule(request, signal, compact = false) {
   const job = previous.then(() => {
     signal?.removeEventListener('abort', cancel)
     if (signal?.aborted || shutdown.signal.aborted) throw cancelled()
-    return run(request, signal ? AbortSignal.any([signal, shutdown.signal]) : shutdown.signal)
+    const stop = signal ? AbortSignal.any([signal, shutdown.signal]) : shutdown.signal
+    return thumbnail ? index(request, stop) : run(request, stop)
   })
   // Never advance the queue on an early cancellation of a waiting caller.
   const next = job.then(() => undefined, () => undefined)
@@ -127,27 +167,26 @@ function schedule(request, signal, compact = false) {
   return queued ? Promise.race([job, queued]) : job
 }
 
-async function decodeRaw(file, fbdd = 0, onCamera, recover = false, { signal, onVariant } = {}) {
-  const result = await schedule({ file, fbdd, recover }, signal)
+async function decodeRaw(file, onCamera, { signal, onVariant } = {}) {
+  const result = await schedule({ file }, signal)
   onVariant?.(result.variant)
   if (result.camera) onCamera?.(result.camera)
   return Buffer.from(result.png)
 }
 
-async function decodeRawLinear(file, { fbdd = 0, recover = false, signal } = {}) {
-  const result = await schedule({ file, fbdd, recover, linear: true }, signal)
+async function decodeRawLinear(file, { signal } = {}) {
+  const result = await schedule({ file, linear: true }, signal)
   return result.frame
 }
 
 async function indexRaw(file, compact = false, { signal } = {}) {
-  const result = await schedule({ file, fbdd: 0, recover: false, thumbnail: true }, signal, compact)
-  if (!result.fallback) return result
+  return schedule({ file, thumbnail: true }, signal, compact)
 }
 
 // Reap helpers before Electron exits or the portable updater moves the app.
 function close() {
   shutdown.abort()
-  return Promise.all([ready, thumbnails])
+  return Promise.all([ready, thumbnails, takeReader?.().terminate()])
 }
 
-module.exports = { linearCamera: true, expectedRawVariant, decodeRaw, decodeRawLinear, indexRaw, rawExtensions, close }
+module.exports = { expectedRawVariant, decodeRaw, decodeRawLinear, indexRaw, rawExtensions, close }

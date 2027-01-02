@@ -12,7 +12,7 @@ const expected = { camera, lens: 'RF50mm F1.8 STM', taken: '2025-05-03 14:25:36'
 const project = (photos: unknown[]) => ({ active: 'test', projects: [{ id: 'test', photos }] })
 const thumb = 'data:image/png;base64,AA=='
 
-type Decoder = (file: string, level: number, notify: (value: object) => void) => Promise<Buffer>
+type Decoder = (file: string, notify: (value: object) => void) => Promise<Buffer>
 async function setup(t: TestContext, decodeRaw: Decoder = () => assert.fail('不得解码原片')) {
   const root = await fs.realpath(tmpdir())
   const folder = await fs.realpath(await fs.mkdtemp(join(root, 'stride-info-')))
@@ -152,7 +152,7 @@ test('无效时间、异常数值和损坏的 TIFF 目录或越界引用不产�
   assert.equal(badExposure.camera.aperture, 2.8)
 })
 
-test('仅授权 ID 生效，示例、虚拟副本撤销、原片丢失及重新定位不泄露旧位置', async (t) => {
+test('仅授权 ID 生效，示例、虚拟副本移出、原片丢失及重新定位不泄露旧位置', async (t) => {
   const { add, lib, folder } = await setup(t)
   const data = jpegWithExif()
   const { source, file } = await add('photo.jpg', data)
@@ -165,6 +165,8 @@ test('仅授权 ID 生效，示例、虚拟副本撤销、原片丢失及重新�
   lib.save(project([source, copy]))
   lib.save(project([source]))
   assert.deepEqual(await lib.photoInfo(copy.id), {})
+  assert.throws(() => lib.save(project([source, copy])), /已授权/)
+  copy.id = lib.copy(source.id)
   lib.save(project([source, copy]))
   assert.deepEqual(await lib.photoInfo(copy.id), { ...expected, bytes: data.length })
   const moved = join(folder, 'other')
@@ -182,11 +184,10 @@ test('RAW 和虚拟副本仅使用当前文件已解码的白名单参数，不�
   let privateReads = 0
   const { add, lib } = await setup(
     t,
-    async (_path: string, _level: number, notify: (value: object) => void) => {
+    async (_path: string, notify: (value: object) => void) => {
       calls++
       notify({
         ...camera,
-        bayer: true,
         get gps() {
           privateReads++
           return 'private'
@@ -205,7 +206,7 @@ test('RAW 和虚拟副本仅使用当前文件已解码的白名单参数，不�
   assert.equal(calls, 0)
   await lib.read(source.id)
   const info = await lib.photoInfo(copy)
-  assert.deepEqual(info, { bytes: 9, camera: { ...camera, bayer: true } })
+  assert.deepEqual(info, { bytes: 9, camera })
   info.camera.model = 'modified'
   assert.equal((await lib.photoInfo(source.id)).camera.model, 'EOS R6')
   await fs.writeFile(file, 'replaced')

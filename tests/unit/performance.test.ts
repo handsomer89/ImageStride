@@ -3,13 +3,30 @@ import { createRequire } from 'node:module'
 import test, { type TestContext } from 'node:test'
 
 const require = createRequire(import.meta.url)
-const { detectHardware: detect, planFor } = require('../../desktop/performance.cjs')
+const { detectHardware: detect, planFor, previewMemory } = require('../../desktop/performance.cjs')
 const { parseAdapters, queryAdapters, deviceOrder } = require('../../desktop/ai/adapters.cjs')
 const detectHardware = () => detect(() => undefined)
 const system = 'Q:\\Windows\\System32'
 const primary = system + '\\nvidia-smi.exe'
 const legacy = 'Q:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvidia-smi.exe'
 const memory = { ramGiB: 31.25, availableGiB: 15.5 }
+
+test('预览与预读同时受系统、进程额度和实时余量约束，零余量不能回退为主机空闲量', t => {
+  const host = isolate(t)
+  const GiB = 1024 ** 3
+  let limit = 16 * GiB, free = 3 * GiB
+  t.mock.method(process, 'constrainedMemory', () => limit)
+  t.mock.method(process, 'availableMemory', () => free)
+  assert.deepEqual(previewMemory(), { ramGiB: 16, availableGiB: 3 })
+  free = 0
+  assert.equal(previewMemory().availableGiB, 0)
+  limit = 0
+  assert.deepEqual(previewMemory(), memory)
+  limit = 64 * GiB
+  free = 12 * GiB
+  host.available = 1.5
+  assert.deepEqual(previewMemory(), { ...memory, availableGiB: 1.5 })
+})
 
 type ProbeCall = { file: string; args: string[]; options: Record<string, unknown> }
 

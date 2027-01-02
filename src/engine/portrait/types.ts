@@ -21,7 +21,7 @@ export const finishNames = {
 export type FinishKey = keyof typeof finishNames | 'smileLinesRight'
 export const finishKeys = [...Object.keys(finishNames), 'smileLinesRight'] as FinishKey[]
 const colourNames = {
-  skinBalance: '肤色均匀',
+  skinBalance: '面部匀色',
   skinRedness: '减淡泛红',
   skinYellow: '减淡黄气',
   skinLift: '提亮暗部',

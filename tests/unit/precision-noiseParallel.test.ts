@@ -7,20 +7,19 @@ import { parallelDevelop, runTile, type TileJob } from '../../src/engine/precisi
 import type { LinearSurface } from '../../src/engine/precision/surface.ts'
 
 const edit = { ...blank(), develop: { ...developDefaults, luminance: 78, colorNoise: 83, colorSmoothness: 100,
-  blotches: 64, texture: 25, brightDetail: 65, amount: 32, profile: { kind: 'portrait' as const, amount: 77 },
-  fbdd: 1, recover: true as const } }
+  blotches: 64, texture: 25, brightDetail: 65, amount: 32 } }
 
 function image(width = 2433, height = 1451): LinearSurface {
   const data = new Uint16Array(3 * width * height)
   for (let i = 0; i < data.length; i++)
     data[i] = ((Math.imul(i, 97831) >>> 7) & 511) + Math.floor(62876 * (Math.floor(i / 3) % width) / width)
-  return { width, height, data, scale: 2, protect: true }
+  return { width, height, data, scale: 1.615234375 }
 }
 
 test('small frames, fewer than four cores, absent filters and unconsumed AI stay on the original route', async () => {
   const unexpected = () => { throw Error('unexpected dispatch') }
   const source = image()
-  assert.equal(await parallelDevelop(image(2033, 1031), edit, 12, unexpected), undefined)
+  assert.equal(await parallelDevelop(image(1023, 1024), edit, 12, unexpected), undefined)
   assert.equal(await parallelDevelop(source, edit, 3, unexpected), undefined)
   assert.equal(await parallelDevelop(source, blank(), 12, unexpected), undefined)
   const ai = { ...edit, develop: { ...edit.develop, neural: 32 } }
@@ -59,14 +58,9 @@ test('two bounded tile buffers match serial development at every sample and rele
     assert.ok(output)
     assert.deepEqual([started, stopped, peak], [2, 2, 2])
     assert.ok(maxBytes < 2 * 1024 * 1024)
-    assert.equal(completed, failAfter === Infinity ? 15 : 4)
+    assert.equal(completed, failAfter === Infinity ? 15 : 5)
     assert.deepEqual(output.input, expected)
     assert.deepEqual(source.data, original)
-    assert.deepEqual(output.edit.develop.profile, edit.develop.profile)
-    assert.equal(output.edit.develop.recover, true)
-    assert.equal(output.edit.develop.fbdd, 1)
-    assert.equal(output.edit.develop.amount, 0)
-    assert.equal(output.edit.develop.luminance, 0)
-    assert.equal(output.edit.develop.blotches, undefined)
+    assert.equal(output.edit.develop, undefined)
   }
 })

@@ -29,7 +29,7 @@ const cases = {
   srgb8: () => processImage(ordinary, edit.values, [], true),
   srgb16: () => renderCpu(srgb, edit, 0),
   linear16: () => renderCpu(linear, edit, 0),
-  protected16: () => renderCpu({ ...linear, protect: true }, edit, 0),
+  balanced16: () => renderCpu({ ...linear, scale: 1.625 }, edit, 0),
 }
 const samples = {}
 for (let i = 0; i <= 5; i++) {

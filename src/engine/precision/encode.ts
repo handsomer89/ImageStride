@@ -1,4 +1,4 @@
-import { Zlib, zlibSync } from 'fflate'
+import { zlibSync } from 'fflate'
 import { inspectOwnTiff, outputSrgbIcc, tiffHeader } from '../../../desktop/export-color.mjs'
 import { checkDimensions, type Rgb16 } from './surface.ts'
 
@@ -8,7 +8,7 @@ const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1
 const invalid = () => new Error('编码失败，请减小输出尺寸后重试')
 
 /** Tightly packed, oriented, output-referred sRGB (after the transfer function). */
-export function encodeRgb16(image: Rgb16, format: 'png' | 'tiff'): Blob {
+export async function encodeRgb16(image: Rgb16, format: 'png' | 'tiff'): Promise<Blob> {
   const { width, height, data } = image
   checkDimensions(width, height)
   if (!(data instanceof Uint16Array) || data.length !== width * height * 3) throw invalid()
@@ -66,7 +66,8 @@ function pngChunk(name: string, data = new Uint8Array()) {
   return new Blob([head, data, end])
 }
 
-function png({ width, height, data }: Rgb16) {
+async function png(image: Rgb16) {
+  const { width, height } = image
   const header = new Uint8Array(13)
   const view = new DataView(header.buffer)
   view.setUint32(0, width)
@@ -82,11 +83,43 @@ function png({ width, height, data }: Rgb16) {
     pngChunk('IHDR', header),
     pngChunk('iCCP', iccp),
   ]
-  // One zlib stream over bounded row groups. PNG Sub predicts the high
-  // and low bytes separately, even at 16 bits per sample.
-  const stream = new Zlib({ level: 1 }, (chunk) => parts.push(pngChunk('IDAT', chunk)))
+  const stream = new CompressionStream('deflate')
+  await Promise.all([
+    writePngRows(image, stream.writable.getWriter()),
+    stream.readable.pipeTo(pngChunks(parts)),
+  ])
+  parts.push(pngChunk('IEND'))
+  return new Blob(parts, { type: 'image/png' })
+}
+
+// Bound scratch space and avoid thousands of tiny Blob slices on readback.
+const blockBytes = 1024 * 1024
+
+function pngChunks(parts: BlobPart[]) {
+  const bytes = new Uint8Array(blockBytes)
+  let used = 0
+  function flush() {
+    if (used) parts.push(pngChunk('IDAT', bytes.subarray(0, used)))
+    used = 0
+  }
+  return new WritableStream<Uint8Array>({
+    write(chunk) {
+      for (let at = 0; at < chunk.length;) {
+        const size = Math.min(bytes.length - used, chunk.length - at)
+        bytes.set(chunk.subarray(at, at + size), used)
+        used += size
+        at += size
+        if (used === bytes.length) flush()
+      }
+    },
+    close: flush,
+  })
+}
+
+async function writePngRows({ width, height, data }: Rgb16, writer: WritableStreamDefaultWriter<BufferSource>) {
+  // PNG Sub predicts the high and low bytes separately, even at 16 bits.
   const stride = width * 6 + 1
-  const rows = Math.min(height, Math.floor(1024 * 1024 / stride))
+  const rows = Math.min(height, Math.floor(blockBytes / stride))
   const block = new Uint8Array(rows * stride)
   for (let y = 0, i = 0; y < height; y += rows) {
     const count = Math.min(rows, height - y)
@@ -102,10 +135,9 @@ function png({ width, height, data }: Rgb16) {
         block[at++] = data[i] - data[i - 3]
       }
     }
-    stream.push(block.subarray(0, at), y + count === height)
+    await writer.write(block.subarray(0, at))
   }
-  parts.push(pngChunk('IEND'))
-  return new Blob(parts, { type: 'image/png' })
+  await writer.close()
 }
 
 /** Only for an sRGB canvas JPEG. Include this step in JPEG byte-limit trials. */

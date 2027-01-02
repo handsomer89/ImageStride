@@ -1,5 +1,5 @@
 import { tr } from '../../i18n/index'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Box,
   ChevronRight,
@@ -26,24 +26,7 @@ import AppearanceSettings from './AppearanceSettings'
 import ModelFolders from './ModelFolders'
 import Diagnostics from './Diagnostics'
 import HubSettings from './HubSettings'
-import { observePrecision, precisionEnabled, setPrecisionEnabled } from '../../engine/precision/policy'
 import './settings.css'
-
-function PrecisionSetting() {
-  const automatic = useSyncExternalStore(observePrecision, precisionEnabled)
-  return (
-    <details className="is-raw-startup">
-      <summary>{tr('高级 · 图像处理精度')}</summary>
-      <div className="is-raw-cache">
-        <label>
-          <input type="checkbox" checked={automatic} onChange={e => setPrecisionEnabled(e.target.checked)} />
-          {tr('自动选择精度')}
-        </label>
-      </div>
-      <p>{tr('新导入的兼容 RAW 和 16 位 PNG 优先使用高精度。旧照片不变。')}</p>
-    </details>
-  )
-}
 
 export const resourceNames = { auto: '自动', economy: '节省资源', balanced: '均衡', fast: '连续精修' }
 function RawCacheSetting() {
@@ -310,7 +293,6 @@ export default function Settings({
         <>
           {prefs && <LanguagePicker prefs={prefs} />}
           <AppearanceSettings />
-          {!desktop && <PrecisionSetting />}
         </>
       ) : page === '常用模型' ? (
         <EverydayModels open={openModels} dismiss={dismiss} />
@@ -334,9 +316,9 @@ export default function Settings({
                 <span>
                   <b>{tr('GPU 加速')}</b>
                   <small>
-                    {accelerated ? tr('GPU 预览') : tr('CPU 预览')} ·{' '}
+                    {accelerated ? tr('GPU 优先') : tr('CPU 预览')} ·{' '}
                     {desktop.memoryProfile === 'auto' && !desktop.limitDetail
-                      ? tr('自动 · {0} px', desktop.compact ? '2048' : '3072')
+                      ? tr('自动 · 根据物理内存')
                       : desktop.compact ? tr('节省内存') : tr('标准模式')}
                   </small>
                 </span>
@@ -371,7 +353,6 @@ export default function Settings({
           )}
           <RawCacheSetting />
           <GenerationPerformance />
-          <PrecisionSetting />
         </>
       ) : (
         <HubSettings />

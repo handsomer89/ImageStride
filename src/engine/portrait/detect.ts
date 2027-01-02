@@ -1,3 +1,4 @@
+import { portraitEdge } from '../analysisSize.ts'
 import { fullSize } from '../fullSize.ts'
 import VisionWorker from './visionWorker?worker&inline'
 import { desktop } from '../../platform/desktop.ts'
@@ -37,7 +38,7 @@ function size(canvas: HTMLCanvasElement, edge: number) {
 }
 async function boxes(canvas: HTMLCanvasElement, gpu: boolean) {
   const c = document.createElement('canvas')
-  Object.assign(c, size(canvas, 1600))
+  Object.assign(c, size(canvas, portraitEdge))
   const ctx = c.getContext('2d', { willReadFrequently: true })!
   ctx.imageSmoothingQuality = 'high'
   ctx.drawImage(canvas, 0, 0, c.width, c.height)
@@ -55,7 +56,7 @@ async function run<T>(canvas: HTMLCanvasElement, gpu: boolean, plan?: Plan): Pro
   workerGpu = gpu
   if (next) loadedPose = next
   const runner = (worker ??= new VisionWorker())
-  const { width, height } = size(canvas, plan ? (plan.group ? 1600 : 1280) : 512)
+  const { width, height } = size(canvas, plan ? portraitEdge : 512)
   const image = await createImageBitmap(canvas, {
     resizeWidth: width,
     resizeHeight: height,

@@ -50,6 +50,15 @@ export function blur(field: Float32Array, scratch: Float32Array, w: number, h: n
   }
 }
 
+// Bilinear interpolation of one channel. dx and dy are zero at the last
+// column and row. A native-resolution grid needs only the centre sample.
+export function blend(a: Float32Array, index: number, dx: number, dy: number, u: number, v: number) {
+  if (!u && !v) return a[index]
+  const y0 = a[index] + u * (a[index + dx] - a[index])
+  const y1 = a[index + dy] + u * (a[index + dy + dx] - a[index + dy])
+  return y0 + v * (y1 - y0)
+}
+
 // Reconstruct only the current scanline. Source pixels and the final detail
 // residual always stay at the native rendering resolution, even for large RAWs.
 export function expandRow(
@@ -71,12 +80,6 @@ export function expandRow(
       fx = cx - left
     const start = off + left * 4,
       right = left + 1 < w ? 4 : 0
-    for (let c = 0; c < 4; c++) {
-      const a = start + c,
-        b = a + below
-      const p = src[a] + fx * (src[a + right] - src[a])
-      const q = src[b] + fx * (src[b + right] - src[b])
-      dst[x * 4 + c] = p + fy * (q - p)
-    }
+    for (let c = 0; c < 4; c++) dst[x * 4 + c] = blend(src, start + c, right, below, fx, fy)
   }
 }

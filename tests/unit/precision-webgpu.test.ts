@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { sampleInterval } from '../../src/engine/previewMemory.ts'
 import { blank } from '../../src/core/model.ts'
 import { defaultFinish } from '../../src/engine/finishing/settings.ts'
 import { localDefaults } from '../../src/engine/localAdjust.ts'
@@ -193,4 +194,24 @@ test('Closing a workspace while the device is being created destroys the late de
     assert.deepEqual(result.image, renderCpu(input, edit, 0))
   }
   assert.equal(destroyed, 1)
+
+  // The recovery deadline must also dispose a device resolving after CPU
+  // fallback, without another call to dispose() by the owner.
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const started = Promise.withResolvers<void>()
+  const late = Promise.withResolvers<void>()
+  adapter.requestDevice = async () => {
+    started.resolve()
+    await late.promise
+    return { limits, destroy: () => { destroyed++ } }
+  }
+  const retry = renderPrecision(input, edit, 0, true, createGpuSession(input, true))
+  await started.promise
+  t.mock.timers.tick(sampleInterval)
+  const fallback = await retry
+  assert.deepEqual(fallback.backend, { kind: 'cpu', reason: 'device' })
+  assert.deepEqual(fallback.image, renderCpu(input, edit, 0))
+  late.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(destroyed, 2)
 })

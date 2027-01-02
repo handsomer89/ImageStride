@@ -13,7 +13,7 @@
 
 namespace {
 enum Status { ok = 0, invalid = 1, unsupported = 2, failed = 3, skipThumbnail = 4, ioError = 5 };
-using Header = std::array<unsigned char, 192>;
+using Header = std::array<unsigned char, 200>;
 
 // Explicit offsets, no struct padding or string interpolation. Both targets
 // are little endian. Never serialize EXIF blocks or bytes past a string's NUL.
@@ -27,7 +27,7 @@ void name(Header& header, size_t offset, const char (&text)[64]) {
         header[offset + i] = static_cast<unsigned char>(text[i]);
 }
 
-int decodeFrame(char mode, int fbdd, bool recover, int threads) {
+int decodeFrame(char mode, int threads) {
     const bool thumbnail = mode == 't';
     const bool linear = mode == 'l';
     omp_set_dynamic(0);
@@ -56,43 +56,37 @@ int decodeFrame(char mode, int fbdd, bool recover, int threads) {
     const int fullHeight = (sensor.flip & 4) ? sensor.width : sensor.height;
     if (thumbnail && (!bayer || sensor.pixel_aspect != 1 || fullWidth % 2 || fullHeight % 2 ||
                       pixels > 64000000)) return skipThumbnail;
-    if (!pixels || pixels > 160000000 || (fbdd && !bayer)) return unsupported;
-    // Upstream changed X-Trans interpolation in 0.22.3. Keep the original
-    // developer for the existing look on these cameras.
-    if (!linear && camera.filters == 9) return unsupported;
+    if (!pixels || pixels > 160000000) return unsupported;
 
     Header header{};
-    std::memcpy(header.data(), "ISR1", 4);
+    std::memcpy(header.data(), "ISR2", 4);
     header[4] = mode;
-    header[5] = static_cast<unsigned char>(fbdd);
-    header[6] = recover;
-    header[7] = bayer;
     put(header, 8, LibRaw::versionNumber());
     put(header, 12, threads);
     put(header, 40, data.other.iso_speed);
     put(header, 44, data.other.focal_len);
     put(header, 48, data.other.shutter);
     put(header, 52, data.other.aperture);
-    name(header, 64, camera.make);
-    name(header, 128, camera.model);
+    name(header, 72, camera.make);
+    name(header, 136, camera.model);
 
     auto& p = raw->imgdata.params;
-    p.fbdd_noiserd = fbdd;
     p.half_size = thumbnail;
     p.use_camera_wb = 1;
     p.output_color = 1;
-    p.output_bps = (linear || recover) ? 16 : 8;
-    p.gamm[0] = (linear || recover) ? 1 : 1.0 / 2.4;
-    p.gamm[1] = (linear || recover) ? 1 : 12.92;
-    p.highlight = recover ? 2 : 0;
-    p.bright = (!linear && recover) ? 0.5f : 1.0f;
-    p.no_auto_bright = linear;
+    p.output_bps = 16;
+    p.gamm[0] = p.gamm[1] = 1;
+    p.highlight = 2;
+    p.no_auto_bright = 1;
+    p.fbdd_noiserd = 0;
     if (raw->unpack() || raw->dcraw_process() || raw->error_count()) return failed;
+    // Pass the as-shot multipliers without baking a gain into the linear pixels.
+    for (int i = 0; i < 4; ++i) put(header, 56 + 4 * i, data.color.cam_mul[i]);
 
     int width, height, colors, bits;
     raw->get_mem_image_format(&width, &height, &colors, &bits);
     if (width <= 0 || height <= 0 || uint64_t(width) * height > 160000000 ||
-        (colors != 3 && colors != 1) || bits != ((linear || recover) ? 16 : 8)) return unsupported;
+        (colors != 3 && colors != 1) || bits != 16) return unsupported;
     if (thumbnail && (width * 2 != fullWidth || height * 2 != fullHeight || colors != 3))
         return skipThumbnail;
     // An uncalibrated camera-space array must never be called linear sRGB.
@@ -129,15 +123,14 @@ int main(int argc, char** argv) {
         std::puts(LibRaw::version());
         return ok;
     }
-    if (argc != 5) return invalid;
+    if (argc != 3) return invalid;
     for (int i = 1; i < argc; ++i)
         if (std::strlen(argv[i]) != 1) return invalid;
     const char mode = argv[1][0];
-    const int fbdd = argv[2][0] - '0', recover = argv[3][0] - '0', threads = argv[4][0] - '0';
-    if (!std::strchr("plt", mode) || fbdd < 0 || fbdd > 2 || recover < 0 || recover > 1 ||
-        (mode == 't' && (fbdd || recover)) || threads < 1 || threads > 4) return invalid;
+    const int threads = argv[2][0] - '0';
+    if (!std::strchr("plt", mode) || threads < 1 || threads > 4) return invalid;
     try {
-        return decodeFrame(mode, fbdd, recover != 0, threads);
+        return decodeFrame(mode, threads);
     } catch (...) {
         return failed;
     }

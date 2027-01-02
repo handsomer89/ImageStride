@@ -78,7 +78,8 @@ test('导出前按手调和同步来源判断透明背景，绝不解除已有 P
   const paint = look({ background: { ...backgroundDefaults, quality: 'semantic' } }, false)
   image.edit.background.mode = 'transparent'
   assert.equal(keepsAlpha(image, paint), true)
-  assert.equal(keepsAlpha({ ...frame(), transparent: true }, paint), true)
+  const original = { ...frame(), transparent: true }
+  assert.equal(keepsAlpha(original, paint), false, '旧照片元数据不能锁定整批格式')
 })
 
 test('导出前的超清与降噪预估沿用手调保护，具体导出方案优先于推荐尺寸', () => {
@@ -144,30 +145,22 @@ test('放大按旋转裁剪后的整数像素判断上限，长边只缩小且�
   assert.deepEqual(outputDimensions(cropped, 1), { width: 1, height: 1 })
 })
 
-test('导出预检保留被跳过的 RAW 专属配方下原有的 AI 降噪模型', () => {
+test('RAW 和普通照片的预检都按同一套降噪配方决定模型', () => {
   const image = frame()
   image.edit.develop = { ...developDefaults, neural: 75, model: 'drunet' }
-  const tone = { kind: 'portrait', amount: 80 } as const
-  const rawOnly = look({ develop: { ...developDefaults, profile: tone, recover: true } }, false)
-  const fbdd = look({ develop: { ...developDefaults, fbdd: 1 } }, false)
-  const mixed = look({ develop: { ...developDefaults, profile: tone, blotches: 44 } }, false)
+  const classic = look({ develop: { ...developDefaults, blotches: 44 } }, false)
   const old = structuredClone(image)
-  assert.equal(exportNeural(image, rawOnly), 'drunet')
-  assert.equal(exportNeural(image, fbdd), 'drunet')
-  assert.equal(exportNeural(image, mixed), undefined)
-  assert.equal(exportNeural({ ...image, raw: true }, rawOnly), undefined)
-  assert.equal(exportNeural({ ...image, raw: true, camera: { bayer: false } }, fbdd), 'drunet')
-  assert.equal(exportNeural({ ...image, raw: true, camera: { bayer: true } }, fbdd), undefined)
-  assert.equal(exportNeural({ ...image, raw: true }, { ...rawOnly, protect: true }), 'drunet')
+  for (const raw of [true, false]) {
+    assert.equal(exportNeural({ ...image, raw }, classic), undefined)
+    assert.equal(exportNeural({ ...image, raw }, { ...classic, protect: true }), 'drunet')
+  }
   assert.deepEqual(image, old)
-  assert.equal(rawOnly.preset.develop?.profile, tone)
-  assert.equal(rawOnly.preset.develop?.recover, true)
 })
 
 const signal = new AbortController().signal
 const noop = () => {}
 function setup() {
-  const encoder = new OutputEncoder()
+  const encoder = new OutputEncoder(async () => assert.fail('旧照片应保留原有成片'))
   const photo = frame()
   const stats = { analyses: 0, renders: 0, encodes: 0 }
   const decoded = {} as HTMLCanvasElement

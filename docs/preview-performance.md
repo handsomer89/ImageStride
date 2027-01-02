@@ -1,5 +1,7 @@
 # 自动高清与大图库实测
 
+下文保留过往 Linux 基线数据。当前版本在画布自动加载原寸区域，已移除手动检查入口。见 [Windows RAW 验收](windows-raw-preview.md)。
+
 [预览策略与内存门槛](architecture.md#性能与限制) · [本机保存与启动缓存](storage.md#验证) · [原尺寸导出](rendering.md#原尺寸导出)
 
 这组测试检查放大后能否看到原尺寸细节、平移是否重新读取底片、连续选片或编辑时会留下多少缓存。基线为 `0f2a0d6`，各项在对应改动完成后分阶段测量。使用隔离的本机项目、Linux、4 个虚拟 CPU 配额、16 GiB 容器上限，系统报告物理内存 17.59 GiB。桌面应用为 Electron 45.8.2，1440 × 900、DPR 1，CPU 处理，Xvfb 与软件图形合成。未在 Windows、RTX 3060 Ti、RX 9070 XT 或真实硬件加速下计时，不能从这里推断显卡驱动表现。
@@ -96,7 +98,7 @@ node tests/desktop/pixel-inspection.mjs -
 node tests/desktop/raw-import.mjs -
 ```
 
-若主机内存至少 14 GiB、可用至少 8 GiB，可另执行 `npm run benchmark:preview`。该测试使用独立资料库生成 24 和 48 MP PNG，在自动和标准档验证实际工作图、高清加载或受限提示。只有设置 `IMAGESTRIDE_TEST_MP=96` 才会额外生成 96 MP PNG 并主动进行原片检查，核对尺寸和中心像素。没有充足内存时请跳过这项大图压力测试。
+若主机内存至少 14 GiB、可用至少 8 GiB，可另执行 `npm run benchmark:preview`。该测试使用独立资料库生成 24 和 48 MP PNG，在自动和标准档验证实际工作图、高清加载或受限提示。只有设置 `IMAGESTRIDE_TEST_MP=96` 才会额外生成 96 MP PNG 并核对自动高清限制。没有充足内存时请跳过这项大图压力测试。
 
 
 ## 线性 RAW 集成后的复测

@@ -7,7 +7,7 @@ import { setImmediate } from 'node:timers/promises'
 import { openLibrary } from '../../desktop/library.cjs'
 import { exportReadAhead } from '../../src/features/export/readAhead.ts'
 import type { OutputRequest } from '../../src/features/export/encodeOutput.ts'
-import type { Photo } from '../../src/core/model.ts'
+import { blank, type Photo } from '../../src/core/model.ts'
 import type { Memory } from '../../src/engine/analysisSize.ts'
 import { fullSize } from '../../src/engine/fullSize.ts'
 import { rasters } from '../../src/engine/rasterBudget.ts'
@@ -55,7 +55,7 @@ async function fixture(t: TestContext) {
       async close() { await handle.close(); closed.resolve() },
     }
   })
-  const output = (id = photo.id) => lib.read(id, 0, false, false, new AbortController().signal, true)
+  const output = (id = photo.id) => lib.read(id, false, new AbortController().signal, true)
   return { lib, file, id: photo.id, raw: camera.id, copy, save, output, calls: () => calls, opened: () => opened, chunks: () => chunks, started, resume, closed }
 }
 
@@ -90,7 +90,7 @@ for (const mode of ['原片替换', '预读失败', '取消预读']) {
   })
 }
 
-test('预读期间撤销副本后，保留的重做引用不能授权导出', async t => {
+test('预读期间移出副本后，旧的预读缓存不能授权导出', async t => {
   const { lib, id, raw, copy, save, output, started, resume } = await fixture(t)
   lib.prepareExport(copy, 64)
   await started.promise
@@ -99,24 +99,22 @@ test('预读期间撤销副本后，保留的重做引用不能授权导出', as
   await assert.rejects(output(copy), /未找到原片/)
 })
 
-test('试算和线性 RAW 导出不能使用已撤销的副本，重做落盘前仍可预览', async t => {
+test('移出副本后，预览、试算和线性 RAW 导出均不能复用其旧授权', async t => {
   const { lib, id, raw, copy, save, output } = await fixture(t)
   const camera = lib.copy(raw)
-  assert.equal(lib.originalAvailable(camera, true), true)
+  assert.equal(lib.originalAvailable(camera), true)
   save([id, raw, copy, camera])
-  const sources = [copy, camera].map(key => lib.original(key))
+  assert.equal(String(await output(copy)), 'old')
   save([id, raw])
-  for (const [i, key] of [copy, camera].entries()) {
-    // Redo can display the same file before SQLite records the restored row.
-    // A matching file and revision alone must not authorize a cached export.
-    assert.equal(lib.original(key), sources[i])
-    assert.equal(lib.originalAvailable(key), true)
-    assert.equal(lib.originalAvailable(key, true), false)
+  for (const key of [copy, camera]) {
+    assert.throws(() => lib.original(key), /未找到原片/)
+    assert.equal(lib.originalAvailable(key), false)
+    await assert.rejects(lib.read(key), /未找到原片/)
+    await assert.rejects(lib.readRawLinear(key), /未找到原片/)
     await assert.rejects(output(key), /未找到原片/)
   }
-  save([id, raw, copy, camera])
-  for (const key of [copy, camera]) assert.equal(lib.originalAvailable(key, true), true)
-  assert.equal(String(await output(copy)), 'old')
+  assert.throws(() => save([id, raw, copy, camera]), /已授权/)
+  assert.equal(String(await output(id)), 'old')
 })
 
 test('预读拒绝超出预算的原片、RAW、已删除的副本和未知 ID', async t => {
@@ -132,6 +130,34 @@ test('预读拒绝超出预算的原片、RAW、已删除的副本和未知 ID',
   await assert.rejects(output('unknown'), /未找到原片/)
 })
 
+test('已驻留的 JPEG 和 PNG 不预读也不占预算，移出缓存后可再预读', t => {
+  const memory = { ramGiB: 16, availableGiB: 8 }
+  const free = rasters.spare(memory)
+  const requests: (string | null)[] = []
+  const resident = new Set(['jpeg', 'png'])
+  const ahead = exportReadAhead(async id => { requests.push(id) }, listener => {
+    listener(memory, 0, false)
+    return () => {}
+  }, new AbortController().signal, photo => resident.has(photo.id) ? 'v1' : undefined)
+  t.after(ahead.close)
+  let scans = 0
+  function prepare(id: string, precisionSource: Photo['precisionSource']) {
+    const edit = blank()
+    const photo = { id, precisionSource, width: 6000, height: 4000,
+      edit: { ...edit, get values() { scans++; return edit.values } } } as Photo
+    ahead.prepare({ photo, maxEdge: 0, format: 'image/jpeg', quality: 95 }, 1024 ** 2)
+  }
+  prepare('jpeg', 'srgb')
+  prepare('png', 'png16')
+  assert.deepEqual(requests, [])
+  assert.equal(rasters.spare(memory), free)
+  resident.delete('png')
+  scans = 0
+  prepare('png', 'png16')
+  assert.equal(scans, 0)
+  assert.deepEqual(requests, ['png'])
+})
+
 test('只预读一张，内存、前台任务及取消均可抢占，正式读取保留预算到接收完成', async t => {
   const job = new AbortController()
   let sample!: (memory: Memory | undefined, working: number, background: boolean) => void
@@ -144,7 +170,7 @@ test('只预读一张，内存、前台任务及取消均可抢占，正式读�
   }, listener => {
     sample = listener
     return () => { stopped = true }
-  }, job.signal)
+  }, job.signal, () => undefined)
   t.after(() => { if (!stopped) ahead.close() })
   const memory = { ramGiB: 16, availableGiB: 8 }
   const free = rasters.spare(memory)
@@ -166,6 +192,8 @@ test('只预读一张，内存、前台任务及取消均可抢占，正式读�
   assert.ok(rasters.spare(memory) < free)
   // There is still room for one raster, but the optional budget has shrunk.
   sample({ ...memory, availableGiB: 3.25 }, 0, false)
+  assert.deepEqual(requests, ['a'])
+  sample({ ...memory, availableGiB: 3 }, 0, false)
   assert.deepEqual(requests, ['a', null])
   assert.ok(limits[0] > 0 && limits[0] <= 64 * 1024 ** 2 && limits[1] === 0)
   assert.equal(rasters.spare(memory), free)

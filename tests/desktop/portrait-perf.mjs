@@ -192,7 +192,10 @@ for (const compact of [false, true]) {
     await expect(page.locator('.isv-meta')).toContainText('portrait-24mp.jpg')
     await expect(preview).toBeVisible()
     report.edge = await preview.evaluate((c) => c.width)
-    assert.equal(report.edge, compact || totalmem() < 20 * 1024 ** 3 ? 2048 : 3072)
+    const demand = await page.locator('.stage').evaluate(el =>
+      Math.ceil(Math.min(el.clientWidth, el.clientHeight * 1.5) * devicePixelRatio / 64) * 64)
+    const cap = compact || totalmem() < 20 * 1024 ** 3 ? 2048 : 3072
+    assert.equal(report.edge, Math.min(cap, Math.max(1600, demand)))
     let t = Date.now()
     if (fullLook) {
       await offlineHub(app)
@@ -321,10 +324,15 @@ for (const compact of [false, true]) {
       join(output, file),
     )
     assert.deepEqual(report.output, { width: 6000, height: 4000 })
+    const receipt = dialog.locator('.ex-precision-status')
+    await expect(receipt).toBeVisible()
+    report.exportBackend = await receipt.innerText()
+    if (!learned) assert.match(report.exportBackend, /CPU FP32 · 由 CPU 处理所选效果|WebGPU/)
     await button('完成', dialog).click()
     await openHardware(page)
     report.hardware = await page.locator('.device-info').innerText()
-    if (/NVIDIA/.test(report.device)) assert.match(report.hardware, /GPU 导出 1 \/ 1 张/)
+    assert.ok(report.hardware.includes('当前工作图 ' + report.edge + ' ×'))
+    if (!learned) assert.match(report.hardware, /高精度 · (WebGPU|CPU)/)
     report.passed = true
   } finally {
     clearInterval(timer)

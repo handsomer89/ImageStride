@@ -4,8 +4,7 @@ import { blank, type Photo } from '../../src/core/model.ts'
 import { developDefaults } from '../../src/engine/develop/settings.ts'
 import { PhotoSources } from '../../src/app/photoSources.ts'
 import { FullSizeJobs } from '../../src/engine/fullSize.ts'
-import { setPrecisionEnabled } from '../../src/engine/precision/policy.ts'
-import { canPreload, preloadNeighbors, previewCacheBudget, previewNeighbors, previewPrefix } from '../../src/app/previewNeighbors.ts'
+import { canPreload, preloadNeighbors, previewCacheBudget, previewNeighbors, previewKey } from '../../src/app/previewNeighbors.ts'
 
 test('普通工作图按预留后的余量比例增长，4 GiB 附近可稳定切换两张，节省模式仍受限', () => {
   const MiB = 1024 ** 2
@@ -52,32 +51,30 @@ test('重任务预留和后台限额主动收缩普通缓存，恢复只调整�
   assert.equal(reads.length, 7)
 })
 
-test('按筛选排序后的相邻两张预取，识别 RAW 变体、方向、重读与分辨率', () => {
+test('按筛选排序预取相邻两张，调参复用原图，方向、重读和分辨率变化时分开', () => {
   const photos: Photo[] = ['a', 'b', 'c', 'd'].map((id) => ({
     id, width: 6000, height: 4000, edit: blank(), thumb: '', name: id, raw: true, exported: false,
   }))
   const next = photos[0]
-  next.edit.develop = { ...developDefaults, fbdd: 2, recover: true }
   const view = ['d', 'c', 'a']
   const standard = previewNeighbors(photos, view, 'c', 1, false)
   assert.deepEqual(standard.map((v) => v.photo.id), ['a', 'd'])
   assert.equal(standard[0].bytes, 3072 * 2048 * 4)
-  assert.equal(standard[0].key, previewPrefix(next, 1, false) + '5')
+  assert.equal(standard[0].key, previewKey(next, 1, false))
+  next.edit.develop = { ...developDefaults, texture: 30 }
+  assert.equal(standard[0].key, previewKey(next, 1, false))
   const [scoped] = previewNeighbors(photos, view, 'c', 1, false, 'project')
-  assert.equal(scoped.key, previewPrefix(next, 1, false, undefined, 'project') + '5')
+  assert.equal(scoped.key, previewKey(next, 1, false, undefined, 'project'))
   assert.notEqual(scoped.key, standard[0].key)
-  assert.notEqual(standard[0].key, previewPrefix({ ...next, width: 6001 }, 1, false) + '5')
-  const [large, small] = previewNeighbors(photos, view, 'c', 1, false, '', p => p.id === 'a' ? 3840 : 2048)
-  assert.equal(large.key, previewPrefix(next, 1, false, undefined, '', 3840) + '5')
-  assert.equal(large.bytes, 3840 * 2560 * 4)
-  assert.equal(small.edge, 2048)
+  assert.notEqual(standard[0].key, previewKey({ ...next, width: 6001 }, 1, false))
+  assert.equal(standard[1].edge, 3072)
   const compact = previewNeighbors(photos, view, 'c', 1, true)
   assert.equal(compact.length, 1)
   assert.equal(compact[0].bytes, 2048 * 1365 * 4)
   assert.notEqual(compact[0].key, standard[0].key)
-  assert.notEqual(standard[0].key, previewPrefix(next, 2, false) + '5')
+  assert.notEqual(standard[0].key, previewKey(next, 2, false))
   next.edit.mirror = true
-  assert.notEqual(standard[0].key, previewPrefix(next, 1, false) + '5')
+  assert.notEqual(standard[0].key, previewKey(next, 1, false))
   assert.deepEqual(previewNeighbors(photos, view, 'b', 1, false), [])
   next.width = 12008
   next.height = 8008
@@ -96,7 +93,7 @@ test('按筛选排序后的相邻两张预取，识别 RAW 变体、方向、重
   assert.deepEqual(previewNeighbors(photos, view, 'c', 1, false), [])
 })
 
-test('高精度邻片不重复预读 8 位图，效果不兼容或关闭自动精度才走普通路径', () => {
+test('高精度邻片不重复预读 8 位图，效果不兼容或旧项目才走普通路径', () => {
   const photos: Photo[] = ['png', 'selected', 'raw'].map(id => ({
     id, width: 3000, height: 2000, edit: blank(), thumb: '', name: id, exported: false,
   }))
@@ -108,12 +105,8 @@ test('高精度邻片不重复预读 8 位图，效果不兼容或关闭自动�
   assert.deepEqual(neighbors(), [])
   photos[2].edit.detail = { model: 'bicubic', strength: 0 }
   assert.deepEqual(neighbors(), ['raw'])
-  setPrecisionEnabled(false)
-  try {
-    assert.deepEqual(neighbors(), ['raw', 'png'])
-  } finally {
-    setPrecisionEnabled(true)
-  }
+  delete photos[0].precisionSource
+  assert.deepEqual(neighbors(), ['raw', 'png'])
 })
 
 test('邻片只借用已完成的 RAW 缓存，自动高清和前台整图操作优先并可中断预载', async () => {

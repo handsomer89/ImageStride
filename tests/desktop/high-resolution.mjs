@@ -140,11 +140,9 @@ async function exercise(options, source, chart, folder, report) {
       await expect(title).toContainText(chart.width + ' × ' + chart.height, wait)
       await expect(canvas).toBeVisible(wait)
       await ready()
-      if (chart.input === 'dng') {
-        await panel('调色')
-        await openDevelop('RAW 影调')
-        await expect(page.locator('.ac-profile')).toBeVisible()
-      }
+      await panel('调色')
+      await openDevelop('白平衡')
+      await expect(page.locator('.ac-panel .ac-meta')).toHaveCount(chart.input === 'dng' ? 1 : 0)
       report.preview = await canvas.evaluate((c) => [c.width, c.height])
       assert.ok(report.preview[0] > 0 && report.preview[1] > 0)
     })

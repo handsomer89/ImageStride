@@ -51,7 +51,7 @@ await session(ctx, async ({ page, btn, canvas, digest, work, panel, numeric, scr
   await expect(page.locator('.pt-status')).toHaveAccessibleDescription(/^1 张脸/)
   await expect(page.getByRole('group', { name: '匀肤方式' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /安装 AI 匀肤/ })).toHaveCount(1)
-  await expect(page.getByRole('slider', { name: '均匀肤色', exact: true })).toBeVisible()
+  await expect(page.getByRole('slider', { name: '细节匀色', exact: true })).toBeVisible()
   const slider = (name) => page.getByRole('slider', { name, exact: true })
   const capture = async (name) => {
     const rendered = PNG.sync.read(

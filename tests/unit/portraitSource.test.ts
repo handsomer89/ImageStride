@@ -19,13 +19,14 @@ function canvas(width: number, height: number) {
   const draws: unknown[][] = []
   const transforms: number[][] = []
   const ctx = {
+    fillRect() {},
     drawImage: (...args: unknown[]) => draws.push(args),
     getImageData: (_x: number, _y: number, w: number, h: number) => ({ width: w, height: h }),
     translate: (...args: number[]) => transforms.push(args),
     scale: (...args: number[]) => transforms.push(args),
     rotate: (...args: number[]) => transforms.push(args),
   }
-  return { width, height, draws, transforms, getContext: () => ctx } as unknown as HTMLCanvasElement & {
+  return { width, height, draws, transforms, getContext() { return { ...ctx, canvas: this } } } as unknown as HTMLCanvasElement & {
     draws: unknown[][]
     transforms: number[][]
   }
@@ -160,11 +161,11 @@ test('原片裁区逆投影与原图旋转、水平镜像顺序一致，奇数�
     }
 })
 
-test('同一预览的并发与连续祛瑕、匀肤用同一份裁片，备用原片只读一次且切换解码即释放', async () => {
+test('同一预览的并发与连续祛瑕、匀肤用同一份裁片，备用原片只读一次且切换照片即释放', async () => {
   const preview = camera()
   const box = portraitCrop(face(120), master)!
   const other = portraitCrop(face(90, 0.83), master)!
-  const file = new Blob(['fbdd=1&recover=1'])
+  const file = new Blob(['first'])
   let count = 0
   registerPortraitSource(preview, master.width, master.height, 0, false, async () => {
     count++
@@ -185,7 +186,7 @@ test('同一预览的并发与连续祛瑕、匀肤用同一份裁片，备用�
     [box, other],
   )
   const fresh = camera(),
-    backup = new Blob(['fbdd=0'])
+    backup = new Blob(['second'])
   registerPortraitSource(
     fresh,
     master.width,

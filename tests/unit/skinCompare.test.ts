@@ -70,7 +70,7 @@ test('三种祛瑕试算共用定位和痘斑强度，AI 开启深色痣保护�
   assert.deepEqual(group, before)
 })
 
-test('同强度磨皮和匀肤各自独立，经典均匀肤色和质感磨皮只改变目标脸附近的像素', () => {
+test('同强度磨皮和匀肤各自独立，经典细节匀色和质感磨皮只改变目标脸附近的像素', () => {
   assert.deepEqual(skinTrial('tone', 'neural', target).tone, { strength: 65, texture: 40 })
   for (const [id, key] of [
     ['frequency', 'frequency'],

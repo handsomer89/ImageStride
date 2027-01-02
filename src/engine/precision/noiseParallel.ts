@@ -1,5 +1,5 @@
 import type { Edit } from '../../core/model.ts'
-import { developDefaults, hasMicro, hasNoise, type DevelopSettings } from '../develop/settings.ts'
+import { hasDetails, type DevelopSettings } from '../develop/settings.ts'
 import { developBlock, developMargin, developPrecision, type TileScratch } from './noise.ts'
 import type { LinearSurface } from './surface.ts'
 
@@ -9,16 +9,15 @@ export function runTile({ input, settings }: TileJob, scratch: TileScratch) {
   return developPrecision(input, settings, Math.max(input.width, input.height), scratch).data
 }
 
-// Only the export / original-inspection worker enters this path. Two lanes
-// process one tile each. The parent owns the source and one RGB16 destination,
-// just as in serial development. No shared memory or cross-origin flags.
+// Give each worker at least two blocks, leaving CPU time for interaction.
+// Each owns just one transferable RGB16 tile and its reusable scratch.
 export async function parallelDevelop(
   input: LinearSurface, edit: Edit, cores: number, create: () => Worker,
 ) {
   const { width, height } = input
   const settings = edit.develop
-  if (!(cores >= 4) || width * height < 3_500_000 || !settings || settings.neural ||
-    !(hasNoise(settings) || hasMicro(settings) || settings.blotches)) return
+  const lanes = Math.min(4, Math.floor(cores / 2), Math.floor(width * height / (2 * developBlock ** 2)))
+  if (!(lanes >= 2) || !settings || settings.neural || !hasDetails(settings)) return
 
   const margin = developMargin(settings)
   const edge = developBlock + 2 * margin
@@ -50,49 +49,38 @@ export async function parallelDevelop(
     return { job, commit }
   }
 
-  let next = 0, remaining = count
-  const workers: Worker[] = []
-  const timers: ReturnType<typeof setTimeout>[] = []
-  // At most one transferred buffer per worker. On an error, including a
-  // blocked child Worker, retire both and complete only missing tiles here.
-  try {
-    await new Promise<void>((resolve, reject) => {
-      for (let lane = 0; lane < 2; lane++) {
-        const worker = create()
-        workers.push(worker)
-        const fail = () => reject(Error('Tile worker failed'))
-        worker.onerror = event => { event.preventDefault(); fail() }
-        worker.onmessageerror = fail
-        function send(pixels: Uint16Array) {
-          if (next === count) return
-          const { job, commit } = tile(next++, pixels)
-          const expected = job.input.data.length
-          worker.onmessage = ({ data: result }) => {
-            clearTimeout(timers[lane])
-            if (!(result instanceof Uint16Array) || result.length !== expected ||
-              result.buffer.byteLength !== edge * edge * 6) return fail()
-            try {
-              commit(result)
-              if (!--remaining) resolve()
-              else send(new Uint16Array(result.buffer))
-            } catch { fail() }
-          }
-          timers[lane] = setTimeout(fail, 15_000)
+  let next = 0
+  async function processTiles() {
+    const worker = create()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      let pixels = buffer()
+      while (next < count) {
+        const { job, commit } = tile(next++, pixels)
+        const expected = job.input.data.length
+        const result = await new Promise<Uint16Array>((resolve, reject) => {
+          const fail = () => reject(Error('Tile worker failed'))
+          worker.onerror = event => { event.preventDefault(); fail() }
+          worker.onmessageerror = fail
+          worker.onmessage = event => resolve(event.data)
+          timer = setTimeout(fail, 15_000)
           worker.postMessage(job, [pixels.buffer])
-        }
-        send(buffer())
+        })
+        clearTimeout(timer)
+        if (!(result instanceof Uint16Array) || result.length !== expected ||
+          result.buffer.byteLength !== edge * edge * 6) return
+        commit(result)
+        pixels = new Uint16Array(result.buffer as ArrayBuffer)
       }
-    })
-  } catch {
-    // The immutable source and completion map are still authoritative.
-  } finally {
-    for (const id of timers) clearTimeout(id)
-    for (const worker of workers) {
-      worker.onmessage = worker.onmessageerror = worker.onerror = null
+    } finally {
+      clearTimeout(timer)
       worker.terminate()
     }
   }
-  if (remaining) {
+  // A blocked or failed child loses at most its current tile. Finish any
+  // missing tiles from the immutable source, never from partial results.
+  await Promise.allSettled(Array.from({ length: lanes }, processTiles))
+  if (completed.includes(0)) {
     const pixels = buffer(), scratch: TileScratch = {}
     for (let id = 0; id < count; id++) {
       if (completed[id]) continue
@@ -100,7 +88,5 @@ export async function parallelDevelop(
       commit(runTile(job, scratch))
     }
   }
-  // Camera variant, RAW tone and highlight roll-off are still pending.
-  const { profile, recover, fbdd, model } = settings
-  return { input: { ...input, data }, edit: { ...edit, develop: { ...developDefaults, profile, recover, fbdd, model } } }
+  return { input: { ...input, data }, edit: { ...edit, develop: undefined } }
 }

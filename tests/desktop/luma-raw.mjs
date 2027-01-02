@@ -11,7 +11,7 @@ import { outputSrgbIcc, tiffHeader } from '../../desktop/export-color.mjs'
 import { blank } from '../../src/core/model.ts'
 import { renderCpu } from '../../src/engine/precision/cpu.ts'
 import { readPng16 } from '../../src/engine/precision/png.ts'
-import { makeProxy, readProxy } from '../../src/engine/precision/proxy.ts'
+import { makeProxy } from '../../src/engine/precision/proxy.ts'
 import { fromRawFrame } from '../../src/engine/precision/surface.ts'
 import { makeDng } from '../fixtures/dng.mjs'
 import { expect, session, workspace } from './session.mjs'
@@ -154,16 +154,15 @@ async function run(external) {
     const reapplied = await style('对比')
     assert.ok(reapplied.pixels.every((v, i) => v === samples.after.pixels[i]))
     await expect(btn('明度', channels).locator('b')).toHaveCount(1)
-    await btn('原片检查', viewer).click()
-    await expect(viewer).toHaveAttribute('data-inspection', 'ready', wait)
-    samples.inspection = await sample(edited)
+    await btn('100%', viewer).click()
+    await expect(viewer).toHaveAttribute('data-preview', external ? 'ready' : 'native', wait)
+    samples.inspection = await sample(external ? edited : canvas)
     await page.keyboard.down('Space')
-    const original = viewer.locator('.isv-pixel-tile[data-side=original]')
+    const original = external ? viewer.locator('.isv-pixel-tile[data-side=original]') : canvas
     await expect(original).toBeVisible(wait)
     samples.original = await sample(original)
     await page.keyboard.up('Space')
-    await expect(edited).toBeVisible(wait)
-    await page.keyboard.press('Escape')
+    await btn('适应', viewer).click()
     await ready()
     console.log('preview', [samples.after.width, samples.after.height], { linear: reads.length, ordinary, revisions })
 
@@ -224,7 +223,7 @@ async function run(external) {
   const frame = await decodeRawLinear(source)
   assert.deepEqual(frame.variant, reads[0].variant)
   const input = fromRawFrame(frame)
-  const proxy = readProxy(makeProxy(input, Math.max(samples.after.width, samples.after.height)))
+  const proxy = makeProxy(input, Math.max(samples.after.width, samples.after.height))
   for (const [name, patch] of Object.entries(samples)) {
     const base = name.startsWith('base') || name === 'original'
     const surface = ['base', 'after'].includes(name) ? proxy : input

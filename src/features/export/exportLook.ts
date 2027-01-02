@@ -1,6 +1,5 @@
 import { isManual, sizeOf, type Photo, type Preset } from '../../core/model.ts'
 import { applyCropRatio } from '../../core/presets/cropRatio.ts'
-import { developForPhoto } from '../../engine/develop/settings.ts'
 import { classicDetail, type DetailSettings } from '../../engine/masks/detail.ts'
 import { emptyShelf, userItems, visibleItems, type Item, type Shelf } from '../../core/presets/library.ts'
 import type { OutputSize } from './exportPresets'
@@ -31,14 +30,9 @@ export function exportLooks(presets: Preset[], shelf: Shelf = emptyShelf()) {
 }
 
 export function keepsAlpha(photo: Photo, look?: ExportLook) {
-  // Never relax a pre-existing PNG requirement. A new transparent backdrop
-  // also requires PNG even when some frames may fail to detect the subject.
-  return !!(
-    photo.transparent ||
-    photo.edit.background?.mode === 'transparent' ||
+  return photo.edit.background?.mode === 'transparent' ||
     (look?.preset.background?.mode === 'transparent' &&
       (!look.protect || !isManual(photo.edit, 'background')))
-  )
 }
 
 export function exportDetail(photo: Photo, look?: ExportLook) {
@@ -76,7 +70,7 @@ export function outputDimensions(
 export function exportNeural(photo: Photo, look?: ExportLook) {
   const settings =
     look?.preset.develop && (!look.protect || !isManual(photo.edit, 'develop'))
-      ? (developForPhoto(look.preset.develop, photo) ?? photo.edit.develop)
+      ? look.preset.develop
       : photo.edit.develop
   return settings?.neural ? (settings.model ?? 'denoise') : undefined
 }

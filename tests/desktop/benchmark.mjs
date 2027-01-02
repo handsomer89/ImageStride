@@ -5,7 +5,7 @@ import { access, mkdir, mkdtemp, open, readdir, realpath, stat, writeFile } from
 import { basename, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron, expect as baseExpect } from '@playwright/test'
-import { acceptAgreement, openTestProject } from './accept-agreement.mjs'
+import { acceptAgreement, editorArgs, openTestProject } from './accept-agreement.mjs'
 import { openDevelop, openHardware } from './session.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -13,8 +13,11 @@ const local = join(root, '.local')
 const executablePath = process.argv[2] ? resolve(process.argv[2]) : undefined
 await access(executablePath || join(root, 'dist/windows/index.html'))
 assert.equal(relative(await realpath(root), await realpath(local)), '.local')
-const files = ['sample0.CR2', 'sample2.NEF']
-const sources = files.map((name) => join(local, 'raw-lab', name))
+const samples = process.argv.slice(3)
+const sources = samples.length ? samples.map(name => resolve(name))
+  : ['sample0.CR2', 'sample2.NEF'].map(name => join(local, 'raw-lab', name))
+assert.equal(sources.length, 2, '请提供两张 RAW 原片')
+const files = sources.map(name => basename(name))
 const sourceStats = async () =>
   Promise.all(
     sources.map(async (path) => {
@@ -42,7 +45,7 @@ const report = {
     'eventMs 从真实快捷键、单击或数值框回车事件，到页面首次在动画帧中观察到对应结果。不是独立着色器耗时。',
     'wallMs 包含 Playwright 执行、输入或点击、等待下一帧、像素采样和跨进程传输。像素变化按 64 × 64 缩略图 RGB 差计算。',
     '首次导入统计两张缩略图就绪和首张预览就绪。切片包含取片、解码和预览。导出从确认按钮到写完两张 JPEG 的界面提示。',
-    'GPU 计数取自程序会话统计，不能当作屏幕帧率。新应用库不等于清空系统磁盘缓存。',
+    '硬件窗口记录当前工作图的处理方式和尺寸。新应用库不等于清空系统磁盘缓存。',
   ],
 }
 console.log('RAW 测试目录', work)
@@ -154,16 +157,11 @@ async function measure(page, test, action) {
 async function device(page, stage) {
   const { info, backend } = await openHardware(page)
   const lines = await info.locator('p').allTextContents()
-  const count = lines.join(' ').match(/GPU 预览\s*(\d+)\s*次/)
-  const exportCount = lines.join(' ').match(/GPU 导出\s*(\d+)\s*\/\s*(\d+)/)
-  assert.ok(count, '未找到 GPU 处理计数')
   report.devices[stage] = {
     backend,
     renderer: lines[0],
-    gpuPreviews: Number(count[1]),
-    gpuExports: exportCount ? Number(exportCount[1]) : null,
-    totalExports: exportCount ? Number(exportCount[2]) : null,
-    detail: lines[1],
+    processing: await info.locator('b').first().innerText(),
+    detail: lines.find(s => s.includes('当前工作图')),
   }
   console.log(stage, report.devices[stage])
   await page.keyboard.press('Escape')
@@ -282,7 +280,7 @@ try {
     cwd: root,
     executablePath,
     artifactsDir: work,
-    args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + profile],
+    args: editorArgs(profile, executablePath),
     timeout: 45_000,
   })
   await run(application)

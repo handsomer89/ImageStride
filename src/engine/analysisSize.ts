@@ -1,11 +1,13 @@
 import type { Preset } from '../core/model.ts'
 
-// Detection uses the same long edge for editing, batch and temporary looks.
-// For large cameras the actual repair crop is measured on the native source.
+// Editing, batch and export cap landmark input identically in both memory modes.
+export const portraitEdge = 1600
+
 export const previewEdge = (compact = true) => (compact ? 2048 : 3072)
 
+// Repair can sample a larger canvas or the native crop independently of detection.
 export function analysisEdge(params: Pick<Preset, 'repair' | 'complexion'>, compact = true) {
-  return params.repair || params.complexion ? previewEdge(compact) : 1600
+  return params.repair || params.complexion ? previewEdge(compact) : portraitEdge
 }
 
 export type Memory = { ramGiB: number; availableGiB: number }

@@ -38,8 +38,7 @@ export function prepareLook(look: ExportLook, accelerated: boolean): OutputLook 
         progress,
         undefined,
         async (resolved, edge) => {
-          // Wait for recipe.ts to resolve RAW FBDD and protected fields. If
-          // this photo already has all the masks it needs, skip this loader.
+          // Only load the source if this photo needs new masks.
           signal.throwIfAborted()
           const canvas = await (source ??= sourceFor({ ...photo, edit: resolved }, 0, signal))
           signal.throwIfAborted()

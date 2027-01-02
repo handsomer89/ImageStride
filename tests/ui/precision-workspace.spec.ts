@@ -13,7 +13,7 @@ async function open(page: Page) {
   await page.route(url, route => route.fulfill({ contentType: 'text/html', path: 'dist/index.html' }))
   await page.goto(url)
   await expect(page.locator('.isv-photo canvas')).toBeVisible()
-  const source = encodeRgb16({ width, height, data }, 'png')
+  const source = await encodeRgb16({ width, height, data }, 'png')
   await page.locator('input[type=file][accept*="image/avif"]').first().setInputFiles({
     name: 'rgb16.png', mimeType: 'image/png', buffer: Buffer.from(await source.arrayBuffer()),
   })
@@ -50,21 +50,16 @@ test('新 PNG16 自动调色后，工作区像素与导出 PNG16 的最终 8 位
   expect(pixels.every((v, i) => v === Math.round(image.data[i] / 257))).toBe(true)
 })
 
-test('automatic precision preference switches live, persists locally and leaves legacy edits alone', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('imagestride.language', 'en-US'))
+test('new photos share one default and reopening a legacy project preserves the previous rendering', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('imagestride.language', 'en-US')
+    localStorage.setItem('imagestride.precision', 'off')
+  })
   const status = await open(page)
-  const toggle = async () => {
-    await page.locator('.is-settings').click()
-    const settings = page.locator('.is-preferences')
-    await settings.getByText('Advanced · Image precision', { exact: true }).click()
-    await settings.getByRole('checkbox', { name: 'Automatic precision', exact: true }).click()
-    await page.keyboard.press('Escape')
-  }
-  await toggle()
-  await expect(status).toHaveAttribute('title', 'Standard · Automatic precision off')
+  await page.locator('.is-settings').click()
+  await expect(page.getByRole('checkbox', { name: 'Automatic precision', exact: true })).toHaveCount(0)
+  await page.keyboard.press('Escape')
   await page.reload()
-  await expect(status).toHaveAttribute('title', 'Standard · Automatic precision off')
-  await toggle()
   await expect(status).toHaveAttribute('title', /High precision/)
   // Simulate a pre-upgrade project using its actual IndexedDB snapshot.
   await page.evaluate(() => new Promise<void>((resolve, reject) => {

@@ -23,15 +23,15 @@ async function folder(t: TestContext, base = tmpdir()) {
   return dir
 }
 
-async function workerDecode(file: string, backend: string, fbdd = 0, recover = false, thumbnail = false) {
+async function workerDecode(file: string, backend: string, thumbnail = false) {
   const worker = new Worker(new URL('../../desktop/raw/decode.cjs', import.meta.url), {
-    workerData: { file, fbdd, recover, thumbnail, backend },
+    workerData: { file, thumbnail, backend },
   })
   let result
   worker.on('message', (message) => { if (!message.local) result = message })
   const [code] = await once(worker, 'exit')
   assert.equal(code, 0)
-  assert.ok(result?.png, result?.error)
+  assert.ok(thumbnail ? result?.preview : result?.png, result?.error)
   return result
 }
 
@@ -68,21 +68,25 @@ test('native thread budget respects memory pressure and leaves thumbnails single
   assert.equal(threadCount(true, 12, 9 * gb, 16 * gb), 1)
 })
 
-test('ISR1 accepts split pipe writes but rejects wrong variants, lengths and excessive dimensions', () => {
-  const header = Buffer.alloc(192)
-  header.write('ISR1l')
+test('ISR2 accepts split pipe writes but rejects wrong fields, lengths and excessive dimensions', () => {
+  const header = Buffer.alloc(200)
+  header.write('ISR2l')
   for (const [i, n] of [0x1603, 4, 2, 1, 3, 16, 12, 12].entries()) header.writeUInt32LE(n, 8 + 4 * i)
+  header.writeFloatLE(1.625, 56)
+  header.writeFloatLE(1, 60)
+  header.writeFloatLE(1.25, 64)
   function read(buffer: Buffer) {
-    const reader = frameReader({ mode: 'l', fbdd: 0, recover: false, threads: 4 })
+    const reader = frameReader({ mode: 'l', threads: 4 })
     reader.write(buffer.subarray(0, 1))
-    reader.write(buffer.subarray(1, 195))
-    reader.write(buffer.subarray(195))
+    reader.write(buffer.subarray(1, 203))
+    reader.write(buffer.subarray(203))
     return reader.finish()
   }
   const input = Buffer.concat([header, Buffer.alloc(12, 7)])
   const output = read(input)
+  assert.equal(output.scale, 1.625)
   assert.equal(output.data.buffer.byteLength, 12)
-  assert.deepEqual(output.data, input.subarray(192))
+  assert.deepEqual(output.data, input.subarray(header.length))
   for (const offset of [0, 4, 5, 6, 7, 8, 12, 16, 20, 24, 28, 32, 36]) {
     const bad = Buffer.from(input)
     bad[offset] = 255
@@ -92,7 +96,7 @@ test('ISR1 accepts split pipe writes but rejects wrong variants, lengths and exc
     assert.throws(() => read(bad), /RAW/)
 })
 
-test('missing native component falls back for PNG only, never promotes 8-bit data to linear', async (t) => {
+test('missing native component uses WASM for both PNG and genuine linear RGB16', async (t) => {
   // Independent copy in the workspace resolves the same node_modules without
   // renaming or removing a real helper being used concurrently.
   const dir = await folder(t, join(process.cwd(), '.cache'))
@@ -103,10 +107,10 @@ test('missing native component falls back for PNG only, never promotes 8-bit dat
   await writeFile(file, makeDng())
   const expected = Buffer.from((await workerDecode(file, 'wasm')).png)
   const variant = { decoder: 'libraw-wasm', version: '0.22.1-Release', format: 'png', bits: 8,
-    transfer: 'srgb', fbdd: 0, recover: false, fallback: true }
-  assert.deepEqual(await fallback.expectedRawVariant(0, false), variant)
+    transfer: 'srgb', fallback: true }
+  assert.deepEqual(await fallback.expectedRawVariant(), variant)
   let actual
-  const decode = () => fallback.decodeRaw(file, 0, undefined, false, { onVariant: (value: object) => { actual = value } })
+  const decode = () => fallback.decodeRaw(file, undefined, { onVariant: (value: object) => { actual = value } })
   assert.deepEqual(await decode(), expected)
   assert.deepEqual(actual, variant)
   const linear = await fallback.decodeRawLinear(file)
@@ -117,41 +121,32 @@ test('missing native component falls back for PNG only, never promotes 8-bit dat
     const location = join(dir, '.cache/native-raw/linux-x64')
     await mkdir(location, { recursive: true })
     await writeFile(join(location, 'imagestride-raw'), '#!/bin/sh\nexit 5\n', { mode: 0o700 })
-    assert.equal((await fallback.expectedRawVariant(0, false)).decoder, 'libraw-native')
+    assert.equal((await fallback.expectedRawVariant()).decoder, 'libraw-native')
     actual = undefined
     assert.deepEqual(await decode(), expected)
     assert.deepEqual(actual, variant)
   }
 })
 
-test('native and WASM agree on full PNG, all six variants, thumbnails and filtered camera data', native, async (t) => {
+test('one camera-balanced RAW produces the same displayed pixels through native, WASM and RGB16', native, async (t) => {
   const file = join(await folder(t), '竖拍 高光.dng')
-  const source = makeDng(6)
+  const source = makeDng(6, 120, 80, undefined, [4, 7, 5])
   await writeFile(file, source)
-  for (const fbdd of [0, 1, 2]) {
-    for (const recover of [false, true]) {
-      const { variant: wasm, ...expected } = await workerDecode(file, 'wasm', fbdd, recover)
-      const { variant: native, ...result } = await workerDecode(file, 'native', fbdd, recover)
-      const png = { format: 'png', bits: 8, transfer: 'srgb', fbdd, recover, fallback: false }
-      assert.deepEqual(wasm, { ...png, decoder: 'libraw-wasm', version: '0.22.1-Release' })
-      assert.deepEqual(native, { ...png, decoder: 'libraw-native', version: '0.22.3-Release' })
-      assert.deepEqual(native, await raw.expectedRawVariant(fbdd, recover))
-      if (!Buffer.from(result.png).equals(Buffer.from(expected.png))) {
-        const a = PNG.sync.read(Buffer.from(result.png))
-        const b = PNG.sync.read(Buffer.from(expected.png))
-        assert.deepEqual([a.width, a.height], [b.width, b.height])
-        let changed = 0, peak = 0
-        for (let i = 0; i < a.data.length; i++) {
-          const delta = Math.abs(a.data[i] - b.data[i])
-          if (delta) changed++
-          peak = Math.max(peak, delta)
-        }
-        assert.fail(`PNG mismatch fbdd=${fbdd} recover=${recover}: ${changed} channels differ, max delta ${peak}/255`)
-      }
-      assert.deepEqual(result, expected)
-    }
-  }
-  assert.deepEqual(await workerDecode(file, 'native', 0, false, true), await workerDecode(file, 'wasm', 0, false, true))
+  const { variant: wasm, ...expected } = await workerDecode(file, 'wasm')
+  const { variant, ...result } = await workerDecode(file, 'native')
+  assert.deepEqual(variant, await raw.expectedRawVariant())
+  assert.equal(wasm.decoder, 'libraw-wasm')
+  assert.deepEqual(result, expected)
+  assert.deepEqual(await workerDecode(file, 'native', true), await workerDecode(file, 'wasm', true))
+  const frame = await raw.decodeRawLinear(file)
+  assert.ok(Math.abs(frame.scale - 1.75) < 1e-6)
+  const { fromRawFrame } = await import('../../src/engine/precision/surface.ts')
+  const { renderCpu } = await import('../../src/engine/precision/cpu.ts')
+  const { blank } = await import('../../src/core/model.ts')
+  const codes = renderCpu(fromRawFrame(frame), blank(), 0).data
+  const { data } = PNG.sync.read(Buffer.from(result.png))
+  for (let i = 0; i < codes.length; i++)
+    assert.equal(data[i + Math.floor(i / 3)], Math.round(codes[i] / 257))
   assert.deepEqual(await readFile(file), source)
 })
 
@@ -164,13 +159,12 @@ test('authorized RGB16 is linear, transferable, isolated from PNG cache and orie
   const entries = await library.scan(paths)
   await assert.rejects(library.readRawLinear(paths[0]), /未找到原片/)
   const original: RawLinearFrame = await library.readRawLinear(entries[0].id)
-  await assert.rejects(library.read(entries[0].id, 0, false, true), /缓存不可用/)
-  assert.equal(library.cameraInfo(entries[0].id)?.bayer, true)
+  await assert.rejects(library.read(entries[0].id, true), /缓存不可用/)
   const { data, ...description } = original
   assert.deepEqual(description, {
     width: 120, height: 80, stride: 720, format: 'rgb16', channels: 3, byteOrder: 'le',
     colorSpace: 'linear-srgb', transfer: 'linear', blackLevel: 0, whiteLevel: 65535,
-    orientation: 1, variant: { decoder: 'libraw-native', version: '0.22.3-Release', fbdd: 0, recover: false },
+    orientation: 1, scale: 1, variant: { decoder: 'libraw-native', version: '0.22.3-Release' },
   })
   assert.equal(data.byteLength, 720 * 80)
   const view = new DataView(data)
@@ -187,9 +181,6 @@ test('authorized RGB16 is linear, transferable, isolated from PNG cache and orie
     const at = y * frame.stride + x * 6
     assert.deepEqual(frame.data.slice(at, at + 6), data.slice(20 * 720 + 60, 20 * 720 + 66))
   }
-  const edited = await library.readRawLinear(entries[0].id, { fbdd: 1, recover: true })
-  assert.deepEqual(edited.variant, { ...original.variant, fbdd: 1, recover: true })
-  assert.notDeepEqual(edited.data, data)
   assert.equal(structuredClone(data, { transfer: [data] }).byteLength, 720 * 80)
   assert.equal(data.byteLength, 0)
 })
@@ -203,12 +194,10 @@ test('bad and cancelled requests release the shared queue and keep originals rea
   await writeFile(good, makeDng())
   await writeFile(file, makeDng(1, 3000, 2000))
   await assert.rejects(raw.decodeRawLinear(bad), /RAW/)
-  await assert.rejects(raw.decodeRawLinear(good, { fbdd: -1 }), /去噪/)
-  await assert.rejects(raw.decodeRawLinear(good, { recover: 1 }), /高光/)
   const active = new AbortController()
   const queued = new AbortController()
   const first = assert.rejects(raw.decodeRawLinear(file, { signal: active.signal }), { name: 'AbortError' })
-  const second = assert.rejects(raw.decodeRaw(good, 0, undefined, false, queued), { name: 'AbortError' })
+  const second = assert.rejects(raw.decodeRaw(good, undefined, queued), { name: 'AbortError' })
   queued.abort()
   await second
   await assert.rejects(raw.indexRaw(good, true, queued), { name: 'AbortError' })

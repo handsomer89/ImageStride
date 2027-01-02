@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { makeDng } from '../fixtures/dng.mjs'
-import { expect, session, workspace, openSettings, useOrdinaryRaw } from './session.mjs'
+import { expect, session, workspace, openSettings, reopenLegacyFixture } from './session.mjs'
 
 const ctx = await workspace('raw-import')
 const data = makeDng(6, 1200, 800)
@@ -15,7 +15,6 @@ for (const file of files) await writeFile(file, data)
 const cache = join(ctx.profile, 'asset-cache', 'last-raw-v1.cache')
 let first
 await session(ctx, async ({ page, btn, choose, digest, canvas }) => {
-  await useOrdinaryRaw(page)
   await choose([unsupported, ...files])
   await btn('返回主页').click()
   await page.keyboard.press('Control+o')
@@ -38,6 +37,8 @@ await session(ctx, async ({ page, btn, choose, digest, canvas }) => {
   })
   assert.ok(summary[0] > 0 && summary[0] < files.length)
   assert.deepEqual(summary.slice(1), [true, 800, 1200, 'ImageStride'])
+  await expect(page.locator('.isv-precision')).toHaveAttribute('aria-busy', 'false')
+  await reopenLegacyFixture(page)
   assert.deepEqual(await canvas.evaluate((c) => [c.width, c.height]), [800, 1200])
   first = await digest()
 })

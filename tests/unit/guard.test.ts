@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   guardDefaults,
   guardConfig,
+  manualWarpSampler,
   paintGuard,
   reshape,
   showGuard,
@@ -15,7 +16,7 @@ import { blank } from '../../src/core/model.ts'
 import { canShapeWindow, windowSampler } from '../../src/engine/portrait/shapeWindow.ts'
 import { sculpt, sampleWarp } from '../../src/engine/portrait/shape.ts'
 import { previewMesh } from '../../src/engine/portrait/previewMesh.ts'
-import { liquify } from '../../src/engine/liquify.ts'
+import { liquify, previewLiquify } from '../../src/engine/liquify.ts'
 import { portraitDefaults, type Point } from '../../src/engine/portrait/types.ts'
 import { applyBackdrop, backgroundDefaults, type BackgroundEdit } from '../../src/engine/masks/backdrop.ts'
 import { packImage } from '../../src/engine/masks/backgroundImage.ts'
@@ -285,4 +286,24 @@ test('小蒙版在画幅边缘按像素中心取样，跨越稀疏瓦片时连�
   assert.equal(state.sample(63.5, 63), 0.5)
   assert.equal(state.sample(63, 64), raw(63, 64))
   assert.equal(state.sample(127, 79), 1)
+})
+
+test('pure manual preview restores only dirty rows with existing soft guard and freeze sampler', () => {
+  const { input, guard } = scene()
+  const matte = unpack(guard.matte).slice(), freeze = new Uint8Array(width * height)
+  for (let y = 48; y < 101; y++) {
+    matte[y * width + 72] = 127
+    freeze.fill(255, y * width + 132, y * width + 138)
+  }
+  const frozen = { ...guard, matte: pack(width, height, 1, matte), freeze: pack(width, height, 1, freeze) }
+  const cache = previewLiquify()
+  const history = warp.slice()
+  for (const lock of [undefined, frozen, { ...frozen, strength: 45 }, guard, { ...guard, enabled: false }]) {
+    for (let i = 0; i < 5; i++) {
+      history.push({ x: (72 + i * 5) / width, y: (38 + i * 15) / height,
+        r: 15 / width, dx: 8 / width, dy: -2 / height })
+      assert.deepEqual(cache.render(input, history, manualWarpSampler(input, lock), lock),
+        reshape(input, [], [], history, lock))
+    }
+  }
 })

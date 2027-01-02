@@ -32,7 +32,7 @@ test.beforeAll(async () => {
       load(id) {
         if (id === '/src/precision-test.ts') return `
           export { renderWebGpu, createGpuSession } from '/src/engine/precision/webgpu.ts'
-          export { renderCpu } from '/src/engine/precision/cpu.ts'
+          export { prepareGrade, renderCpu } from '/src/engine/precision/cpu.ts'
           export { blank } from '/src/core/model.ts'
           export { parseCube } from '/src/engine/lut.ts'
           export { localDefaults } from '/src/engine/localAdjust.ts'
@@ -84,7 +84,7 @@ test('WebGPU · RGB16, RAW shoulder, sRGB, odd rows, tiled rotation, fractional 
     const differences = []
     for (let rotation = 0; rotation < 4; rotation++) {
       const source: LinearSurface = {
-        width, height, data, scale: rotation === 1 ? 2 : 1, protect: rotation === 3,
+        width, height, data, scale: [1, 2, 1, 1.625][rotation],
         transfer: rotation === 2 ? 'srgb' : undefined,
       }
       const edit = blank()
@@ -137,6 +137,67 @@ test('WebGPU · RGB16, RAW shoulder, sRGB, odd rows, tiled rotation, fractional 
   expect(Math.max(...report)).toBeLessThanOrEqual(2)
 })
 
+test('WebGPU · a rejected error scope closes the unpublished display bitmap', async ({ page }) => {
+  test.skip(software, 'Direct display requires a hardware adapter')
+  const report = await page.evaluate(async () => {
+    const { createGpuSession, blank } = window.precisionTest
+    const input: LinearSurface = { width: 32, height: 32, scale: 1, data: new Uint16Array(32 * 32 * 3) }
+    const session = createGpuSession(input)
+    const edit = blank()
+    const pop = GPUDevice.prototype.popErrorScope
+    const transfer = OffscreenCanvas.prototype.transferToImageBitmap
+    let bitmap: ImageBitmap | undefined
+    try {
+      const initial = await session.run(input, edit, 0, false)
+      if ('reason' in initial) throw Error(initial.reason)
+      session.prepareDisplay()
+      for (let i = 0; !session.displayReady() && i < 200; i++)
+        await new Promise(done => setTimeout(done, 10))
+      if (!session.displayReady()) throw Error('Direct display unavailable')
+      OffscreenCanvas.prototype.transferToImageBitmap = function () {
+        return bitmap = transfer.call(this)
+      }
+      GPUDevice.prototype.popErrorScope = async function () {
+        await pop.call(this)
+        throw Error('Simulated device loss')
+      }
+      const result = await session.run(input, edit, 0, false, true)
+      return { reason: 'reason' in result ? result.reason : null, width: bitmap?.width }
+    } finally {
+      GPUDevice.prototype.popErrorScope = pop
+      OffscreenCanvas.prototype.transferToImageBitmap = transfer
+      session.dispose()
+    }
+  })
+  expect(report).toEqual({ reason: 'device', width: 0 })
+})
+
+test('WebGPU · brightening stays continuous at both warm-colour limits without a blur pass', async ({ page }) => {
+  const result = await page.evaluate(async allowSoftware => {
+    const { blank, renderCpu, renderWebGpu } = window.precisionTest
+    const edit = blank()
+    edit.values.brighten = 100
+    // Adjacent RGB16 codes straddle the upper red and yellow limits.
+    const data = new Uint16Array([
+      53970, 24417, 25786, 53970, 24418, 25786,
+      51400, 46260, 18987, 51400, 46260, 18988,
+      42000, 33000, 28000,
+    ])
+    const input: LinearSurface = { width: 5, height: 1, scale: 1, transfer: 'srgb', data }
+    const gpu = await renderWebGpu(input, edit, 0, { allowSoftware })
+    if ('reason' in gpu) throw Error('WebGPU fallback: ' + gpu.reason)
+    const cpu = renderCpu(input, edit, 0).data
+    return {
+      agree: cpu.every((v, i) => Math.abs(v - gpu.image.data[i]) <= 2),
+      jump: Math.max(Math.abs(cpu[0] - cpu[3]), Math.abs(cpu[6] - cpu[9])),
+      lift: cpu[12] - data[12],
+    }
+  }, software)
+  expect(result.agree).toBe(true)
+  expect(result.jump).toBeLessThanOrEqual(2)
+  expect(result.lift).toBeGreaterThan(257)
+})
+
 test('WebGPU · local colour, near-boundary pixels, inverted masks and global tile coordinates', async ({ page }) => {
   const errors = await page.evaluate(async allowSoftware => {
     const { blank, localDefaults, parseCube, renderCpu, renderWebGpu } = window.precisionTest
@@ -147,6 +208,7 @@ test('WebGPU · local colour, near-boundary pixels, inverted masks and global ti
       const edit = blank()
       edit.rotation = rotation
       edit.mirror = !!rotation
+      if (input.domain) edit.values.vignette = 34
       edit.local = { ...localDefaults, exposure: 1.21, temp: -28, saturation: 35, ...local }
       if (edge) {
         edit.crop = { x: .031, y: .021, w: .83, h: .971 }
@@ -166,10 +228,12 @@ test('WebGPU · local colour, near-boundary pixels, inverted masks and global ti
       for (let i = 0; i < output.length; i++) max = Math.max(max, Math.abs(output[i]-expected.data[i]))
       return max
     }
-    const raw: LinearSurface = { width, height, data, scale: 1, protect: true }
+    const raw: LinearSurface = { width, height, data, scale: 1.625 }
     // A 1% ramp straddles the x=1534 seam. Rotation swaps the long axis,
     // and the second ellipse crosses a y seam in a fractional crop.
     const deltas = [
+      await compare({ ...source, domain: { x: 131, y: 46, width: 3900, height: 184 } },
+        { kind: 'radial', x: 45, rx: 9, ry: 32, angle: 45, feather: 15 }),
       await compare(source, { kind: 'linear', x: 45, angle: 27, feather: 1 }),
       await compare(source, { kind: 'linear', angle: -90, invert: true, feather: 68 }, 3, 1911),
       await compare(source, { kind: 'radial', x: 45, rx: 5, ry: 5, angle: 89, feather: 1 }),
@@ -249,7 +313,7 @@ test('WebGPU · Luma on RGB16 ramps and saturated colors, stacked curves, Cube a
       edit.rotation = 1
       edit.mirror = true
       edit.crop = { x: .012, y: .01, w: .95, h: .94 }
-      const raw: LinearSurface = { width, height, scale: 1, protect: true, data }
+      const raw: LinearSurface = { width, height, scale: 1.625, data }
       const first = await compare('stacked', raw, 1873)
       edit.curves.luma = [[0, 0], [72, 72], [255, 255]]
       const identity = await compare('identity', raw, 1873)
@@ -310,6 +374,134 @@ test('WebGPU · Luma keeps one uploaded table until knots, allocation or layout 
     }
   }, software)
   expect(uploads).toEqual([1, 1, 2, 3, 4])
+})
+
+test('WebGPU · smoothing on a cropped RGB16 plate agrees across tiles and at the screen boundary', async ({ page }) => {
+  const report = await page.evaluate(async allowSoftware => {
+    const { renderWebGpu, renderCpu, blank, prepareGrade, createGpuSession } = window.precisionTest
+    const values = { smooth: 85, even: 64, brighten: 13, exposure: .3, temp: 15, highlights: 30 }
+    let peak = 0, different = 0, seam = 0, changed = 0
+    for (const [width, height] of [[3109, 63], [63, 3109]]) {
+      const input: LinearSurface = {
+        width, height, scale: 1, transfer: 'srgb',
+        data: Uint16Array.from({ length: width * height * 3 }, (_, i) =>
+          [42300, 34000, 29800][i % 3] + ((i * 3761) % 16384) - 8192),
+      }
+      const edit = blank()
+      Object.assign(edit.values, values)
+      const plate = prepareGrade({ input, edit })
+      const session = createGpuSession(plate.input)
+      const gpu = async (source: LinearSurface) => {
+        const rendered = await renderWebGpu(source, plate.edit, 0, { allowSoftware, session })
+        if ('reason' in rendered) throw Error('WebGPU fallback ' + rendered.reason)
+        return rendered.image.data
+      }
+      try {
+        const full = await gpu(plate.input)
+        const cpu = renderCpu(input, edit, 0).data
+        for (let i = 0; i < cpu.length; i++) {
+          const delta = Math.abs(cpu[i] - full[i])
+          peak = Math.max(peak, delta)
+          different += Number(delta > 1)
+        }
+        // Shift the same scene across the first tile boundary, retaining
+        // the original radius. Compare all RGB16 codes away from its halo.
+        const x = width > height ? 1410 : 0, y = x ? 0 : 1410
+        const w = x ? 250 : width, h = y ? 250 : height
+        const data = new Uint16Array(w * h * 3)
+        for (let i = 0; i < h; i++) {
+          const row = ((i + y) * width + x) * 3
+          data.set(input.data.subarray(row, row + w * 3), i * w * 3)
+        }
+        const patch = await gpu({ ...input, width: w, height: h, data, domain: { x, y, width, height } })
+        for (let j = 12; j < h - 12; j++) for (let i = 12; i < w - 12; i++) {
+          for (let c = 0; c < 3; c++)
+            seam += Number(patch[(j * w + i) * 3 + c] !== full[((j + y) * width + i + x) * 3 + c])
+        }
+        Object.assign(plate.edit.values, { smooth: 0, even: 0, brighten: 0 })
+        const reset = await gpu(plate.input)
+        changed += Number(reset.some((v, i) => Math.abs(v - full[i]) > 256))
+        Object.assign(plate.edit.values, values)
+        const again = await gpu(plate.input)
+        if (!again.every((v, i) => v === full[i])) throw Error('Reused a tile with a different radius')
+      } finally { session.dispose() }
+    }
+    return { peak, different, seam, changed }
+  }, software)
+  console.log('RGB16 smoothing', report)
+  expect(report.changed).toBe(2)
+  expect(report.seam).toBe(0)
+  expect(report.peak).toBeLessThanOrEqual(2)
+})
+
+test('WebGPU workspace · only a stable preview can reuse the last RGB16 source tile', async ({ page }) => {
+  const writes = await page.evaluate(async allowSoftware => {
+    const { createGpuSession, blank, renderWebGpu } = window.precisionTest
+    const original = GPUQueue.prototype.writeBuffer
+    const bytes: number[] = []
+    GPUQueue.prototype.writeBuffer = function (...args) {
+      if (args[2] instanceof Uint16Array) bytes.push(args[2].byteLength)
+      return original.apply(this, args)
+    }
+    async function check(width: number) {
+      const stable: LinearSurface = {
+        width, height: 9, scale: 1.625,
+        data: Uint16Array.from({ length: width * 9 * 3 }, (_, i) => i * 1301),
+      }
+      const session = createGpuSession(stable)
+      const reference = createGpuSession()
+      const edit = blank()
+      const uploads: number[][] = []
+      async function render(input = stable, edge = 0) {
+        const expected = await renderWebGpu(input, edit, edge, { session: reference, allowSoftware })
+        bytes.length = 0
+        const result = await renderWebGpu(input, edit, edge, { session, allowSoftware })
+        if ('reason' in result || 'reason' in expected) throw Error('Unexpected CPU fallback')
+        if (result.image.width !== expected.image.width || result.image.height !== expected.image.height ||
+          !result.image.data.every((v, i) => v === expected.image.data[i])) throw Error('Stale RGB16 tile')
+        uploads.push(bytes.slice())
+      }
+      try {
+        await render()
+        edit.values.exposure = -.7
+        await render()
+        edit.values.temp = 14
+        await render()
+        await render({ ...stable, data: stable.data.slice().reverse() })
+        await render()
+        edit.mirror = true
+        await render()
+        edit.rotation = 1
+        await render()
+        await render()
+        edit.crop = { x: .1, y: .1, w: .7, h: .7 }
+        await render(stable, 131)
+        edit.crop = null
+        await render()
+        const plate = { ...stable, data: stable.data.slice().reverse() }
+        session.selectPreview(plate)
+        await render(plate)
+        session.selectPreview(plate)
+        await render(plate)
+        session.selectPreview(stable)
+        await render()
+        return uploads
+      } finally {
+        session.dispose()
+        reference.dispose()
+      }
+    }
+    try {
+      return [await check(41), await check(1541)]
+    } finally {
+      GPUQueue.prototype.writeBuffer = original
+    }
+  }, software)
+  expect(writes[0].map(frame => frame.length)).toEqual([1, 0, 0, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1])
+  expect(writes[1].map(frame => frame.length)).toEqual([2, 1, 1, 2, 2, 2, 2, 1, 1, 2, 2, 1, 2])
+  const [first, last] = writes[1][0]
+  expect(first).toBeGreaterThan(last)
+  expect(writes[1].slice(1, 3)).toEqual([[first], [last]])
 })
 
 test('WebGPU workspace · reuse, resized crops, software policy, loss and memory errors', async ({ page }) => {
@@ -386,11 +578,11 @@ test('WebGPU workspace · reuse, resized crops, software policy, loss and memory
     return { max, first, reused, lost, oom, retry, before, destroyed, pipelines }
   }, software)
   console.log('Workspace WebGPU', report)
-  expect(report.first).toEqual({ pipelines: 2, buffers: 7, textures: 1 })
+  expect(report.first).toEqual({ pipelines: 3, buffers: 7, textures: 1 })
   expect(report.reused).toEqual(report.first)
   expect(report.max).toBeLessThanOrEqual(2)
   for (const result of [report.lost, report.oom, report.retry]) expect(result).toEqual({ reason: 'device' })
-  expect(report.pipelines).toBe(4)
+  expect(report.pipelines).toBe(6)
   expect(report.before).toBeGreaterThanOrEqual(2)
   expect(report.destroyed).toBe(report.before)
 })

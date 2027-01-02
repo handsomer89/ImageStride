@@ -1,5 +1,7 @@
 import { toolHistory } from '../features/editor/toolLabels'
 import { shortcut, tr } from '../i18n/index'
+import { displayDemand } from '../engine/displayDemand'
+import { windowGrade } from '../engine/nativeWindow'
 import { useEffect, useState, useRef, useMemo, useLayoutEffect } from 'react'
 import { useLookApplication } from './useLookApplication'
 import PanelRail from '../features/editor/PanelRail'
@@ -13,6 +15,7 @@ import LensPanel from '../features/lighting/LensPanel'
 import MatchDialog from '../features/matching/MatchDialog'
 import FinishPanel from '../features/finishing/FinishPanel'
 import HarmonizeDialog from '../features/harmonize/HarmonizeDialog'
+import { planSpot } from '../engine/healing/spot'
 import HealingDialog from '../features/healing/HealingDialog'
 import type { HealingMode } from '../engine/healing/stroke'
 import { uniquePresetName } from '../core/presetFiles'
@@ -95,7 +98,6 @@ import { exposureRepair } from '../engine/develop/exposureRepair'
 import { flush, loadFile, keepFile, knownPresets, restoreLibrary } from '../platform/storage'
 import { desktop, type Source, type MemoryProfile } from '../platform/desktop'
 import { gpuInfo } from '../engine/gpu'
-import { exportStats } from '../engine/workerClient'
 import ModelCenter, { useModels, type OpenModels } from '../features/models/ModelCenter'
 import { initModels, models as modelLibrary } from '../platform/models'
 import VisionDevice from '../features/appearance/VisionDevice'
@@ -123,6 +125,7 @@ import './windows.css'
 import Viewer, { type ViewCommand } from '../features/editor/Viewer'
 import Filmstrip from '../features/library/Filmstrip'
 import { Thumbnail } from '../features/library/Thumbnail'
+import PhotoCanvas from '../features/editor/PhotoCanvas'
 import ExportDialog, { ExportAction, type ExportTask } from '../features/export/ExportDialog'
 import SyncDialog from '../features/editor/SyncDialog'
 import { Adjust, Looks, MixPanel, type Panel } from '../features/editor/Adjust'
@@ -170,7 +173,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const { project, library, current, photos, selected, saved, history, say } = s
   const [gallery, setGallery] = useState(false)
   const [presetScopeEmpty, setPresetScopeEmpty] = useState(false)
-  const [resetFilter, resetFilmFilter] = useState(0)
+  const [filmReveal, revealFilm] = useState<{ all: boolean }>()
   const [panel, setPanel] = useState<Panel>('调色')
   const models = useModels()
   const [showGuard, requestGuard] = useState(false)
@@ -261,6 +264,11 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const [zen, setZen] = useState(false)
   const [guides, setGuides] = useState(false)
   const [cropGuides, setCropGuides] = useState(true)
+  // The fitted frame already contains the crop and overlays. Histograms
+  // exclude overlays, whereas the export dialog shows the complete photo.
+  const [reportedFit, setFitFrame] = useState<HTMLCanvasElement>()
+  const fitted = reportedFit?.width && reportedFit.height ? reportedFit : undefined
+  const fitHistogram = current?.edit.layers?.length ? undefined : fitted
   const [reload, setReload] = useState(0)
   const [comparison, setComparison] = useState<Comparison>(null)
   function compare(which: Comparison, active: boolean) {
@@ -303,8 +311,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const file = useRef<HTMLInputElement>(null)
   const visibleIds = useRef<string[]>([])
   const filmKeys = useRef<((e: KeyboardEvent) => boolean) | null>(null)
-  const displayEdge = useRef(0)
   const stage = useRef<HTMLDivElement>(null)
+  const displayEdge = useRef(0)
   const zoomCommand = useRef<((key: ViewCommand) => void) | null>(null)
   // An immutable snapshot within this project, never the OS clipboard.
   const copySource = useRef<Photo | null>(null)
@@ -386,6 +394,11 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           : 'AI 降噪',
       ],
     }[comparing]
+  // While a native window is actually visible, only its worker needs the
+  // slider drafts. The normal workspace still owns the committed edit.
+  const [windowId, setWindowId] = useState<string>()
+  const grading = current && preview === edit && windowGrade({ edit, sample: current.sample })
+  const hold = grading && draft && windowId === current.id && !overlay && !comparing
   const {
     original,
     before,
@@ -399,13 +412,14 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     precisionStatus,
     precisionWarning,
     precisionPending,
-    onFit,
+    fitColorReady,
     precisionFailed,
     healingInput,
+    prepareSpot,
   } = usePhoto(
     current,
-    preview,
-    !!draft,
+    hold ? current.edit : preview,
+    !!draft && !hold,
     accelerated,
     !gallery ? overlay : false,
     reload,
@@ -416,15 +430,14 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       photos,
       visibleIds,
       displayEdge,
-      stage,
       project: project.id,
       idle:
-        !modal && !s.importing && !s.backgroundImport && exportTask?.kind !== 'running' &&
+        !draft && !modal && !s.importing && !s.backgroundImport && exportTask?.kind !== 'running' &&
         !panelBusy && !quickLooks && !finishPreview && !busy.current && tool === 'hand' && mode === 'single',
     },
   )
   // A failed high-depth source has already switched to the standard frame.
-  // Keep the existing manual inspector usable on that same rendering path.
+  // Automatic detail must follow the same rendering decision.
   const inspectionPhoto = useMemo(
     () => precisionFailed && current ? { ...current, precisionSource: undefined } : current,
     [current, precisionFailed],
@@ -817,9 +830,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         copies,
       )
       if (!adopted) return say(tr('项目或原照片已改变，未创建副本，请重新选择'))
-      say(
-        copies.length === 1 ? tr('已创建独立编辑的虚拟副本') : tr('已创建 {0} 张副本，可整批撤销', copies.length),
-      )
+      say(tr('已创建 {0} 张独立编辑的虚拟副本', copies.length))
     } catch {
       say(tr('无法创建副本，请检查原片'))
     } finally {
@@ -834,7 +845,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     show('projects')
   }
   function jump(position: number) {
-    if (busy.current) return
+    if (busy.current || !s.jump(position)) return
     setDraft(null)
     setOverlay(false)
     selectBrush(null)
@@ -842,7 +853,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     if (comparison) setMode('single')
     setComparison(null)
     place(null)
-    s.jump(position)
+    revealFilm({ all: false })
   }
   function setEdit(e: Edit, title: string) {
     if (error) return say(tr('原片缺失'))
@@ -1160,8 +1171,19 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     return photos.filter((p) => ids.has(p.id))
   }, [photos, selected.join()])
   const canEdit = !!current && !!original && !!processed
+  // Size the initial RGB16 grid from this pane, never the previous photo's
+  // zoom. Once mounted the viewer supplies its own exact crop and scale.
+  useLayoutEffect(() => {
+    const area = stage.current
+    if (canEdit || !current || !area) return
+    const { width, height } = sizeOf(current)
+    const scale = devicePixelRatio * Math.min(area.clientWidth / width, area.clientHeight / height)
+    displayEdge.current = displayDemand(width * scale, height * scale, current.edit.crop?.w, current.edit.crop?.h)
+  }, [current?.id, canEdit, gallery, home])
+  const committed = current && preview === current.edit && !draft && !overlay && !comparing &&
+    !looksJob.pending && !notice && !precisionPending ? processed : undefined
   const undo = history.position > 0,
-    redo = history.position < history.actions.length
+    redo = history.position + 1 < history.steps.length
   const pageTitle = saved === 'saved' ? '已保存到本机' : saved === 'saving' ? '正在保存' : '仅当前页面'
   const maskProps = canEdit
     ? {
@@ -1221,7 +1243,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const looks = original && (presetStatus === 'unavailable'
     ? <div className="muted-note">{tr('个人预设暂不可用，项目可正常保存')}</div>
     : <Looks
-      frames={current && preview === current.edit && !draft && !overlay && !comparing && !looksJob.pending && !notice && !precisionPending && before && processed ? {before,after:processed} : undefined}
+      frames={committed && before ? { before, after: committed } : undefined}
       onDismiss={quickLooks ? closeLooks : undefined}
       onOtherPaste={presetPasteEnabled ? pasteEffects : undefined}
       photo={current}
@@ -1243,10 +1265,10 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   )
   const timeline = panel === '历史' && (
     <>
-      <div className="panel-title">{tr('历史记录')}</div>
+      <div className="panel-title">{tr('当前照片的历史记录')}</div>
       <div className="log">
-        {['打开项目', ...history.actions.map((a) => a.title)]
-          .map((title, i) => (
+        {history.steps
+          .map(({ title }, i) => (
             <button
               key={i}
               onClick={() => jump(i)}
@@ -1297,7 +1319,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               revealTerm={revealTerm && !/lut|滤镜|cube/i.test(revealTerm) ? revealTerm : undefined}
               onRevealTerm={() => setRevealTerm(undefined)}
               photo={current}
-              processed={processed}
+              processed={fitHistogram ?? processed}
               sampling={placing === 'white'}
               onLight={(tab) => {
                 setLightTab(tab)
@@ -1409,8 +1431,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         ) : panel === '曲线' ? (
           <CurvePanel
             curves={edit.curves}
-            preview={processed && (draft || precisionPending) ? undefined : processed}
-            crop={preview.crop}
+            preview={processed && (draft || precisionPending) ? undefined : fitHistogram ?? processed}
+            crop={fitHistogram ? null : preview.crop}
             onChange={(curves, commit) => {
               const e = { ...current.edit, curves, manualCurves: !!curves }
               if (commit) setEdit(e, '曲线')
@@ -1423,6 +1445,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           <>
             {desktop && maskProps && <SemanticPanel key={current.id} {...maskProps} />}
             <LocalPanel
+              base={current.edit.local}
               value={edit.local}
               overlay={overlay === true}
               onOverlay={(on) => {
@@ -1439,7 +1462,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         ) : canEdit && panel === '混色' ? (
           <MixPanel
             edit={edit}
-            processed={processed}
+            processed={fitHistogram ?? processed}
             onChange={(e, done) => (done ? setEdit(e, 'HSL 混色') : setDraft(e))}
           />
         ) : (
@@ -1447,7 +1470,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             <>
               <Adjust
                 original={original}
-                processed={processed}
+                processed={fitHistogram ?? processed}
                 edit={edit}
                 panel={panel}
                 drag={(v) => setDraft(adjust(current.edit, v))}
@@ -1592,7 +1615,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           <i />
           <button
             onClick={() => jump(history.position - 1)}
-            title={tr('撤销 Ctrl + Z')}
+            title={tr('撤销当前照片的操作 Ctrl + Z')}
             aria-label={tr('撤销')}
             disabled={!undo}
           >
@@ -1600,7 +1623,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           </button>
           <button
             onClick={() => jump(history.position + 1)}
-            title={tr('重做 Ctrl + Y')}
+            title={tr('重做当前照片的操作 Ctrl + Y')}
             aria-label={tr('重做')}
             disabled={!redo}
           >
@@ -1662,7 +1685,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                 ref={stage}
                 className={
                   'stage' +
-                  (current.transparent || edit.background?.mode === 'transparent' ? ' show-alpha' : '')
+                  (edit.background?.mode === 'transparent' ? ' show-alpha' : '')
                 }
               >
                 {canEdit ? (
@@ -1670,15 +1693,17 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     precisionPending={precisionPending}
                     precisionStatus={precisionStatus}
                     precisionWarning={precisionWarning}
-                    portraitDraft={panel === '人像' ? draft ?? undefined : undefined}
+                    portraitDraft={panel === '人像' && !grading ? draft ?? undefined : undefined}
+                    onNativeWindow={setWindowId}
+                    gradeDraft={grading && draft ? draft : undefined}
                     photo={
-                      !precisionPending &&
-                      ((!draft && preview === current.edit) || (draft && panel === '人像')) &&
+                      (!precisionPending || grading) &&
+                      (grading || (!draft && preview === current.edit) || (draft && panel === '人像')) &&
                       !overlay &&
                       !comparing &&
                       !looksJob.pending &&
                       !notice &&
-                      !modal &&
+                      (!modal || modal === 'export') &&
                       !home &&
                       !s.importing &&
                       exportTask?.kind !== 'running'
@@ -1688,7 +1713,8 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     faceBoxes={faceBoxes.layer?.source === original ? faceBoxes.layer : undefined}
                     zoomCommand={zoomCommand}
                     displayEdge={displayEdge}
-                    onFit={onFit}
+                    fitColorReady={!draft && fitColorReady}
+                    onFitFrame={setFitFrame}
                     key={current.id}
                     original={before ?? original}
                     edited={processed}
@@ -1718,7 +1744,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     crop={tool === 'crop' ? edit.crop : preview.crop}
                     revision={reload}
                     renderSettings={renderSettings}
-                    backgroundBusy={!!s.backgroundImport || !!ws.preview || dragging || autoGuard.pending || panelBusy || busy.current}
+                    backgroundBusy={!!ws.preview || dragging || autoGuard.pending || panelBusy || busy.current}
                     mode={mode}
                     tool={tool}
                     showOriginal={peek}
@@ -1732,9 +1758,11 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                       const e = { ...current.edit, warps: [...current.edit.warps, ...path] }
                       autoGuard.apply(e, done ? '手动液化' : undefined)
                     }}
-                    onHeal={(x, y, r) =>
-                      setEdit({ ...edit, spots: [...edit.spots, { x, y, r }] }, '污点修复')
-                    }
+                    onHeal={(x, y, r) => {
+                      const point = { x, y, r: Math.max(r, 2 / sizeOf(current, false).width) }
+                      const next = prepareSpot?.(point) ?? { ...edit, spots: [...edit.spots, planSpot(processed, point, edit.spots)] }
+                      setEdit(next, '污点修复')
+                    }}
                     onPickReference={() => show('reference')}
                   />
                 ) : !error && current.thumb ? (
@@ -1801,7 +1829,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             <Filmstrip
               onGallery={() => switchGallery(!gallery)}
               onPresetScopeEmpty={quickLooks ? setPresetScopeEmpty : undefined}
-              resetFilter={resetFilter}
+              reveal={filmReveal}
               side={layout.film}
               collapsed={layout.filmCollapsed}
               onToggleCollapsed={ws.toggleFilm}
@@ -2036,7 +2064,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             const picks = new Set(ids)
             s.commit('收藏挑选结果', (p) => (picks.has(p.id) ? setFavorite(p, true) : p))
             s.all(ids)
-            resetFilmFilter((version) => version + 1)
+            revealFilm({ all: true })
             close()
             switchGallery(true)
             say(tr('已收藏 {0} 张照片', ids.length))
@@ -2156,7 +2184,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               next.has(p.id) ? { ...p, edit: next.get(p.id)! } : p,
             )
             close()
-            say(tr('已统一 {0} 张照片，可整批撤销', count))
+            say(tr('已统一 {0} 张照片，可逐张撤销', count))
           }}
         />
       )}
@@ -2230,7 +2258,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             onPage={setSettingsPage}
             openModels={openModels}
             openDevice={() => show('device')}
-            accelerated={hardware && device.available}
+            accelerated={hardware}
             renderer={device.renderer || device.reason}
           />
         </Popup>
@@ -2241,15 +2269,12 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             {tr('生成模型性能设置')}
           </button>
           <div className="device-info">
-            <b>{hardware && device.available ? tr('调色预览 · WebGL 2') : tr('调色预览 · CPU')}</b>
-            <p>{tr(device.renderer || device.reason || 'WebGL 预览设备不可用')}{device.renderer && device.reason && ' · ' + tr(device.reason)}</p>
+            <b>{precisionStatus ?? (hardware && device.available ? tr('调色预览 · WebGL 2') : tr('调色预览 · CPU'))}</b>
+            <p>WebGL · {tr(device.renderer || device.reason || 'WebGL 预览设备不可用')}{device.renderer && device.reason && ' · ' + tr(device.reason)}</p>
             <button className="primary" style={{ padding: '6px 12px' }} onClick={() => openModels()}>
               {tr('管理本地模型')}
             </button>
-            <p>
-              {tr('GPU 预览 {0} 次 · GPU 导出 {1} / {2} 张',
-                device.frames, exportStats.gpu, exportStats.total)}
-            </p>
+            {original && <p>{tr('当前工作图 {0} × {1} 像素', original.width, original.height)}</p>}
             <label>
               <input
                 type="checkbox"
@@ -2267,17 +2292,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
             <p>
               {tr('生成模型单独选择设备。')}
             </p>
-            <p>
-              {tr('当前使用')}
-              {desktop?.compact
-                ? desktop.memoryProfile === 'auto' && !desktop.limitDetail
-                  ? tr('自动模式 · 2048 像素预览 · 按可用内存调整缓存')
-                  : tr('节省内存 · 2048 像素预览 · 48 MiB 预览缓存')
-                : desktop?.memoryProfile === 'auto'
-                  ? tr('自动模式 · 3072 像素预览 · 按可用内存调整缓存')
-                  : tr('标准模式 · 3072 像素预览 · 按可用内存调整缓存')}
-              {tr('。识别按需启动，导出逐张处理。')}
-            </p>
+            <p>{tr('缓存按可用内存调整。识别按需启动，导出逐张处理。')}</p>
             {desktop && (
               <>
                 <label>
@@ -2304,7 +2319,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
                     ? tr('无法保存设置，请检查本机目录权限。')
                     : memory !== desktop.memoryProfile
                       ? tr('已保存，重新打开软件后生效。')
-                      : tr('节省模式关闭自动高清，仍可手动检查原片。')}
+                      : tr('节省模式下使用工作图预览，原尺寸导出不受影响。')}
                 </small>
               </>
             )}
@@ -2316,7 +2331,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           <b>
             {tr('从「{0}」移出 {1} 张照片？', projectTitle(project), removing.length)}
           </b>
-          <p>{tr('将移除所选照片的项目记录，清空本次项目的撤销历史。磁盘原片保持不变。此操作无法撤销。')}</p>
+          <p>{tr('将移除所选照片及其历史记录。磁盘原片保持不变。此操作无法撤销。')}</p>
           <div className="name-form" style={{ justifyContent: 'flex-end', gap: 24 }}>
             <button onClick={close}>{tr('取消')}</button>
             <button
@@ -2377,7 +2392,10 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
       {(modal === 'export' || exportTask) && (
         <ExportDialog
           items={batch}
-          activeId={current?.id}
+          active={current}
+          activePreview={committed && (fitted
+            ? <PhotoCanvas image={fitted} />
+            : <PhotoCanvas image={committed} crop={preview.crop ?? undefined} layers={preview.layers} />)}
           foreground={!!(draft || dragging || panelBusy || busy.current || autoGuard.pending || precisionPending ||
             finishPreview || quickLooks || ws.preview ||
             looksJob.pending || notice || s.importing || s.backgroundImport)}

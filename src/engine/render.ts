@@ -1,19 +1,19 @@
 import { rasters } from './rasterBudget'
-import type { Edit, Photo } from '../core/model'
+import type { Crop, Edit, Photo } from '../core/model'
 import { sizeOf, blank } from '../core/model'
 import { renderPixels } from './pipeline'
 import { upscale, type DetailOptions } from './detail'
 import { prepareNetwork, type NetworkOptions } from './develop/neural'
 import { rememberSourceNoise } from './develop/reference'
 import { registerPortraitSource } from './portrait/source'
-import { decodeVariant } from './develop/settings'
 import { renderExport } from './workerClient'
-import { directPreview, fullSize } from './fullSize.ts'
-import { orient } from './sourcePixels.ts'
+import { fullSize } from './fullSize.ts'
+import { orient, sourceBitmap, whiteBase } from './sourcePixels.ts'
 export { renderPixels, setHardware } from './pipeline'
 import { prepareLayers, renderLayers } from './layers'
 import { renderOutputLayers } from './layerMasters'
 import { desktop } from '../platform/desktop'
+import { revisionOf } from './precision/input'
 import hero from '../assets/summer.png?inline'
 import series from '../assets/series.png?inline'
 import { loadFile } from '../platform/storage'
@@ -44,6 +44,18 @@ function fit(w: number, h: number, maxEdge: number) {
   const s = maxEdge ? Math.min(1, maxEdge / Math.max(w, h)) : 1
   return canvas(w * s, h * s)
 }
+// Read a small CPU surface directly. Nearest samples preserve saturated
+// pixels for RGB and luma plots. Auto levels keeps its filtered sampling.
+export function histogramSample(image: HTMLCanvasElement, edge: number, crop?: Crop, smooth = false) {
+  const { x, y, w, h } = crop ?? { x: 0, y: 0, w: 1, h: 1 }
+  const width = image.width * w, height = image.height * h
+  const c = fit(width, height, edge)
+  const ctx = c.getContext('2d', { willReadFrequently: true })!
+  ctx.imageSmoothingEnabled = smooth
+  ctx.drawImage(image, x * image.width, y * image.height, width, height, 0, 0, c.width, c.height)
+  return ctx.getImageData(0, 0, c.width, c.height)
+}
+
 export function resize(c: HTMLCanvasElement, maxEdge: number) {
   if (Math.max(c.width, c.height) <= maxEdge) return c
   const result = fit(c.width, c.height, maxEdge)
@@ -80,7 +92,7 @@ function originalJob<T>(photo: Photo, signal: AbortSignal | undefined, task: () 
   const bytes = photo.width * photo.height * 32
   return fullSize.run(signal, async () => {
     if (bytes <= 32 * 1024 ** 2) return task()
-    // Automatic inspection just sampled memory in fitsPreview. Do not
+    // Automatic inspection just sampled memory in previewPlan. Do not
     // cross IPC twice on the same gesture or queue behind foreground work.
     const automatic = fullSize.automatic(signal)
     const memory = automatic ? undefined : await desktop?.previewMemory?.().catch(() => undefined)
@@ -94,31 +106,45 @@ export function sourceFor(photo: Photo, edge = 0, signal?: AbortSignal) {
 }
 
 export function originalFile(photo: Photo, signal?: AbortSignal) {
-  const raw = photo.raw ? photo.edit.develop : undefined
-  return photo.raw && fullSize.speculative(signal)
-    ? loadFile(photo.id, raw?.fbdd, raw?.recover, signal, true)
-    : loadFile(photo.id, raw?.fbdd, raw?.recover, signal)
+  return loadFile(photo.id, signal, !!photo.raw && fullSize.speculative(signal))
+}
+
+// Legacy canvases do not own another full decode. Bind their file
+// revision to the actual selected canvas, including cache hits.
+const revisions = new WeakMap<HTMLCanvasElement, string>()
+let selected: { id: string; revision: string } | undefined
+export function bindPreview(photo: Photo, canvas: HTMLCanvasElement) {
+  const revision = revisions.get(canvas)
+  selected = revision ? { id: photo.id, revision } : undefined
+  return () => { selected = undefined }
+}
+export function inspectionRevision(photo: Photo) {
+  const entry = selected
+  if (entry?.id === photo.id) return async (signal: AbortSignal) =>
+    entry.revision === await revisionOf(photo, signal) && entry === selected && !signal.aborted
 }
 
 async function decodeSource(photo: Photo, edge: number, signal?: AbortSignal) {
   signal?.throwIfAborted()
   const { rotation, mirror } = photo.edit
   const { width, height } = sizeOf(photo, false)
-  const raw = photo.raw ? photo.edit.develop : undefined
   const s = photo.sample !== undefined ? await sample(photo.sample) : undefined
+  const check = !s && edge && desktop && !photo.raw ? signal ?? new AbortController().signal : undefined
+  const revision = check && await revisionOf(photo, check).catch(() => undefined)
   const file = s ? undefined : await originalFile(photo, signal)
   signal?.throwIfAborted()
-  const image = s ? undefined : await createImageBitmap(file!)
+  const image = file && await (photo.raw ? createImageBitmap(file) : sourceBitmap(file, photo.width, photo.height))
   try {
     signal?.throwIfAborted()
     // Don't reserve a large backing store while a RAW decode is still pending.
     const out = fit(width, height, edge)
     const ctx = out.getContext('2d', { willReadFrequently: true })!
+    whiteBase(ctx)
     const { w, h } = orient(ctx, out.width, out.height, photo.edit)
     if (s) ctx.drawImage(s.img, s.x, s.y, s.width, s.height, -w / 2, -h / 2, w, h)
     else if (image) {
       ctx.drawImage(image, -w / 2, -h / 2, w, h)
-      if (edge >= 2048) rememberSourceNoise(out, image, rotation, mirror, decodeVariant(raw))
+      if (edge >= 2048) rememberSourceNoise(out, image, rotation, mirror)
       if (edge >= 2048 && edge < Math.max(width, height))
         registerPortraitSource(
           out,
@@ -126,14 +152,15 @@ async function decodeSource(photo: Photo, edge: number, signal?: AbortSignal) {
           image.height,
           rotation,
           mirror,
-          loadFile.bind(null, photo.id, raw?.fbdd, raw?.recover),
+          loadFile.bind(null, photo.id),
           file,
         )
     }
+    if (check && revision && revision === await revisionOf(photo, check).catch(() => undefined))
+      revisions.set(out, revision)
+    signal?.throwIfAborted()
     return out
-  } finally {
-    image?.close()
-  }
+  } finally { image?.close() }
 }
 
 export function cropCanvas(full: HTMLCanvasElement, edit: Edit) {
@@ -198,12 +225,7 @@ async function renderOutput(
     signal?.throwIfAborted()
     const data = preview
       ? renderPixels(read(surface), photo.edit)
-      : await renderExport(
-          surface,
-          photo.edit,
-          signal,
-          automatic ? { file, untouched: directPreview(photo) } : undefined,
-        )
+      : await renderExport(surface, photo.edit, signal, automatic ? { file } : undefined)
     if ('close' in data) {
       try {
         signal?.throwIfAborted()
@@ -263,82 +285,20 @@ export async function samples() {
   )
 }
 
-// Desktop files may have no MIME type, and imported files can be renamed.
-// Avoid a full pixel scan for JPEG and for plain RGB/grayscale RAW decodes.
-// PNG without an alpha plane may still have a transparent colour (tRNS).
-function knownOpaque(header: DataView) {
-  if (header.byteLength < 3) return false
-  if (header.getUint16(0) === 0xffd8 && header.getUint8(2) === 0xff) return true
-  if (
-    header.byteLength < 41 ||
-    header.getUint32(0) !== 0x89504e47 ||
-    header.getUint32(4) !== 0x0d0a1a0a ||
-    header.getUint32(8) !== 13 ||
-    header.getUint32(12) !== 0x49484452 || // IHDR
-    ![0, 2, 3].includes(header.getUint8(25))
-  )
-    return false
-  for (let offset = 33; offset + 8 <= header.byteLength; ) {
-    const tag = header.getUint32(offset + 4)
-    if (tag === 0x49444154) return true // IDAT
-    if (tag === 0x74524e53 || tag === 0x6163544c) return false // tRNS, acTL
-    offset += header.getUint32(offset) + 12
-  }
-  return false
-}
-
-function hasAlpha(ctx: CanvasRenderingContext2D, w: number, h: number) {
-  const { data } = ctx.getImageData(0, 0, w, h)
-  for (let i = 3; i < data.length; i += 4) if (data[i] !== 255) return true
-  return false
-}
-
-async function transparentPixels(header: DataView, image: ImageBitmap, thumb: HTMLCanvasElement) {
-  const { width, height } = image
-  if (width === thumb.width && height === thumb.height)
-    return hasAlpha(thumb.getContext('2d')!, width, height)
-  if (knownOpaque(header)) return false
-
-  // A downsampled thumbnail can lose a single translucent pixel. Read the
-  // original at 1:1, with at most 1 MiB per readback and no full-size canvas.
-  const tile = canvas(Math.min(width, 1024), Math.min(height, 256))
-  const ctx = tile.getContext('2d', { willReadFrequently: true })!
-  ctx.globalCompositeOperation = 'copy'
-  ctx.imageSmoothingEnabled = false
-  let last = performance.now()
-  for (let y = 0; y < height; y += tile.height) {
-    const h = Math.min(tile.height, height - y)
-    for (let x = 0; x < width; x += tile.width) {
-      const w = Math.min(tile.width, width - x)
-      ctx.drawImage(image, x, y, w, h, 0, 0, w, h)
-      if (hasAlpha(ctx, w, h)) return true
-      if (performance.now() - last > 14) {
-        await new Promise((resolve) => setTimeout(resolve, 0))
-        last = performance.now()
-      }
-    }
-  }
-  return false
-}
-
 export async function importPhoto(file: File): Promise<Photo> {
   const img = await createImageBitmap(file)
   try {
     const size = fit(img.width, img.height, 340)
-    size.getContext('2d', { willReadFrequently: true })!.drawImage(img, 0, 0, size.width, size.height)
-    const header = new DataView(await file.slice(0, 1024).arrayBuffer())
-    const transparent = await transparentPixels(header, img, size)
-    // A candidate only. The worker checks every PNG chunk, transfer and ICC.
-    const png16 = !transparent && header.byteLength >= 33 && header.getUint32(0) === 0x89504e47 &&
-      header.getUint32(4) === 0x0d0a1a0a && header.getUint16(24) === 0x1002 && !header.getUint8(28)
+    const ctx = size.getContext('2d', { willReadFrequently: true })!
+    whiteBase(ctx)
+    ctx.drawImage(img, 0, 0, size.width, size.height)
     return {
       id: crypto.randomUUID(),
       name: file.name,
       width: img.width,
       height: img.height,
-      transparent,
-      ...(png16 && { precisionSource: 'png16' as const }),
-      thumb: transparent ? size.toDataURL('image/png') : size.toDataURL('image/jpeg', 0.88),
+      precisionSource: 'srgb',
+      thumb: size.toDataURL('image/jpeg', 0.88),
       exported: false,
       edit: blank(),
     }

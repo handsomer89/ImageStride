@@ -42,9 +42,9 @@ const enums = {
   arch: new Set(['x64', 'arm64', 'ia32', 'arm', 'other']),
   vendor: new Set(['intel', 'amd', 'nvidia', 'apple', 'other', 'unknown']),
 }
-const bools = ['fallback', 'compact', 'recover', 'linear', 'cancelled']
+const bools = ['fallback', 'compact', 'linear', 'cancelled']
 const numbers = {
-  ms: [0, 86400000], count: [0, 1000000], failed: [0, 1000000], fbdd: [0, 2], exitCode: [-2147483648, 4294967295],
+  ms: [0, 86400000], count: [0, 1000000], failed: [0, 1000000], exitCode: [-2147483648, 4294967295],
   threads: [1, 4096], ramGiB: [0, 65536], vramGiB: [0, 65536], megapixels: [0, 1000],
 }
 const patterns = {

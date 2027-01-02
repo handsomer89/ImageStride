@@ -1,10 +1,9 @@
 import { tr } from '../i18n/index.ts'
 import { useEffect, useLayoutEffect, useState, useMemo, useRef, useCallback } from 'react'
 import { PhotoSources, sourceBytes } from './photoSources'
-import { preloadNeighbors, previewCacheBudget, previewNeighbors, previewPrefix } from './previewNeighbors'
+import { preloadNeighbors, previewCacheBudget, previewNeighbors, previewKey } from './previewNeighbors'
 import { fullSize } from '../engine/fullSize'
-import { windowDemand, workingEdge } from '../engine/displayDemand'
-import { previewEdge, type Memory } from '../engine/analysisSize'
+import { previewEdge } from '../engine/analysisSize'
 import { monitor } from './previewMonitor'
 import { resizeLayerCache } from '../engine/layers'
 import { effectBudget, rawDecodeBudget } from '../engine/previewMemory'
@@ -15,13 +14,15 @@ import { useModels } from '../features/models/ModelCenter'
 import { desktop } from '../platform/desktop'
 import { denoiseFailure } from '../platform/inferenceError'
 import { preferredAdapter } from '../platform/models'
-import { sourceFor, renderPixels, read, resize, pixelsCanvas } from '../engine/render'
+import { bindPreview, sourceFor, renderPixels, read, resize, pixelsCanvas } from '../engine/render'
 import { renderLook } from '../engine/workerClient'
 import type { Overlay } from '../engine/masks/semantic'
-import type { Edit, Photo } from '../core/model'
+import type { Edit, Photo, Spot } from '../core/model'
+import { planSpot } from '../engine/healing/spot'
+import { appendSpot } from '../engine/healing/spotPreview'
 import { classicToneEdit } from '../engine/portrait/toneMode'
 import { classicFor } from '../engine/develop/reference'
-import { decodeVariant, denoiseKey, type CameraInfo } from '../engine/develop/settings'
+import { denoiseKey, type CameraInfo } from '../engine/develop/settings'
 import { needsCamera } from './rawMetadata'
 import { useDraftRender } from './useDraftRender'
 import { hasShape } from '../engine/portrait/warpBase'
@@ -45,7 +46,6 @@ export function usePhoto(
   visible = true,
   strip?: {
     displayEdge?: { current: number }
-    stage?: { current: HTMLElement | null }
     photos: Photo[]
     visibleIds: { current: string[] }
     project: string
@@ -62,23 +62,18 @@ export function usePhoto(
     const { bytes, limit } = previewCacheBudget(undefined, compact, economy)
     return new PhotoSources<HTMLCanvasElement>(desktop ? bytes : 0, limit)
   })
-  const variant = current?.raw ? decodeVariant(edit.develop) : 0
-  const latestMemory = useRef<Memory | undefined>(undefined)
-  // Reuse the same size for speculative neighbors and the selection they
-  // become. A memory sample must not cause a second decode of a live image.
-  const edgeFor = (photo?: Photo) => workingEdge(previewEdge(compact), windowDemand(),
-    photo?.width ?? 0, photo?.height ?? 0, !!desktop && economy, latestMemory.current)
-  const edge = useMemo(() => edgeFor(current), [compact, economy, reload, strip?.project, id, current?.width, current?.height])
-  const prefix = previewPrefix(current, reload, compact, undefined, strip?.project, edge)
-  const key = prefix + variant
-  const [base, setBase] = useState<{ prefix: string; c?: HTMLCanvasElement }>()
-  const [recovered, setRecovered] = useState<{ prefix: string; c?: HTMLCanvasElement }>()
+  // Navigation, preloading and edits share one decode size per memory profile.
+  const edge = previewEdge(compact)
+  const key = previewKey(current, reload, compact, undefined, strip?.project)
+  const keyFor = useCallback((target: Edit) =>
+    previewKey(current && { ...current, edit: target }, reload, compact, undefined, strip?.project),
+  [current, reload, compact, strip?.project])
   const models = useModels()
   const neural = edit.develop?.neural ?? 0
   const algorithm = edit.develop?.model ?? 'denoise'
   const prepared = models.state[algorithm]?.state === 'ready'
   const linear = usePrecisionPhoto(current, edit, draft, hardware, reload, visible, !!overlay || !!compare,
-    !!neural && !prepared, strip?.project, strip?.displayEdge, strip?.stage)
+    !!neural && !prepared, strip?.project, strip?.displayEdge)
   // On a hit the first paint already has the correct unedited source.
   // The normal focus effect still adopts it and pins it for this selection.
   const hit = visible && !linear.active && loaded?.key !== key ? cache.peek(key) : undefined
@@ -97,10 +92,9 @@ export function usePhoto(
   const previewSource = useCallback(
     (target: Edit) => {
       if (!current) return Promise.reject(Error('请选择照片'))
-      const id = prefix + (current.raw ? decodeVariant(target.develop) : 0)
-      return cache.get(id, () => loadPreview(current, target))
+      return cache.get(keyFor(target), () => loadPreview(current, target))
     },
-    [prefix, current],
+    [keyFor, current],
   )
   // Adopt a matching speculative read before the previous idle effect exits.
   useLayoutEffect(() => () => cache.clear(), [cache, strip?.project, reload])
@@ -110,7 +104,6 @@ export function usePhoto(
     if (!current || !visible || linear.active) {
       cache.cancelFocus()
       if (loaded?.key !== key) setSource(null)
-      // Choosing a precision RAW should not evict recent JPEGs.
       if (!current || !visible) cache.trim()
       return
     }
@@ -145,10 +138,11 @@ export function usePhoto(
       window.removeEventListener('focus', check)
     }
   }, [visible, key])
-  // Keep the same picture visible during a RAW development switch. Never
-  // display the previous photo or orientation under another one's controls.
-  const original = !linear.active && source?.key.startsWith(prefix) && !error ? source.c : null
   const waiting = source?.key !== key
+  const original = !linear.active && !error && source?.key === key ? source.c : null
+  useLayoutEffect(() => {
+    if (current && original && !waiting && !linear.active) return bindPreview(current, original)
+  }, [id, original, waiting, linear.active])
   // The main process fills its metadata cache during RAW decoding. Query it
   // only once the correct preview is ready, without a second file read.
   const cameraReady = linear.active ? !!linear.frame : !!original && !waiting
@@ -166,50 +160,6 @@ export function usePhoto(
       active = false
     }
   }, [id, missingCamera, cameraReady, onCameraReady])
-  useEffect(() => {
-    if (!current || !variant || !original) {
-      setBase(undefined)
-      return
-    }
-    if (waiting) return
-    let active = true
-    previewSource({ ...edit, develop: undefined })
-      .then((c) => {
-        if (active) setBase({ prefix, c })
-      })
-      .catch(() => {
-        if (active) setBase({ prefix })
-      })
-    return () => {
-      active = false
-    }
-  }, [prefix, !!variant, original, waiting])
-  const unedited = base?.prefix === prefix ? base : undefined
-  const before = variant ? (unedited?.c ?? original) : original
-  // The original-image shortcut always uses the unmodified decode. Only
-  // a comparison combining recovery and FBDD needs a third preview variant.
-  const referenceNeeded = compare === 'baseline' && !!current?.raw && !!edit.develop?.fbdd
-  const recoverReference = referenceNeeded && !!edit.develop?.recover
-  useEffect(() => {
-    if (!recoverReference || !original || !edit.develop) {
-      setRecovered(undefined)
-      return
-    }
-    if (waiting) return
-    let live = true
-    previewSource({ ...edit, develop: { ...edit.develop, fbdd: 0 } })
-      .then((c) => {
-        if (live) setRecovered({ prefix, c })
-      })
-      .catch(() => {
-        if (live) setRecovered({ prefix })
-      })
-    return () => {
-      live = false
-    }
-  }, [prefix, recoverReference, !!original, waiting])
-  const reference = recoverReference ? (recovered?.prefix === prefix ? recovered : undefined) : unedited
-  const noiseBase = referenceNeeded ? reference?.c : original
   const pixels = useMemo(() => (original ? (source?.pixels ?? read(original)) : null), [original])
   const pass = original && !waiting && prepared ? previewPass(edit, hardware) : ''
   const network = lastNetwork?.pixels === pixels && lastNetwork.pass === pass ? lastNetwork : undefined
@@ -278,17 +228,9 @@ export function usePhoto(
         : '正在解码 RAW · 当前显示原片缩略图'
       : waiting && visible && current?.thumb && !error
         ? '正在读取照片…'
-        : referenceNeeded && !noiseBase
-          ? reference
-            ? '无法读取降噪前的 RAW，请关闭对比后重试'
-            : '正在读取降噪前的 RAW…'
-          : !neural
-            ? ''
-            : !prepared
-              ? 'AI 降噪不可用，请安装模型'
-              : denoised
-                ? ''
-                : (network?.error ?? '正在本机降噪…')
+        : !neural ? ''
+          : !prepared ? 'AI 降噪不可用，请安装模型'
+            : denoised ? '' : (network?.error ?? '正在本机降噪…')
   const pressure = useRef({ workingBytes: 0, background: false })
   const sampleMemory = useCallback(async () => {
     const state = pressure.current
@@ -297,7 +239,6 @@ export function usePhoto(
   }, [])
   const lastRawBudget = useRef<number | undefined>(undefined)
   useEffect(() => monitor?.((memory, workingBytes, background) => {
-    latestMemory.current = memory
     const state = pressure.current
     if (state.workingBytes !== workingBytes || state.background !== background) {
       pressure.current = { workingBytes, background }
@@ -327,7 +268,7 @@ export function usePhoto(
         pressure.current === snapshot && !snapshot.background && !snapshot.workingBytes &&
         !fullSize.busy() && !document.querySelector('dialog[open]')
       if (!active()) return
-      const neighbors = previewNeighbors(strip.photos, strip.visibleIds.current, id, reload, compact, strip.project, edgeFor)
+      const neighbors = previewNeighbors(strip.photos, strip.visibleIds.current, id, reload, compact, strip.project)
       cache.retainNeighbors(neighbors.map(entry => entry.key))
       const pending = neighbors.filter((entry) => !tried.has(entry.key))
       if (!pending.length && cache.bytes <= sourceBytes(original)) return
@@ -401,8 +342,7 @@ export function usePhoto(
     pointwise({ edit }) && gpuInfo().available
   // Even a proxy larger than the viewport can blur text when its sampling
   // grid changes. Keep the settled source throughout a geometry gesture.
-  const shaping = draft && (edit.portrait !== current?.edit.portrait || edit.warps !== current?.edit.warps) &&
-    hasShape(edit)
+  const shaping = draft && hasShape(edit, true)
   const draftEdge = shaping ? Infinity : Math.max(strip?.displayEdge?.current || edge,
     clearDraft ? 2048 : hardware ? (desktop?.compact ? 1024 : 1536) : 860)
   // Allocate a reduced input only while dragging and only if it saves
@@ -423,7 +363,7 @@ export function usePhoto(
     if (frame && (edit !== frame.edit || clean !== frame.clean)) setFrame(undefined)
   }, [frame, edit, clean])
   async function prepareFrame(target: Edit, signal: AbortSignal, report: (label: string) => void) {
-    const nextKey = prefix + (current?.raw ? decodeVariant(target.develop) : 0)
+    const nextKey = keyFor(target)
     signal.throwIfAborted()
     if (linear.active && current && !precisionFallbackReason({ ...current, edit: target })) {
       // The workspace renders the committed recipe from its resident proxy.
@@ -468,12 +408,15 @@ export function usePhoto(
       setFrame({ edit: target, clean: output, rendered })
     }
   }
+  // Dropping an obsolete prepared frame after undo must not invalidate
+  // the replacement we just rendered for the same edit and input.
+  const readyFrame = !draft && !overlay && frame?.edit === edit && frame.clean === clean ? frame.rendered : undefined
   const draw = useCallback(() => {
-    if (!draft && !overlay && frame?.edit === edit && frame.clean === clean) return frame.rendered
+    if (readyFrame) return readyFrame
     if (!working || !original) return null
     const data = renderPixels(working, edit, overlay)
     return data === pixels ? original : pixelsCanvas(data)
-  }, [edit, clean, pixels, working, draft, original, hardware, overlay, frame])
+  }, [edit, clean, pixels, working, draft, original, hardware, overlay, readyFrame])
   // Large CPU drafts can exceed a refresh interval several times over.
   // A private worker coalesces edits without replacing the stable frame
   // or joining the export queue. Overlays and both halves of a comparison
@@ -482,25 +425,16 @@ export function usePhoto(
     (!hardware || !pointwise({ edit }) || !gpuInfo().available)))
   const processed = useDraftRender(working, !overlay && !compare && !waiting && !linear.active ? clean : null,
     edit, hardware && gpuInfo().available, offload, draw)
-  const comparisonSource = compare === 'baseline' ? noiseBase : compare === 'noise' ? original : null
   const comparisonInput = useMemo(() => {
-    if (!comparisonSource) return working
-    if (comparisonSource === original && clean === pixels) return working
-    if (draft && Math.max(comparisonSource.width, comparisonSource.height) > draftEdge)
-      return read(resize(comparisonSource, draftEdge))
-    return comparisonSource === original ? pixels : read(comparisonSource)
-  }, [comparisonSource, working, original, clean, pixels, draft, draftEdge])
+    if ((compare !== 'baseline' && compare !== 'noise') || !original || clean === pixels) return working
+    return draft && Math.max(original.width, original.height) > draftEdge ? read(resize(original, draftEdge)) : pixels
+  }, [compare, working, original, clean, pixels, draft, draftEdge])
   const alternative = useMemo(() => {
     if (!compare || !original || !comparisonInput) return
-    if (compare === 'baseline') {
-      if (!noiseBase || !pixels || waiting) return
-      const d = edit.develop
-      const beforeNoise = d && { ...d, luminance: 0, colorNoise: 0, neural: 0, fbdd: 0, blotches: 0 }
-      const data = renderPixels(comparisonInput, { ...edit, develop: beforeNoise })
-      return data === pixels ? noiseBase : pixelsCanvas(data)
-    }
     const src = comparisonInput
     const alternate = { ...edit }
+    if (compare === 'baseline' && edit.develop)
+      alternate.develop = { ...edit.develop, luminance: 0, colorNoise: 0, neural: 0, blotches: 0 }
     if (compare === 'repair') alternate.repair = undefined
     if (compare === 'tone') Object.assign(alternate, classicToneEdit(edit, src.width / src.height))
     if (compare === 'guard') alternate.guard = undefined
@@ -514,8 +448,6 @@ export function usePhoto(
     pixels,
     comparisonInput,
     original,
-    noiseBase,
-    waiting,
     hardware,
     compare,
     current?.camera?.iso,
@@ -524,15 +456,15 @@ export function usePhoto(
     const frame = linear.frame
     return {
       original: frame?.original ?? null,
-      before: linear.before ?? frame?.original ?? null,
+      before: frame?.original ?? null,
       processed: frame?.processed ?? null,
       precisionStatus: linear.status, precisionWarning: linear.warning,
       precisionPending: linear.waiting,
-      onFit: !draft && !linear.waiting && !linear.noiseFailure ? linear.onFit : undefined,
+      fitColorReady: !draft && !linear.waiting && !linear.noiseFailure,
       precisionFailed: false,
       prepareFrame,
       previewSource: (target: Edit) => frame && target.rotation === edit.rotation &&
-        target.mirror === edit.mirror && decodeVariant(target.develop) === variant
+        target.mirror === edit.mirror
         ? Promise.resolve(frame.original) : previewSource(target),
       // Brush hit testing uses an 8-bit proxy. Final healing is replayed on RGB16.
       healingInput: () => frame
@@ -549,12 +481,26 @@ export function usePhoto(
   return {
     precisionStatus: linear.status, precisionWarning: linear.warning,
     precisionPending: false,
+    fitColorReady: false,
     precisionFailed: linear.failed,
     original,
     prepareFrame,
     previewSource,
-    before,
+    before: original,
     processed,
+    // An appended spot is local when nothing follows it. Reuse the existing
+    // prepared-frame slot, never mutating a source, history or comparison.
+    prepareSpot: (point: Spot) => {
+      if (!processed || !clean || draft || overlay || compare ||
+        edit !== current?.edit || edit.healing?.length || edit.finish) return
+      let rendered: HTMLCanvasElement | undefined
+      const spot = planSpot(processed, point, edit.spots, (patch, x, y) => {
+        rendered = appendSpot(processed, patch, x, y)
+      })
+      const next = { ...edit, spots: [...edit.spots, spot] }
+      if (rendered) setFrame({ edit: next, clean, rendered })
+      return next
+    },
     // Manual retouching works on the frame *before* the new strokes and
     // the independent finishing pass. Keep the existing neural noise result.
     healingInput: () =>

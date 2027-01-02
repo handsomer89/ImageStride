@@ -5,7 +5,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { makeDng } from '../fixtures/dng.mjs'
 import { importLooks, noiseLook, rawLook } from '../fixtures/portrait-look.mjs'
-import { expect, offlineHub, session, useOrdinaryRaw, workspace } from './session.mjs'
+import { expect, offlineHub, session, reopenLegacyFixture, workspace } from './session.mjs'
 import { findPresets, hoverUnchanged, inspectPreset } from './preset-steps.mjs'
 
 const ctx = await workspace('preset-preview', ['face', 'segment'])
@@ -179,25 +179,22 @@ await session(ctx, async ({ app, page, panel, btn, numeric, digest, screenshot }
   await expect(book).toHaveCount(0)
 })
 
-// Pause exactly one new RAW bitmap at the browser decode boundary. The real
-// source read, decoder, preset dispatch, renderer and persistence still run.
-async function pauseDecode(page) {
+// Delay one real worker response. The original is shared across looks, so
+// applying a preset no longer needs a second RAW decode to pause here.
+async function pauseRender(page) {
   return page.evaluateHandle(() => {
-    const create = window.createImageBitmap
+    const send = Worker.prototype.postMessage
     const gate = { waiting: false }
-    const resume = new Promise((resolve) => {
-      gate.resume = resolve
-    })
-    window.createImageBitmap = async (...args) => {
-      const bitmap = await create.call(window, ...args)
-      if (!(args[0] instanceof Blob) || bitmap.width !== 80 || bitmap.height !== 120) return bitmap
-      window.createImageBitmap = create
-      gate.waiting = true
-      if (await resume) {
-        bitmap.close()
-        throw Error('测试用 RAW 解码失败')
+    Worker.prototype.postMessage = function (message, ...args) {
+      if (message?.preview && message.edit?.develop?.luminance === 37) {
+        Worker.prototype.postMessage = send
+        const receive = this.onmessage
+        this.onmessage = event => {
+          gate.waiting = true
+          gate.resume = fail => receive.call(this, fail ? { data: { image: null } } : event)
+        }
       }
-      return bitmap
+      return send.call(this, message, ...args)
     }
     return gate
   })
@@ -205,19 +202,16 @@ async function pauseDecode(page) {
 
 await session(ctx, async ({ app, page, btn, panel, choose, digest, screenshot, canvas }) => {
   await offlineHub(app)
-  // pauseDecode intercepts the ordinary bitmap path. A high-precision
-  // workspace goes straight to RGB16 and never creates that bitmap.
-  await useOrdinaryRaw(page)
-  const names = ['解码失败.dng', '关闭列表.dng', '切换照片.dng', '快速换款.dng', '主动取消.dng', '窄窗切栏.dng']
+  const names = ['渲染失败.dng', '关闭列表.dng', '切换照片.dng', '快速换款.dng', '主动取消.dng', '窄窗切栏.dng']
   const paths = names.map((name) => join(ctx.work, name))
   for (const path of paths) await writeFile(path, makeDng(6))
   await choose(paths)
   await page.keyboard.press('Control+o')
   const title = page.locator('.isv-meta')
   await expect(title).toContainText(names[0])
-  // The first thumbnail can be ready while other imports still decode
-  // same-size bitmaps. Never inject a recipe failure into an import.
+  // Wait until all six photos are available for switching.
   await expect(btn('停止后续导入')).toBeHidden()
+  await reopenLegacyFixture(page)
   for (const name of names) await expect(btn(name, page.locator('.fs-root'))).toBeVisible()
   await expect(page.locator('.stage-progress')).toBeHidden()
   await panel('预设')
@@ -245,7 +239,7 @@ await session(ctx, async ({ app, page, btn, panel, choose, digest, screenshot, c
     await expect(page.getByText('已保存到本机', { exact: true })).toBeAttached()
     const initial = await state(page, name)
     const original = await digest()
-    const gate = await pauseDecode(page)
+    const gate = await pauseRender(page)
     await waiting.click()
     await expect.poll(() => gate.evaluate((g) => g.waiting)).toBe(true)
     await expect(pending).toBeVisible()
@@ -254,8 +248,8 @@ await session(ctx, async ({ app, page, btn, panel, choose, digest, screenshot, c
     await expect(waiting).toHaveAttribute('aria-pressed', 'false')
     await expect(page.locator('.blocker')).toBeHidden()
     await frame()
-    assert.equal(await digest(), original, '解码未完成，画布不能先套用基础调色')
-    assert.deepEqual(await state(page, name), initial, '解码未完成，数据库不能先写入部分效果')
+    assert.equal(await digest(), original, '渲染未完成，画布不能先套用基础调色')
+    assert.deepEqual(await state(page, name), initial, '渲染未完成，数据库不能先写入部分效果')
     const release = async (fail = false) => {
       await gate.evaluate((g, reject) => g.resume(reject), fail)
       await frame()
@@ -272,10 +266,10 @@ await session(ctx, async ({ app, page, btn, panel, choose, digest, screenshot, c
   assert.equal(await digest(), failed.original)
   assert.deepEqual(await state(page, names[0]), failed.initial)
   await expect(waiting).toHaveAttribute('aria-pressed', 'false')
-  // A failed decode must not poison the next request or create an undo step.
+  // A failed render must not poison the next request or create an undo step.
   await waiting.click()
   await expect(waiting).toHaveAttribute('aria-pressed', 'true')
-  await expect.poll(() => state(page, names[0])).toMatchObject({ edit: { develop: { recover: true } } })
+  await expect.poll(() => state(page, names[0])).toMatchObject({ edit: { develop: { luminance: 37 } } })
   await page.keyboard.press('Control+z')
   await expect.poll(() => state(page, names[0])).toEqual(failed.initial)
   await expect.poll(digest).toBe(failed.original)
@@ -328,7 +322,7 @@ await session(ctx, async ({ app, page, btn, panel, choose, digest, screenshot, c
   assert.deepEqual(await state(page, names[5]), narrow.initial)
   await narrow.release()
   await expect(pending).toHaveCount(0)
-  await expect.poll(() => state(page, names[5])).toMatchObject({ edit: { develop: { recover: true } } })
+  await expect.poll(() => state(page, names[5])).toMatchObject({ edit: { develop: { luminance: 37 } } })
   await expect.poll(digest).not.toBe(narrow.original)
   await page.keyboard.press('Control+z')
   await expect.poll(() => state(page, names[5])).toEqual(narrow.initial)

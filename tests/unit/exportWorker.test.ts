@@ -100,7 +100,7 @@ const hooks = registerHooks({
     return next(name, ctx)
   },
 })
-const { renderExport, renderLook, exportStats } = await import('../../src/engine/workerClient.ts')
+const { renderExport, renderLook } = await import('../../src/engine/workerClient.ts')
 hooks.deregister()
 
 const render = (id: number, edit: Example, signal?: AbortSignal) =>
@@ -123,7 +123,6 @@ test('后台导出、超清预览与生成并发时单线程顺序处理，每�
 })
 
 test('传输与工作线程异常取回原画布像素，后续照片重建并复用工作线程', async () => {
-  const before = { ...exportStats }
   const outputs = await Promise.all([
     render(71, { offset: 1, fault: 'worker' }),
     render(72, { offset: 2, fault: 'transport' }),
@@ -133,8 +132,6 @@ test('传输与工作线程异常取回原画布像素，后续照片重建并�
   ])
   assert.deepEqual(outputs, [72, 74, 76, 78, 80])
   assert.deepEqual(freshReads.slice(-8), [71, 71, 72, 72, 73, 73, 74, 75])
-  assert.equal(exportStats.total - before.total, 5)
-  assert.equal(exportStats.gpu - before.gpu, 2)
   assert.ok(pool.slice(-4, -1).every((r) => r.stopped))
   assert.equal(pool.at(-1)?.stopped, false)
   assert.equal(timers.size, 1)
@@ -210,9 +207,8 @@ test('工作线程超时结束任务，不再同步计算整图，允许后续�
   assert.equal(timers.size, 1)
 })
 
-test('预设与整图导出独立，保留编辑像素和背景代理，取消不影响导出统计和线程', async () => {
+test('预设与整图导出独立，保留编辑像素和背景代理，取消不影响导出线程', async () => {
   const paused = stallNext()
-  const before = { ...exportStats }
   const active = render(142, { offset: 3 })
   const resume = await paused
   const exporting = pool.at(-1)!
@@ -222,7 +218,6 @@ test('预设与整图导出独立，保留编辑像素和背景代理，取消�
   const result = await renderLook(original, edit, controller.signal)
   assert.equal(result.data[0], 65)
   assert.equal(original.data[0], 53)
-  assert.deepEqual(exportStats, before)
   const waiting = stallNext()
   const second = renderLook(original, edit, controller.signal)
   await waiting
@@ -234,16 +229,12 @@ test('预设与整图导出独立，保留编辑像素和背景代理，取消�
   assert.equal(original.data[0], 53)
   resume()
   assert.equal(await active, 145)
-  assert.equal(exportStats.total - before.total, 1)
-  assert.equal(exportStats.gpu - before.gpu, 1)
 })
 
-test('自动高清工作线程失败不在主线程重试，不计入导出，并允许下一张正式导出', async () => {
+test('自动高清工作线程失败不在主线程重试，并允许下一张正式导出', async () => {
   const start = freshReads.length
-  const before = { ...exportStats }
   const edit = { offset: 4, fault: 'worker' } as unknown as Edit
-  await assert.rejects(renderExport(frame(191), edit, undefined, { untouched: false }), /像素处理失败/)
+  await assert.rejects(renderExport(frame(191), edit, undefined, {}), /像素处理失败/)
   assert.deepEqual(freshReads.slice(start), [191])
-  assert.deepEqual(exportStats, before)
   assert.equal(await render(192, { offset: 4 }), 196)
 })

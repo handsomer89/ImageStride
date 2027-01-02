@@ -1,5 +1,3 @@
-import { blank, type Photo } from '../core/model.ts'
-import { sameEdit } from '../core/equality.ts'
 import { reservePreviewMemory } from './previewMemory.ts'
 
 // Automatic detail is disposable. Reserve before reading a file, not just
@@ -29,20 +27,15 @@ export class FullSizeJobs {
     return this.automatic(signal) || (!!signal && signal === this.neighbor?.signal)
   }
 
+  available = () => !this.foreground && !this.preview
   reserve(controller: AbortController) {
-    if (this.foreground || this.preview || controller.signal.aborted) return false
+    if (!this.available() || controller.signal.aborted) return false
     this.neighbor?.abort()
     this.preview = controller
     controller.signal.addEventListener('abort', () => {
       if (this.preview === controller) this.preview = undefined
     }, { once: true })
     return true
-  }
-
-  // Hand off an already completed frame to explicit inspection. It now
-  // has the same lifetime as a manually loaded frame.
-  claim(controller: AbortController) {
-    if (this.preview === controller) this.preview = undefined
   }
 
   automatic(signal?: AbortSignal) {
@@ -67,10 +60,3 @@ export class FullSizeJobs {
 }
 
 export const fullSize = new FullSizeJobs()
-
-const untouched = blank()
-// Fail closed for new edit fields, RAW variants, transforms and any layers.
-// A pristine, oriented decode can be displayed directly with no RGBA readback.
-export function directPreview(photo: Pick<Photo, 'edit' | 'sample'>) {
-  return photo.sample === undefined && sameEdit(photo.edit, untouched)
-}

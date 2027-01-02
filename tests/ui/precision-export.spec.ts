@@ -8,7 +8,10 @@ test.use({ launchOptions: { executablePath: process.env.IMAGESTRIDE_TEST_CHROMIU
 
 const width = 301, height = 97
 const data = Uint16Array.from({ length: width * height * 3 }, (_, i) => i)
-const source = encodeRgb16({ width, height, data }, 'png')
+let source: Blob
+test.beforeAll(async () => {
+  source = await encodeRgb16({ width, height, data }, 'png')
+})
 
 async function open(page: Page, original: Blob, adjust?: () => Promise<void>, requirePrecision = true) {
   // A synthetic, offline origin exercises the bundled worker and IndexedDB
@@ -46,6 +49,44 @@ test('新导入 16 位 PNG 默认高精度预览与导出，不必展开高级�
   expect(file.data.every((v: number, i: number) =>
     i % 4 === 3 || v === data[i - Math.floor(i / 4)])).toBe(true)
   await expect(dialog.locator('.ex-precision-status')).toContainText('16 位 sRGB')
+})
+
+test('成片检查按同一物理像素网格缩样，切到 100% 和窗口变宽后仍与原尺寸一致', async ({ page }) => {
+  const width = 2048, height = 1365
+  const data = Uint16Array.from({ length: width * height * 3 }, (_, i) => (Math.floor(i / 3) % 2) * 65535)
+  const dialog = await open(page, await encodeRgb16({ width, height, data }, 'png'))
+  await dialog.getByRole('button', { name: 'TIFF', exact: true }).click()
+  await dialog.getByRole('button', { name: '预览本张', exact: true }).click()
+  await dialog.getByRole('button', { name: '放大检查', exact: true }).click()
+  const inspector = page.locator('.ep-dialog')
+  const canvas = inspector.locator('canvas')
+  await expect(canvas).toBeVisible()
+  const matches = () => canvas.evaluate((c: HTMLCanvasElement, width) => {
+    const pixels = c.getContext('2d')!.getImageData(0, 0, c.width, 1).data
+    const white = (x: number) => Math.floor(x / 2) + Math.max(0, x % 2 - 1)
+    const actual = c.dataset.actual === 'true'
+    const left = actual ? Math.round((width - c.width) / 2) : 0
+    const step = actual ? 1 : width / c.width
+    for (let x = 0; x < c.width; x++) {
+      const v = (white(left + (x + 1) * step) - white(left + x * step)) / step
+      const expected = Math.round(255 * (v <= .0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - .055))
+      if (pixels[x * 4] !== expected) return false
+    }
+    return true
+  }, width)
+  await expect.poll(matches).toBe(true)
+  await inspector.getByRole('button', { name: '100%', exact: true }).click()
+  await expect(canvas).toHaveAttribute('data-actual', 'true')
+  await expect.poll(matches).toBe(true)
+  await page.keyboard.press('0')
+  await expect(canvas).toHaveAttribute('data-actual', 'false')
+  const prior = await canvas.evaluate((c: HTMLCanvasElement) => c.width)
+  await page.setViewportSize({ width: 1821, height: 1163 })
+  await expect(canvas).not.toHaveJSProperty('width', prior)
+  await expect.poll(matches).toBe(true)
+  await page.keyboard.press('1')
+  await expect(canvas).toHaveAttribute('data-actual', 'true')
+  await expect.poll(matches).toBe(true)
 })
 
 test('automatic JPEG delivery reports the backend and embeds sRGB even without a proof', async ({ page }) => {
@@ -126,7 +167,7 @@ for (const format of ['TIFF', 'PNG', 'JPEG']) {
 test('后调色 · 可选颜色以原始 16 位红色计算相对调整并保留细节', async ({ page }) => {
   const width = 512, height = 64
   const ramp = Uint16Array.from({ length: width * height * 3 }, (_, i) => i % 3 ? 0 : i / 3 + 100)
-  const dialog = await open(page, encodeRgb16({ width, height, data: ramp }, 'png'), async () => {
+  const dialog = await open(page, await encodeRgb16({ width, height, data: ramp }, 'png'), async () => {
     await page.locator('.panel-rail').getByRole('button', { name: '后调色', exact: true }).click()
     const panel = page.locator('.fin-panel')
     await panel.getByRole('button', { name: '可选颜色', exact: true }).click()
@@ -150,18 +191,18 @@ test('后调色 · 可选颜色以原始 16 位红色计算相对调整并保留
   expect(new Set(data).size).toBeGreaterThan(24000)
 })
 
-test('8-bit originals are never promoted and the English dialog explains standard export', async ({ page }) => {
+test('8-bit photos use the same RGB16 workspace and preserve their original codes', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('imagestride.language', 'en-US'))
-  const bytes = PNG.sync.write({ width: 21, height: 11, data: Buffer.alloc(21 * 11 * 4, 255) })
-  const dialog = await open(page, new Blob([new Uint8Array(bytes)]))
+  const image = new PNG({ width: 256, height: 12 })
+  for (let i = 0; i < image.data.length; i += 4) image.data.set([i / 4 & 255, 25, 85, 255], i)
+  const dialog = await open(page, new Blob([PNG.sync.write(image)]))
   await dialog.getByRole('button', { name: 'TIFF', exact: true }).click()
   await dialog.locator('.ex-look-try').click()
-  await expect(dialog.getByRole('alert')).toContainText('16-bit sRGB PNG')
-  await expect(dialog.locator('.ex-proof-open')).toHaveCount(0)
-  await dialog.getByRole('checkbox', { name: 'High-precision processing' }).uncheck()
-  await expect(dialog.getByRole('button', { name: 'PNG', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  await dialog.locator('.ex-look-try').click()
   await expect(dialog.locator('.ex-proof-open')).toBeVisible()
+  const download = page.waitForEvent('download')
+  await dialog.getByRole('button', { name: 'Export 1 photo', exact: true }).click()
+  const result = decodeOwnTiff(new Uint8Array(await readFile(await (await download).path())).buffer)
+  expect(result.data.every((v, i) => v === image.data[i + Math.floor(i / 3)] * 257)).toBe(true)
 })
 
 test('文字图层只影响覆盖区域，未覆盖的 PNG16 渐变逐码保留', async ({ page }) => {
@@ -169,7 +210,7 @@ test('文字图层只影响覆盖区域，未覆盖的 PNG16 渐变逐码保留'
   // must not acquire a stripe, even though the shadow spans both tiles.
   const width = 2048, height = 241
   const data = Uint16Array.from({ length: width * height * 3 }, (_, i) => (i * 19) & 32767)
-  const dialog = await open(page, encodeRgb16({ width, height, data }, 'png'), async () => {
+  const dialog = await open(page, await encodeRgb16({ width, height, data }, 'png'), async () => {
     await page.locator('.panel-rail').getByRole('button', { name: '图层', exact: true }).click()
     const panel = page.locator('.cr-layers')
     await panel.getByRole('button', { name: '添加文字', exact: true }).click()
@@ -201,7 +242,7 @@ test('文字图层只影响覆盖区域，未覆盖的 PNG16 渐变逐码保留'
   expect([...output.data.slice(seam - 16, seam + 16)]).toEqual(new Array(32).fill(65535))
 })
 
-test('transparent selection rejects a saved high-depth plan without silently downgrading it', async ({ page }) => {
+test('an imported translucent photo is composited on white once before a saved TIFF plan', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('imagestride.export.v1', JSON.stringify({
       last: { format: 'image/tiff', precision: true, quality: 95, size: 'full', naming: { kind: 'suffix', text: '' } },
@@ -219,10 +260,12 @@ test('transparent selection rejects a saved high-depth plan without silently dow
   await page.keyboard.press('Control+e')
   const dialog = page.locator('.ex-dialog')
   await dialog.getByRole('button', { name: '沿用上次' }).click()
-  await expect(dialog).toContainText('高精度方案不支持透明区域')
-  await dialog.locator('.ex-precision summary').click()
-  await expect(dialog.getByRole('checkbox', { name: '高精度处理' })).toBeDisabled()
-  await expect(dialog.getByRole('button', { name: 'PNG', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(dialog.getByRole('button', { name: 'TIFF', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  const download = page.waitForEvent('download')
+  await dialog.getByRole('button', { name: '导出 1 张', exact: true }).click()
+  const result = decodeOwnTiff(new Uint8Array(await readFile(await (await download).path())).buffer)
+  const expected = Math.round(123 * 123 / 255 + (255 - 123)) * 257
+  expect(result.data.every(v => v === expected)).toBe(true)
 })
 
 test('offline help search and outline link to the actual precision entry and limitations', async ({ page }) => {
@@ -247,7 +290,7 @@ test('offline help search and outline link to the actual precision entry and lim
   await jump('precision-export')
   const article = page.locator('#export')
   for (const phrase of [
-    '高精度处理 · 不允许回退', '精度回退', '线性 RAW 不自动提亮', 'CPU FP32',
+    '高精度处理 · 不允许回退', '精度回退', '按拍摄白平衡补偿亮度并自动压缩高光', 'CPU FP32',
     '后调色可由 CPU 处理', '羽化为 0 时转 CPU', '蒙版笔刷', '手动液化', '不透明原背景可保留液化保护和冻结区域',
     '含 8 位局部素材或修饰图', 'AI 降噪限长边 12000 像素', '经典亮度和颜色降噪',
     'RGB16 原图缓冲上限为 576 MiB', '输出、解码和暂存另占内存',
@@ -257,22 +300,22 @@ test('offline help search and outline link to the actual precision entry and lim
   await expect(tools).toBeVisible()
   await expect(page.locator('#precision-preview')).toBeInViewport()
   await expect(tools).toContainText('悬停在状态区的照片尺寸')
-  await expect(tools).toContainText('放大停稳后可能需要重新解码')
+  await expect(tools).toContainText('放大可能需要重新解码')
   await expect(tools).toContainText('实际占用的物理像素')
-  await expect(tools).toContainText('扩大窗口后如果高精度 RAW 底片仍在内存中')
+  await expect(tools).toContainText('若完整底片仍在内存中')
   await expect(tools).toContainText('2048 或 3072')
   await tools.locator('a[href="#precision-settings"]').click()
   await expect(page.locator('#precision-settings')).toBeInViewport()
-  await expect(page.locator('#settings')).toContainText('设置 → 高级设置 → 高级 · 图像处理精度')
+  await expect(page.locator('#settings')).toContainText('旧项目中没有精度记录的照片保留原来的处理方式')
   await find('Automatic precision WebGPU', 'export')
   await jump('precision-english')
   const english = article.locator('[lang=en]')
   for (const phrase of [
-    'Settings → Advanced settings → Advanced · Image precision', 'Hover over the photo dimensions',
-    'Detail · Denoise', '100% view', '8-bit assets', 'Inspect Original', 'Advanced output → High-precision processing · No fallback',
+    'share an RGB16 workspace', 'Hover over the photo dimensions',
+    'Detail · Denoise', '100% view', '8-bit assets', 'Full detail loads automatically', 'Advanced output → High-precision processing · No fallback',
     '16-bit PNG or 8-bit JPEG', 'Precision fallback', '576 MiB RGB16',
   ]) await expect(english).toContainText(phrase)
-  await find('原片检查 2048 3072', 'tools')
+  await find('自动高清 2048 3072', 'tools')
   await jump('precision-preview')
   await find('RW2 12008', 'raw')
   await expect(page.locator('#raw')).toContainText('16 GiB 内存的 Linux 云端环境')

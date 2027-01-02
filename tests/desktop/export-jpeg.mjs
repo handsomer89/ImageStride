@@ -54,25 +54,18 @@ await session(ctx, async ({ page, btn, choose, screenshot }) => {
   // cancellation at a deterministic boundary without changing encoder results.
   await page.evaluate(() => {
     const log = (window.jpegTest = { calls: [], renders: 0, hold: true })
-    const encode = HTMLCanvasElement.prototype.toBlob
-    HTMLCanvasElement.prototype.toBlob = function (done, format, quality) {
-      if (format !== 'image/jpeg' || this.width !== 640 || this.height !== 400)
-        return encode.call(this, done, format, quality)
-      return encode.call(
-        this,
-        (blob) => {
-          log.calls.push({ quality: Math.round(quality * 100), blob })
-          if (!log.hold) return done(blob)
-          log.hold = false
-          log.resume = () => done(blob)
-        },
-        format,
-        quality,
-      )
-    }
     const send = Worker.prototype.postMessage
     Worker.prototype.postMessage = function (message, ...args) {
-      if (message?.input?.width === 640 && message?.input?.height === 400 && message.edit) log.renders++
+      if (message?.source?.width === 640 && message.source.height === 400 && message.edit) log.renders++
+      if (message?.format === 'image/jpeg') {
+        const receive = this.onmessage
+        this.onmessage = (event) => {
+          log.calls.push({ quality: message.quality, blob: event.data.result })
+          if (!log.hold) return receive.call(this, event)
+          log.hold = false
+          log.resume = () => receive.call(this, event)
+        }
+      }
       return send.call(this, message, ...args)
     }
   })
@@ -107,6 +100,7 @@ await session(ctx, async ({ page, btn, choose, screenshot }) => {
   await unit.selectOption('MiB')
   await value.fill('0.0625')
   const final = await trial()
+  assert.ok(initial.renders > 0)
   assert.equal(final.renders, initial.renders)
   assert.ok(final.bytes <= 64 * 1024 && final.q > 0 && final.q <= 94)
   const reference = await page.evaluate(async ({ q, bytes }) => {
@@ -163,20 +157,22 @@ await session(ctx, async ({ page, btn, choose, screenshot }) => {
   assert.ok(flat.equals(await readFile(join(folders[1], '纯色_精修.jpg'))))
   assert.ok((await readFile(join(folders[1], '杂色_精修.jpg'))).length <= 96 * 1024)
 
-  // Loading a JPEG plan cannot make a transparent source lose its alpha.
+  // The same JPEG plan applies to a flattened input. Check exact white blending in PNG.
   await btn(names[2]).click()
   await open()
   await plan.selectOption({ label: preset })
-  await expect(btn('JPEG', dialog)).toBeDisabled()
+  await expect(btn('JPEG', dialog)).toHaveAttribute('aria-pressed', 'true')
+  await expect(enabled).toBeChecked()
+  await click('PNG')
   await expect(btn('PNG', dialog)).toHaveAttribute('aria-pressed', 'true')
   await expect(enabled).toHaveCount(0)
   await pick(folders[2])
   await click('导出 1 张')
   await click('完成')
   const alpha = PNG.sync.read(await readFile(join(folders[2], '透明_精修.png')))
-  assert.equal(alpha.data[3], 128)
+  assert.deepEqual([...alpha.data.subarray(0, 4)], [127, 127, 255, 255])
   const settings = await page.evaluate(() => JSON.parse(localStorage.getItem('imagestride.export.v1')))
   assert.equal(settings.last.jpegLimit, undefined)
   assert.deepEqual(settings.presets[0].settings.jpegLimit, { value: 0.0625, unit: 'MiB' })
-  console.log('JPEG 限额、真实试算、取消、复用、超限失败与 PNG 透明保护通过', final)
+  console.log('JPEG 限额、真实试算、取消、复用、超限失败与 PNG 铺白通过', final)
 })

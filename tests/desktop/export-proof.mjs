@@ -56,7 +56,7 @@ await session(ctx, async ({ page, btn, choose, numeric, screenshot }) => {
     const decode = window.createImageBitmap
     window.createImageBitmap = async (...args) => {
       const image = await decode.call(window, ...args)
-      // proofBitmap passes an explicit undefined for a full-size decode.
+      // decodeProof passes an explicit undefined for a full-size decode.
       if (args[1] === undefined && log.files.includes(args[0])) {
         log.images.push(image)
         log.inspected = args[0]

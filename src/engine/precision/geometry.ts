@@ -4,7 +4,9 @@ import { fromDisplay, toDisplay } from './color.ts'
 
 // Crop fractions refer to the full oriented image. Round the two canvas
 // sizes separately, just like cropCanvas and resize, but sample only once.
-export function outputGeometry(input: Pick<LinearSurface, 'width' | 'height'>, edit: Edit, maxEdge: number) {
+export function outputGeometry(
+  input: Pick<LinearSurface, 'width' | 'height' | 'domain'>, edit: Edit, maxEdge: number, grid = input.domain?.output,
+) {
   const { rotation, crop } = edit
   if (!Number.isInteger(rotation) || rotation < 0 || rotation > 3 || !Number.isFinite(maxEdge) || maxEdge < 0)
     throw RangeError('Invalid output geometry')
@@ -20,7 +22,10 @@ export function outputGeometry(input: Pick<LinearSurface, 'width' | 'height'>, e
   if (!(spanX > 0 && spanY > 0)) throw RangeError('Invalid crop')
   const cw = Math.max(1, Math.round(spanX)), ch = Math.max(1, Math.round(spanY))
   const scale = maxEdge ? Math.min(1, maxEdge / Math.max(cw, ch)) : 1
-  const width = Math.max(1, Math.round(cw * scale)), height = Math.max(1, Math.round(ch * scale))
+  // A window must land on the same grid as its parent, without re-rounding
+  // either axis after the fractional viewport crop.
+  const width = grid?.width ?? Math.max(1, Math.round(cw * scale))
+  const height = grid?.height ?? Math.max(1, Math.round(ch * scale))
   return { width, height, fullWidth, fullHeight, left, top, stepX: spanX / width, stepY: spanY / height }
 }
 
@@ -51,12 +56,12 @@ export function outputRows(geometry: Geometry, image: Rgb16) {
   }
 
   // Area filter in linear light. Reuse row sums across stripe boundaries.
-  // Accumulate vertical spans in doubles to keep even a 65535:1 reduction
-  // stable, then convert the linear average to full-range sRGB.
+  // Keep both sums in double precision. A Float32 round between axes can
+  // put a translated fractional crop on the other side of a code boundary.
   const linear = new Float32Array(fullWidth * 3)
   const first = 3 * Math.floor(left)
   const end = 3 * Math.min(fullWidth, Math.ceil(left + width * stepX))
-  const row = new Float32Array(width * 3)
+  const row = new Float64Array(width * 3)
   const sum = new Float64Array(width * 3)
   let outY = 0
   return (tile: Float32Array, start: number, y: number) => {

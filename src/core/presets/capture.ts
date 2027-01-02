@@ -3,7 +3,6 @@ import { hasSingleLeft, portraitPresetGroups } from './sections.ts'
 import { captureRatio, ratioLabel } from './cropRatio.ts'
 import { channels } from '../../engine/curves.ts'
 import { hasDevelop } from '../../engine/develop/settings.ts'
-import { profileLabels } from '../../engine/develop/profile.ts'
 import { hasFinish } from '../../engine/finishing/settings.ts'
 import { garmentConfig, garmentKeys, garmentLabels, hasGarment } from '../../engine/garment/settings.ts'
 import { guardConfig } from '../../engine/guard/mask.ts'
@@ -273,9 +272,7 @@ export function presetKeywords(p: Preset) {
   if (p.lut) terms.push('LUT')
   if (p.develop) {
     const d = p.develop
-    if (d.profile) terms.push('RAW 影调配置 ' + profileLabels[d.profile.kind])
-    if (d.recover) terms.push('RAW 高光保护')
-    if (d.neural || d.fbdd || d.luminance || d.colorNoise || d.blotches) terms.push('降噪 去噪')
+    if (d.neural || d.luminance || d.colorNoise || d.blotches) terms.push('降噪 去噪')
     if (d.blotches) terms.push('减少彩斑 低频彩噪 色斑')
     if (d.brightDetail) terms.push('亮部细节 白衣层次')
     if (d.neural) terms.push('AI 降噪')

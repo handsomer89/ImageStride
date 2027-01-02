@@ -26,9 +26,11 @@ export function code16(encoding) {
       inverse[i] = 65535 * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
     }
   }
+  const table = inverse
   return value => {
     const u = Math.max(0, Math.min(65535, value * 257))
-    const j = Math.min(65534, Math.floor(u))
-    return Math.round(inverse[j] + (inverse[j + 1] - inverse[j]) * (u - j))
+    // Truncation is exact after bounding the index and code to RGB16.
+    const j = Math.min(65534, u | 0)
+    return (table[j] + (table[j + 1] - table[j]) * (u - j) + 0.5) | 0
   }
 }

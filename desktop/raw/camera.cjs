@@ -23,12 +23,9 @@ function measure(value, max, integer = false) {
 function cameraSummary(raw) {
   const info = {}
   try {
-    const { make, model, filters, colors, is_foveon } = raw.getIParams()
+    const { make, model } = raw.getIParams()
     info.make = name(make)
     info.model = name(model)
-    // Match the three-colour Bayer branch of LibRaw's dcraw_process.
-    if (Number.isInteger(filters) && Number.isInteger(colors))
-      info.bayer = !is_foveon && filters > 1000 && colors === 3
   } catch {
     /* Incomplete EXIF must not prevent a usable RAW decode. */
   }
@@ -44,7 +41,12 @@ function cameraSummary(raw) {
   for (const key of Object.keys(info)) if (info[key] === undefined) delete info[key]
   if (Object.keys(info).length) return info
 }
-function checkFbdd(level) {
-  if (!Number.isInteger(level) || level < 0 || level > 2) throw new RangeError('RAW 去噪级别应为 0、1 或 2')
+// Highlight mode 2 normalizes by the largest WB coefficient. Undo just that
+// change of scale, never the balance between channels. G2 is often absent.
+function cameraScale(r, g, b, g2) {
+  if (!g2) g2 = g
+  if (Math.min(r, g, b, g2) <= 0) return 1
+  const scale = Math.fround(Math.max(r, g, b, g2) / Math.min(r, g, b, g2))
+  return Number.isFinite(scale) && scale <= 65535 ? scale : 1
 }
-module.exports = { cameraSummary, checkFbdd }
+module.exports = { cameraSummary, cameraScale }

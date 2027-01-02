@@ -264,17 +264,32 @@ test('大幅相机的近景人脸保留归一化修饰范围，祛瑕最长 1280
   assert.ok(a.w > 0.62 && a.w < 0.64)
 })
 
+test('读取方向校正后的原片尺寸与图库不符时关闭位图并拒绝拉伸', async () => {
+  let closed = 0
+  const { sourceBitmap } = load<typeof import('../../src/engine/sourcePixels.ts')>(
+    'engine/sourcePixels', {}, {
+      createImageBitmap: async () => ({ width: 6040, height: 4032, close: () => closed++ }),
+    },
+  )
+  const file = new Blob()
+  await assert.rejects(sourceBitmap(file, 4032, 6040), /原片尺寸已变化/)
+  const valid = await sourceBitmap(file, 6040, 4032)
+  assert.equal(closed, 1)
+  valid.close()
+})
+
 test('原片裁脸沿用创建该预览时的 RAW 解码、方向与镜像，不持有过期请求信号', async () => {
   const reads: unknown[][] = []
   const file = new Blob(['decoded frame'])
   let closed = 0
   type Register = typeof import('../../src/engine/portrait/source.ts').registerPortraitSource
   const registrations: Parameters<Register>[] = []
-  const context = { drawImage() {}, translate() {}, scale() {}, rotate() {} }
+  const context = { drawImage() {}, fillRect() {}, translate() {}, scale() {}, rotate() {} }
   const { sourceFor } = load<typeof import('../../src/engine/render.ts')>(
     'engine/render',
     {
       './pipeline': {},
+      './precision/input': { revisionOf: async () => '' },
       './detail': {},
       './develop/neural': {},
       './develop/reference': { rememberSourceNoise: () => {} },
@@ -294,7 +309,7 @@ test('原片裁脸沿用创建该预览时的 RAW 解码、方向与镜像，不
       },
     },
     {
-      document: { createElement: () => ({ getContext: () => context }) },
+      document: { createElement: () => ({ getContext() { return { ...context, canvas: this } } }) },
       createImageBitmap: async () => ({ width: 6040, height: 4032, close: () => closed++ }),
     },
   )
@@ -302,7 +317,7 @@ test('原片裁脸沿用创建该预览时的 RAW 解码、方向与镜像，不
     ...blank(),
     rotation: 1,
     mirror: true,
-    develop: { ...developDefaults, fbdd: 2, recover: true },
+    develop: { ...developDefaults, luminance: 28 },
   }
   const photo = { id: 'portrait', width: 6040, height: 4032, raw: true, edit } as Photo
   const request = new AbortController()
@@ -316,8 +331,8 @@ test('原片裁脸沿用创建该预览时的 RAW 解码、方向与镜像，不
   assert.equal(first, file)
   await reload()
   assert.deepEqual(reads, [
-    ['portrait', 2, true, request.signal],
-    ['portrait', 2, true],
+    ['portrait', request.signal, false],
+    ['portrait'],
   ])
   await sourceFor(photo, 340)
   await sourceFor(photo, 0)
@@ -713,34 +728,21 @@ test('追加选区保留笔刷和手动保护，最多八层，强度缩放不�
   assert.equal(preset.semantic?.[0].opacity, 80)
   assert.equal(base.semantic?.layers.length, 7)
 })
-test('跨格式套用 RAW 专属预设不清空已有细节，混合配方仍写入可用设置', async () => {
+test('套用降噪配方不改动原预设，保留手调、显式重置和 AI 回退', async () => {
   const s = studio()
-  const profile = { kind: 'portrait', amount: 80 } as const
-  const source = { ...developDefaults, profile, recover: true as const }
+  const source = { ...developDefaults, colorNoise: 45, blotches: 30 }
   const old = { ...blank(), develop: { ...developDefaults, luminance: 54, blotches: 64, amount: 34 } }
-  for (const develop of [source, { ...developDefaults, fbdd: 1 }, { ...source, fbdd: 2 }]) {
-    const result = await s.apply(old, { develop }, false)
-    assert.equal(result.edit.develop, old.develop)
-    assert.equal(isManual(result.edit, 'develop'), true)
-    assert.equal(result.issues.size, 1)
-    assert.match([...result.issues][0], /非 RAW/)
-  }
-  const mixed = await s.apply(old, { develop: { ...source, colorNoise: 45, blotches: 30 } }, false)
-  assert.deepEqual(mixed.edit.develop, { ...developDefaults, colorNoise: 45, blotches: 30 })
+  const mixed = await s.apply(old, { develop: source }, false)
+  assert.deepEqual(mixed.edit.develop, source)
   assert.equal(mixed.issues.size, 0)
-  assert.deepEqual(source.profile, profile)
-  assert.equal(source.recover, true)
-  const synced = await s.apply(mixed.edit, { develop: source }, true)
-  assert.equal(synced.edit.develop, mixed.edit.develop)
-  assert.equal(synced.issues.size, 1)
   const manual = await s.apply(old, { develop: source }, true)
   assert.equal(manual.edit.develop, old.develop)
   assert.equal(manual.issues.size, 0)
-  // An explicit reset with no RAW-only fields still clears existing values.
+  // An explicit reset still clears existing values.
   const reset = await s.apply(old, { develop: developDefaults }, false)
   assert.deepEqual(reset.edit.develop, developDefaults)
   s.models.installed = () => false
-  const requested = { ...source, neural: 60, model: 'drunet' as const, colorNoise: 71 }
+  const requested = { ...developDefaults, neural: 60, model: 'drunet' as const, colorNoise: 71 }
   const fallback = await s.apply(old, { develop: requested }, false)
   assert.deepEqual(fallback.edit.develop, {
     ...developDefaults,
@@ -751,7 +753,7 @@ test('跨格式套用 RAW 专属预设不清空已有细节，混合配方仍写
   assert.equal(fallback.issues.size, 1)
   assert.match([...fallback.issues][0], /经典降噪/)
   assert.equal(requested.neural, 60)
-  assert.equal(requested.recover, true)
+  assert.equal(requested.model, 'drunet')
   assert.deepEqual(s.reads, [])
 })
 test('自动背景保护尊重暂停、零力度、手动液化偏好和未勾选保护的旧预设', async () => {
@@ -809,7 +811,7 @@ test('连续套用两款背景保护配方仍保留照片的手动液化例外',
   assert.deepEqual(s.reads, [])
 })
 
-test('同一张目标照片复用深度和蒙版，预设不覆盖冻结区，无效的 RAW 选项单独跳过', async () => {
+test('同一张目标照片复用深度和蒙版，预设不覆盖冻结区', async () => {
   const s = studio()
   const settings = lightingPreset('window', true)
   settings.lights[0].target = 'subject'
@@ -817,7 +819,7 @@ test('同一张目标照片复用深度和蒙版，预设不覆盖冻结区，�
     lighting: settings,
     guard: guardDefaults,
     lens: lensDefaults,
-    develop: { ...developDefaults, fbdd: 1, luminance: 52, colorNoise: 33 },
+    develop: { ...developDefaults, luminance: 52, colorNoise: 33 },
   }
   const freeze = raster(1)
   const original = { ...blank(), guard: { ...guardDefaults, matte: raster(1), freeze } }
@@ -829,10 +831,8 @@ test('同一张目标照片复用深度和蒙版，预设不覆盖冻结区，�
   assert.equal(result.edit.lighting?.depth, s.masks.depth)
   assert.equal(result.edit.lens?.matte, result.edit.guard?.matte)
   assert.equal(result.edit.lighting?.matte, result.edit.guard?.matte)
-  assert.equal(result.edit.develop?.fbdd, 0)
   assert.equal(result.edit.develop?.colorNoise, 33)
-  assert.equal(source.develop.fbdd, 1)
-  assert.equal(result.issues.size, 1)
+  assert.equal(result.issues.size, 0)
   const manual = markManualChanges(result.edit, {
     ...result.edit,
     lens: { ...result.edit.lens!, strength: 9 },

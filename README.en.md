@@ -10,7 +10,7 @@ A desktop photo editor for photographers who want natural-looking portraits, pre
 
 ## Features
 
-- **Photo editing:** RAW and common image formats, exposure, white balance, color mixing, RGB and luminance curves, LUTs, native RAW decoding, and high-precision 16-bit processing with PNG/TIFF export.
+- **Photo editing:** RAW, JPEG and PNG photos share an RGB16 workspace. Zooming loads detail automatically for the display. Tools include exposure, white balance, color mixing, RGB and luminance curves, LUTs, native RAW decoding and 16-bit PNG/TIFF export.
 - **Portrait retouching:** AI face and pose detection, skin retouching, face and body reshaping, and individual adjustments in group photos.
 - **Local adjustments:** masking, background replacement, clothing, lighting, depth of field, healing, and AI image generation. In AI Generation, use Import and Export to exchange local `.isflow` files. Previously downloaded workflows remain available offline.
 - **Batch workflow:** browse and select photos, save presets, synchronize edits across a shoot, and export in batches. The desktop app saves edits incrementally as you work.

@@ -10,6 +10,7 @@ import {
   type FinishSettings,
 } from '../../engine/finishing/settings.ts'
 import { autoLevels, levelHistogram, midpoint, moveLevel } from '../../engine/finishing/levels.ts'
+import { histogramSample } from '../../engine/render'
 import { levelValue } from '../../engine/finishing/tables.ts'
 import { Control, Reset, type Block } from './Controls'
 
@@ -21,13 +22,7 @@ const titles = { black: '输入黑场', gamma: '中间调', white: '输入白场
 const dots = { black: '#18191c', gamma: '#999b9e', white: '#f5f6fb' }
 
 function histogram(image: HTMLCanvasElement, k: Channel) {
-  const thumb = document.createElement('canvas')
-  const factor = Math.min(1, 460 / Math.max(image.width, image.height))
-  thumb.width = Math.max(1, Math.round(image.width * factor))
-  thumb.height = Math.max(1, Math.round(image.height * factor))
-  const ctx = thumb.getContext('2d', { willReadFrequently: true })!
-  ctx.drawImage(image, 0, 0, thumb.width, thumb.height)
-  const bins = levelHistogram(ctx.getImageData(0, 0, thumb.width, thumb.height), k)
+  const bins = levelHistogram(histogramSample(image, 460, undefined, true), k)
   const peak = Math.max(1, ...bins)
   let path = 'M0,74'
   for (let i = 0; i < 256; i++) {

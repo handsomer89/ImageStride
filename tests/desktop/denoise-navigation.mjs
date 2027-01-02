@@ -32,7 +32,7 @@ await session(ctx, async ({ app, page, choose, openDevelop, numeric, btn, digest
   const ready = async name => {
     await expect(viewer.locator('.isv-meta')).toContainText(name, wait)
     await expect(indicator).toBeHidden(wait)
-    if (name.endsWith('.dng')) await expect(status).toHaveAttribute('aria-busy', 'false', wait)
+    await expect(status).toHaveAttribute('aria-busy', 'false', wait)
   }
   const load = async names => {
     await choose(names.map(name => join(ctx.work, name)))
@@ -63,6 +63,7 @@ await session(ctx, async ({ app, page, choose, openDevelop, numeric, btn, digest
     await denoise(names[0])
     await numeric('阴影', -39)
     await numeric('对比度', 3)
+    await ready(names[0])
     const first = await digest()
     await select(1)
     await denoise(names[1])
@@ -71,6 +72,7 @@ await session(ctx, async ({ app, page, choose, openDevelop, numeric, btn, digest
     await select(0)
     assert.equal(await digest(), first)
     await numeric('对比度', 4)
+    await ready(names[0])
     const changed = await digest()
     assert.notEqual(changed, first)
     await select(1)

@@ -140,6 +140,12 @@ async function verifyGroup() {
   await page.keyboard.press('Control+o')
   await expect(page.locator('.isv-meta')).toContainText('two-faces.png')
   await expect(status()).toHaveAccessibleDescription(/^2 张脸/)
+  // An idle fit calibration can legitimately change the canvas dimensions.
+  // Test the same physical pixels after each completed edit.
+  await button('100%').click()
+  const ready = () => expect(page.locator('.isv-precision')).toHaveAttribute('aria-busy', 'false')
+  await ready()
+  await expect(target()).toHaveJSProperty('width', 1280)
   const halves = () =>
     target().evaluate((canvas) =>
       [0, 640].map((x) =>
@@ -155,10 +161,12 @@ async function verifyGroup() {
   await button('面部重塑').click()
   await change('眼睛大小', 72)
   await change('瘦脸', 50)
+  await ready()
   const edited = await halves()
   assert.notEqual(edited[0], original[0])
   assert.equal(edited[1], original[1], '单人精修不得改变另一个人的像素')
   await button('重置此人').click()
+  await ready()
   assert.deepEqual(await halves(), original)
   report.twoFaces = true
 }
@@ -176,7 +184,23 @@ try {
   if (/NVIDIA/.test(report.device)) assert.match(report.engine, /GPU/)
   await capture('portrait')
   await change('祛斑', 85)
-  assert.notEqual(await digest(), before)
+  await expect(status()).toContainText('定位已保存')
+  const spotsOnly = await digest()
+  assert.notEqual(spotsOnly, before)
+  // A fast drag back to zero must retire the in-flight correction.
+  const spots = page.getByRole('slider', { name: '祛斑', exact: true })
+  await spots.scrollIntoViewIfNeeded()
+  const box = await spots.boundingBox()
+  assert.ok(box)
+  await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 1, box.y + box.height / 2, { steps: 4 })
+  await page.mouse.up()
+  await expect(spots).toHaveValue('0')
+  await expect.poll(() => digest()).toBe(before)
+  await page.keyboard.press('Control+z')
+  await expect(spots).toHaveValue('85')
+  await expect.poll(() => digest()).toBe(spotsOnly)
   await change('祛痘', 60)
   await change('质感保留', 35)
   await change('淡化黑眼圈', 30)

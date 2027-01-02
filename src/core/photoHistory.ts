@@ -2,13 +2,27 @@ import { sameEdit } from './equality.ts'
 import { splitPhotoName } from './copyNames.ts'
 import type { Library, Photo, Project } from './model'
 
-export type PhotoChange = {
-  title: string
-  before: Photo[]
-  after: Photo[]
-  // A copy creation records only the new rows, their neighbours and selection.
-  // Imports added later must survive undo, redo and jumps across this step.
-  copies?: { sources: string[]; selection: string[] }
+type PhotoChange = { title: string; before: Photo[]; after: Photo[] }
+type Step = { title: string; photo: Photo }
+export type Histories = Map<string, { steps: Step[]; position: number }>
+
+// An untouched photo needs no stored history. Steps refer to immutable versions,
+// so a batch does not pin the rest of the project in each photo's history.
+export function historyFor(histories: Histories, photo?: Photo) {
+  return (photo && histories.get(photo.id)) ?? {
+    steps: photo ? [{ title: '起始状态', photo }] : [],
+    position: 0,
+  }
+}
+
+export function recordChange(histories: Histories, { title, before, after }: PhotoChange) {
+  after.forEach((photo, i) => {
+    const { steps, position } = historyFor(histories, before[i])
+    // Keep sixty undoable steps plus the oldest reachable state.
+    const next = steps.slice(Math.max(0, position - 59), position + 1)
+    next.push({ title, photo })
+    histories.set(photo.id, { steps: next, position: next.length - 1 })
+  })
 }
 
 // An asynchronous edit was calculated for a specific photo version. Metadata
@@ -21,7 +35,7 @@ function sameVersion(previous: Photo | undefined, current: Photo) {
     previous.height === current.height &&
     previous.sample === current.sample &&
     previous.raw === current.raw &&
-    previous.transparent === current.transparent &&
+    previous.precisionSource === current.precisionSource &&
     sameEdit(previous.edit, current.edit)
   )
 }
@@ -50,16 +64,15 @@ export function prepareChange(source: Project, library: Library, title: string, 
   if (after.length) return { photos, action: { title, before, after } }
 }
 
-// Export is not an undoable edit. Also remember the exact version in the undo
-// stack so redoing an edit or restoring a virtual copy brings its status back.
-export function rememberExports(actions: PhotoChange[], completed: Photo[]) {
-  const saved = new Map(completed.map((p) => [p.id, p]))
-  const mark = (p: Photo) => (!p.exported && sameVersion(saved.get(p.id), p) ? { ...p, exported: true } : p)
-  return actions.map((action) => ({
-    ...action,
-    before: action.before.map(mark),
-    after: action.after.map(mark),
-  }))
+// An export may complete while its version is on either side of the cursor.
+export function rememberExports(histories: Histories, completed: Photo[]) {
+  for (const saved of completed) {
+    const history = histories.get(saved.id)
+    if (!history) continue
+    const steps = history.steps.map(step => !step.photo.exported && sameVersion(saved, step.photo)
+      ? { ...step, photo: { ...step.photo, exported: true } } : step)
+    histories.set(saved.id, { ...history, steps })
+  }
 }
 
 export function withCopies(photos: Photo[], sources: string[], copies: Photo[]) {
@@ -79,33 +92,19 @@ export function prepareCopies(source: Project, library: Library, sources: string
   return withCopies(live.photos, sources, copies)
 }
 
-export function replay(photos: Photo[], actions: PhotoChange[], from: number, to: number) {
-  let rows = photos
-  let selection: string[] | undefined
-  const direction = to < from ? -1 : 1
-  for (let i = from; i !== to; i += direction) {
-    const action = actions[direction < 0 ? i - 1 : i]
-    if (!action) throw Error('历史位置无效')
-    if (action.copies) {
-      const ids = action.after.map((q) => q.id)
-      if (direction < 0) {
-        const removed = new Set(ids)
-        rows = rows.filter((p) => !removed.has(p.id))
-        selection = action.copies.selection
-      } else {
-        rows = withCopies(rows, action.copies.sources, action.after)
-        selection = ids
-      }
-    } else {
-      const updates = new Map((direction < 0 ? action.before : action.after).map((q) => [q.id, q]))
-      rows = rows.map((p) => {
-        const q = updates.get(p.id)
-        if (!q) return p
-        return q.exported !== p.exported && sameVersion(q, p) ? { ...q, exported: p.exported } : q
-      })
-    }
-  }
-  return { photos: rows, selection }
+export function jumpTo(histories: Histories, project: Project, position: number) {
+  const { current, photos } = project
+  const history = histories.get(current)
+  const target = history?.steps[position]?.photo
+  if (!history || !target || position === history.position) return
+  const index = photos.findIndex(p => p.id === current)
+  if (index < 0) return
+  // Deferred camera metadata belongs to the source, independent of the edit.
+  const { camera } = photos[index]
+  const rows = photos.slice()
+  rows[index] = camera === target.camera ? target : { ...target, camera }
+  histories.set(current, { ...history, position })
+  return rows
 }
 export function cloneName(name: string, existing: Set<string>) {
   const { stem, extension: ext } = splitPhotoName(name)

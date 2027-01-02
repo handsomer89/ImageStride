@@ -6,7 +6,7 @@ const { constants } = require('node:fs')
 const { nativeVersion, wasmVersion, pngVariant } = require('./variant.cjs')
 const { availableParallelism, freemem, totalmem } = require('node:os')
 const { dirname, join } = require('node:path')
-const { cameraSummary } = require('./camera.cjs')
+const { cameraSummary, cameraScale } = require('./camera.cjs')
 
 const { maxLinearBytes } = require('./linear-limit.mjs')
 const { rawTarget } = require('./target.cjs')
@@ -23,16 +23,16 @@ function nativePath(compare = false) {
 
 // A cache lookup must not launch the helper. The worker independently
 // reports which decoder actually succeeded, including runtime failures.
-async function expectedRawVariant(fbdd, recover) {
+async function expectedRawVariant() {
   const file = nativePath()
   if (file) {
     try {
       await access(file, constants.X_OK)
       for (const lib of target.libraries) await access(join(dirname(file), lib))
-      return pngVariant('libraw-native', nativeVersion, fbdd, recover)
+      return pngVariant('libraw-native', nativeVersion)
     } catch {}
   }
-  return pngVariant('libraw-wasm', wasmVersion, fbdd, recover, true)
+  return pngVariant('libraw-wasm', wasmVersion, true)
 }
 
 function threadCount(thumbnail, cpus = availableParallelism(), free = freemem(), ram = totalmem()) {
@@ -45,9 +45,9 @@ function invalid() {
   return Error('RAW 输出像素格式不支持')
 }
 
-// ISR1, fixed-size little-endian header. Treat even a successful exit as
+// ISR2, fixed-size little-endian header. Treat even a successful exit as
 // untrusted until the dimensions, variant and *exact* byte count agree.
-function parseHeader(h, { mode, fbdd, recover, threads, compare }) {
+function parseHeader(h, { mode, threads, compare }) {
   const width = h.readUInt32LE(16)
   const height = h.readUInt32LE(20)
   const colors = h.readUInt32LE(24)
@@ -55,17 +55,17 @@ function parseHeader(h, { mode, fbdd, recover, threads, compare }) {
   const stride = h.readUInt32LE(32)
   const bytes = h.readUInt32LE(36)
   const version = compare ? wasmVersion : nativeVersion
-  if (h.toString('latin1', 0, 4) !== 'ISR1' || h[4] !== mode.charCodeAt(0) ||
-      h[5] !== fbdd || h[6] !== Number(recover) || h[7] > 1 ||
+  if (h.toString('latin1', 0, 4) !== 'ISR2' || h[4] !== mode.charCodeAt(0) ||
+      h[5] || h[6] || h[7] ||
       h.readUInt32LE(8) !== (compare ? 0x1601 : 0x1603) || h.readUInt32LE(12) !== threads ||
       !width || !height || width > 65535 || height > 65535 ||
       width * height > (mode === 't' ? 16_000_000 : 160_000_000) ||
-      (colors !== 3 && (mode !== 'p' || colors !== 1)) || bits !== (mode === 'l' || recover ? 16 : 8) ||
+      (colors !== 3 && (mode !== 'p' || colors !== 1)) || bits !== 16 ||
       (mode === 'l' && bytes > maxLinearBytes) || stride !== width * colors * (bits / 8) || bytes !== stride * height) throw invalid()
 
   const camera = cameraSummary({
     getIParams: () => ({
-      make: h.toString('utf8', 64, 128), model: h.toString('utf8', 128, 192),
+      make: h.toString('utf8', 72, 136), model: h.toString('utf8', 136, 200),
     }),
     getImgOther: () => ({
       iso_speed: h.readFloatLE(40), focal_len: h.readFloatLE(44),
@@ -74,7 +74,8 @@ function parseHeader(h, { mode, fbdd, recover, threads, compare }) {
   })
   return {
     width, height, colors, bits, stride, version,
-    camera: { ...camera, bayer: Boolean(h[7]) },
+    camera,
+    scale: cameraScale(h.readFloatLE(56), h.readFloatLE(60), h.readFloatLE(64), h.readFloatLE(68)),
     data: Buffer.allocUnsafeSlow(bytes),
   }
 }
@@ -82,7 +83,7 @@ function parseHeader(h, { mode, fbdd, recover, threads, compare }) {
 // No concatenation of a frame's worth of chunks. The independent backing
 // store is transferable to the consumer without a second full-frame copy.
 function frameReader(request) {
-  const header = Buffer.alloc(192)
+  const header = Buffer.alloc(200)
   let received = 0
   let frame
   return {
@@ -105,7 +106,7 @@ function frameReader(request) {
   }
 }
 
-async function nativeBitmap({ file, thumbnail, linear, fbdd, recover, compare = false }, signal) {
+async function nativeBitmap({ file, thumbnail, linear, compare = false }, signal) {
   const executable = nativePath(compare)
   if (!executable) throw invalid()
   // Avoid a loader error dialog or resolving an unrelated OpenMP DLL if
@@ -113,12 +114,12 @@ async function nativeBitmap({ file, thumbnail, linear, fbdd, recover, compare = 
   for (const lib of target.libraries) await access(join(dirname(executable), lib))
   const mode = thumbnail ? 't' : linear ? 'l' : 'p'
   const threads = threadCount(thumbnail)
-  const reader = frameReader({ mode, fbdd, recover, threads, compare })
+  const reader = frameReader({ mode, threads, compare })
   const input = await open(file, 'r')
   try {
     signal.throwIfAborted()
     return await new Promise((resolve, reject) => {
-      const child = spawn(executable, [mode, String(fbdd), String(+recover), String(threads)], {
+      const child = spawn(executable, [mode, String(threads)], {
         stdio: [input.fd, 'pipe', 'ignore'],
         cwd: dirname(executable),
         windowsHide: true,
@@ -168,11 +169,11 @@ async function nativeBitmap({ file, thumbnail, linear, fbdd, recover, compare = 
   }
 }
 
-function linearFrame({ width, height, stride, version, data }, { fbdd, recover }, decoder = 'libraw-native') {
+function linearFrame({ width, height, stride, version, data, scale }, decoder = 'libraw-native') {
   return {
     width, height, stride, format: 'rgb16', channels: 3, byteOrder: 'le',
     colorSpace: 'linear-srgb', transfer: 'linear', blackLevel: 0, whiteLevel: 65535,
-    orientation: 1, data: data.buffer, variant: { decoder, version, fbdd, recover },
+    orientation: 1, scale, data: data.buffer, variant: { decoder, version },
   }
 }
 

@@ -2,6 +2,7 @@ import { tr } from '../../i18n/index'
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -83,7 +84,7 @@ type Props = FilmActionsProps & {
   onCommitMarks?: (ids: string[], changes: Mark, title: string) => number
   shortcuts?: { current: ((event: KeyboardEvent) => boolean) | null }
   projectId?: string
-  resetFilter?: number
+  reveal?: { all: boolean }
   mode: Mode
   onMode: (mode: Mode) => void
   onAll: (ids: string[]) => void
@@ -191,7 +192,7 @@ export default function Filmstrip({
   onCommitMarks,
   shortcuts,
   projectId,
-  resetFilter,
+  reveal,
   mode,
   onMode,
   gallery,
@@ -214,15 +215,7 @@ export default function Filmstrip({
   const projectKey = projectId && 'ImageStride.FilmView.v1.' + projectId
   const [view, setView] = useState(() => parseView(projectKey ? preference(projectKey) : null))
   const { filter, sort } = view
-  // Smart culling sets its own selection. Reveal those picks without
-  // replacing them, retaining the project's current ordering. A different
-  // project mounts with its own filter and ignores a previous cull token.
-  const lastReset = useRef(resetFilter)
-  useLayoutEffect(() => {
-    if (resetFilter && resetFilter !== lastReset.current)
-      setView((v) => (v.filter === defaults.filter ? v : { ...v, filter: defaults.filter }))
-    lastReset.current = resetFilter
-  }, [resetFilter])
+  const lastReveal = useRef(reveal)
   const [advance, toggleAdvance] = useState(() => preference(autoKey) === '1')
   const [badges, setBadges] = useState(() => readBadges(preference(badgeKey)))
   const [bulk, setBulk] = useState(false)
@@ -268,14 +261,20 @@ export default function Filmstrip({
   const menuPhoto = popup?.kind === 'photo' ? items.find((p) => p.id === popup.id) : undefined
   const contextBatch = menuPhoto ? selectedCopies(items, marked, menuPhoto.id) : []
   const inspected = info?.context ? items.find((p) => p.id === info.context) : current
-  // Filters and favourites can hide the current photo or part of a selection.
-  // Keep an open preset shelf scoped to visible photos, even when there are none.
+  // Evaluate the new rows before the preset shelf can replace a hidden selection.
+  // Culling reveals all picks. History keeps the filter if its target still fits.
   useLayoutEffect(() => {
+    const requested = reveal && reveal !== lastReveal.current
+    lastReveal.current = reveal
+    if (requested && filter !== defaults.filter && (reveal.all || !inView)) {
+      setView(v => ({ ...v, filter: defaults.filter }))
+      return
+    }
     if (!onPresetScopeEmpty) return
     onPresetScopeEmpty(!items.length)
     if (!items.length || (inView && count === selected.length)) return
     onAll(count ? picked.map((p) => p.id) : [items[0].id])
-  }, [onPresetScopeEmpty, scope, items.length])
+  }, [reveal, onPresetScopeEmpty, scope, items.length])
   const allTitle = all ? '取消全选' : '全选当前显示的照片'
   const toggleAll = () => onAll(all ? [] : items.map((p) => p.id))
 
@@ -326,7 +325,7 @@ export default function Filmstrip({
     const changed = onCommitMarks?.(plan.ids, plan.changes, plan.title)
     if (!onCommitMarks) onMark(id, plan.changes)
     if (plan.ids.length > 1) {
-      notify(changed ? tr('已标记 {0} 张 · Ctrl+Z 撤销', changed) : '所选照片已是此标记')
+      notify(changed ? tr('已标记 {0} 张，可逐张撤销', changed) : '所选照片已是此标记')
     } else if (selected.length === 1 && advance !== shift) {
       if (plan.next) onSelect(plan.next, false, false)
       else notify('已到最后一张')
@@ -414,22 +413,24 @@ export default function Filmstrip({
 
   useLayoutEffect(() => {
     if (!folded) windowed.reveal(position)
-  }, [current.id, gallery, folded, side, size, filter, sort, position])
+  }, [current.id, gallery, folded, side, size, filter, sort, position, reveal])
 
+  // One reflow handler for dock and rail. The selected item may already
+  // be outside the mounted rows, so anchor by position, never by DOM lookup.
+  const measure = useEffectEvent(() => {
+    const width = root.current?.clientWidth
+    if (!width) return
+    setTight(width < 640)
+    windowed.reveal(position)
+  })
   useLayoutEffect(() => {
     setPopup(null)
     const host = root.current
     if (!host || folded) return
-    // Moving/resizing a dock can change the number of columns without a
-    // window resize or a new selection. Reveal the same photo after reflow.
-    const measure = () => {
-      if (!host.clientWidth) return
-      setTight(host.clientWidth < 640)
-      windowed.active.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(host)
+    if (rail.current) observer.observe(rail.current)
     return () => observer.disconnect()
   }, [gallery, folded, side])
 

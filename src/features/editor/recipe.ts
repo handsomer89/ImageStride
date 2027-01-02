@@ -25,7 +25,6 @@ import {
 } from '../../engine/portrait/learned'
 import { supportsDetail } from '../../engine/masks/detail'
 import { hasLighting, lightingConfig } from '../../engine/lighting/settings'
-import { decodeVariant, developForPhoto } from '../../engine/develop/settings'
 import { garmentConfig, garmentMask, hasGarment, type GarmentEdit } from '../../engine/garment/settings'
 import { hasGarmentArea } from '../../engine/garment/selection'
 import type { MatteQuality } from '../../engine/masks/background'
@@ -114,11 +113,10 @@ export async function prepareEffects(
   // brush geometry always stay in the full, oriented source coordinate space.
   const edit = { ...applyCropRatio(photo, base, params.cropRatio, protect, issues) }
   if (params.finish && (!protect || !isManual(base, 'finish'))) syncGroup(edit, 'finish', params.finish)
-  let canvas = original
   let decoded: Promise<HTMLCanvasElement> | undefined
   async function image() {
     signal?.throwIfAborted()
-    if (canvas) return canvas
+    if (original) return original
     const edge = analysisEdge(params, desktop?.compact)
     const source = await (decoded ??= loadSource
       ? loadSource(edit, edge)
@@ -153,11 +151,8 @@ export async function prepareEffects(
     const map = existingMap()
     return !edit.semantic && map ? { ...edit, semantic: { map, layers: [] } } : edit
   }
-  const develop =
-    params.develop && (!protect || !isManual(edit, 'develop'))
-      ? developForPhoto(params.develop, photo, issues)
-      : undefined
-  if (develop) {
+  if (params.develop && (!protect || !isManual(edit, 'develop'))) {
+    const develop = { ...params.develop }
     if (develop.neural) {
       const ready = installed(develop.model ?? 'denoise')
       if (!ready || !networkCapable(photo.width, photo.height)) {
@@ -172,7 +167,6 @@ export async function prepareEffects(
         issues.add(ready ? '超出 AI 降噪尺寸，已用经典降噪' : '未安装所选 AI 降噪模型，已用经典降噪')
       }
     }
-    if (decodeVariant(base.develop) !== decodeVariant(develop)) canvas = null
     syncGroup(edit, 'develop', develop)
   }
   if (params.lut && (!protect || !isManual(edit, 'lut'))) syncGroup(edit, 'lut', params.lut)

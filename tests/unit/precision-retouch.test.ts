@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { blank, type Edit } from '../../src/core/model.ts'
-import { developDefaults } from '../../src/engine/develop/settings.ts'
 import { applyGarment } from '../../src/engine/garment/index.ts'
 import { processImage } from '../../src/engine/imaging.ts'
 import { pack } from '../../src/engine/masks/raster.ts'
@@ -9,8 +8,8 @@ import { applySemantic, defaultRegion } from '../../src/engine/masks/semantic.ts
 import { retouchSkin } from '../../src/engine/portrait/repair.ts'
 import { valuesFor } from '../../src/engine/portrait/settings.ts'
 import type { PortraitEdit, PortraitPatch } from '../../src/engine/portrait/types.ts'
-import { renderCpu, unsupportedEdit } from '../../src/engine/precision/cpu.ts'
-import { makeProxy, readProxy } from '../../src/engine/precision/proxy.ts'
+import { prepareSkin, renderCpu, unsupportedEdit, type SkinCache } from '../../src/engine/precision/cpu.ts'
+import { makeProxy } from '../../src/engine/precision/proxy.ts'
 import { fabric16, needsFabric, needsSkin, skin16 } from '../../src/engine/precision/retouch.ts'
 import { code, level } from '../../src/engine/precision/retouchSurface.ts'
 import type { Rgb16 } from '../../src/engine/precision/surface.ts'
@@ -60,7 +59,12 @@ function regions(...ids: number[]) {
 }
 
 test('fractional display coordinates preserve every RGB16 code and zero/disabled edits', () => {
-  for (let i = 0; i < 65536; i++) assert.equal(code(level(i)), i)
+  for (let i = 0; i < 65536; i++) {
+    assert.equal(level(i), Math.fround(i / 257))
+    assert.equal(code(level(i)), i)
+    const mid = Math.fround((i + .5) / 257)
+    assert.equal(code(mid), Math.min(65535, Math.round(mid * 257)))
+  }
   assert.equal(code(-3), 0)
   assert.equal(code(263), 65535)
   assert.equal(needsSkin({ ...blank(), portrait: portrait({ textureKeep: 80, slimFace: 45 }) }), false)
@@ -130,6 +134,33 @@ test('overlapping faces are processed as one crop with original per-person corre
   skin16(image, { ...blank(), portrait: p })
   for (let i = 0, j = 0; i < image.data.length; i += 3, j += 4)
     for (let c = 0; c < 3; c++) assert.equal(image.data[i + c], code(whole.data[j + c]))
+})
+
+test('同一修饰底图可重新调色，RAW 的前置白平衡和硬曝光必须重算', () => {
+  for (const protect of [false, true]) {
+    const source = { ...frame(301, 263), scale: protect ? 1.625 : 1, transfer: protect ? undefined : 'srgb' as const }
+    const cache: SkinCache = {}
+    const edit = { ...blank(), portrait: portrait({ acne: 72, spots: 46, rosy: 22 }), rotation: 1, mirror: true }
+    const plate = () => {
+      const cooked = prepareSkin(source, edit, cache)
+      assert.equal(needsSkin(cooked.edit), false)
+      assert.deepEqual(renderCpu(cooked.input, cooked.edit, 0), renderCpu(source, edit, 0))
+      return cooked.input
+    }
+    const first = plate()
+    Object.assign(edit.values, { saturation: 30, contrast: 10, exposure: .4 })
+    assert.equal(plate(), first)
+    edit.values.temp = 12
+    const warmed = plate()
+    assert.equal(warmed === first, !protect)
+    edit.softExposure = false
+    const hard = plate()
+    assert.equal(hard === warmed, !protect)
+    edit.portrait = portrait({ acne: 95, rosy: 70 })
+    const changed = plate()
+    assert.notEqual(changed, hard)
+    assert.notEqual(prepareSkin({ ...source }, edit, cache).input, changed)
+  }
 })
 
 test('classic spot correction uses high-precision surrounding skin, leaving unrelated samples intact', () => {
@@ -249,7 +280,7 @@ test('portrait + per-layer texture + garment + liquify replays in order across F
   }
   assert.equal(unsupportedEdit(edit), undefined)
   const full = renderCpu(source, edit, 0, 27)
-  const proxy = renderCpu(readProxy(makeProxy(source, 512)), edit, 0, 1)
+  const proxy = renderCpu(makeProxy(source, 512), edit, 0, 1)
   assert.deepEqual(proxy, full)
   assert.equal(full.width, source.height)
   const crop = { x: 16 / 256, y: 45 / 352, w: 196 / 256, h: 189 / 352 }
@@ -267,13 +298,12 @@ test('portrait + per-layer texture + garment + liquify replays in order across F
   assert.deepEqual(source.data, initial)
 })
 
-test('protected RAW does not apply profile, hard/soft exposure or white balance twice around face edits', () => {
-  const source = { ...frame(), scale: 2 as const, protect: true }
+test('RAW does not apply camera scale, hard/soft exposure or white balance twice around face edits', () => {
+  const source = { ...frame(), scale: 2.1796875 }
   for (let i = 0; i < source.data.length; i++) source.data[i] = Math.round(source.data[i] / 3)
   for (const softExposure of [false, true]) {
     const edit: Edit = {
       ...blank(), softExposure, values: { ...blank().values, exposure: -0.32, temp: 19, tint: -5 },
-      develop: { ...developDefaults, profile: { kind: 'portrait', amount: 45 } },
     }
     const plain = renderCpu(source, edit, 0)
     const skin = renderCpu(source, { ...edit, portrait: portrait({ rosy: 33, skinBalance: 45 }) }, 0)

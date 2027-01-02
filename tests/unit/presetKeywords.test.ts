@@ -41,10 +41,10 @@ test('建议词结合名称、分类和实际效果，不从已有标签、重�
   const preset = {
     name: '练习 · 海边合照 (2)',
     values: { temp: 6, smooth: 25 },
-    develop: { ...developDefaults, fbdd: 1 },
+    develop: { ...developDefaults, luminance: 30 },
   }
   const suggested = suggestKeywords(preset, '户外')
-  for (const word of ['海边合照', '合照', '户外', '磨皮', '人像', '暖调', 'RAW', '降噪'])
+  for (const word of ['海边合照', '合照', '户外', '磨皮', '人像', '暖调', '降噪'])
     assert.ok(suggested.includes(word), word)
   assert.deepEqual(suggested, suggestKeywords({ ...preset, keywords: ['自定义'] }, '户外'))
   assert.deepEqual(suggested, normalizeKeywords(suggested))

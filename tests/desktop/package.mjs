@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtemp, open, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, normalize } from 'node:path'
+import { join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { extractFile, listPackage } from '@electron/asar'
 import { manifest } from '../../desktop/models/manifest.cjs'
@@ -16,7 +16,7 @@ import { makeDng } from '../fixtures/dng.mjs'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 assert.match(version, /^\d+\.\d+\.\d+$/)
-const dir = join(root, 'release', version, 'win-unpacked')
+const dir = process.argv[2] ? resolve(process.argv[2]) : join(root, 'release', version, 'win-unpacked')
 const resources = join(dir, 'resources')
 const asar = join(resources, 'app.asar')
 const files = listPackage(asar).map((f) => f.replaceAll('\\', '/').replace(/^\//, ''))
@@ -100,25 +100,27 @@ try {
   await writeFile(sample, makeDng(6))
   const source = await open(sample, 'r')
   try {
-    const output = execFileSync(join(rawDir, 'imagestride-raw.exe'), ['p', '0', '0', '4'], {
+    const output = execFileSync(join(rawDir, 'imagestride-raw.exe'), ['p', '4'], {
       stdio: [source.fd, 'pipe', 'pipe'],
       windowsHide: true,
       timeout: 10000,
     })
-    assert.equal(output.toString('ascii', 0, 5), 'ISR1p')
+    assert.equal(output.toString('ascii', 0, 5), 'ISR2p')
     assert.equal(output.readUInt32LE(8), 0x1603)
     assert.equal(output.readUInt32LE(12), 4)
     assert.equal(output.readUInt32LE(16), 80)
     assert.equal(output.readUInt32LE(20), 120)
     assert.equal(output.readUInt32LE(24), 3)
-    assert.equal(output.readUInt32LE(28), 8)
-    assert.equal(output.length, 192 + 80 * 120 * 3)
+    assert.equal(output.readUInt32LE(28), 16)
+    assert.equal(output.length, 200 + 80 * 120 * 6)
   } finally {
     await source.close()
   }
 } finally {
   await rm(rawTest, { recursive: true, force: true })
 }
+await checkLicenses('sharp', 'node_modules/sharp', ['LICENSE'])
+await checkLicenses('sharp/sharp-win32-x64', 'node_modules/@img/sharp-win32-x64', ['LICENSE', 'README.md', 'versions.json'])
 await checkLicenses('pico', 'third_party/pico', ['NOTICE', 'LICENSE'])
 await checkLicenses('mediapipe', 'node_modules/@mediapipe/tasks-vision', ['NOTICE', 'LICENSE'])
 await checkLicenses('mediapipe-models', 'third_party/mediapipe', ['NOTICE.md', 'LICENSE'])

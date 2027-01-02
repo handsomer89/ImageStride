@@ -95,7 +95,6 @@ test('micro controls and edge mask operate independently, explicit defaults and 
   }
   const settings = {
     ...developDefaults,
-    fbdd: 1,
     model: 'drunet' as const,
     neural: 60,
     amount: 150,
@@ -110,7 +109,6 @@ test('micro controls and edge mask operate independently, explicit defaults and 
   for (const bad of [
     { radius: 2.42 },
     { model: 'a' },
-    { fbdd: -1 },
     { neural: NaN },
     { clarity: -101 },
     { amount: 151 },

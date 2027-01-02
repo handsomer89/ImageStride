@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Edit, Photo } from '../core/model'
-import { decodeVariant, denoiseKey } from '../engine/develop/settings'
-import { noiseMode, reportBlocked, reportPrecision } from '../engine/precision/diagnostics'
+import { denoiseKey } from '../engine/develop/settings'
+import { backendLabel, noiseMode, reportBlocked, reportPrecision } from '../engine/precision/diagnostics'
 import { bindExportHistory, sourceKey } from '../engine/precision/input'
-import { usesByteAssets, observePrecision, precisionEnabled, precisionFallbackReason, precisionRoute } from '../engine/precision/policy'
+import { usesByteAssets, precisionFallbackReason, precisionPhoto } from '../engine/precision/policy'
 import { PrecisionWorkspace, WorkspaceHistory, type Preview } from '../engine/precision/workspace'
 import { monitor } from './previewMonitor'
-import { rawFitDemand } from '../engine/displayDemand'
 import { preferredAdapter } from '../platform/models'
 import { denoiseFailure } from '../platform/inferenceError'
 import { tr } from '../i18n/index'
@@ -14,13 +13,10 @@ import { tr } from '../i18n/index'
 export function usePrecisionPhoto(
   current: Photo | undefined, edit: Edit, draft: boolean, hardware: boolean,
   reload: number, visible: boolean, comparison: boolean, missingModel: boolean, project?: string, displayEdge?: { current: number },
-  stage?: { current: HTMLElement | null },
 ) {
-  const enabled = useSyncExternalStore(observePrecision, precisionEnabled)
   const [recent] = useState(() => new WorkspaceHistory())
   const photo = current && { ...current, edit }
-  const route = photo && precisionRoute(photo)
-  const source = visible && photo && route === 'auto' ? sourceKey(photo) : ''
+  const source = visible && photo && precisionPhoto(photo) ? sourceKey(photo) : ''
   const key = source && JSON.stringify([source, reload, project])
   const [failed, setFailed] = useState<{ key: string; reason: string }>()
   const failure = failed?.key === key ? failed.reason : undefined
@@ -36,17 +32,10 @@ export function usePrecisionPhoto(
     ? noiseError.message : undefined
   useEffect(() => setNoiseError(undefined), [key, pass, missingModel])
   const session = useRef<PrecisionWorkspace | null>(null)
-  const onFit = useCallback((edge: number, controller: AbortController) => {
-    session.current?.fit(edge, controller)
-  }, [key])
   const [result, setResult] = useState<{ key: string; frame: Preview }>()
   const frame = active && result?.key === key && result.frame.edit.rotation === edit.rotation &&
     result.frame.edit.mirror === edit.mirror ? result.frame : undefined
   const [opening, setOpening] = useState<{ key: string; reading: boolean }>()
-  // Hold the neutral display only, not a second sensor frame, across a
-  // highlight/FBDD switch. A different photo or orientation cannot use it.
-  const neutral = useRef<{ id: string; canvas: HTMLCanvasElement } | undefined>(undefined)
-  const orientation = JSON.stringify([photo?.id, edit.rotation, edit.mirror, reload])
   useLayoutEffect(() => recent.select(active ? source : undefined), [recent, source, active])
   useEffect(() => {
     setFailed(undefined)
@@ -60,7 +49,7 @@ export function usePrecisionPhoto(
   useEffect(() => {
     const unbind = bindExportHistory(recent)
     return () => { unbind(); recent.clear() }
-  }, [recent, project, reload, enabled])
+  }, [recent, project, reload])
   useEffect(() => monitor?.((memory, working, background) => {
     recent.pressure(working, background, memory)
     session.current?.pressure(memory, working, background)
@@ -72,12 +61,10 @@ export function usePrecisionPhoto(
     const timer = window.setTimeout(() => {
       session.current?.dispose()
       session.current = null
-      neutral.current = undefined
       setResult(undefined)
     }, 8000)
     return () => window.clearTimeout(timer)
   }, [active, key])
-  useEffect(() => { neutral.current = undefined }, [orientation, visible, route])
   useEffect(() => {
     if (!photo || !active) {
       session.current?.suspend()
@@ -103,10 +90,8 @@ export function usePrecisionPhoto(
     }
     try {
       if (!session.current) {
-        const pane = photo.raw && stage?.current
-        const demand = pane ? rawFitDemand(photo, pane.clientWidth, pane.clientHeight, window.devicePixelRatio || 1) : 0
         session.current = new PrecisionWorkspace(photo, recent, (frame) => setResult({ key, frame }), fail,
-          () => setOpening({ key, reading: true }), demand)
+          () => setOpening({ key, reading: true }))
       }
       session.current.render(edit, draft, hardware, adapter, displayEdge?.current)
     } catch (error) {
@@ -121,10 +106,6 @@ export function usePrecisionPhoto(
     const timer = window.setTimeout(() => setOpening({ key, reading: false }), 180)
     return () => window.clearTimeout(timer)
   }, [key, restoring])
-  const original = frame?.original
-  useEffect(() => {
-    if (original && !decodeVariant(edit.develop)) neutral.current = { id: orientation, canvas: original }
-  }, [original, orientation])
   const backend = frame?.backend.kind === 'webgpu' ? 'WebGPU' : 'CPU'
   // Pointer movement and render completions are not diagnostic events.
   // Emit only when the source, processing path or noise mode changes.
@@ -147,22 +128,20 @@ export function usePrecisionPhoto(
     : blocked?.startsWith('AI 降噪支持长边') ? tr('超出 AI 降噪尺寸')
     : blocked?.startsWith('超出 RGB16') ? tr('超出高精度尺寸')
     : blocked === '无法读取或处理高精度原片' ? tr('原片处理失败') : tr(blocked)
-  const status = route === 'off' ? tr('普通处理 · 已关闭自动精度')
-    : blocked ? tr('普通处理 · {0}', warning)
-    : frame ? tr('高精度 · {0}', backend) + (usesByteAssets(edit) ? ' · ' + tr('含 8 位局部素材或修饰图') : '') : undefined
+  const status = blocked ? tr('普通处理 · {0}', warning)
+    : frame ? tr('高精度 · {0}', backendLabel(frame.backend)) + (usesByteAssets(edit) ? ' · ' + tr('含 8 位局部素材或修饰图') : '') : undefined
   const notice = noiseFailure && noiseError?.partial
     ? noiseFailure === 'AI 降噪超时，预览尚未更新'
       ? 'AI 降噪超时，预览仅显示其他调整'
       : 'AI 降噪失败，预览仅显示其他调整'
     : noiseFailure
   return {
-    active, status, frame, noiseFailure: notice, restoring, onFit,
+    active, status, frame, noiseFailure: notice, restoring,
     reading: opening?.key === key && opening.reading,
     retryNoise: noiseFailure ? () => setNoiseError(undefined) : undefined,
     warning: !!blocked,
     waiting: active && !noiseFailure && (!frame || frame.edit !== edit || frame.hardware !== hardware ||
       frame.adapter !== adapter || frame.draft !== draft),
-    before: neutral.current?.id === orientation ? neutral.current.canvas : undefined,
     // A failed precision source must not trigger an automatic inspection
     // retry every time the viewport changes.
     failed: !!key && (missingModel || !!failure),

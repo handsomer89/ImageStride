@@ -198,7 +198,7 @@ export function hasRetouchArea(map: Raster, layer: RegionLayer) {
   const weights = layer.custom ? unpack(layer.custom) : regionWeights(map, layer.bits)
   return retouchMask(map, layer, target, weights, weights).some((v) => v >= 128)
 }
-export function applySemantic(input: ImageData, edit: SemanticEdit, show = -1) {
+export function applySemantic(input: ImageData, edit: SemanticEdit, show = -1, domain?: import('../nativeWindow.ts').Domain) {
   const { width, height } = input
   let result = input
   const { w, h } = edit.map
@@ -219,7 +219,7 @@ export function applySemantic(input: ImageData, edit: SemanticEdit, show = -1) {
       if (layer.enabled && layer.opacity > 0) retouchRegion(result, layer, target, alpha, w, h)
     }
     if (!overlay && !hasTone(layer)) continue
-    const get = sampleMap(selected ?? soft, w, h, width, height)
+    const get = sampleMap(selected ?? soft, w, h, domain?.width ?? width, domain?.height ?? height)
     const red = gains(layer.exposure + 0.006 * layer.temp + 0.003 * layer.tint)
     const green = gains(layer.exposure - 0.004 * layer.tint)
     const blue = gains(layer.exposure - 0.006 * layer.temp + 0.003 * layer.tint)
@@ -229,7 +229,7 @@ export function applySemantic(input: ImageData, edit: SemanticEdit, show = -1) {
     const dst = result.data
     for (let y = 0, i = 0; y < height; y++) {
       for (let x = 0; x < width; x++, i += 4) {
-        let m = get(x, y) / 255
+        let m = get(x + (domain?.x ?? 0), y + (domain?.y ?? 0)) / 255
         if (!selected && layer.invert) m = 1 - m
         if (m <= 0 || !dst[i + 3]) continue
         if (strength) {

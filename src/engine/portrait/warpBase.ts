@@ -10,14 +10,15 @@ export function portraitBytes({ width, height }: Pick<ImageData, 'width' | 'heig
   return width * height * 8 + 1024 ** 2
 }
 
-// A slider returning to zero still belongs to the same gesture.
-export function hasShape(edit: Edit) {
+// A zero still identifies a shape gesture. It has no displacement after
+// release and must not disable subsequent native colour and skin edits.
+export function hasShape(edit: Edit, includeReset = false) {
   const p = edit.portrait
   if (edit.warps.length) return true
   if (!p) return false
-  return p.manual.some(k => geometry.has(k)) ||
+  return (includeReset && p.manual.some(k => geometry.has(k))) ||
     [p.values, ...Object.values(p.people), ...Object.values(p.bodies)]
-      .some(patch => Object.keys(patch).some(k => geometry.has(k)))
+      .some(patch => Object.entries(patch).some(([key, value]) => geometry.has(key) && (includeReset || value)))
 }
 
 // Geometry does not affect retouch. Keep the group and effective per-face

@@ -1,4 +1,5 @@
 import { SKIN, NOSE, dodge, type Face } from './area.ts'
+import { blend } from './grid.ts'
 
 // A skin-only summed-area table. Even on a large RAW frame we allocate
 // at most 448² cells per face. Fine detail stays in the full-size input.
@@ -75,11 +76,6 @@ export function skinGuide(face: Face, chroma: boolean) {
 }
 
 export type Guide = ReturnType<typeof skinGuide>
-function blend(a: Float32Array, index: number, dx: number, dy: number, u: number, v: number) {
-  const y0 = a[index] + u * (a[index + dx] - a[index])
-  const y1 = a[index + dy] + u * (a[index + dy + dx] - a[index + dy])
-  return y0 + v * (y1 - y0)
-}
 
 export function applyGuide(face: Face, guide: Guide) {
   const { input, out, area } = face
@@ -98,7 +94,7 @@ export function applyGuide(face: Face, guide: Guide) {
         u = px - x0
       const j = row + x0,
         dx = x0 + 1 < w ? 1 : 0
-      const delta = step === 1 ? lift[j] : blend(lift, j, dx, dy, u, v)
+      const delta = blend(lift, j, dx, dy, u, v)
       if (Math.abs(delta) < 0.26) continue
       const r = input.data[i],
         g = input.data[i + 1],
@@ -113,8 +109,8 @@ export function applyGuide(face: Face, guide: Guide) {
       if (weight <= 0) continue
       dodge(out, i, Math.max(-56, Math.min(24, delta)) * weight)
       if (dr && db) {
-        const red = (step === 1 ? dr[j] : blend(dr, j, dx, dy, u, v)) * weight
-        const blue = (step === 1 ? db[j] : blend(db, j, dx, dy, u, v)) * weight
+        const red = blend(dr, j, dx, dy, u, v) * weight
+        const blue = blend(db, j, dx, dy, u, v) * weight
         out[i] += red
         out[i + 1] -= (0.299 * red + 0.114 * blue) / 0.587
         out[i + 2] += blue

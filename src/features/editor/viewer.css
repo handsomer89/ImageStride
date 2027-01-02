@@ -161,6 +161,28 @@
   text-overflow: ellipsis;
   color: #bcbfc6;
 }
+@keyframes isv-wait {
+  from { visibility: hidden; }
+}
+.isv-progress {
+  animation: isv-wait 180ms step-end;
+  margin-left: auto;
+  flex: none;
+  font-size: 11px;
+  color: #e2e4ea;
+  text-shadow: 0 1px 2px #000;
+}
+
+@container (max-width: 560px) {
+  .isv-progress {
+    position: absolute;
+    bottom: calc(100% + 4px);
+    left: 0;
+    padding: 3px 6px;
+    background: #151618df;
+    border-radius: 4px;
+  }
+}
 
 .isv-options {
   pointer-events: auto;
@@ -184,51 +206,6 @@
   min-width: 34px;
   text-align: center;
   font-size: 11px;
-}
-.isv-options .isv-check:disabled {
-  color: inherit;
-  background: none;
-  opacity: 0.48;
-  cursor: default;
-}
-.isv-options .isv-check[aria-pressed='true'] {
-  background: var(--accent-quiet);
-  color: var(--isv-accent);
-}
-.isv-inspection {
-  position: absolute;
-  bottom: 45px;
-  right: 14px;
-  max-width: calc(100% - 28px);
-  padding-left: 10px;
-  color: #ececec;
-}
-.isv-inspection span {
-  overflow-wrap: anywhere;
-}
-.isv-inspection button {
-  flex: none;
-}
-.isv-viewer[data-inspection='loading'] .isv-inspection::before {
-  content: '';
-  flex: none;
-  margin-right: 6px;
-  width: 10px;
-  height: 10px;
-  border: 1px solid #ffffff40;
-  border-top-color: var(--isv-accent);
-  border-radius: 50%;
-  animation: isv-busy 1s linear infinite;
-}
-@keyframes isv-busy {
-  to {
-    transform: rotate(1turn);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .isv-viewer[data-inspection='loading'] .isv-inspection::before {
-    animation: none;
-  }
 }
 .isv-options .isv-apply {
   color: var(--on-accent);
@@ -366,12 +343,6 @@
 }
 
 @container (max-width: 500px) {
-  .isv-footer:has(.isv-check) .isv-meta {
-    display: none;
-  }
-  .isv-footer:has(.isv-check) {
-    justify-content: flex-end;
-  }
   .isv-meta span:first-child {
     display: none;
   }
@@ -381,9 +352,6 @@
   }
 }
 @container (max-width: 410px) {
-  .isv-options .isv-check span {
-    display: none;
-  }
   .isv-meta {
     display: none;
   }

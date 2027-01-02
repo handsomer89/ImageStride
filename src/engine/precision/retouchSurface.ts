@@ -2,8 +2,8 @@ import type { Rgb16 } from './surface.ts'
 
 // The legacy filters use display RGB units. Do not truncate them to a byte
 // before spatial measurements, colour gates or the final masked blend.
-export const level = (value: number) => Math.fround(value / 257)
-export const code = (value: number) => Math.max(0, Math.min(65535, Math.round(Math.fround(value) * 257)))
+export const level = (value: number) => Math.fround(value * (1 / 257))
+export const code = (value: number) => Math.max(0, Math.min(65535, Math.floor(Math.fround(value) * 257 + 0.5)))
 
 // Write through a short ring of output rows. A spatial filter can still
 // read the complete original halo when processing the next stripe.

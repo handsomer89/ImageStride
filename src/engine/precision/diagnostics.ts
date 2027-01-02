@@ -1,8 +1,22 @@
+import { tr } from '../../i18n/index'
 import type { Photo } from '../../core/model'
 import { desktop } from '../../platform/desktop'
 import { hasNoise } from '../develop/settings'
 import type { PrecisionBackend } from './pipeline'
 import { precisionFallbackReason } from './policy'
+
+export function backendLabel(backend: PrecisionBackend) {
+  if (backend.kind === 'webgpu') return 'WebGPU · ' + tr('16F 纹理与精度补偿')
+  const reasons: Record<string, string> = {
+    disabled: '已关闭硬件加速',
+    memory: '显卡预算不足',
+    software: '仅有软件适配器',
+    limits: '显卡资源或能力不足',
+    effects: '由 CPU 处理所选效果',
+    device: 'WebGPU 任务中断',
+  }
+  return 'CPU FP32 · ' + tr(reasons[backend.reason] ?? 'WebGPU 不可用')
+}
 
 // Only report the final route of a job. No source key, adapter string, crop,
 // edit parameters, exception text or image buffers cross the bridge.
@@ -16,7 +30,7 @@ export function noiseMode(photo?: Photo): 'combined' | 'neural' | 'classic' | un
 function context(photo: Photo) {
   const settings = photo.edit.develop
   return {
-    format: photo.raw ? 'raw' : 'png', megapixels: photo.width * photo.height / 1e6,
+    format: photo.raw ? 'raw' : /\.([a-z0-9]{2,4})$/i.exec(photo.name)?.[1].toLowerCase(), megapixels: photo.width * photo.height / 1e6,
     noise: noiseMode(photo), model: settings?.neural ? settings.model ?? 'denoise' : undefined,
   }
 }

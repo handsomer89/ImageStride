@@ -9,8 +9,7 @@ import { makeDng } from '../fixtures/dng.mjs'
 import { expect, session, workspace } from './session.mjs'
 
 const ctx = await workspace('pixel-inspection')
-// Isolate explicit inspection from background loading, independently of host RAM.
-await writeFile(join(ctx.profile, 'window.json'), JSON.stringify({ memory: 'compact' }))
+await writeFile(join(ctx.profile, 'window.json'), JSON.stringify({ memory: 'standard' }))
 const [width, height] = process.env.IMAGESTRIDE_CHECK_MP === '45' ? [8256, 5504] : [6040, 4032]
 const name = 'pixel-grid.png'
 const file = join(ctx.work, name)
@@ -40,14 +39,14 @@ await session(
     await choose([file])
     await page.keyboard.press('Control+o')
     const viewer = page.locator('.isv-viewer')
-    const open = btn('原片检查', viewer)
+    const actual = btn('100%', viewer)
     const film = page.locator('.fs-root')
     const edited = viewer.locator('.isv-pixel-tile[data-side=edited]')
     const before = viewer.locator('.isv-pixel-tile[data-side=original]')
     const zoom = viewer.locator('.isv-options output')
     const press = (key) => page.keyboard.press(key)
     await expect(viewer.locator('.isv-meta')).toContainText(name)
-    await expect(open).toBeEnabled()
+    await expect(actual).toBeEnabled()
     assert.ok((await canvas.evaluate((c) => c.width)) <= 3072)
     await numeric('曝光', 0.32)
     await panel('图层')
@@ -74,32 +73,19 @@ await session(
           held: null,
           aborted: 0,
         })
-        const draw = CanvasRenderingContext2D.prototype.drawImage
-        CanvasRenderingContext2D.prototype.drawImage = function (src, ...args) {
-          if (
-            src instanceof ImageBitmap &&
-            src.width === width &&
-            src.height === height &&
-            this.canvas.width === width &&
-            this.canvas.height === height
-          )
-            log.surfaces.push(this.canvas)
-          return draw.call(this, src, ...args)
-        }
         const read = CanvasRenderingContext2D.prototype.getImageData
         CanvasRenderingContext2D.prototype.getImageData = function (x, y, w, h, ...args) {
           if (w === width && h === height) log.readbacks++
           return read.call(this, x, y, w, h, ...args)
         }
-        const bitmap = window.createImageBitmap
-        window.createImageBitmap = async (...args) => {
-          const image = await bitmap.call(window, ...args)
-          if (args.length >= 5 && args[0] instanceof Blob) log.patches.push(image)
-          return image
-        }
         const send = Worker.prototype.postMessage
         Worker.prototype.postMessage = function (input, ...rest) {
-          if (input?.input?.width === width && input.input.height === height && input.edit) {
+          if (input?.display) this.addEventListener('message', ({ data: { result } }) => {
+            if (!(result instanceof ImageBitmap)) return
+            if (result.width === width && result.height === height) log.surfaces.push(result)
+            else log.patches.push(result)
+          }, { once: true })
+          if (input?.source?.width === width && input.source.height === height && input.edit) {
             log.sends++
             if (log.hold) {
               log.hold = false
@@ -116,14 +102,6 @@ await session(
             log.held = null
           }
           return terminate.call(this)
-        }
-        const fetch = window.fetch
-        window.fetch = (url, ...args) => {
-          if (log.offline && String(url).startsWith('/photo/')) {
-            log.offline = false
-            return Promise.resolve(new Response(null, { status: 404 }))
-          }
-          return fetch.call(window, url, ...args)
         }
       },
       { width, height },
@@ -171,19 +149,9 @@ await session(
         }
       return [p.sourceX, p.sourceY]
     }
-    const off = async () => {
-      await expect(open).toHaveAttribute('aria-pressed', 'false')
-      await expect(viewer.locator('.isv-pixel-tile')).toHaveCount(0)
-      await expect.poll(async () => (await stats()).frames + (await stats()).patches).toBe(0)
-    }
     await press('Control+1')
     await expect(zoom).toHaveText('100%')
-    await off()
-    await expect(viewer).toHaveAttribute('data-preview', 'proxy')
-    await expect(viewer).toHaveAttribute('data-limited', 'true')
-    assert.equal((await stats()).sends, 0, '主动选择节省模式时，普通缩放不应触发原尺寸渲染')
-    await open.click()
-    await expect(viewer).toHaveAttribute('data-inspection', 'ready')
+    await expect(viewer).toHaveAttribute('data-preview', 'ready')
     const center = await sample(edited)
     assert.equal((await stats()).frames, 1)
     const bounds = await edited.boundingBox()
@@ -204,7 +172,7 @@ await session(
     await btn('单图视图', film).click()
     await page.setViewportSize({ width: 1024, height: 650 })
     await expect(zoom).toHaveText('100%')
-    await expect(open).toBeInViewport({ ratio: 1 })
+    await expect(actual).toBeInViewport({ ratio: 1 })
     await sample(edited)
     await press('Control+=')
     await expect(zoom).toHaveText('125%')
@@ -213,42 +181,30 @@ await session(
     await sample(edited)
     await screenshot('native-compact')
     assert.equal((await stats()).sends, 1, '移动、对比和缩放不应重复渲染')
-    await press('Escape')
-    await off()
-    await page.evaluate(() => {
-      window.pixelProbe.offline = true
-    })
-    await open.click()
-    await expect(viewer).toHaveAttribute('data-inspection', 'error')
-    await btn('重试', viewer).click()
-    await sample(edited)
+    await page.evaluate(() => { window.pixelProbe.hold = true })
     await numeric('曝光', 0.55)
-    await off()
-    const old = await stats()
-    assert.equal(old.sends, 2)
-    await page.evaluate(() => {
-      window.pixelProbe.hold = true
-    })
-    await open.click()
     await expect.poll(() => page.evaluate(() => !!window.pixelProbe.held)).toBe(true)
-    await btn('关闭原片检查', viewer).click()
-    await off()
-    assert.equal((await stats()).aborted, 1)
-    assert.equal((await stats()).readbacks, old.readbacks + 1, '取消后不应再启动同步回退')
-    await open.click()
-    await expect(edited).toBeVisible()
+    await expect(edited).toHaveCount(0)
+    const old = await stats()
     await press('Control+0')
-    await off()
-    await open.click()
+    await expect.poll(async () => (await stats()).aborted).toBe(1)
+    await expect.poll(async () => (await stats()).frames + (await stats()).patches).toBe(0)
+    assert.equal((await stats()).readbacks, old.readbacks, '取消后不应启动同步回退')
+    await actual.click()
     await expect(edited).toBeVisible()
     await page.setViewportSize({ width: 1440, height: 900 })
     await btn('IMG_3023.JPG', film).click()
     await expect(viewer.locator('.isv-meta')).toContainText('IMG_3023.JPG')
-    await off()
-    console.log(width + ' × ' + height + ' 原片检查、成片逐像素比对、拖动、缩放、双栏、取消、重试和释放通过')
+    await expect(viewer.locator('.isv-pixel-tile')).toHaveCount(0)
+    await expect.poll(async () => (await stats()).frames).toBe(0)
+    console.log(width + ' × ' + height + ' 自动高清、成片逐像素比对、拖动、缩放、双栏、取消与释放通过')
 
-    // Verify that "original" still bypasses both RAW recovery and FBDD,
-    // while preserving the camera orientation, manual rotation and mirror.
+    // The same camera-balanced original underlies both views. Only the
+    // edited side receives noise reduction and exposure adjustments.
+    let rawReads = 0
+    page.on('request', request => {
+      if (new URL(request.url()).pathname.startsWith('/linear/')) rawReads++
+    })
     const dng = join(work, 'native-test.dng')
     await writeFile(dng, makeDng(6))
     await choose([dng])
@@ -257,33 +213,29 @@ await session(
     await btn('旋转').click()
     await expect.poll(() => canvas.evaluate((c) => [c.width, c.height])).toEqual([120, 80])
     await btn('水平翻转').click()
-    await expect(open).toBeEnabled()
+    await expect(viewer.locator('.isv-precision')).toHaveAttribute('aria-busy', 'false')
     await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible()
+    await page.getByTitle('按住查看原图', { exact: true }).focus()
+    await page.keyboard.down('Space')
+    await expect(viewer.locator('.isv-tag')).toHaveText('原图')
     const raw = await digest()
-    await openDevelop('RAW 影调')
-    await page
-      .locator('.ac-panel')
-      .getByRole('checkbox', { name: /高光保护/ })
-      .check()
-    await expect(open).toBeEnabled()
+    await page.keyboard.up('Space')
     await openDevelop('细节 · 降噪')
-    await page.locator('.ac-panel').getByLabel('RAW 降噪', { exact: true }).selectOption('1')
-    await expect(open).toBeEnabled()
+    await numeric('颜色降噪', 40)
+    await numeric('亮度降噪', 15)
+    await expect(viewer.locator('.isv-precision')).toHaveAttribute('aria-busy', 'false')
     await numeric('曝光', 0.63)
     const developed = await savePng(join(work, 'edited'), 'native-test_精修')
     const hash = developed.data.reduce((n, b) => (Math.imul(31, n) + b) | 0, 3)
     assert.notEqual(hash, raw)
-    await open.click()
-    await expect(edited).toBeVisible()
+    await actual.click()
+    await expect(viewer).toHaveAttribute('data-preview', 'native')
     assert.equal(await digest(), hash)
     await page.keyboard.down('Space')
-    await expect(before).toBeVisible()
-    assert.equal(await digest(), raw)
+    await expect.poll(digest).toBe(raw)
     await page.keyboard.up('Space')
-    await expect(edited).toBeVisible()
-    assert.equal(await digest(), hash)
-    await press('Escape')
-    await off()
-    console.log('旋转镜像后的 RAW 原图、高光保护、FBDD 与正式 PNG 导出通过')
+    await expect.poll(digest).toBe(hash)
+    assert.equal(rawReads, 1, 'RAW 调整、切换原图和导出应复用同一张底图')
+    console.log('旋转镜像后的 RAW 原图、后期降噪、曝光与正式 PNG 导出通过')
   },
 )

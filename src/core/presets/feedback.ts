@@ -107,7 +107,7 @@ export function recipeNotices(byPhoto: readonly ReadonlySet<string>[]) {
 
 export function recipeSummary(updated: number, byPhoto: readonly ReadonlySet<string>[]) {
   const { affected, top, total } = recipeNotices(byPhoto)
-  const result = updated ? '已应用到 ' + updated + ' 张照片，可一次撤销' : '没有需要更新的参数'
+  const result = updated ? '已应用到 ' + updated + ' 张照片，可逐张撤销' : '没有需要更新的参数'
   if (!affected) return result
   const single = byPhoto.length === 1
   const details = top

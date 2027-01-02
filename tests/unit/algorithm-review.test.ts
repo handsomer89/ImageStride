@@ -104,6 +104,12 @@ test('局部框在窄图、角落和画面外均整像素对齐，降噪和超�
   assert.throws(() => comparisonBox({ width: 0, height: 32 }, 'upscale'))
 })
 
+test('人脸、姿态与修肤对比使用相同的定位画幅', () => {
+  const size = { width: 2048, height: 3072 }
+  for (const feature of ['faces', 'pose', 'repair', 'texture', 'tone'] as const)
+    assert.deepEqual(frameFor(size, feature, comparisonBox(size, feature)).size, { width: 1067, height: 1600 })
+})
+
 test('深度和抠图始终用同一完整构图，限制预览边长', () => {
   for (const feature of ['depth', 'cutout'] as ComparisonFeature[]) {
     const size = { width: 2048, height: 3072 }

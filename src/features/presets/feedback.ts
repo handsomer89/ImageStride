@@ -25,7 +25,7 @@ export function recipeWarnings(issues: readonly string[]) {
 export function recipeSummary(updated: number, byPhoto: readonly ReadonlySet<string>[]) {
   if (locale() === 'zh-CN') return chineseSummary(updated, byPhoto)
   const { affected, top, total } = recipeNotices(byPhoto)
-  const result = updated ? tr('已应用到 {0} 张照片，可一次撤销', updated) : tr('没有需要更新的参数')
+  const result = updated ? tr('已应用到 {0} 张照片，可逐张撤销', updated) : tr('没有需要更新的参数')
   if (!affected) return result
   const details = top
     .map(([issue, n]) => recipeIssue(issue) + (n === affected ? '' : tr('（{0} 张）', n)))

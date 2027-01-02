@@ -601,18 +601,15 @@ export default function GenerationDialog({
       locked ||
       patchBlocked ||
       missingBackdropMask ||
-      (inspection ? layerTooLarge : limited && !acceptPreview)
+      (limited && !acceptPreview)
     )
       return
     if (lightWarning && !window.confirm(tr('{0}\n\n确认将这张生成画面加入项目吗？', tr(lightWarning)))) return
     write(true)
     warn('')
     try {
-      let canvas = inspection ?? after
-      if (inspection && source && layerSize && needsMaster(layerSize))
-        canvas = photoLayer(source, rendered, w.feather, output ?? source).image
+      let canvas = after
       if (
-        !inspection &&
         keep &&
         !limited &&
         output &&
@@ -1026,7 +1023,7 @@ export default function GenerationDialog({
                         />
                       )}
                       {inspection ? (
-                        <p>{tr('透明 PNG ·')} {sizeText(layerSize ?? inspection)}　{tr('不含原片')}</p>
+                        <p>{tr('透明图层')} · {sizeText(layerSize ?? inspection)}　{tr('不含原片')}</p>
                       ) : limited && after && output ? (
                         <>
                           <p className="gw-hint">
@@ -1300,7 +1297,7 @@ export default function GenerationDialog({
                   {!usable && !unavailable && <ChevronRight size={14} />}
                 </button>
               )}
-              {(after || patchSelection) && !job.progress && (
+              {(after || patchSelection) && !inspection && !job.progress && (
                 <button
                   className="primary"
                   onClick={adopt}
@@ -1310,14 +1307,12 @@ export default function GenerationDialog({
                     !!brush ||
                     patchBlocked ||
                     missingBackdropMask ||
-                    (inspection && layerTooLarge) ||
-                    (!inspection &&
-                      ((limited && !acceptPreview) ||
-                        (w.blend === 0 && w.mode !== 'draw' && w.mode !== 'extend')))
+                    (limited && !acceptPreview) ||
+                    (w.blend === 0 && w.mode !== 'draw' && w.mode !== 'extend')
                   }
                 >
                   {saving ? <LoaderCircle size={15} className="mc-spin" /> : <Check size={16} />}
-                  {saving ? tr('保存中…') : inspection ? tr('保存透明层') : tr('加入项目')}
+                  {saving ? tr('保存中…') : tr('加入项目')}
                   {!saving && previousBadge}
                 </button>
               )}

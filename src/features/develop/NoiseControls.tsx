@@ -2,7 +2,6 @@ import { tr } from '../../i18n/index'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Eye, SlidersHorizontal, Columns2, EyeOff, RotateCcw, WandSparkles } from 'lucide-react'
 import {
-  type CameraInfo,
   developDefaults,
   adjustRange,
   noiseKeys,
@@ -12,15 +11,12 @@ import {
   type DevelopSettings,
 } from '../../engine/develop/settings'
 import { Slider } from '../editor/Adjust'
-import { rawStart, rawStarts, sameDetails } from '../../engine/develop/rawRecipes'
 import { installed, preferred } from '../../platform/models'
 import type { OpenModels } from '../models/ModelCenter'
 
 type Mode = 'classic' | 'ai' | 'hybrid'
 export type Controls = {
   value: DevelopSettings
-  raw: boolean
-  camera?: CameraInfo
   hasAI: boolean
   tooLarge: boolean
   estimating?: boolean
@@ -37,7 +33,6 @@ export type Controls = {
   toggle?: () => void
 }
 export const developLabels: Record<DevelopKey, string> = {
-  fbdd: 'RAW 降噪',
   neural: 'AI 降噪强度',
   luminance: '亮度降噪',
   luminanceDetail: '亮度细节',
@@ -91,8 +86,6 @@ export function PresenceControls(props: Pick<Controls, 'value' | 'onChange'>) {
 }
 export function NoiseControls(props: Controls) {
   const {
-    raw,
-    camera,
     value: v,
     hasAI,
     open,
@@ -123,10 +116,10 @@ export function NoiseControls(props: Controls) {
   // A zero strength bypasses that pass, but the user can still be holding
   // the slider. Keep the active controls until another edit takes over.
   const [manual, hold] = useState<{ mode: Mode; value: DevelopSettings; selected?: string }>()
-  function clearMode(next?: DevelopSettings) {
+  function clearMode() {
     classic.current = undefined
     strength.current = 60
-    hold(next ? { mode: 'classic', value: next, selected } : undefined)
+    hold(undefined)
   }
   const keep =
     manual &&
@@ -178,47 +171,8 @@ export function NoiseControls(props: Controls) {
       onChange({ ...next, ...residual }, '混合降噪')
     }
   }
-  const fbdd = raw && camera?.bayer !== false
   return (
     <section className="ac-noise" aria-label={tr('细节与降噪')}>
-      {raw && (
-        <div role="group" aria-label={tr('RAW 细节起点')} className="ac-raw-start">
-          <span>{tr('起点')}</span>
-          {rawStarts.map((name) => {
-            const next = rawStart(name, v, camera)
-            const active = sameDetails(v, next)
-            const hint =
-              name === '原始'
-                ? tr('仅还原降噪和锐化，保留调色与效果')
-                : [
-                    name === '高感人像' &&
-                      (camera?.iso ? 'ISO ' + Math.round(camera.iso) : tr('缺少 ISO，按 800 估算')),
-                    next.fbdd && tr('轻度 RAW 降噪'),
-                    tr('亮度 ') + next.luminance,
-                    tr('颜色 ') + next.colorNoise,
-                    next.blotches && tr('彩斑 ') + next.blotches,
-                    tr('锐化 ') + next.amount,
-                    tr('蒙版 ') + next.masking,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')
-            return (
-              <button
-                type="button"
-                key={name}
-                aria-pressed={active}
-                title={hint + (next.fbdd !== v.fbdd ? tr(' · 重新解码原片') : '')}
-                onClick={() => {
-                  clearMode(next)
-                  if (!active) onChange(next, 'RAW 细节 · ' + name)
-                }}
-              >
-                {tr(name)}
-              </button>
-            )
-          })}
-        </div>
-      )}
       <div className="ac-line">
         <strong>{tr('减少杂色')}</strong>
         <button
@@ -259,21 +213,6 @@ export function NoiseControls(props: Controls) {
           '降噪',
         )}
       </div>
-      {fbdd && (
-        <label className="ac-choice" title={tr('仅适用于拜耳阵列。改变此项会重新解码原片。')}>
-          {tr('RAW 降噪')}
-          <select
-            aria-label={tr('RAW 降噪')}
-            value={v.fbdd}
-            onChange={(e) => onChange({ ...v, fbdd: Number(e.target.value) }, 'RAW 降噪')}
-          >
-            <option value={0}>{tr('关闭')}</option>
-            <option value={1}>{tr('轻度 · 解码时')}</option>
-            <option value={2}>{tr('强力 · 解码时')}</option>
-          </select>
-        </label>
-      )}
-      {raw && !fbdd && <small>{tr('此传感器不适用拜耳降噪，可用下方工具处理。')}</small>}
       <div className="repair-modes ac-method" role="group" aria-label={tr('降噪方式')}>
         <button
           type="button"

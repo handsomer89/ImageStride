@@ -7,6 +7,17 @@ const { graphicsAdapters } = require('./ai/adapters.cjs')
 
 const GiB = 1024 ** 3
 
+// A container can have much less headroom than its host. Respect the
+// process limit when available, including an explicit zero bytes left.
+function previewMemory() {
+  const limit = process.constrainedMemory?.()
+  const constrained = Number.isFinite(limit) && limit > 0
+  const available = constrained ? process.availableMemory?.() : undefined
+  const ram = Math.min(os.totalmem(), constrained ? limit : Infinity)
+  const free = Math.min(ram, os.freemem(), Number.isFinite(available) && available >= 0 ? available : Infinity)
+  return { ramGiB: ram / GiB, availableGiB: free / GiB }
+}
+
 // NVML is only a fallback when the cross-vendor DXGI probe is unavailable.
 // Never infer a DirectML device ID from a CUDA or NVML index.
 function adapter(csv) {
@@ -125,4 +136,4 @@ function planFor(hardware, profile = 'auto') {
   }
 }
 
-module.exports = { detectHardware, planFor }
+module.exports = { detectHardware, planFor, previewMemory }

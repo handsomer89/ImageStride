@@ -4,7 +4,6 @@ import { keys, labels, type Preset } from '../../core/model.ts'
 import { presetIncludes, selectPresetParts } from '../../core/presets/capture.ts'
 import { ratioLabel } from '../../core/presets/cropRatio.ts'
 import { channels } from '../../engine/curves.ts'
-import { profileLabels } from '../../engine/develop/profile.ts'
 import { lensShapes } from '../../engine/depth/lens.ts'
 import { groupActive, type FinishGroup } from '../../engine/finishing/settings.ts'
 import { garmentKeys, garmentLabels, garmentRanges } from '../../engine/garment/settings.ts'
@@ -66,9 +65,6 @@ export function describePart(p: Preset): string[] {
   if (p.lut) parts.push(tr('3D LUT · {0} 阶', p.lut.size), tr('强度') + ' ' + p.lut.strength + '%')
   if (p.develop) {
     const d = p.develop
-    if (d.profile) parts.push(tr('仅 RAW · ') + tr(profileLabels[d.profile.kind]) + ' ' + d.profile.amount + '%')
-    if (d.recover) parts.push('仅 RAW · 高光保护')
-    if (d.fbdd) parts.push(tr('RAW 去噪 {0} 档', d.fbdd))
     if (d.neural) parts.push((d.model === 'drunet' ? 'DRUNet' : 'NAFNet') + ' ' + d.neural)
     if (d.luminance) parts.push(tr('明度降噪') + ' ' + d.luminance)
     if (d.colorNoise) parts.push(tr('颜色降噪') + ' ' + d.colorNoise)

@@ -2,8 +2,7 @@ import { tileGrid } from './grid.mjs'
 import { noiseBin } from './sampling.mjs'
 export { validPhotoSize as networkCapable } from './grid.mjs'
 
-// NetworkReview receives immutable, oriented decodes. Each RAW FBDD level
-// has its own canvas. Cache only one scalar, never an ImageData or context.
+// Cache only one scalar per immutable oriented source, never its pixels.
 const measurements = new WeakMap()
 export function invalidateNoise(canvas) {
   measurements.delete(canvas)
