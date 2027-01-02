@@ -52,10 +52,7 @@ function savedState(page) {
 function checkLook(state, style) {
   const { name, drunet, smooth, light } = style
   assert.ok(state.exposure > 0 && state.noise?.luminance > 0 && state.noise.colorNoise > 0, name)
-  // The two RAW recipes must also work on a JPEG without requesting a RAW decode.
-  assert.equal(state.noise.recover, undefined)
-  assert.equal(state.noise.profile, undefined)
-  assert.equal(state.noise.fbdd, 0)
+  for (const key of ['fbdd', 'recover', 'profile']) assert.equal(key in state.noise, false)
   assert.equal(state.noise.neural > 0, !!drunet, name)
   if (drunet) assert.equal(state.noise.model, 'drunet')
   assert.equal(state.faces, 1, name + ' 应定位到练习片的人脸')

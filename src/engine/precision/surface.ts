@@ -20,15 +20,12 @@ export type Rgb16 = { width: number; height: number; data: Uint16Array }
 // Keep sRGB codes intact until conversion into the FP32 tile.
 export type LinearSurface = Rgb16 & {
   domain?: import('../nativeWindow.ts').Domain
-  scale: 1 | 2
+  scale: number
   transfer?: 'srgb'
-  protect?: boolean
 }
 
-// A fixture or a decoder with one reserved stop needs a
-// shoulder. Native highlight recovery requests the shoulder at unity scale.
-export function needsShoulder(input: LinearSurface) {
-  return input.scale === 2 || input.protect === true
+function validScale(scale: number) {
+  return Number.isFinite(scale) && scale >= 1 && scale <= 65535
 }
 
 export function checkDimensions(width: number, height: number) {
@@ -44,11 +41,11 @@ export function fromRawFrame(frame: RawLinearFrame): LinearSurface {
   checkDimensions(width, height)
   if (
     frame.format !== 'rgb16' || frame.byteOrder !== 'le' || frame.transfer !== 'linear' ||
-    frame.blackLevel !== 0 || frame.whiteLevel !== 65535 || 'scale' in frame ||
+    frame.blackLevel !== 0 || frame.whiteLevel !== 65535 || !validScale(frame.scale) ||
     frame.colorSpace !== 'linear-srgb' || frame.orientation !== 1 ||
     frame.channels !== 3 || frame.stride !== width * 6 ||
     !(data instanceof ArrayBuffer) || data.byteLength !== frame.stride * height ||
-    !variant || ![0, 1, 2].includes(variant.fbdd) || typeof variant.recover !== 'boolean' ||
+    !variant ||
     (variant.decoder !== 'libraw-native' && variant.decoder !== 'libraw-wasm') ||
     typeof variant.version !== 'string' || !variant.version.trim()
   ) throw Error('RAW 线性数据与请求不符')
@@ -58,9 +55,7 @@ export function fromRawFrame(frame: RawLinearFrame): LinearSurface {
     pixels = new Uint16Array(pixels.length)
     for (let i = 0; i < pixels.length; i++) pixels[i] = bytes.getUint16(2 * i, true)
   }
-  // Both decoders use no_auto_bright=1 and bright=1. Applying the ordinary
-  // PNG decoder's -1 EV compensation here would double the user's exposure.
-  return { width, height, data: pixels, scale: 1, protect: variant.recover }
+  return { width, height, data: pixels, scale: frame.scale }
 }
 
 export function checkSurface(input: LinearSurface) {
@@ -68,8 +63,6 @@ export function checkSurface(input: LinearSurface) {
   checkDimensions(width, height)
   if (
     !(data instanceof Uint16Array) || data.length !== width * height * 3 ||
-    (scale !== 1 && scale !== 2) ||
-    (input.protect !== undefined && typeof input.protect !== 'boolean') ||
-    (transfer !== undefined && (transfer !== 'srgb' || needsShoulder(input)))
+    !validScale(scale) || (transfer !== undefined && (transfer !== 'srgb' || scale !== 1))
   ) throw Error('高精度像素格式无效')
 }

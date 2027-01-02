@@ -16,18 +16,16 @@ import { patchValues, setSoftExposure, sizeOf, groups, labels, type Key, type Ph
 import { supportsDetail } from '../../engine/masks/detail'
 import { networkCapable } from '../../engine/develop/neural'
 import { measuredNoise, type NoiseMeasurement } from '../../engine/develop/meter'
-import { matchesDecode, noiseMeasurement } from '../../engine/develop/reference'
+import { noiseMeasurement } from '../../engine/develop/reference'
 import {
   automaticAI,
+  detailsAdjusted,
   manualSettings,
-  rawStart,
-  sameDetails,
+  resetDetails,
   settingsForEditing,
-} from '../../engine/develop/rawRecipes'
-import { profileLabels, type ProfileId } from '../../engine/develop/profile'
+} from '../../engine/develop/editing'
 import {
   cameraLabel,
-  decodeVariant,
   developDefaults,
   presenceKeys,
   type DevelopSettings,
@@ -58,10 +56,9 @@ type Props = MaskProps & {
   onCompare: (on: boolean) => void
 }
 
-function requestedGroup(term: string, raw: boolean): DevelopGroup | undefined {
+function requestedGroup(term: string): DevelopGroup | undefined {
   if (/超清|放大|超分|双三次|细节增强|Real-ESRGAN|QuickSRNet/i.test(term)) return '超清放大'
-  if (/降噪|去噪|噪点|杂色|彩斑|彩噪|高感人像|锐化|细节|白衣层次|明亮度/.test(term)) return '细节 · 降噪'
-  if (/高光保护|自然人像|RAW|影调|原始解码/i.test(term)) return raw ? 'RAW 影调' : undefined
+  if (/降噪|去噪|噪点|杂色|彩斑|彩噪|锐化|细节|白衣层次|明亮度/.test(term)) return '细节 · 降噪'
   if (/白平衡|吸管|色温|色调/.test(term)) return '白平衡'
   if (/纹理|清晰度|去除薄雾|暗角|颗粒|效果/.test(term)) return '效果'
   if (/饱和度|颜色|色彩/.test(term)) return '颜色'
@@ -113,7 +110,7 @@ export default function DevelopPanel({
   const canUpscale = supportsDetail(cropped.width, cropped.height)
   const hasAI = !tooLarge && (installed('denoise') || installed('drunet'))
   useEffect(() => {
-    const group = revealTerm ? requestedGroup(revealTerm, !!photo.raw) : undefined
+    const group = revealTerm ? requestedGroup(revealTerm) : undefined
     if (group) reveal(group)
     if (revealTerm) onRevealTerm?.()
   }, [revealTerm])
@@ -125,16 +122,13 @@ export default function DevelopPanel({
   const automatic = (current: DevelopSettings, noise?: NoiseMeasurement) => {
     const selected = method('noise')
     if (hasAI && (selected === 'drunet' || selected === 'denoise'))
-      return automaticAI(current, selected, photo.raw ? camera : undefined)
+      return automaticAI(current, selected, camera)
     return classic(current, noise)
   }
   const controls = {
     value: v,
-    raw: !!photo.raw,
-    camera,
     hasAI,
     classic,
-    estimating: !!photo.raw && !matchesDecode(original, decodeVariant(v)),
     tooLarge,
     onChange: update,
     auto: () => update(automatic(v), '自动降噪'),
@@ -265,71 +259,6 @@ export default function DevelopPanel({
           </div>
         )}
       </div>
-      {photo.raw && (
-        <DevelopSection
-          {...section('RAW 影调', !!(v.profile || v.recover), () => {
-            const next = { ...v }
-            delete next.profile
-            delete next.recover
-            update(next, '重置 RAW 影调')
-          })}
-          resetLabel="重置 RAW 影调"
-        >
-          <div className="ac-profile">
-            <label>
-              <span>{tr('影调曲线')}</span>
-              <select
-                aria-label={tr('RAW 影调')}
-                value={v.profile?.kind ?? ''}
-                onChange={(e) => {
-                  const id = e.target.value as ProfileId | ''
-                  const next = { ...v }
-                  if (id) next.profile = { kind: id, amount: v.profile?.amount || 100 }
-                  else delete next.profile
-                  update(next, 'RAW 影调 · ' + (id ? profileLabels[id] : '原始解码'))
-                }}
-              >
-                <option value="">{tr('原始解码')}</option>
-                {Object.entries(profileLabels).map(([id, label]) => (
-                  <option key={id} value={id}>
-                    {tr(label)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {v.profile && (
-              <Slider
-                name="影调强度"
-                min={0}
-                max={100}
-                reset={100}
-                value={v.profile.amount}
-                onDrag={(amount) => update({ ...v, profile: { kind: v.profile!.kind, amount } })}
-                onCommit={(amount) =>
-                  update({ ...v, profile: { kind: v.profile!.kind, amount } }, 'RAW 影调强度')
-                }
-              />
-            )}
-            <label
-              className="ac-recover"
-              title={tr('从 RAW 重新解码，压缩强光，保留白纱和花瓣的层次。原始传感器已经过曝的部分无法完全恢复。')}
-            >
-              <input
-                type="checkbox"
-                checked={!!v.recover}
-                onChange={(e) => {
-                  const next = { ...v }
-                  if (e.target.checked) next.recover = true
-                  else delete next.recover
-                  update(next, next.recover ? '开启 RAW 高光保护' : '关闭 RAW 高光保护')
-                }}
-              />
-              {tr('高光保护')}
-              <small>{tr('重新解码 RAW')}</small>
-            </label>
-          </div>
-        </DevelopSection>
-      )}
       <DevelopSection
         {...basic('白平衡', groups[0].keys)}
         actions={
@@ -398,25 +327,24 @@ export default function DevelopPanel({
       </DevelopSection>
       <DevelopSection {...basic('颜色', groups[2].keys)}>{groups[2].keys.map(slider)}</DevelopSection>
       <DevelopSection
-        {...section('细节 · 降噪', !!edit.values.sharpness || !sameDetails(v, developDefaults), () => {
+        {...section('细节 · 降噪', !!edit.values.sharpness || detailsAdjusted(v), () => {
           leaveDetailTools()
           // Clear remembered classic and neural strengths along with
           // the visible values, even when this group stays expanded.
           resetDetailMode((n) => n + 1)
           onChange(
-            { ...patchValues(base, { sharpness: 0 }, false), develop: manualSettings(rawStart('原始', v)) },
+            { ...patchValues(base, { sharpness: 0 }, false), develop: resetDetails(v) },
             '重置细节与降噪',
           )
         })}
         resetLabel="重置细节与降噪"
         actions={
           <>
-            {photo.raw && !expanded['细节 · 降噪'] && (
+            {!expanded['细节 · 降噪'] && (
               <button
                 type="button"
                 className="ac-denoise"
-                disabled={controls.estimating}
-                title={controls.estimating ? tr('正在读取原片') : tr('按首选算法自动降噪，并展开细节参数')}
+                title={tr('按首选算法自动降噪，并展开细节参数')}
                 onClick={() => {
                   reveal('细节 · 降噪')
                   controls.auto()

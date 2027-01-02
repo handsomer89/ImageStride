@@ -7,7 +7,7 @@ import { channels, type CurvePoint } from '../engine/curves.ts'
 import { portraitKeys, skinKeys, type PortraitKey } from '../engine/portrait/types.ts'
 import { validLut, type LutEdit } from '../engine/lut.ts'
 
-import { validDevelop, developDefaults, adjustRange, type DevelopKey } from '../engine/develop/settings.ts'
+import { stripRawSettings, validDevelop, developDefaults, adjustRange, type DevelopKey } from '../engine/develop/settings.ts'
 import { validLens } from '../engine/depth/lens.ts'
 import { validLighting } from '../engine/lighting/settings.ts'
 import { validFinish } from '../engine/finishing/settings.ts'
@@ -207,6 +207,7 @@ function validate(value: unknown): Preset {
       for (const n of [face, body, background]) number(n, 0)
     }
   }
+  stripRawSettings(p)
   if (p.develop !== undefined) requireValue(validDevelop(p.develop), '调色细节参数无效')
   if (p.guard !== undefined) {
     const { enabled, manual, quality, range, strength } = object(p.guard, [

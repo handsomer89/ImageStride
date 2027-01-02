@@ -1,17 +1,7 @@
 'use strict'
 
-const { maxLinearBytes } = require('./linear-limit.mjs')
-
 const { stat } = require('node:fs/promises')
-const { checkFbdd } = require('./camera.cjs')
-
-// Both native and WASM use the catalogue's authorized source and one queue.
-async function readPrecisionRaw(catalog, id, { fbdd = 0, recover = false, signal } = {}) {
-  signal?.throwIfAborted()
-  checkFbdd(fbdd)
-  if (typeof recover !== 'boolean') throw TypeError('高光设置无效')
-  return catalog.readRawLinear(id, { fbdd, recover, signal })
-}
+const { maxLinearBytes } = require('./linear-limit.mjs')
 
 // Passing a large ArrayBuffer directly to Response copies the complete frame.
 // A pulled stream keeps a single backing store until Electron has drained it.
@@ -50,4 +40,4 @@ async function linearRevision(catalog, id) {
     .update(JSON.stringify([file, info.dev, info.ino, info.ctimeNs, info.mtimeNs, info.size].map(String)))
     .digest('hex')
 }
-module.exports = { readPrecisionRaw, frameResponse, linearRevision }
+module.exports = { frameResponse, linearRevision }

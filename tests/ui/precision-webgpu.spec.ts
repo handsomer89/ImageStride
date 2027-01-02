@@ -84,7 +84,7 @@ test('WebGPU · RGB16, RAW shoulder, sRGB, odd rows, tiled rotation, fractional 
     const differences = []
     for (let rotation = 0; rotation < 4; rotation++) {
       const source: LinearSurface = {
-        width, height, data, scale: rotation === 1 ? 2 : 1, protect: rotation === 3,
+        width, height, data, scale: [1, 2, 1, 1.625][rotation],
         transfer: rotation === 2 ? 'srgb' : undefined,
       }
       const edit = blank()
@@ -228,7 +228,7 @@ test('WebGPU · local colour, near-boundary pixels, inverted masks and global ti
       for (let i = 0; i < output.length; i++) max = Math.max(max, Math.abs(output[i]-expected.data[i]))
       return max
     }
-    const raw: LinearSurface = { width, height, data, scale: 1, protect: true }
+    const raw: LinearSurface = { width, height, data, scale: 1.625 }
     // A 1% ramp straddles the x=1534 seam. Rotation swaps the long axis,
     // and the second ellipse crosses a y seam in a fractional crop.
     const deltas = [
@@ -313,7 +313,7 @@ test('WebGPU · Luma on RGB16 ramps and saturated colors, stacked curves, Cube a
       edit.rotation = 1
       edit.mirror = true
       edit.crop = { x: .012, y: .01, w: .95, h: .94 }
-      const raw: LinearSurface = { width, height, scale: 1, protect: true, data }
+      const raw: LinearSurface = { width, height, scale: 1.625, data }
       const first = await compare('stacked', raw, 1873)
       edit.curves.luma = [[0, 0], [72, 72], [255, 255]]
       const identity = await compare('identity', raw, 1873)
@@ -445,7 +445,7 @@ test('WebGPU workspace · only a stable preview can reuse the last RGB16 source 
     }
     async function check(width: number) {
       const stable: LinearSurface = {
-        width, height: 9, scale: 1, protect: true,
+        width, height: 9, scale: 1.625,
         data: Uint16Array.from({ length: width * 9 * 3 }, (_, i) => i * 1301),
       }
       const session = createGpuSession(stable)

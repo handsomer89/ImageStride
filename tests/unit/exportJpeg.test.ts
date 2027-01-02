@@ -185,7 +185,7 @@ test('已编码成片先于驻留 RAW 写入，不等待其他原片查询；仅
   const queue = exportQueue([a, b, c], codec, signal, {
     resident: () => undefined, revision: async () => 'same',
     cachedExportRaws: async requests => {
-      inspected.push(...requests.map(item => item.id))
+      inspected.push(...requests)
       return delayed.promise
     },
   })
@@ -255,8 +255,8 @@ test('混排 RAW 只按可用输入稳定提前，保留同名追加编号的写
   })
   const a = item('A'), b = item('B', true), c = item('C'), d = item('D', true)
   const raw = {
-    cachedExportRaws: async (requests: { id: string }[]) => {
-      assert.deepEqual(requests, ['A', 'C'].map(id => ({ id, fbdd: 0, recover: false })))
+    cachedExportRaws: async (requests: string[]) => {
+      assert.deepEqual(requests, ['A', 'C'])
       return ['C']
     },
     resident: () => 'v1',
@@ -294,7 +294,7 @@ test('RAW、JPEG 和 PNG 只提前修订一致且仍驻留的 RGB16，未驻留�
       return photo === replaced.photo ? 'v2' : 'v1'
     },
     cachedExportRaws: async requests => {
-      standard.push(...requests.map(item => item.id))
+      standard.push(...requests)
       return []
     },
   })

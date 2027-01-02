@@ -18,7 +18,7 @@ async function digest(file) {
 async function run(file, backend, compare = false) {
   const start = performance.now()
   const worker = new Worker(new URL('../../desktop/raw/decode.cjs', import.meta.url), {
-    workerData: { file, fbdd: 0, recover: false, backend, compare },
+    workerData: { file, backend, compare },
   })
   let result
   worker.on('message', (message) => { if (!message.local) result = message })
@@ -44,8 +44,10 @@ for (const file of process.argv.slice(2)) {
   const samePatch = await run(file, 'native', true)
   const wasm = await run(file, 'wasm')
   const start = performance.now()
-  const { width, height, data, variant, stride } = await decodeRawLinear(file)
-  console.log({ linearMs: Math.round(performance.now() - start), variant, bytes: data.byteLength })
+  const { width, height, data, variant, stride, scale } = await decodeRawLinear(file)
+  console.log({ linearMs: Math.round(performance.now() - start), variant, scale, bytes: data.byteLength })
+  assert.ok(Number.isFinite(scale) && scale >= 1)
+  assert.deepEqual(Object.keys(variant).sort(), ['decoder', 'version'])
   assert.equal(stride, width * 6)
   assert.equal(data.byteLength, stride * height)
   assert.deepEqual([width, height], [native.width, native.height])

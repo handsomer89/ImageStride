@@ -100,19 +100,19 @@ try {
   await writeFile(sample, makeDng(6))
   const source = await open(sample, 'r')
   try {
-    const output = execFileSync(join(rawDir, 'imagestride-raw.exe'), ['p', '0', '0', '4'], {
+    const output = execFileSync(join(rawDir, 'imagestride-raw.exe'), ['p', '4'], {
       stdio: [source.fd, 'pipe', 'pipe'],
       windowsHide: true,
       timeout: 10000,
     })
-    assert.equal(output.toString('ascii', 0, 5), 'ISR1p')
+    assert.equal(output.toString('ascii', 0, 5), 'ISR2p')
     assert.equal(output.readUInt32LE(8), 0x1603)
     assert.equal(output.readUInt32LE(12), 4)
     assert.equal(output.readUInt32LE(16), 80)
     assert.equal(output.readUInt32LE(20), 120)
     assert.equal(output.readUInt32LE(24), 3)
-    assert.equal(output.readUInt32LE(28), 8)
-    assert.equal(output.length, 192 + 80 * 120 * 3)
+    assert.equal(output.readUInt32LE(28), 16)
+    assert.equal(output.length, 200 + 80 * 120 * 6)
   } finally {
     await source.close()
   }

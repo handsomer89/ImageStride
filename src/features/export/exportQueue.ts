@@ -62,10 +62,7 @@ export async function* exportQueue<T extends Request>(
       if (usesPrecisionInput(request)) {
         if (revision && revision === await cache.revision(photo, signal).catch(() => undefined) &&
             revision === cache.resident(photo)) hits.add(photo.id)
-      } else if (photo.raw) {
-        const { fbdd = 0, recover = false } = photo.edit.develop ?? {}
-        standardRaws.push({ id: photo.id, fbdd, recover })
-      }
+      } else if (photo.raw) standardRaws.push(photo.id)
     }
     if (standardRaws.length && !signal.aborted && cache.cachedExportRaws) {
       const cached = await cache.cachedExportRaws(standardRaws).catch(() => [])

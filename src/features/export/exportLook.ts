@@ -1,6 +1,5 @@
 import { isManual, sizeOf, type Photo, type Preset } from '../../core/model.ts'
 import { applyCropRatio } from '../../core/presets/cropRatio.ts'
-import { developForPhoto } from '../../engine/develop/settings.ts'
 import { classicDetail, type DetailSettings } from '../../engine/masks/detail.ts'
 import { emptyShelf, userItems, visibleItems, type Item, type Shelf } from '../../core/presets/library.ts'
 import type { OutputSize } from './exportPresets'
@@ -71,7 +70,7 @@ export function outputDimensions(
 export function exportNeural(photo: Photo, look?: ExportLook) {
   const settings =
     look?.preset.develop && (!look.protect || !isManual(photo.edit, 'develop'))
-      ? (developForPhoto(look.preset.develop, photo) ?? photo.edit.develop)
+      ? look.preset.develop
       : photo.edit.develop
   return settings?.neural ? (settings.model ?? 'denoise') : undefined
 }

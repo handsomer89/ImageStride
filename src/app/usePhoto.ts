@@ -1,7 +1,7 @@
 import { tr } from '../i18n/index.ts'
 import { useEffect, useLayoutEffect, useState, useMemo, useRef, useCallback } from 'react'
 import { PhotoSources, sourceBytes } from './photoSources'
-import { preloadNeighbors, previewCacheBudget, previewNeighbors, previewPrefix } from './previewNeighbors'
+import { preloadNeighbors, previewCacheBudget, previewNeighbors, previewKey } from './previewNeighbors'
 import { fullSize } from '../engine/fullSize'
 import { previewEdge } from '../engine/analysisSize'
 import { monitor } from './previewMonitor'
@@ -22,7 +22,7 @@ import { planSpot } from '../engine/healing/spot'
 import { appendSpot } from '../engine/healing/spotPreview'
 import { classicToneEdit } from '../engine/portrait/toneMode'
 import { classicFor } from '../engine/develop/reference'
-import { decodeVariant, denoiseKey, type CameraInfo } from '../engine/develop/settings'
+import { denoiseKey, type CameraInfo } from '../engine/develop/settings'
 import { needsCamera } from './rawMetadata'
 import { useDraftRender } from './useDraftRender'
 import { hasShape } from '../engine/portrait/warpBase'
@@ -62,13 +62,12 @@ export function usePhoto(
     const { bytes, limit } = previewCacheBudget(undefined, compact, economy)
     return new PhotoSources<HTMLCanvasElement>(desktop ? bytes : 0, limit)
   })
-  const variant = current?.raw ? decodeVariant(edit.develop) : 0
   // Navigation, preloading and edits share one decode size per memory profile.
   const edge = previewEdge(compact)
-  const prefix = previewPrefix(current, reload, compact, undefined, strip?.project)
-  const key = prefix + variant
-  const [base, setBase] = useState<{ prefix: string; c?: HTMLCanvasElement }>()
-  const [recovered, setRecovered] = useState<{ prefix: string; c?: HTMLCanvasElement }>()
+  const key = previewKey(current, reload, compact, undefined, strip?.project)
+  const keyFor = useCallback((target: Edit) =>
+    previewKey(current && { ...current, edit: target }, reload, compact, undefined, strip?.project),
+  [current, reload, compact, strip?.project])
   const models = useModels()
   const neural = edit.develop?.neural ?? 0
   const algorithm = edit.develop?.model ?? 'denoise'
@@ -93,10 +92,9 @@ export function usePhoto(
   const previewSource = useCallback(
     (target: Edit) => {
       if (!current) return Promise.reject(Error('请选择照片'))
-      const id = prefix + (current.raw ? decodeVariant(target.develop) : 0)
-      return cache.get(id, () => loadPreview(current, target))
+      return cache.get(keyFor(target), () => loadPreview(current, target))
     },
-    [prefix, current],
+    [keyFor, current],
   )
   // Adopt a matching speculative read before the previous idle effect exits.
   useLayoutEffect(() => () => cache.clear(), [cache, strip?.project, reload])
@@ -140,10 +138,8 @@ export function usePhoto(
       window.removeEventListener('focus', check)
     }
   }, [visible, key])
-  // Keep the same picture visible during a RAW development switch. Never
-  // display the previous photo or orientation under another one's controls.
-  const original = !linear.active && source?.key.startsWith(prefix) && !error ? source.c : null
   const waiting = source?.key !== key
+  const original = !linear.active && !error && source?.key === key ? source.c : null
   useLayoutEffect(() => {
     if (current && original && !waiting && !linear.active) return bindPreview(current, original)
   }, [id, original, waiting, linear.active])
@@ -164,50 +160,6 @@ export function usePhoto(
       active = false
     }
   }, [id, missingCamera, cameraReady, onCameraReady])
-  useEffect(() => {
-    if (!current || !variant || !original) {
-      setBase(undefined)
-      return
-    }
-    if (waiting) return
-    let active = true
-    previewSource({ ...edit, develop: undefined })
-      .then((c) => {
-        if (active) setBase({ prefix, c })
-      })
-      .catch(() => {
-        if (active) setBase({ prefix })
-      })
-    return () => {
-      active = false
-    }
-  }, [prefix, !!variant, original, waiting])
-  const unedited = base?.prefix === prefix ? base : undefined
-  const before = variant ? (unedited?.c ?? original) : original
-  // The original-image shortcut always uses the unmodified decode. Only
-  // a comparison combining recovery and FBDD needs a third preview variant.
-  const referenceNeeded = compare === 'baseline' && !!current?.raw && !!edit.develop?.fbdd
-  const recoverReference = referenceNeeded && !!edit.develop?.recover
-  useEffect(() => {
-    if (!recoverReference || !original || !edit.develop) {
-      setRecovered(undefined)
-      return
-    }
-    if (waiting) return
-    let live = true
-    previewSource({ ...edit, develop: { ...edit.develop, fbdd: 0 } })
-      .then((c) => {
-        if (live) setRecovered({ prefix, c })
-      })
-      .catch(() => {
-        if (live) setRecovered({ prefix })
-      })
-    return () => {
-      live = false
-    }
-  }, [prefix, recoverReference, !!original, waiting])
-  const reference = recoverReference ? (recovered?.prefix === prefix ? recovered : undefined) : unedited
-  const noiseBase = referenceNeeded ? reference?.c : original
   const pixels = useMemo(() => (original ? (source?.pixels ?? read(original)) : null), [original])
   const pass = original && !waiting && prepared ? previewPass(edit, hardware) : ''
   const network = lastNetwork?.pixels === pixels && lastNetwork.pass === pass ? lastNetwork : undefined
@@ -276,17 +228,9 @@ export function usePhoto(
         : '正在解码 RAW · 当前显示原片缩略图'
       : waiting && visible && current?.thumb && !error
         ? '正在读取照片…'
-        : referenceNeeded && !noiseBase
-          ? reference
-            ? '无法读取降噪前的 RAW，请关闭对比后重试'
-            : '正在读取降噪前的 RAW…'
-          : !neural
-            ? ''
-            : !prepared
-              ? 'AI 降噪不可用，请安装模型'
-              : denoised
-                ? ''
-                : (network?.error ?? '正在本机降噪…')
+        : !neural ? ''
+          : !prepared ? 'AI 降噪不可用，请安装模型'
+            : denoised ? '' : (network?.error ?? '正在本机降噪…')
   const pressure = useRef({ workingBytes: 0, background: false })
   const sampleMemory = useCallback(async () => {
     const state = pressure.current
@@ -419,7 +363,7 @@ export function usePhoto(
     if (frame && (edit !== frame.edit || clean !== frame.clean)) setFrame(undefined)
   }, [frame, edit, clean])
   async function prepareFrame(target: Edit, signal: AbortSignal, report: (label: string) => void) {
-    const nextKey = prefix + (current?.raw ? decodeVariant(target.develop) : 0)
+    const nextKey = keyFor(target)
     signal.throwIfAborted()
     if (linear.active && current && !precisionFallbackReason({ ...current, edit: target })) {
       // The workspace renders the committed recipe from its resident proxy.
@@ -481,25 +425,16 @@ export function usePhoto(
     (!hardware || !pointwise({ edit }) || !gpuInfo().available)))
   const processed = useDraftRender(working, !overlay && !compare && !waiting && !linear.active ? clean : null,
     edit, hardware && gpuInfo().available, offload, draw)
-  const comparisonSource = compare === 'baseline' ? noiseBase : compare === 'noise' ? original : null
   const comparisonInput = useMemo(() => {
-    if (!comparisonSource) return working
-    if (comparisonSource === original && clean === pixels) return working
-    if (draft && Math.max(comparisonSource.width, comparisonSource.height) > draftEdge)
-      return read(resize(comparisonSource, draftEdge))
-    return comparisonSource === original ? pixels : read(comparisonSource)
-  }, [comparisonSource, working, original, clean, pixels, draft, draftEdge])
+    if ((compare !== 'baseline' && compare !== 'noise') || !original || clean === pixels) return working
+    return draft && Math.max(original.width, original.height) > draftEdge ? read(resize(original, draftEdge)) : pixels
+  }, [compare, working, original, clean, pixels, draft, draftEdge])
   const alternative = useMemo(() => {
     if (!compare || !original || !comparisonInput) return
-    if (compare === 'baseline') {
-      if (!noiseBase || !pixels || waiting) return
-      const d = edit.develop
-      const beforeNoise = d && { ...d, luminance: 0, colorNoise: 0, neural: 0, fbdd: 0, blotches: 0 }
-      const data = renderPixels(comparisonInput, { ...edit, develop: beforeNoise })
-      return data === pixels ? noiseBase : pixelsCanvas(data)
-    }
     const src = comparisonInput
     const alternate = { ...edit }
+    if (compare === 'baseline' && edit.develop)
+      alternate.develop = { ...edit.develop, luminance: 0, colorNoise: 0, neural: 0, blotches: 0 }
     if (compare === 'repair') alternate.repair = undefined
     if (compare === 'tone') Object.assign(alternate, classicToneEdit(edit, src.width / src.height))
     if (compare === 'guard') alternate.guard = undefined
@@ -513,8 +448,6 @@ export function usePhoto(
     pixels,
     comparisonInput,
     original,
-    noiseBase,
-    waiting,
     hardware,
     compare,
     current?.camera?.iso,
@@ -523,7 +456,7 @@ export function usePhoto(
     const frame = linear.frame
     return {
       original: frame?.original ?? null,
-      before: linear.before ?? frame?.original ?? null,
+      before: frame?.original ?? null,
       processed: frame?.processed ?? null,
       precisionStatus: linear.status, precisionWarning: linear.warning,
       precisionPending: linear.waiting,
@@ -531,7 +464,7 @@ export function usePhoto(
       precisionFailed: false,
       prepareFrame,
       previewSource: (target: Edit) => frame && target.rotation === edit.rotation &&
-        target.mirror === edit.mirror && decodeVariant(target.develop) === variant
+        target.mirror === edit.mirror
         ? Promise.resolve(frame.original) : previewSource(target),
       // Brush hit testing uses an 8-bit proxy. Final healing is replayed on RGB16.
       healingInput: () => frame
@@ -553,7 +486,7 @@ export function usePhoto(
     original,
     prepareFrame,
     previewSource,
-    before,
+    before: original,
     processed,
     // An appended spot is local when nothing follows it. Reuse the existing
     // prepared-frame slot, never mutating a source, history or comparison.

@@ -52,7 +52,7 @@ test('RGB16 tile seams and blotches agree with scalar development for sRGB and p
   const width = 577, height = 515
   const data = Uint16Array.from({ length: width * height * 3 }, (_, i) => codes(i))
   const before = data.slice()
-  for (const source of [{ scale: 1, transfer: 'srgb' }, { scale: 2, protect: true }] as const) {
+  for (const source of [{ scale: 1, transfer: 'srgb' }, { scale: 2.1796875 }] as const) {
     const input = { ...source, width, height, data }
     // Small tiles always take the TS path.
     assert.deepEqual(developPrecision(input, recipe), developPrecision(input, recipe, 127))

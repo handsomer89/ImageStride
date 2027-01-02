@@ -1,3 +1,4 @@
+import { stripRawSettings } from '../engine/develop/settings.ts'
 import { initializePresets, readShelf, shelfKey } from '../core/presets/library'
 import type { Library } from '../core/model'
 import { desktop } from './desktop'
@@ -98,6 +99,8 @@ export function restoreLibrary(snapshot: Library & {
     !Array.isArray(snapshot.presets)
   )
     throw Error('项目目录无效')
+  for (const project of snapshot.projects) for (const photo of project.photos) stripRawSettings(photo.edit)
+  for (const preset of snapshot.presets) stripRawSettings(preset)
   if (snapshot.projectFiles && !snapshot.projectFiles.legacy) {
     const { revisionV2, editAssetsV1, presetRevision: incoming, presetAssets, ...library } = snapshot
     const active = assets.restore({ ...documentOf(snapshot), revisionV2, editAssetsV1 }).projects[0]
@@ -171,18 +174,11 @@ export function exportController() {
   return controller
 }
 
-export async function loadFile(id: string, fbdd = 0, recover = false, signal?: AbortSignal, cacheOnly = false) {
+export async function loadFile(id: string, signal?: AbortSignal, cacheOnly = false) {
   signal?.throwIfAborted()
   if (desktop) {
-    const exporting = !cacheOnly && signal && exportReads.has(signal)
-    const data = await fetch(
-      '/photo/' +
-        encodeURIComponent(id) +
-        (fbdd || recover || cacheOnly || exporting ? '?fbdd=' + fbdd : '') +
-        (recover ? '&recover=1' : '') +
-        (cacheOnly ? '&cacheOnly=1' : exporting ? '&export=1' : ''),
-      { signal },
-    )
+    const query = cacheOnly ? '?cacheOnly=1' : signal && exportReads.has(signal) ? '?export=1' : ''
+    const data = await fetch('/photo/' + encodeURIComponent(id) + query, { signal })
     if (!data.ok) throw new Error('原片离线、无法解码或已移动')
     return data.blob()
   }

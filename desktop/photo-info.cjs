@@ -46,7 +46,6 @@ function cameraFields(data) {
     if (Number.isFinite(n) && n > 0 && n <= max && (key !== 'iso' || Number.isInteger(n)))
       camera[key] = key === 'iso' ? n : Number(n.toPrecision(6))
   }
-  if (typeof data.bayer === 'boolean') camera.bayer = data.bayer
   return Object.keys(camera).length ? { camera } : {}
 }
 

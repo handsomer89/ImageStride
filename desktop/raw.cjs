@@ -4,7 +4,6 @@ const { extname, join } = require('node:path')
 const { existsSync } = require('node:fs')
 const { Worker } = require('node:worker_threads')
 const { expectedRawVariant } = require('./raw/native.cjs')
-const { checkFbdd } = require('./raw/camera.cjs')
 const { nativeVersion, wasmVersion } = require('./raw/variant.cjs')
 const { rawExtensions } = require('./raw/extensions.cjs')
 // The standalone decoder fixture contains only raw.cjs and the raw/ directory.
@@ -30,8 +29,6 @@ function report(request, event, backend, fields) {
   const extension = extname(request.file).slice(1).toLowerCase()
   diagnostics.record(event, {
     ...(rawExtensions.includes(extension) ? { format: extension } : {}),
-    fbdd: request.fbdd,
-    recover: request.recover,
     linear: request.linear === true,
     ...(backend ? { backend, version: backend === 'libraw-native' ? nativeVersion : wasmVersion } : {}),
     ...fields,
@@ -147,9 +144,7 @@ const shutdown = new AbortController()
 let ready = Promise.resolve()
 let thumbnails = Promise.resolve()
 function schedule(request, signal, compact = false) {
-  const { file, fbdd, recover, thumbnail } = request
-  checkFbdd(fbdd)
-  if (typeof recover !== 'boolean') throw new TypeError('高光设置无效')
+  const { file, thumbnail } = request
   if (typeof file !== 'string' || !file) throw new TypeError('需要本地 RAW 文件路径')
   if (signal?.aborted || shutdown.signal.aborted) throw cancelled()
   const separate = thumbnail && !compact
@@ -172,20 +167,20 @@ function schedule(request, signal, compact = false) {
   return queued ? Promise.race([job, queued]) : job
 }
 
-async function decodeRaw(file, fbdd = 0, onCamera, recover = false, { signal, onVariant } = {}) {
-  const result = await schedule({ file, fbdd, recover }, signal)
+async function decodeRaw(file, onCamera, { signal, onVariant } = {}) {
+  const result = await schedule({ file }, signal)
   onVariant?.(result.variant)
   if (result.camera) onCamera?.(result.camera)
   return Buffer.from(result.png)
 }
 
-async function decodeRawLinear(file, { fbdd = 0, recover = false, signal } = {}) {
-  const result = await schedule({ file, fbdd, recover, linear: true }, signal)
+async function decodeRawLinear(file, { signal } = {}) {
+  const result = await schedule({ file, linear: true }, signal)
   return result.frame
 }
 
 async function indexRaw(file, compact = false, { signal } = {}) {
-  return schedule({ file, fbdd: 0, recover: false, thumbnail: true }, signal, compact)
+  return schedule({ file, thumbnail: true }, signal, compact)
 }
 
 // Reap helpers before Electron exits or the portable updater moves the app.

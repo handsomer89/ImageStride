@@ -143,8 +143,7 @@ for (const hardware of [false, true]) {
       { hardware, accelerated, encoded: false },
       { hardware, accelerated, encoded: true },
     ])
-    const variant = '?fbdd=1&recover=1'
-    expect(reads).toEqual([variant, variant, variant + '&cacheOnly=1'])
+    expect(reads).toEqual(['', '', '?cacheOnly=1'])
   })
 }
 

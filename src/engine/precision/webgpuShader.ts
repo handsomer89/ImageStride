@@ -3,7 +3,7 @@
 export const precisionShader = /* wgsl */ `
 struct Frame {
   size: vec4u,    // oriented tile width/height, output width/height
-  options: vec4u, // quarter turns, mirror, highlight shoulder, sRGB input
+  options: vec4u, // quarter turns, mirror, sRGB input, reserved
   gains: vec4f,   // RGB and soft exposure
   grade: vec4f,   // saturation, vibrance, vignette, tone
   bounds: vec4u,  // oriented tile origin and uncropped dimensions
@@ -201,16 +201,15 @@ fn develop(@builtin(global_invocation_id) id: vec3u) {
   let i = pixel * 3;
   var rgb = vec3f(component(i), component(i+1), component(i+2));
   if (p.skin.w > 0.0 || p.skin.z != 0.0) { rgb = smoothSkin(rgb,x,y); }
-  if (p.options.w == 0 || any(p.gains.rgb != vec3f(1.0))) {
-    if (p.options.w != 0) { rgb = decode(rgb); }
+  if (p.options.z == 0) {
     rgb *= p.gains.rgb;
-    if (p.options.z == 1) {
-      let peak = max(rgb.r, max(rgb.g, rgb.b));
-      if (peak > 0.48) {
-        let scale = shoulder(vec3f(peak)).x / peak;
-        rgb = 0.75*encode(rgb * scale) + 0.25*encode(shoulder(rgb));
-      } else { rgb = encode(rgb); }
-    } else { rgb = encode(min(rgb, vec3f(1.0))); }
+    let peak = max(rgb.r, max(rgb.g, rgb.b));
+    if (peak > 0.48) {
+      let scale = shoulder(vec3f(peak)).x / peak;
+      rgb = 0.75*encode(rgb * scale) + 0.25*encode(shoulder(rgb));
+    } else { rgb = encode(rgb); }
+  } else if (any(p.gains.rgb != vec3f(1.0))) {
+    rgb = encode(min(decode(rgb) * p.gains.rgb, vec3f(1.0)));
   }
   if (p.gains.w != 1.0) {
     rgb *= sqrt(p.gains.w / (1.0 + (p.gains.w - 1.0) * rgb * rgb));

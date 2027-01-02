@@ -4,7 +4,7 @@ import { rasters } from '../rasterBudget'
 import { sameEdit } from '../../core/equality'
 import { rememberLinearNoise } from '../develop/reference'
 import type { NoiseMeasurement } from '../develop/meter'
-import { decodeVariant, denoiseKey } from '../develop/settings'
+import { denoiseKey } from '../develop/settings'
 import { sendJob } from './sendJob'
 import { connectNoise } from './noiseBridge'
 import PreviewWorker from './previewWorker?worker&inline'
@@ -434,7 +434,7 @@ export class PrecisionWorkspace {
       }
       const processed = canvasFor(edited, job.draft)
       const frame = { ...job, complete, backend, processed, original: neutral ? processed : original ? canvasFor(original) : last!.original }
-      if (base && this.measurement) rememberLinearNoise(frame.original, this.measurement, decodeVariant(job.edit.develop))
+      if (base && this.measurement) rememberLinearNoise(frame.original, this.measurement)
       this.publish(frame)
       this.flush()
     }).catch((error) => {

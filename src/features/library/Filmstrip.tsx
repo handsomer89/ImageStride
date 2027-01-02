@@ -325,7 +325,7 @@ export default function Filmstrip({
     const changed = onCommitMarks?.(plan.ids, plan.changes, plan.title)
     if (!onCommitMarks) onMark(id, plan.changes)
     if (plan.ids.length > 1) {
-      notify(changed ? tr('已标记 {0} 张 · Ctrl+Z 撤销', changed) : '所选照片已是此标记')
+      notify(changed ? tr('已标记 {0} 张，可逐张撤销', changed) : '所选照片已是此标记')
     } else if (selected.length === 1 && advance !== shift) {
       if (plan.next) onSelect(plan.next, false, false)
       else notify('已到最后一张')

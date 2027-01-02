@@ -36,7 +36,7 @@ function legacyPNG(profile, original, sample) {
   return bytes
 }
 
-function generatedPhotos(db, pending, copies) {
+function generatedPhotos(db, pending) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS project_png_v1(
       digest TEXT PRIMARY KEY, png BLOB NOT NULL CHECK(length(png) BETWEEN 45 AND 314572800)
@@ -64,13 +64,13 @@ function generatedPhotos(db, pending, copies) {
     read(id) {
       const row = pending.get(id)
       if (row?.png) return row.png
-      const hash = source.get(id)?.digest ?? (copies.has(id) && source.get(copies.get(id))?.digest)
+      const hash = source.get(id)?.digest
       if (hash) return check(get.get(hash).png, hash)
     },
-    insert(id, entry) {
+    insert(id, entry, parent) {
       if (entry?.png) store(id, entry.png)
-      else if (copies.has(id)) {
-        const row = source.get(copies.get(id))
+      else if (parent) {
+        const row = source.get(parent)
         if (row) link.run(id, row.digest)
       }
     },

@@ -1,5 +1,5 @@
 import type { Edit } from '../../core/model.ts'
-import { afterDetails, hasDetails, type DevelopSettings } from '../develop/settings.ts'
+import { hasDetails, type DevelopSettings } from '../develop/settings.ts'
 import { developBlock, developMargin, developPrecision, type TileScratch } from './noise.ts'
 import type { LinearSurface } from './surface.ts'
 
@@ -88,5 +88,5 @@ export async function parallelDevelop(
       commit(runTile(job, scratch))
     }
   }
-  return { input: { ...input, data }, edit: { ...edit, develop: afterDetails(settings) } }
+  return { input: { ...input, data }, edit: { ...edit, develop: undefined } }
 }

@@ -107,7 +107,7 @@ test('快速缩略图失败时回到完整解码，读取期间变化的原片�
   }
 })
 
-test('启动缓存只复用当前档位，重启可读，换图、损坏、原片变化或离线时失效', async (t) => {
+test('启动缓存与调色独立，重启可读，损坏、原片变化或离线时失效', async (t) => {
   const dir = await folder(t)
   const file = join(dir, 'one.nef')
   const db = join(dir, 'project.sqlite3')
@@ -116,19 +116,19 @@ test('启动缓存只复用当前档位，重启可读，换图、损坏、原�
   let jobs = 0
   const decoder = {
     rawExtensions,
-    async decodeRaw(path: string, level: number, notify: (camera: object) => void, recover: boolean) {
+    async decodeRaw(path: string, notify: (camera: object) => void) {
       jobs++
-      notify({ model: 'Test', bayer: true })
-      return Buffer.from([await readFile(path, 'utf8'), level, recover].join('|'))
+      notify({ model: 'Test' })
+      return readFile(path)
     },
   }
   await createRawCache(dir, false).configure(true)
   const open = () => openLibrary(db, decoder, false, createRawCache(dir, false))
   let lib = open()
   const [entry] = await lib.scan([file])
-  const photo = { ...entry, thumb, edit: { develop: { fbdd: 1, recover: true } } }
+  const photo = { ...entry, thumb, edit: { develop: { colorNoise: 40 } } }
   const project = { active: 'p', projects: [{ id: 'p', current: entry.id, photos: [photo] }] }
-  const read = () => lib.read(entry.id, 1, true)
+  const read = () => lib.read(entry.id)
   const reopen = async () => {
     await lib.close()
     lib = open()
@@ -137,19 +137,21 @@ test('启动缓存只复用当前档位，重启可读，换图、损坏、原�
   try {
     const first = await read()
     lib.save(project)
-    await lib.read(entry.id) // An unedited comparison must not replace the active variant.
+    photo.edit.develop.colorNoise = 65
+    lib.save(project)
+    assert.equal(await read(), first)
     await reopen()
     assert.deepEqual(await read(), first)
-    assert.equal(jobs, 2)
+    assert.equal(jobs, 1)
     assert.equal(lib.cameraInfo(entry.id).model, 'Test')
     await reopen()
     await writeFile(saved, Buffer.alloc(64))
     assert.deepEqual(await read(), first)
-    assert.equal(jobs, 3)
+    assert.equal(jobs, 2)
     await reopen()
     await writeFile(file, 'other')
-    assert.equal(String(await read()), 'other|1|true')
-    assert.equal(jobs, 4)
+    assert.equal(String(await read()), 'other')
+    assert.equal(jobs, 3)
     await reopen()
     await rm(file)
     await assert.rejects(read())
@@ -254,7 +256,7 @@ test('启动缓存绑定实际 PNG 解码器及版本，原生恢复或升级后
   const source = makeDng()
   await writeFile(file, source)
   const frame = await decodeRaw(file)
-  const png = { format: 'png', bits: 8, transfer: 'srgb', fbdd: 0, recover: false }
+  const png = { format: 'png', bits: 8, transfer: 'srgb' }
   const native = { ...png, decoder: 'libraw-native', version: '0.22.3-Release', fallback: false }
   const wasm = { ...png, decoder: 'libraw-wasm', version: '0.22.1-Release', fallback: true }
   let expected = native
@@ -263,7 +265,7 @@ test('启动缓存绑定实际 PNG 解码器及版本，原生恢复或升级后
   const decoder = {
     rawExtensions,
     expectedRawVariant: async () => expected,
-    async decodeRaw(_path: string, _level: number, notify: (info: object) => void, _recover: boolean,
+    async decodeRaw(_path: string, notify: (info: object) => void,
       { onVariant }: { onVariant: (variant: object) => void }) {
       jobs++
       onVariant(actual)
@@ -284,7 +286,7 @@ test('启动缓存绑定实际 PNG 解码器及版本，原生恢复或升级后
   try {
     assert.deepEqual(await read(), frame)
     lib.save({ active: 'p', projects: [{ id: 'p', photos: [{ ...photo, thumb }] }] })
-    assert.deepEqual(await lib.read(photo.id, 0, false, true), frame)
+    assert.deepEqual(await lib.read(photo.id, true), frame)
     // A transient native failure must not change preview/export pixels or
     // pay for a second decode while this fallback is still in the LRU.
     actual = native
@@ -322,10 +324,9 @@ test('启动缓存拒绝位深、传递函数、直接 WASM 与回退标记不�
   const frame = await decodeRaw(file)
   const cache = createRawCache(dir, false)
   const variant = { decoder: 'libraw-wasm', version: '0.22.1-Release', format: 'png', bits: 8,
-    transfer: 'srgb', fbdd: 0, recover: false, fallback: true }
+    transfer: 'srgb', fallback: true }
   await cache.configure(true)
-  for (const change of [{ format: 'rgb16' }, { bits: 16 }, { transfer: 'linear' }, { fallback: false },
-    { fbdd: 2 }, { recover: true }]) {
+  for (const change of [{ format: 'rgb16' }, { bits: 16 }, { transfer: 'linear' }, { fallback: false }]) {
     await cache.save('owner', file, info, frame, variant)
     assert.equal(await cache.load('owner', file, info, { ...variant, ...change }), undefined)
   }

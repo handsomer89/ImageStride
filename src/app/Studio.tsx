@@ -830,9 +830,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
         copies,
       )
       if (!adopted) return say(tr('项目或原照片已改变，未创建副本，请重新选择'))
-      say(
-        copies.length === 1 ? tr('已创建独立编辑的虚拟副本') : tr('已创建 {0} 张副本，可整批撤销', copies.length),
-      )
+      say(tr('已创建 {0} 张独立编辑的虚拟副本', copies.length))
     } catch {
       say(tr('无法创建副本，请检查原片'))
     } finally {
@@ -847,7 +845,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     show('projects')
   }
   function jump(position: number) {
-    if (busy.current) return
+    if (busy.current || !s.jump(position)) return
     setDraft(null)
     setOverlay(false)
     selectBrush(null)
@@ -855,7 +853,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
     if (comparison) setMode('single')
     setComparison(null)
     place(null)
-    if (s.jump(position)) revealFilm({ all: false })
+    revealFilm({ all: false })
   }
   function setEdit(e: Edit, title: string) {
     if (error) return say(tr('原片缺失'))
@@ -1185,7 +1183,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   const committed = current && preview === current.edit && !draft && !overlay && !comparing &&
     !looksJob.pending && !notice && !precisionPending ? processed : undefined
   const undo = history.position > 0,
-    redo = history.position < history.actions.length
+    redo = history.position + 1 < history.steps.length
   const pageTitle = saved === 'saved' ? '已保存到本机' : saved === 'saving' ? '正在保存' : '仅当前页面'
   const maskProps = canEdit
     ? {
@@ -1267,10 +1265,10 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
   )
   const timeline = panel === '历史' && (
     <>
-      <div className="panel-title">{tr('历史记录')}</div>
+      <div className="panel-title">{tr('当前照片的历史记录')}</div>
       <div className="log">
-        {['打开项目', ...history.actions.map((a) => a.title)]
-          .map((title, i) => (
+        {history.steps
+          .map(({ title }, i) => (
             <button
               key={i}
               onClick={() => jump(i)}
@@ -1617,7 +1615,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           <i />
           <button
             onClick={() => jump(history.position - 1)}
-            title={tr('撤销 Ctrl + Z')}
+            title={tr('撤销当前照片的操作 Ctrl + Z')}
             aria-label={tr('撤销')}
             disabled={!undo}
           >
@@ -1625,7 +1623,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           </button>
           <button
             onClick={() => jump(history.position + 1)}
-            title={tr('重做 Ctrl + Y')}
+            title={tr('重做当前照片的操作 Ctrl + Y')}
             aria-label={tr('重做')}
             disabled={!redo}
           >
@@ -2186,7 +2184,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
               next.has(p.id) ? { ...p, edit: next.get(p.id)! } : p,
             )
             close()
-            say(tr('已统一 {0} 张照片，可整批撤销', count))
+            say(tr('已统一 {0} 张照片，可逐张撤销', count))
           }}
         />
       )}
@@ -2333,7 +2331,7 @@ export function Studio({ initial, persistent }: { initial: Library; persistent: 
           <b>
             {tr('从「{0}」移出 {1} 张照片？', projectTitle(project), removing.length)}
           </b>
-          <p>{tr('将移除所选照片的项目记录，清空本次项目的撤销历史。磁盘原片保持不变。此操作无法撤销。')}</p>
+          <p>{tr('将移除所选照片及其历史记录。磁盘原片保持不变。此操作无法撤销。')}</p>
           <div className="name-form" style={{ justifyContent: 'flex-end', gap: 24 }}>
             <button onClick={close}>{tr('取消')}</button>
             <button

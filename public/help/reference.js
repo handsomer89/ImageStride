@@ -27,7 +27,7 @@ window.ImageStrideHelp.push(
       </ol>
       <h3>调整强度和还原</h3>
       <p>单款强度范围为 1%–100%。改数值或按回车后，还要点「应用强度」。同一款从 100% 调为 60% 再改 40%，程序会从套用前的编辑重新计算 40% 效果。换款重新按 100% 套用，切图或关面板会放弃未提交的强度。</p>
-      <p>按住空格对照原图。「无效果」可让仍可恢复的照片回到套用前，保留当时已有的调整和图层。若已继续手调或此项不可用，按 <kbd>Ctrl+Z</kbd> 逐步撤销。一次批量应用可以整批撤销。</p>
+      <p>按住空格对照原图。「无效果」可让仍可恢复的照片回到套用前，保留当时已有的调整和图层。若已继续手调或此项不可用，按 <kbd>Ctrl+Z</kbd> 逐步撤销。批量应用后，每张照片都可以独立撤销。</p>
       <h3>分类、关键词和管理</h3>
       <ul>
         <li>点放大镜输入名称、分类、类型、效果或关键词。多个词共同匹配，例如「降噪 衣物」。可按添加顺序、名称、最近使用或收藏优先排序，用「批量移动」整理筛选结果。</li>
@@ -144,12 +144,12 @@ window.ImageStrideHelp.push(
       <p>离开项目或移除来源照片会清除复制记录。更改样片后要传递新状态，请重新复制。需要跨项目复用时，改用<a href="#preset-files">保存预设</a>。</p>
       <h3>一次完成批量同步</h3>
       <p>让样片保持当前照片，按住 Ctrl 加选目标，再按 <kbd>Ctrl+Shift+S</kbd> 或点「批量同步设置」。多选时按 Ctrl+C 也会打开同步。顶部显示样片和目标数，可逐张增减。同步窗口的「全选照片」指本项目中除样片外的候选，可能包括图库筛选之外的照片。</p>
-      <p>「已调整」选择已改动项目。「全选」也可包含数值为 0 的参数，确认会把相应值设为 0。组标题可整组勾选，也能按项目细选。取消手调保护前，先查看会覆盖多少张。点「同步至 N 张」后可用 <kbd>Ctrl+Z</kbd> 一次撤销整批。</p>
+      <p>「已调整」选择已改动项目。「全选」也可包含数值为 0 的参数，确认会把相应值设为 0。组标题可整组勾选，也能按项目细选。取消手调保护前，先查看会覆盖多少张。点「同步至 N 张」后，选中目标照片按 <kbd>Ctrl+Z</kbd> 可撤销本张的同步。</p>
       <h3>哪些参数需要单独核对</h3>
       <table>
         <thead><tr><th>分组</th><th>同步结果与边界</th></tr></thead>
         <tbody>
-          <tr><td>调色</td><td>曝光连同柔和或线性方式传递。曲线、HSL、滤镜、后调色可分别选。「调色细节」含降噪、锐化、质感等，RAW 专属参数只给兼容原片。</td></tr>
+          <tr><td>调色</td><td>曝光连同柔和或线性方式传递。曲线、HSL、滤镜、后调色可分别选。「调色细节」含降噪、锐化、质感等，可在 RAW 和普通照片间同步。</td></tr>
           <tr><td>人像与衣物</td><td>同步「所有人」参数和所选祛瑕方式。单人修法请用<a href="#matching">按人同步</a>。新图按自身定位处理衣物，保留本张分界和手绘修正。</td></tr>
           <tr><td>智能选区</td><td>按层勾选。「替换」更新已有选区组，「叠加」把所选层加到目标已有层上。检查总层数上限和各层次序。人物和背景需在新图上核对边缘。</td></tr>
           <tr><td>局部与构图</td><td>「局部」按相对位置复制蒙版和调整，适合构图相近的照片。「裁剪比例」单独勾选，目标按自身构图取景。手动液化、点修和原裁剪位置留在样片。</td></tr>
@@ -196,22 +196,22 @@ window.ImageStrideHelp.push(
       <ol>
         <li>在左侧点要检查的照片。点「预览本张」，启用 JPEG 限制时点「试算本张」。初始缩略图只供构图参考。这一步会真正编码，包含最终尺寸、临时预设和压缩效果，尚未写出文件。</li>
         <li>点「放大检查」。双击重点部位或按 <kbd>1</kbd> 查看实际像素，拖动或用方向键平移。按住 Shift 加速，Home 回到中心，<kbd>0</kbd> 适应窗口。PNG 透明处显示棋盘格。按 Esc 返回导出窗口。</li>
-        <li>改尺寸、格式、质量或预设后要重新预览。最近一次检查的本张成片在参数一致时可直接用于正式导出。只改文件名或文件夹不影响画面。若已撤销虚拟副本并保存，轮到该副本时会提示原片缺失。请先恢复副本并保存，再重试。</li>
+        <li>改尺寸、格式、质量或预设后要重新预览。最近一次检查的本张成片在参数一致时可直接用于正式导出。只改文件名或文件夹不影响画面。导出完成前请保留要导出的虚拟副本。移出项目后，该副本的试算结果不能用于正式导出。</li>
         <li>点「选择文件夹」，核对位置，再点「导出 N 张」或「后台导出」。完成后点「打开文件夹」复查。想复用命名和尺寸，请看<a href="#batch">批量及导出方案</a>。</li>
       </ol>
       <h3 id="precision-export">自动选择精度与高级输出 · 16 位 PNG、TIFF</h3>
       <ol>
-        <li><strong>日常使用。</strong> 新导入的 RAW、JPEG、PNG 等兼容照片默认在工作区和导出时优先使用高精度。旧照片沿用原处理方式。按 <kbd>Ctrl+E</kbd>，选「原尺寸」或「限制长边」。直接选 PNG 可获得 16 位无损成片，JPEG 为 8 位有损。二者都可能因编辑或资源限制切换为普通导出。</li>
+        <li><strong>日常使用。</strong> 新导入的 RAW、JPEG、PNG 等兼容照片默认在工作区和导出时优先使用高精度。没有精度记录的旧照片沿用普通处理。按 <kbd>Ctrl+E</kbd>，选「原尺寸」或「限制长边」。直接选 PNG 可获得 16 位无损成片，JPEG 为 8 位有损。二者都可能因编辑或资源限制切换为普通导出。</li>
         <li><strong>必须高精度时。</strong> 展开「高级输出」，勾选「高精度处理 · 不允许回退」。此时还可选 16 位无压缩 TIFF。遇到不兼容的照片、效果或资源限制时，该张会报错并停止。要保留效果继续导出，可取消勾选。导出方案会记住这项要求。</li>
         <li><strong>核对结果。</strong> 点「预览本张」或「试算本张」，再点「放大检查」。左侧显示实际处理方式和文件位深。自动切到普通导出时会说明原因，成片为 8 位。完成后选中清单里的文件复查，桌面端可点「精度回退」筛选。</li>
       </ol>
       <p>三种高精度输出都嵌入 sRGB ICC。自动回退的 JPEG 也嵌入该配置文件，文件大小限制包含这些字节。TIFF 仅供输出。工作区处理规则见<a href="#precision-preview">画布精度</a>及<a href="#precision-settings">图像处理精度</a>。</p>
       <h3 id="precision-limits">WebGPU、CPU 和普通处理分别适合哪些照片</h3>
       <p>相机 RAW 解码为线性 RGB16。JPEG、PNG、WebP 等解码为 sRGB 后共用同一高精度工作区。8 位原片的色阶不会凭空增加。作为底片导入时，透明区域自动铺白，水印与图层可以保留透明度。静态、非交错且不带 EXIF 的 16 位 RGB 或 RGBA PNG 可保留 16 位输入，支持无标记 sRGB、标准 sRGB 标记与本软件写出的 ICC。其他 16 位色彩配置、广色域或 HDR 标记可能触发普通处理。</p>
-      <p>线性 RAW 不自动提亮。需要保留白纱或花瓣层次时，先试<a href="#raw">高光保护</a>，再调整曝光。普通处理与高精度处理的亮度可能不同，切换后请重新预览。</p>
+      <p><a href="#raw">RAW 显影</a>按拍摄白平衡补偿亮度并自动压缩高光。检查白纱或花瓣层次时，可点直方图右上角查看高光溢出，再调曝光和高光。切换输出处理方式后请重新预览。</p>
       <ul>
-        <li><strong>WebGPU。</strong> 显卡、资源和所有编辑均适用时，使用 16F 纹理加精度补偿。基础调色可直接更新工作图预览，只开启高光保护时也可以使用。导出仍从原片计算。内存紧张时可暂用高精度 CPU，余量稳定后会在后续操作中尝试恢复硬件加速，无需更改设置。支持旋转、翻转、裁剪、缩小、曝光、白平衡、曲线、Cube 滤镜及径向、线性和亮度范围局部调色。羽化为 0 时转 CPU。</li>
-        <li><strong>CPU FP32。</strong> WebGPU 不可用或中断时仍可高精度计算。RAW 影调、基础锐化与颗粒、混色、蒙版笔刷、智能选区调色、五官和脸型调整、身体塑形、手动液化与后调色可由 CPU 处理。人像形变沿用已定位的关键点。不透明原背景可保留液化保护和冻结区域。</li>
+        <li><strong>WebGPU。</strong> 显卡、资源和所有编辑均适用时，使用 16F 纹理加精度补偿。基础调色可直接更新工作图预览。导出仍从原片计算。内存紧张时可暂用高精度 CPU，余量稳定后会在后续操作中尝试恢复硬件加速，无需更改设置。支持旋转、翻转、裁剪、缩小、曝光、白平衡、曲线、Cube 滤镜及径向、线性和亮度范围局部调色。羽化为 0 时转 CPU。</li>
+        <li><strong>CPU FP32。</strong> WebGPU 不可用或中断时仍可高精度计算。基础锐化与颗粒、混色、蒙版笔刷、智能选区调色、五官和脸型调整、身体塑形、手动液化与后调色可由 CPU 处理。人像形变沿用已定位的关键点。不透明原背景可保留液化保护和冻结区域。</li>
         <li><strong>降噪、修饰和景深。</strong> 在「调色 → 细节 · 降噪」选择经典、AI 或混合。经典亮度和颜色降噪、锐化、美肤、肤色、衣物、发丝、补光、景深、背景模糊、污点修复和仿制都能保留底图精度。点「100% 对比」检查细纹，或点「100%」核对调整后的原尺寸画面。</li>
         <li><strong>局部素材。</strong> 图层、换入的背景照片和保存的模型修饰图仍用 8 位素材。即使输出 16 位，也无法增加这些素材自身的色阶。它们与高精度底图混合，未覆盖处保留底图精度。悬停照片尺寸或看导出预览中的「含 8 位局部素材或修饰图」。</li>
         <li><strong>普通处理。</strong> 透明输出、放大或资源不够时自动保留效果并提示。透明背景使用普通 PNG。AI 降噪限长边 12000 像素且不超过 6400 万像素，更大的 RAW 可选经典降噪。缺少模型时按原入口提示确认下载，或在「设置 → 高级设置 → 模型与算法」中查看。</li>
@@ -221,11 +221,11 @@ window.ImageStrideHelp.push(
         <h3 id="precision-english">Automatic precision · RAW, 16-bit PNG, TIFF and WebGPU</h3>
         <ol>
           <li><strong>Start with a new import.</strong> RAW, JPEG, PNG and other supported photos share an RGB16 workspace. An 8-bit input retains its original range of codes. Base photos use a white background for transparency. Watermarks and image layers keep their alpha. Older photos without precision metadata use standard processing with the same white background.</li>
-          <li><strong>Check the canvas.</strong> Hover over the photo dimensions to see High precision · CPU or WebGPU. Basic adjustments can use the full working preview on a fast GPU, including when Protect highlights is the only RAW development setting. This keeps export precision unchanged. More demanding edits may temporarily use a smaller preview. Zoom to 100% to see actual pixels. Full detail loads automatically when resources allow. The canvas and landmark previews use 8-bit images. Linear RAW skips automatic brightening. Try Develop → RAW tone → Protect highlights before adjusting exposure.</li>
+          <li><strong>Check the canvas.</strong> Hover over the photo dimensions to see High precision · CPU or WebGPU. Basic adjustments can use the full working preview on a fast GPU. This keeps export precision unchanged. More demanding edits may temporarily use a smaller preview. Zoom to 100% to see actual pixels. Full detail loads automatically when resources allow. The canvas and landmark previews use 8-bit images. RAW previews and exports apply the same brightness compensation based on the as-shot white balance, then compress highlights. Check bright clothing and skin tones when reopening older RAW edits.</li>
           <li><strong>Export.</strong> Press <kbd>Ctrl+E</kbd> and choose Original size or Limit long edge. High precision produces 16-bit PNG or 8-bit JPEG with an sRGB ICC profile. For uncompressed 16-bit TIFF or a strict requirement, select Advanced output → High-precision processing · No fallback. Incompatible photos stop with an error.</li>
           <li><strong>Verify.</strong> Select Preview photo or Estimate photo, then Zoom in. Check the backend and bit depth. Automatic mode uses standard 8-bit export for transparency, upscaling or insufficient resources. Check Precision fallback in the desktop export list.</li>
         </ol>
-        <p><strong>Switching photos.</strong> When memory permits, ImageStride keeps the decoded preview even if you leave while an effect is updating. You can reuse cached AI denoising when adjusting exposure, contrast or shadows. Automatic high-resolution previews keep a full-size denoised image only for the current photo. Changing Protect highlights or choosing Strong · on decode under RAW denoise requires a fresh decode unless that combination is already cached.</p>
+        <p><strong>Switching photos.</strong> When memory permits, ImageStride keeps the decoded preview even if you leave while an effect is updating. You can reuse cached AI denoising when adjusting exposure, contrast or shadows. Automatic high-resolution previews keep a full-size denoised image only for the current photo. Adjustments and denoising share a single decoded source. If memory pressure releases it, the next full-resolution view may need to read the file again.</p>
         <p><strong>Noise reduction.</strong> In Develop, open Detail · Denoise. Classic luminance and color filters work on floating-point samples. NAFNet and DRUNet receive normalized floating-point RGB from the high-depth source. Use 100% view to check fine textures. AI denoise supports up to 64 million pixels and 12,000 pixels per side. For larger files choose Classic. Open Settings → Advanced settings → Models &amp; Algorithms to manage downloads.</p>
         <p><strong>History and retries.</strong> Choosing an earlier step cancels any AI Denoise pass it no longer needs. If processing times out, the high-precision workspace keeps the last completed image. If no image is ready yet, it shows your other edits and a message about the missing denoise pass. Click Retry to run AI Denoise again using the decoded image.</p>
         <p><strong>Portraits.</strong> If Group Enhancement fails, use the basic detection results or click Retry Group Enhancement. For saved landmarks, use Detect again. Failed detection keeps your previous landmarks and individual edits. Natural Skin removes blemishes, evens skin tone and smooths skin for the selected person or everyone. You can undo all three in one step. If an AI step fails, it keeps its previous settings. Basic smoothing and tone adjustments still apply. Follow the tip, then click Natural Skin again.</p>
@@ -326,7 +326,7 @@ window.ImageStrideHelp.push(
           <tr><td><kbd>Shift+S</kbd></td><td>打开或收起预设。聚焦预设名按回车应用。</td></tr>
           <tr><td><kbd>Ctrl+C</kbd> / <kbd>Ctrl+V</kbd></td><td>单选时复制效果，选目标后粘贴。预设展开时可粘贴共享口令。</td></tr>
           <tr><td><kbd>Ctrl+Shift+S</kbd></td><td>打开批量同步设置。多选时 Ctrl+C 也可打开。</td></tr>
-          <tr><td><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd></td><td>撤销或重做。Ctrl+Shift+Z 也能重做最近撤销的操作。</td></tr>
+          <tr><td><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd></td><td>只撤销或重做当前照片的操作。Ctrl+Shift+Z 也能重做。</td></tr>
           <tr><td><kbd>Ctrl+E</kbd> / <kbd>Shift+E</kbd></td><td>打开导出窗口。</td></tr>
           <tr><td><kbd>Ctrl+S</kbd></td><td>查看本次应用运行中的导出任务。项目本身自动保存。</td></tr>
           <tr><td>放大检查中的 0、1、Home</td><td>适应、实际像素、回到画面中心。方向键平移，Shift 加速。Esc 返回导出。</td></tr>
@@ -356,7 +356,7 @@ window.ImageStrideHelp.push(
         <dt>缩略图还在，为什么无法读取原片？</dt>
         <dd>检查存储卡、移动硬盘和盘符。原位置恢复后点「重新读取」，搬家后点「重新定位」。不要移出照片后再导入，否则可能丢失已有调整。<a href="#storage">找回移动的原片</a>。</dd>
         <dt>RAW 机型在列表里，仍然导入失败。</dt>
-        <dd>核对实际压缩格式、机身记录方式和文件完整性，尤其是 HE / HE*。先试同机身另一张常规压缩原片。高光保护增加临时内存开销，能打开但重解码失败时，可关闭后再试。<a href="#raw-decoder">查看自动回退与内存限制</a>。</dd>
+        <dd>核对实际压缩格式、机身记录方式和文件完整性，尤其是 HE / HE*。先试同机身另一张常规压缩原片。高像素 RAW 需要较多临时内存，资源紧张时可关闭其他占用较高的程序再试。<a href="#raw-decoder">查看自动回退与内存限制</a>。</dd>
         <dt>显示“仅当前页面”或无法写入项目数据库。</dt>
         <dd>先保留当前窗口，检查存放项目的设备、磁盘空间以及项目目录和用户资料目录的写入权限。若仍可操作，先另存重要成片和可复用预设。保存状态恢复前避免切换项目或重启。启动时提示项目库读取失败，请在退出后备份原数据库，勿直接删除。</dd>
       </dl>
@@ -369,7 +369,7 @@ window.ImageStrideHelp.push(
         <dt>粘贴总在打开共享库，或同步后部分滑杆没变化。</dt>
         <dd>先收起预设栏，在同一项目单选样片重新 Ctrl+C。检查目标、已勾选参数、手动保护和处理提示。若只有某个人未变化，核对头像和定位，参见<a href="#matching">按人同步</a>。</dd>
         <dt>修过的照片怎么恢复，重开后历史为什么空了？</dt>
-        <dd>在当前会话按 Ctrl+Z 或打开「历史」。切项目、重启或移出照片会清空历史。要并存两套效果请先建虚拟副本。若确认放弃本张编辑，才使用「重置效果」。</dd>
+        <dd>选中要恢复的照片，按 Ctrl+Z 或打开「历史」。切换项目或重启会清空会话历史，移出照片只清除本张历史。要并存两套效果请先建虚拟副本。若确认放弃本张编辑，才使用「重置效果」。</dd>
       </dl>
       <h3>下载、模型与性能</h3>
       <dl>

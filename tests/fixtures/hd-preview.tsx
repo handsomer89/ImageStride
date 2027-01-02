@@ -31,7 +31,7 @@ export async function mount(width: number, height: number, hardware: boolean) {
   edit.rotation = 1
   edit.mirror = true
   edit.crop = { x: 0.067, y: 0.041, w: 0.839, h: 0.906 }
-  edit.develop = { ...developDefaults, fbdd: 1, recover: true, texture: 13 }
+  edit.develop = { ...developDefaults, texture: 13 }
   Object.assign(edit.values, { exposure: 0.23, sharpness: 38, grain: 57 })
   edit.curves = { red: [[0, 0], [130, 167], [255, 255]] }
   edit.lut = parseCube('LUT_3D_SIZE 2\n0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1')
@@ -59,7 +59,7 @@ export async function mount(width: number, height: number, hardware: boolean) {
   patch.photoFrame = photoFrame({ x: 0.41, y: 0.42, w: 0.08, h: 0.19 })
   patch.master = { id: 'patch', width: 64, height: 64 }
   edit.layers = [patch]
-  // The desktop bridge returns a decoded PNG for this synthetic RAW variant.
+  // The desktop bridge returns a decoded PNG for this synthetic RAW.
   const photo: Photo = {
     id: 'grid', name: 'grid.dng', width, height, edit, thumb: '', exported: false, raw: true,
   }

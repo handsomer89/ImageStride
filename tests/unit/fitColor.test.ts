@@ -26,21 +26,23 @@ function fitColorEdge(photo: Photo, canvas: { width: number; height: number }) {
   if (grid?.width === canvas.width && grid.height === canvas.height) return edge
 }
 
-test('适屏校色保留线性光面积平均，白色先剪切再缩小', () => {
+test('RAW 适屏校色先按原片倍率压缩高光，再做线性光面积平均', () => {
   const raw = photo()
   raw.width = raw.height = 320
   raw.edit.softExposure = false
   raw.edit.values.exposure = 1
   const data = Uint16Array.from({ length: 320 * 320 * 3 }, (_, i) => Math.floor(i / 3) % 2 ? 65535 : 0)
-  const input = { ...raw, data, scale: 1 as const }
+  const input = { ...raw, data, scale: 1.625 }
   const proxy = makeProxy(input, 160)
   const edge = fitColorEdge(raw, proxy)
   assert.equal(edge, 160)
-  assert.equal(renderCpu(proxy, raw.edit, 0).data[0], 65535)
+  const shoulder = (v: number) => 1 - 0.52 * Math.exp((0.48 - v) / 0.52)
+  const display = (v: number) => Math.round(255 * (1.055 * v ** (1 / 2.4) - 0.055))
+  assert.equal(Math.round(renderCpu(proxy, raw.edit, 0).data[0] / 257), display(shoulder(input.scale)))
   const output = renderCpu(input, raw.edit, edge!)
   const full = renderCpu(input, raw.edit, 0)
   const actual = makeProxy({ ...full, transfer: 'srgb', scale: 1 }, 160)
-  assert.equal(Math.round(output.data[0] / 257), 188)
+  assert.equal(Math.round(output.data[0] / 257), display(shoulder(2 * input.scale) / 2))
   assert.deepEqual(output.data, actual.data)
 })
 
@@ -53,9 +55,6 @@ test('物理适屏缩样包含未调色原片，不放宽拖动与 1:1 的网格
   edit.softExposure = true
   assert.equal(fitColorEdge(raw, grid), 2048)
   edit.values.exposure = 0
-  edit.develop = { ...developDefaults, recover: true }
-  assert.equal(fitColorEdge(raw, grid), 2048)
-  edit.develop = undefined
   edit.lut = parseCube('LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 0.8 1')
   assert.equal(fitColorEdge(raw, grid), 2048)
   edit.mixer = [{ hue: 15, lum: 0, sat: -10 }]

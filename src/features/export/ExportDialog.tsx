@@ -592,7 +592,7 @@ export default function ExportDialog({
         try {
           // A cached size trial can outlive its removable drive. Never export
           // a missing original from a previously encoded preview.
-          if (entry.sample === undefined && desktop?.originalAvailable && !(await desktop.originalAvailable(id, true)))
+          if (entry.sample === undefined && desktop?.originalAvailable && !(await desktop.originalAvailable(id)))
             throw Error(tr('原片缺失'))
           ahead.current?.claim()
           const file = await encoder.prepare(request, render, signal, (stage, ratio) => {

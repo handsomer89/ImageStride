@@ -26,7 +26,7 @@ export function makeProxy(input: LinearSurface, maxEdge: number): LinearSurface 
   checkSurface(input)
   if (!Number.isSafeInteger(maxEdge) || maxEdge < 1 || maxEdge > 65535)
     throw RangeError('Invalid proxy edge')
-  const { width: w, height: h, data, scale, transfer, protect } = input
+  const { width: w, height: h, data, scale, transfer } = input
   const ratio = Math.min(1, maxEdge / Math.max(w, h))
   const width = Math.max(1, Math.round(w * ratio))
   const height = Math.max(1, Math.round(h * ratio))
@@ -64,5 +64,5 @@ export function makeProxy(input: LinearSurface, maxEdge: number): LinearSurface 
       }
     }
   }
-  return { width, height, scale, transfer, protect, data: output }
+  return { width, height, scale, transfer, data: output }
 }

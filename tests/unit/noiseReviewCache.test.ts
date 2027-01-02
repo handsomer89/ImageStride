@@ -22,8 +22,7 @@ test('左侧比较、右侧细节和模型输入按各自的依赖失效', () =>
   const before = center({}, 0), adjusted = center({ luminance: 30 }, 2)
   assert.equal(before.baseline, adjusted.baseline)
   assert.notEqual(before.left, adjusted.left)
-  assert.notEqual(before.baseline, center({ recover: true }, 2).baseline)
-  assert.notEqual(before.baseline, center({ profile: { kind: 'portrait', amount: 50 } }, 2).baseline)
+  assert.notEqual(before.original, adjusted.original)
   assert.notEqual(before.baseline, center({}, 2, '1,0,640,512').baseline)
   assert.equal(classic.inference, start.inference)
   assert.equal(classic.right, start.right)
@@ -39,14 +38,9 @@ test('左侧比较、右侧细节和模型输入按各自的依赖失效', () =>
     assert.equal(keys(patch).inference, start.inference)
     assert.notEqual(keys(patch).right, start.right)
   }
-  const grade = keys({ profile: { kind: 'portrait', amount: 50 } })
-  assert.notEqual(grade.left, start.left)
-  assert.notEqual(grade.right, start.right)
-  assert.equal(grade.inference, start.inference)
-  assert.equal(grade.original, start.original)
-  assert.notEqual(keys({ recover: true }).original, start.original)
+  assert.equal(keys({ luminance: 45 }, true).original, start.original)
   for (const other of [
-    keys({ fbdd: 1 }), keys({ recover: true }), keys({}, false, '1,0,640,512;64'),
+    keys({}, false, '1,0,640,512;64'),
     keys({}, false, undefined, false), keys({}, false, undefined, true, 'adapter2'),
   ]) assert.notEqual(other.inference, start.inference)
 })
@@ -133,7 +127,7 @@ test('16 位 worker 在同一推理结果上重做细节和对比，释放后拒
     width, height, data: source.data.buffer, format: 'rgb16', byteOrder: 'le',
     transfer: 'linear', blackLevel: 0, whiteLevel: 65535, colorSpace: 'linear-srgb',
     orientation: 1, channels: 3, stride: width * 6,
-    variant: { fbdd: 0, recover: false, decoder: 'libraw-native', version: 'test' },
+    scale: 1, variant: { decoder: 'libraw-native', version: 'test' },
   } })
   const { port1, port2 } = new MessageChannel()
   t.after(() => { port1.close(); port2.close() })
@@ -147,7 +141,7 @@ test('16 位 worker 在同一推理结果上重做细节和对比，释放后拒
   const request = { rect, rotation: 1, mirror: true, develop: ai }
   assert.deepEqual(await send({ ...request, id: 1, link: { compact: false, port: port2 } }), { id: 1 })
   let id = 2
-  for (const changes of [{}, { luminance: 65, amount: 21 }, { profile: { kind: 'portrait', amount: 84 } } as const]) {
+  for (const changes of [{}, { luminance: 65, amount: 21 }, { clarity: 30, brightDetail: 50 }]) {
     const develop = { ...ai, ...changes }
     const result = await send({ ...request, id: id++, develop, prepared: 1 })
     const ref = renderCpu(neural, { ...blank(), rotation: request.rotation, mirror: request.mirror, develop: { ...develop, neural: 0 } }, 0)
@@ -174,7 +168,6 @@ async function mockReview(MockWorker: unknown, openInput: unknown, retain = () =
     '../rasterBudget': { rasters: { retain } },
     '../previewMemory': await import('../../src/engine/previewMemory.ts'),
     './noiseReviewWorker?worker&inline': { default: MockWorker },
-    '../develop/settings': await import('../../src/engine/develop/settings.ts'),
     '../fullSize': { fullSize: { run } },
     './input': {
       withPrecisionBudget: (_: unknown, __: unknown, task: (budget: object) => unknown) => task({ cache: false }),
@@ -185,77 +178,35 @@ async function mockReview(MockWorker: unknown, openInput: unknown, retain = () =
   return review.reviewSession({ width: 3, height: 2, raw: true, edit: blank() } as import('../../src/core/model.ts').Photo)
 }
 
-test('低内存释放非活动 RAW，切换解码取消过期读取且同档共用一个任务', async () => {
-  let pinned = 0, reads = 0, cancelled = 0
+test('同一降噪窗口共用一次解码，失败可重试且退出只释放一次', async () => {
+  let reads = 0, pinned = 0
   class MockWorker {
     onmessage?: (e: object) => void
     postMessage() { this.onmessage?.({ data: { measurement: { y: 0, color: 0 } } }) }
     terminate() {}
   }
-  const openInput = async (photo: { edit: { develop: DevelopSettings } }, signal: AbortSignal) => {
-    reads++
-    if (photo.edit.develop.fbdd === 2) await new Promise((_, reject) => {
-      signal.addEventListener('abort', () => { cancelled++; reject(signal.reason) })
-    })
+  const session = await mockReview(MockWorker, async () => {
+    if (++reads === 1) throw Error('unreadable')
     return { source: new Blob() }
-  }
-  const session = await mockReview(MockWorker, openInput, () => { pinned++; return () => { pinned-- } })
-  const signal = new AbortController().signal
-  const alternate = { ...developDefaults, fbdd: 1 }
-  const initial = session.get(alternate, signal)
-  assert.equal(await session.get(alternate, signal), await initial)
-  assert.equal(reads, 1)
-  await session.get(developDefaults, signal)
-  assert.equal(pinned, 2)
-  session.settled(alternate)
-  await new Promise(resolve => setImmediate(resolve))
+  }, () => { pinned++; return () => { pinned-- } })
+  await assert.rejects(session.get(), /unreadable/)
+  const ready = session.get()
+  assert.equal(session.get(), ready)
+  assert.equal(await session.get(), await ready)
+  assert.equal(reads, 2)
   assert.equal(pinned, 1)
-  const slow = session.get({ ...developDefaults, fbdd: 2 }, signal)
-  const rejected = assert.rejects(slow, { name: 'AbortError' })
-  await new Promise(resolve => setImmediate(resolve))
-  await session.get(alternate, signal)
-  await rejected
-  assert.equal(cancelled, 1)
-  assert.equal(pinned, 1)
+  session.close()
   session.close()
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(pinned, 0)
 })
 
-test('高光保护与 FBDD 并用时，取未处理原片只替换备用解码并保留活动线程', async () => {
-  let pinned = 0, peak = 0
-  const levels: [boolean, number][] = []
-  class MockWorker {
-    onmessage?: (e: object) => void
-    postMessage() { this.onmessage?.({ data: { measurement: { y: 0, color: 0 } } }) }
-    terminate() {}
-  }
-  const session = await mockReview(MockWorker, async (photo: { edit: { develop: DevelopSettings } }) => {
-    const { recover, fbdd } = photo.edit.develop
-    levels.push([!!recover, fbdd])
-    return { source: new Blob() }
-  }, () => {
-    peak = Math.max(peak, ++pinned)
-    return () => { pinned-- }
-  })
-  const signal = new AbortController().signal
-  const before = { ...developDefaults, recover: true } as const
-  const current = { ...before, fbdd: 1, neural: 50 }
-  const active = await session.get(current, signal)
-  await session.get(before, signal, current)
-  const original = await session.get(developDefaults, signal, current)
-  assert.equal(await session.get(developDefaults, signal, current), original)
-  assert.equal(await session.get(current, signal), active)
-  await session.get(before, signal, current)
-  assert.equal(await session.get(current, signal), active)
-  assert.deepEqual(levels, [[true, 1], [true, 0], [false, 0], [true, 0]])
-  assert.equal(peak, 2)
-  session.settled(current)
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(pinned, 1)
+test('降噪窗口关闭时取消正在读取的原片', async () => {
+  const session = await mockReview(null, (_photo: unknown, signal: AbortSignal) =>
+    new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))))
+  const failed = assert.rejects(session.get(), { name: 'AbortError' })
   session.close()
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(pinned, 0)
+  await failed
 })
 
 for (const end of ['构造失败', '释放超时', '正常归还']) {
@@ -281,7 +232,7 @@ for (const end of ['构造失败', '释放超时', '正常归还']) {
     const session = await mockReview(MockWorker, async () => ({
       source, restore: (frame?: typeof source) => restored.push(frame),
     }))
-    const ready = session.get(developDefaults, new AbortController().signal)
+    const ready = session.get()
     if (end === '构造失败') {
       await assert.rejects(ready)
       assert.deepEqual(restored, [source])

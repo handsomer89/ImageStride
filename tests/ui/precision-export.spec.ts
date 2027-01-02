@@ -290,7 +290,7 @@ test('offline help search and outline link to the actual precision entry and lim
   await jump('precision-export')
   const article = page.locator('#export')
   for (const phrase of [
-    '高精度处理 · 不允许回退', '精度回退', '线性 RAW 不自动提亮', 'CPU FP32',
+    '高精度处理 · 不允许回退', '精度回退', '按拍摄白平衡补偿亮度并自动压缩高光', 'CPU FP32',
     '后调色可由 CPU 处理', '羽化为 0 时转 CPU', '蒙版笔刷', '手动液化', '不透明原背景可保留液化保护和冻结区域',
     '含 8 位局部素材或修饰图', 'AI 降噪限长边 12000 像素', '经典亮度和颜色降噪',
     'RGB16 原图缓冲上限为 576 MiB', '输出、解码和暂存另占内存',

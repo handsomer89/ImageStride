@@ -48,7 +48,7 @@ test('linear and perceptual noise transfers round-trip all 65536 codes, includin
     assert.equal(encode(-37), 0)
     assert.equal(encode(287), 65535)
   }
-  const source: LinearSurface = { ...frame(127, 81), scale: 2, protect: true }
+  const source: LinearSurface = { ...frame(127, 81), scale: 2 }
   source.data.fill(65201)
   assert.equal(developPrecision(source, developDefaults), source)
   const filtered = developPrecision(source, { ...detail, dehaze: 0 })
@@ -113,16 +113,13 @@ test('combined bilateral, chroma regression, texture and detail match a single t
 
 test('preview caches one developed proxy across grading and re-applies changed detail once', async () => {
   const input = frame(240, 150)
-  const edit = { ...blank(), develop: { ...detail, recover: true as const, fbdd: 2 } }
+  const edit = { ...blank(), develop: { ...detail } }
   const prepare = previewNoise()
   const before = await prepare(input, edit, false, false)
   const graded = await prepare(input, { ...edit, values: { ...edit.values, exposure: -1 } }, false, false)
   assert.equal(before.input, graded.input)
   assert.equal(graded.edit.values.exposure, -1)
-  assert.equal(graded.edit.develop!.recover, true)
-  assert.equal(graded.edit.develop!.fbdd, 2)
-  assert.equal(graded.edit.develop!.luminance, 0)
-  assert.equal(graded.edit.develop!.blotches, undefined)
+  assert.equal(graded.edit.develop, undefined)
   const changed = await prepare(input, { ...edit, develop: { ...edit.develop, texture: -32 } }, false, false)
   assert.notDeepEqual(changed.input.data, before.input.data)
   await assert.rejects(networkInput(input, { ...edit, develop: { ...detail, neural: 64 } }), /模型中心/)
@@ -176,8 +173,8 @@ test('classic release misses on a different source, grid, decode, filter or evic
   await check(frame(47, 33, 123))
   await check(frame(95, 67))
   await check({ ...source, transfer: 'srgb' })
-  await check({ ...source, scale: 2, protect: true })
-  for (const key of ['fbdd', 'luminance', 'luminanceDetail', 'luminanceContrast',
+  await check({ ...source, scale: 2 })
+  for (const key of ['luminance', 'luminanceDetail', 'luminanceContrast',
     'colorNoise', 'colorDetail', 'colorSmoothness'] as const) {
     await check(source, { ...edit.develop, [key]: edit.develop[key] + 1 })
   }
@@ -328,7 +325,7 @@ test('a graded RGB16 preview reuses the real source and model result until denoi
     const link = { port: port2, compact: true }
     const edit = { ...blank(), develop: { ...developDefaults, neural: 52 } }
     const ready = await prepare(original, edit, false, false, link)
-    assert.equal(ready.edit.develop?.neural, 0)
+    assert.equal(ready.edit.develop, undefined)
     assert.deepEqual(ready.input, original)
     const adjusted = { ...edit, values: { ...edit.values, exposure: 0.55, temp: -15 } }
     const result = await prepare(original, adjusted, false, false, link)
@@ -381,15 +378,14 @@ test('切图只交接已完成的未调色降噪，调色复用而强度、设�
   }
 })
 
-test('highlights and protected RAW profile are applied once after classic denoise', async () => {
+test('RAW white balance scale and highlights are applied once after classic denoise', async () => {
   const { renderCpu } = await import('../../src/engine/precision/cpu.ts')
-  const edit = { ...blank(), develop: { ...developDefaults, recover: true as const,
-    profile: { kind: 'balanced' as const, amount: 64 } } }
+  const edit = { ...blank(), develop: { ...developDefaults } }
   edit.values.exposure = -0.38
   edit.values.temp = 7
   const adjusted = { ...edit, develop: { ...edit.develop, luminance: 60, colorNoise: 75, blotches: 42 } }
-  for (const scale of [1, 2] as const) {
-    const source = { ...frame(41, 37), scale, protect: true }
+  for (const scale of [1, 1.615234375, 2.1796875] as const) {
+    const source = { ...frame(41, 37), scale }
     for (const code of [174, 25873, 61201, 65535]) {
       source.data.fill(code)
       assert.deepEqual(renderCpu(source, edit, 0).data, renderCpu(source, adjusted, 0).data)

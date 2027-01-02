@@ -79,7 +79,7 @@ test('暗角、颗粒、原有锐化与超清放大共用调色标记，网页�
   assert.equal(adjustedPanels(enlarged, sample, false).size, 0)
 })
 
-test('调色区分 RAW 格式、主强度、备用参数和恒等 LUT', () => {
+test('调色对 RAW 和普通照片使用相同规则，区分主强度、备用参数和恒等 LUT', () => {
   check({ develop: { ...developDefaults, model: 'drunet', radius: 1.4, masking: 35, luminanceDetail: 15 } })
   for (const key of [
     'amount',
@@ -94,14 +94,8 @@ test('调色区分 RAW 格式、主强度、备用参数和恒等 LUT', () => {
   ]) {
     check({ develop: { ...developDefaults, [key]: 1 } }, '调色')
   }
-  const raw = { ...sample, raw: true }
-  const bayer = photo({ develop: { ...developDefaults, fbdd: 1 } })
-  check(bayer)
-  assert.deepEqual([...adjustedPanels(bayer, raw)], ['调色'])
-  assert.equal(adjustedPanels(bayer, { ...raw, camera: { bayer: false } }).size, 0)
-  const profile = photo({ develop: { ...developDefaults, profile: { kind: 'balanced', amount: 30 } } })
-  check(profile)
-  assert.deepEqual([...adjustedPanels(profile, raw)], ['调色'])
+  const sharpened = photo({ develop: { ...developDefaults, amount: 30 } })
+  assert.deepEqual([...adjustedPanels(sharpened, { ...sample, raw: true })], ['调色'])
   const lut = (invert: boolean) =>
     parseCube(
       'LUT_3D_SIZE 2\n' +

@@ -38,15 +38,15 @@ test('RAW 只记录全尺寸解码结果，隐藏文件名、未知后缀和相�
   const file = join(dir, privateText + '.DNG')
   await writeFile(file, makeDng())
   await raw.indexRaw(file)
-  await assert.rejects(raw.decodeRaw(file, 0, undefined, false, { signal: AbortSignal.abort() }))
+  await assert.rejects(raw.decodeRaw(file, undefined, { signal: AbortSignal.abort() }))
   assert.equal(rows.length, 0)
-  await raw.decodeRaw(file, 1, undefined, true)
+  await raw.decodeRaw(file)
   assert.equal(rows[0].event, 'raw.done')
   const { backend, ms } = rows[0].fields
   assert.ok(backend === 'libraw-native' || backend === 'libraw-wasm')
   assert.ok(Number.isFinite(ms))
   assert.deepEqual(rows[0].fields, {
-    backend, ms, format: 'dng', linear: false, fbdd: 1, recover: true,
+    backend, ms, format: 'dng', linear: false,
     fallback: backend === 'libraw-wasm',
     version: backend === 'libraw-native' ? '0.22.3-Release' : '0.22.1-Release',
   })

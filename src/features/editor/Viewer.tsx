@@ -15,7 +15,6 @@ import type { MaskPoint } from '../../engine/masks/brush'
 import type { Warp } from '../../engine/liquify'
 import { hitLayer, reuseLayerImage, type Layer } from '../../engine/layers'
 import { layerPoint } from '../../engine/layerGeometry'
-import { decodeVariant } from '../../engine/develop/settings'
 import { useOriginalPatch, usePixelInspection } from './usePixelInspection'
 import { fitGrid } from './previewQuality'
 import { fitSurface, type FitProgress } from './fitColor'
@@ -252,10 +251,7 @@ function Workspace(props: ViewerProps) {
     : inspection.failed ? '原尺寸加载失败，暂显工作图'
     : inspection.limited ? '原尺寸受限，暂显工作图'
     : calibration && fitMessages[calibration]
-  const fullOriginal =
-    original.width === width &&
-    original.height === height &&
-    !(photo?.raw && decodeVariant(photo.edit.develop))
+  const fullOriginal = original.width === width && original.height === height
   const before =
     inspection.frame && photo && (originalVisible || mode === 'compare')
       ? fullOriginal

@@ -1,7 +1,7 @@
 import { groups, sizeOf, type Edit, type Photo } from '../../core/model.ts'
 import { curveLut, type Curves } from '../../engine/curves.ts'
 import { isLumaIdentity } from '../../engine/luma.ts'
-import { developForPhoto, hasDevelop } from '../../engine/develop/settings.ts'
+import { hasDevelop } from '../../engine/develop/settings.ts'
 import { hasFinish } from '../../engine/finishing/settings.ts'
 import { hasLighting } from '../../engine/lighting/settings.ts'
 import { hasLocalAdjustment } from '../../engine/localAdjust.ts'
@@ -99,7 +99,7 @@ export function adjustedPanels(edit: Edit, photo: Photo, desktop = true) {
   if (
     groups.slice(0, 4).some((group) => group.keys.some((k) => values[k])) ||
     hasLut(edit.lut) ||
-    (desktop && develop && hasDevelop(developForPhoto(develop, photo)))
+    (desktop && hasDevelop(develop))
   )
     changed.add('调色')
   if (hasRetouch(edit, width, height)) changed.add('人像')

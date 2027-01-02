@@ -5,9 +5,9 @@ import { detail, light } from '../../src/core/presets/lookRecipe.ts'
 import { defaultRegion } from '../../src/engine/masks/semantic.ts'
 
 export const rawLook = {
-  name: '测试高光保护',
+  name: '测试降噪提亮',
   values: { exposure: 0.45 },
-  develop: detail({ recover: true }),
+  develop: detail({ luminance: 37 }),
 }
 
 const portrait = {
@@ -33,7 +33,7 @@ const portrait = {
   ],
   lighting: light('soften', 23),
 }
-const noise = { recover: true, fbdd: 1, luminance: 17, colorNoise: 24, blotches: 17, brightDetail: 25 }
+const noise = { luminance: 17, colorNoise: 24, blotches: 17, brightDetail: 25 }
 export const skinLook = {
   ...portrait,
   name: '测试匀肤',

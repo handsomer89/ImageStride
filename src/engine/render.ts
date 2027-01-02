@@ -6,7 +6,6 @@ import { upscale, type DetailOptions } from './detail'
 import { prepareNetwork, type NetworkOptions } from './develop/neural'
 import { rememberSourceNoise } from './develop/reference'
 import { registerPortraitSource } from './portrait/source'
-import { decodeVariant } from './develop/settings'
 import { renderExport } from './workerClient'
 import { fullSize } from './fullSize.ts'
 import { orient, sourceBitmap, whiteBase } from './sourcePixels.ts'
@@ -107,10 +106,7 @@ export function sourceFor(photo: Photo, edge = 0, signal?: AbortSignal) {
 }
 
 export function originalFile(photo: Photo, signal?: AbortSignal) {
-  const raw = photo.raw ? photo.edit.develop : undefined
-  return photo.raw && fullSize.speculative(signal)
-    ? loadFile(photo.id, raw?.fbdd, raw?.recover, signal, true)
-    : loadFile(photo.id, raw?.fbdd, raw?.recover, signal)
+  return loadFile(photo.id, signal, !!photo.raw && fullSize.speculative(signal))
 }
 
 // Legacy canvases do not own another full decode. Bind their file
@@ -132,7 +128,6 @@ async function decodeSource(photo: Photo, edge: number, signal?: AbortSignal) {
   signal?.throwIfAborted()
   const { rotation, mirror } = photo.edit
   const { width, height } = sizeOf(photo, false)
-  const raw = photo.raw ? photo.edit.develop : undefined
   const s = photo.sample !== undefined ? await sample(photo.sample) : undefined
   const check = !s && edge && desktop && !photo.raw ? signal ?? new AbortController().signal : undefined
   const revision = check && await revisionOf(photo, check).catch(() => undefined)
@@ -149,7 +144,7 @@ async function decodeSource(photo: Photo, edge: number, signal?: AbortSignal) {
     if (s) ctx.drawImage(s.img, s.x, s.y, s.width, s.height, -w / 2, -h / 2, w, h)
     else if (image) {
       ctx.drawImage(image, -w / 2, -h / 2, w, h)
-      if (edge >= 2048) rememberSourceNoise(out, image, rotation, mirror, decodeVariant(raw))
+      if (edge >= 2048) rememberSourceNoise(out, image, rotation, mirror)
       if (edge >= 2048 && edge < Math.max(width, height))
         registerPortraitSource(
           out,
@@ -157,7 +152,7 @@ async function decodeSource(photo: Photo, edge: number, signal?: AbortSignal) {
           image.height,
           rotation,
           mirror,
-          loadFile.bind(null, photo.id, raw?.fbdd, raw?.recover),
+          loadFile.bind(null, photo.id),
           file,
         )
     }

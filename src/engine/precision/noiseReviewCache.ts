@@ -1,4 +1,4 @@
-import { decodeVariant, denoiseKey, developKeys, type DevelopSettings } from '../develop/settings.ts'
+import { denoiseKey, developKeys, type DevelopSettings } from '../develop/settings.ts'
 import type { PixelRect } from '../../platform/modelTypes.ts'
 
 // Scoped to one oriented source and one fixed inference grid. A left-side
@@ -10,17 +10,14 @@ export function reviewKeys(
 ) {
   const region = area + ';' + margin
   const model = denoiseKey({ develop: v }, hardware, adapter)
-  const inference = model ? JSON.stringify([region, decodeVariant(v), model]) : ''
-  const grade = [region, !!v.recover, v.profile?.kind, v.profile?.amount]
-  const detail = [...grade, hardware, v.blotches, v.brightDetail,
+  const inference = model ? JSON.stringify([region, model]) : ''
+  const detail = [region, hardware, v.blotches, v.brightDetail,
     ...developKeys.filter(k => k !== 'neural').map(k => v[k])]
   const right = JSON.stringify([detail, inference])
-  const left = JSON.stringify(classic ? [detail, iso] : grade)
-  const original = JSON.stringify([region, !!v.recover])
+  const left = classic ? JSON.stringify([detail, iso]) : region
   // Only the already displayed baseline is independent of the filter halo.
   // Reusing pixel buffers still requires the exact padded region above.
-  const baseline = classic ? left : JSON.stringify([area, !!v.recover, v.profile?.kind, v.profile?.amount])
-  return { inference, right, left, original, baseline }
+  return { inference, right, left, original: region, baseline: classic ? left : area }
 }
 
 // A draft may be replaced while awaiting the same inference. Only changes

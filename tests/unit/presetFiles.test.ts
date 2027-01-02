@@ -309,7 +309,6 @@ test('XMP 导入亮度颜色降噪、细节、锐化、纹理、清晰度和去�
     ),
   )
   assert.deepEqual(result.preset.develop, {
-    fbdd: 0,
     neural: 0,
     luminance: 25,
     luminanceDetail: 60,

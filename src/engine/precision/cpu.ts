@@ -1,7 +1,6 @@
 import { sameEdit } from '../../core/equality.ts'
 import { blank, type Edit } from '../../core/model.ts'
-import { validProfile } from '../develop/profile.ts'
-import { afterDetails, hasDetails } from '../develop/settings.ts'
+import { hasDetails } from '../develop/settings.ts'
 import { replaySpot } from '../healing/spot.ts'
 import { validHealing } from '../healing/stroke.ts'
 import { replayStroke } from '../healing/replay.ts'
@@ -19,7 +18,7 @@ import { hasShape, skinParams, warpBaseKey } from '../portrait/warpBase.ts'
 import { colorPipeline } from './color.ts'
 import { precisionFinish } from './finish.ts'
 import { inputSteps, outputGeometry, outputRows } from './geometry.ts'
-import { needsShoulder, checkSurface, type LinearSurface, type Rgb16 } from './surface.ts'
+import { checkSurface, type LinearSurface, type Rgb16 } from './surface.ts'
 import { prepareWarp, supportsGuard, supportsPortrait } from './warp.ts'
 import { appendedWarpRows, type Warp } from '../liquify.ts'
 import { manualLiquifyPreview } from '../liquifyPreview.ts'
@@ -45,7 +44,6 @@ export function unsupportedEdit(edit: Edit, external = true): string | undefined
   if (Object.entries(a).some(([key, v]) => !Object.hasOwn(defaults, key) || !Number.isFinite(v)))
     return 'adjustments'
   if (!external && d?.neural) return 'neural'
-  if (d?.profile && !validProfile(d.profile)) return 'profile'
   if (edit.portrait && !supportsPortrait(edit.portrait)) return 'portrait'
   if (edit.repair && (!Array.isArray(edit.repair.patches) ||
     edit.repair.patches.some(p => p.map?.planes !== 6 || !edit.portrait?.landmarks.faces[p.face]))) return 'repair'
@@ -80,18 +78,18 @@ export type ManualWarpCache = { limit: number; entry?: {
   warps: Warp[]
 } }
 
-// Keep the dependency list and the remaining edit together. Only protected
+// Keep the dependency list and the remaining edit together. Only linear
 // RAW consumes white balance and hard exposure before retouching.
-function skinPass(edit: Edit, protect: boolean, deferGlobal = false) {
+function skinPass(edit: Edit, raw: boolean, deferGlobal = false) {
   const { temp = 0, tint = 0, exposure = 0 } = edit.values
-  const gains = protect && { temp, tint, exposure: edit.softExposure ? 0 : exposure }
+  const gains = raw && { temp, tint, exposure: edit.softExposure ? 0 : exposure }
   const cleared = { ...edit.values, smooth: 0, even: 0, brighten: 0 }
   const base = deferGlobal ? { ...edit, values: cleared } : edit
   const { smooth, even, brighten } = base.values
   const params = [edit.rotation, edit.mirror, edit.develop, skinParams(edit.portrait), edit.individuals,
     edit.repair, edit.complexion, smooth, even, brighten, gains]
   const values = deferGlobal ? { ...edit.values } : cleared
-  if (protect) Object.assign(values, { temp: 0, tint: 0, exposure: edit.softExposure ? exposure : 0 })
+  if (raw) Object.assign(values, { temp: 0, tint: 0, exposure: edit.softExposure ? exposure : 0 })
   const grade = { ...edit, values, rotation: 0, mirror: false, develop: undefined,
     face: null, individuals: [], portrait: undefined, repair: undefined, complexion: undefined,
     guard: undefined, guardPaused: undefined }
@@ -100,23 +98,23 @@ function skinPass(edit: Edit, protect: boolean, deferGlobal = false) {
 
 // A native window can reuse this one RGB16 result across downstream edits.
 // The same split is used on a cache miss, in the workspace and for export.
-export function gradePlan(edit: Edit, protect: boolean) {
+export function gradePlan(edit: Edit, raw: boolean) {
   if (needsSkin(edit) && !hasShape(edit) && !needsFabric(edit) && !hasScene(edit) && !unsupportedEdit(edit, false))
-    return skinPass(edit, protect, !edit.individuals.length)
+    return skinPass(edit, raw, !edit.individuals.length)
   const d = edit.develop
   if (!d || !hasDetails(d)) return { grade: edit }
-  return { params: [d], grade: { ...edit, develop: afterDetails(d) } }
+  return { params: [d], grade: { ...edit, develop: undefined } }
 }
 
 export function prepareGrade(frame: { input: LinearSurface; edit: Edit }, skin?: SkinCache) {
-  const plan = gradePlan(frame.edit, needsShoulder(frame.input))
+  const plan = gradePlan(frame.edit, !frame.input.transfer)
   const input = developPrecision(frame.input, frame.edit.develop)
   if ('base' in plan) return applySkin(input, plan, skin)
   return input === frame.input ? frame : { input, edit: plan.grade }
 }
 
 export function prepareSkin(source: LinearSurface, edit: Edit, skin?: SkinCache) {
-  return applySkin(source, skinPass(edit, needsShoulder(source)), skin)
+  return applySkin(source, skinPass(edit, !source.transfer), skin)
 }
 
 function applySkin(source: LinearSurface, { base: edit, params, gains, grade }: ReturnType<typeof skinPass>, skin?: SkinCache) {

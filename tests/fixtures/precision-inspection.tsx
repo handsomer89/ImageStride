@@ -59,7 +59,9 @@ export function mount(mode: 'raw' | 'cold' | 'png16' | 'png16-cold' | 'large' | 
     rememberSource(photo, {
       width, height, data: data.buffer, channels: 3, stride: 6 * width, byteOrder: 'le',
       transfer: 'linear', colorSpace: 'linear-srgb', format: 'rgb16', orientation: 1,
-      blackLevel: 0, whiteLevel: 65535, variant: { decoder: 'libraw-native', version: 'fixture', fbdd: 0, recover: false },
+      // The area-integral reference uses saturated whites even after roll-off.
+      blackLevel: 0, whiteLevel: 65535, scale: color ? 6 : 1,
+      variant: { decoder: 'libraw-native', version: 'fixture' },
     }, 'cached')
   } else if (mode === 'png16' || mode === 'portrait') {
     // Unified selected PNG16 is now decoded and reserved by its precision
@@ -86,7 +88,7 @@ export function mount(mode: 'raw' | 'cold' | 'png16' | 'png16-cold' | 'large' | 
     ctx.fillRect(0, 0, proxy.width, proxy.height)
   }
   if (color) {
-    // Alternating black/white columns, reduced before +1 EV, clip to white.
+    // Averaging before +1 EV pushes the proxy to display white.
     const ctx = proxy.getContext('2d')!
     ctx.fillStyle = 'white'
     ctx.fillRect(0, 0, proxy.width, proxy.height)

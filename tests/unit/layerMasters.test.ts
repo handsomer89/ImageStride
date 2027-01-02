@@ -125,7 +125,7 @@ test('撤销、重做、虚拟副本、跨项目与回收站共用母版，只�
   const copy = photo(ref, lib.copy(first.id))
   const pair = catalog([first], [copy])
   lib.save(pair)
-  lib.save(catalog([photo()]))
+  lib.save(catalog([photo()], [photo(undefined, copy.id)]))
   assert.equal(count(), 1, '撤销时重做仍需要原分辨率数据')
   const secondary = open()
   assert.deepEqual(Buffer.from(await secondary.loadLayerMaster(ref.id)), image)

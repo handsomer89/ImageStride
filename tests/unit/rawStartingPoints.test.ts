@@ -2,14 +2,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   manualSettings,
-  rawStart,
-  rawStarts,
-  sameDetails,
+  automaticAI,
+  detailsAdjusted,
+  resetDetails,
   settingsForEditing,
-} from '../../src/engine/develop/rawRecipes.ts'
+} from '../../src/engine/develop/editing.ts'
 import {
   classicFor,
-  matchesDecode,
   noiseMeasurement,
   noiseWindows,
   rememberSourceNoise,
@@ -32,7 +31,7 @@ test('legacy neural edits keep the original model during review, adjustments and
   assert.ok(!('model' in previous))
 })
 
-test('RAW starts replace only noise and sharpening, and never carry a previous neural recipe', () => {
+test('resetting detail clears noise and sharpening, preserving texture, clarity and dehaze', () => {
   const defaults = { ...developDefaults, dehaze: -15, texture: 42, clarity: 36 }
   const previous: DevelopSettings = {
     ...defaults,
@@ -40,50 +39,35 @@ test('RAW starts replace only noise and sharpening, and never carry a previous n
     masking: 67,
     radius: 2,
     sharpenDetail: 77,
-    fbdd: 2,
     colorSmoothness: 30,
     neural: 51,
     model: 'drunet',
     colorNoise: 42,
     luminance: 44,
   }
-  const original = rawStart('原始', previous)
-  assert.deepEqual(original, defaults)
-  const standard = rawStart('标准', previous, { iso: 6400, bayer: true })
-  assert.deepEqual(standard, { ...defaults, amount: 40, colorNoise: 25 })
-  assert.ok(sameDetails(standard, { ...standard, texture: 15 }))
-  assert.ok(!sameDetails(standard, { ...standard, colorDetail: 0 }))
-  for (const start of rawStarts) {
-    const value = rawStart(start, previous)
-    assert.ok(validDevelop(value))
-    assert.ok(!('model' in value))
-    assert.deepEqual(rawStart(start, value), value)
-    assert.deepEqual(rawStart('原始', value), defaults)
-  }
-  assert.equal(previous.fbdd, 2)
+  const reset = resetDetails(previous)
+  assert.deepEqual(reset, defaults)
+  assert.equal(detailsAdjusted(previous), true)
+  assert.equal(detailsAdjusted(reset!), false)
+  assert.equal(resetDetails({ ...previous, ...developDefaults }), undefined)
   assert.equal(previous.model, 'drunet')
-  assert.equal(manualSettings(rawStart('原始', { ...previous, ...developDefaults })), undefined)
 })
 
-test('high-ISO portrait ramps chroma and masking while limiting sharpening and Bayer decoding', () => {
-  const at = (iso?: number, bayer?: boolean) => rawStart('高感人像', developDefaults, { iso, bayer })
-  const event = at(2500, true)
-  assert.deepEqual([event.luminance, event.colorNoise, event.amount, event.masking], [30, 45, 28, 58])
-  assert.equal(event.fbdd, 1)
-  assert.equal(at(1599, true).fbdd, 0)
-  assert.equal(at(1600, true).fbdd, 1)
-  assert.equal(at(6400, false).fbdd, 0)
-  assert.equal(at(6400).fbdd, 0)
-  for (const iso of [undefined, 0, -1, NaN, Infinity]) assert.deepEqual(at(iso, true), at(800))
-  let previous = at(25)
-  for (const iso of [100, 200, 800, 1250, 1600, 2500, 6400, 12800, 102400]) {
-    const next = at(iso, true)
+test('automatic AI uses camera ISO to set strength and supplemental colour noise reduction', () => {
+  const at = (iso?: number) => automaticAI(developDefaults, 'drunet', { iso })
+  for (const iso of [undefined, 0, -1, NaN, Infinity, 1599]) {
+    assert.deepEqual(at(iso), { ...developDefaults, neural: 60, model: 'drunet' })
+  }
+  const event = at(1600)
+  assert.deepEqual([event.neural, event.colorNoise, event.blotches], [69, 48, 53])
+  let previous = event
+  for (const iso of [2500, 6400, 12800, 102400]) {
+    const next = at(iso)
     assert.ok(validDevelop(next))
-    assert.ok(next.luminance >= previous.luminance && next.colorNoise >= previous.colorNoise)
-    assert.ok(next.amount <= previous.amount && next.masking >= previous.masking)
+    assert.ok(next.neural >= previous.neural && next.colorNoise >= previous.colorNoise)
     previous = next
   }
-  assert.deepEqual(at(102400), at(12800))
+  assert.deepEqual(at(102400), at(25600))
 })
 
 test('reference patches stay inside the frame and bound 2×2 sampling to 82,944 pixels', () => {
@@ -128,12 +112,10 @@ test('transparent padding never biases the median, and optional readback failure
     },
   } as unknown as Document
   t.after(() => Reflect.deleteProperty(globalThis, 'document'))
-  assert.doesNotThrow(() => rememberSourceNoise(target, failed, 0, false, 2))
-  assert.equal(matchesDecode(target, 2), true)
+  assert.doesNotThrow(() => rememberSourceNoise(target, failed))
   globalThis.document = { createElement: fakeCanvas } as unknown as Document
   assert.deepEqual(noiseMeasurement(target), estimateNoise(patch))
   rememberSourceNoise(target, new ImageData(64, 64) as unknown as ImageBitmap)
-  assert.equal(matchesDecode(target, 2), false)
   assert.deepEqual(noiseMeasurement(target), { y: 0, color: 0 })
 })
 
@@ -209,16 +191,14 @@ test('scaled preview and native 100% review use identical per-decode measurement
     }
     image.data[i + 3] = 255
   }
-  const settings = { ...developDefaults, neural: 60, fbdd: 1, clarity: -10 }
+  const settings = { ...developDefaults, neural: 60, clarity: -10 }
   for (const turn of [0, 1, 2, 3])
     for (const mirror of [true, false]) {
       const preview = new ImageData(33, 41) as unknown as HTMLCanvasElement
       const full = orient(image, turn, mirror) as unknown as HTMLCanvasElement
       const count = draws
-      rememberSourceNoise(preview, image as unknown as ImageBitmap, turn, mirror, 1)
-      assert.equal(matchesDecode(preview, 0), false)
-      assert.equal(matchesDecode(preview, 1), true)
-      rememberSourceNoise(full, image as unknown as ImageBitmap, turn, mirror, 1)
+      rememberSourceNoise(preview, image as unknown as ImageBitmap, turn, mirror)
+      rememberSourceNoise(full, image as unknown as ImageBitmap, turn, mirror)
       assert.equal(draws, count + 1)
       const native = noiseMeasurement(full)
       assert.ok(native.y > 1 && native.color > 1)
@@ -291,12 +271,16 @@ test('high-ISO RGB pass suppresses both noise types and retains the amplitude of
       }
     return { y: Math.sqrt(luma / n), color: Math.sqrt(chroma / (2 * n)), detail: signal / energy }
   }
-  const original = rawStart('原始', developDefaults)
-  assert.equal(developCpu(input, original), input)
+  assert.equal(developCpu(input, developDefaults), input)
   const raw = measure(input)
-  const standard = measure(developCpu(input, rawStart('标准', original)))
-  const portrait = measure(developCpu(input, rawStart('高感人像', original, { iso: 2500 })))
-  assert.ok(portrait.y < raw.y * 0.85 && portrait.y < standard.y)
-  assert.ok(portrait.color < raw.color * 0.56 && portrait.color < standard.color)
-  assert.ok(portrait.detail > 0.84 && portrait.detail < 1.1)
+  // Exercise the same manual RGB sliders on any decoded photograph.
+  const standard = measure(developCpu(input, { ...developDefaults, amount: 40, colorNoise: 25 }))
+  const result = measure(developCpu(input, {
+    ...developDefaults, luminance: 30, luminanceDetail: 60, luminanceContrast: 12,
+    colorNoise: 45, blotches: 48, colorDetail: 48, colorSmoothness: 60,
+    amount: 28, sharpenDetail: 22, masking: 58,
+  }))
+  assert.ok(result.y < raw.y * 0.85 && result.y < standard.y)
+  assert.ok(result.color < raw.color * 0.56 && result.color < standard.color)
+  assert.ok(result.detail > 0.84 && result.detail < 1.1)
 })

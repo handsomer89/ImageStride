@@ -6,11 +6,10 @@ import { fromRawFrame, type RawLinearFrame, type PrecisionSource } from './surfa
 import { blank } from '../../core/model'
 import type { nativeWindow } from '../nativeWindow'
 import { maxLinearBytes } from '../../../desktop/raw/linear-limit.mjs'
-import { thumbnailChannel } from './color'
+import { rawReader } from '../../../desktop/raw/highlights.mjs'
 import { gradePlan } from './cpu'
 import { desktop } from '../../platform/desktop'
 import { loadFile } from '../../platform/storage'
-import { decodeVariant } from '../develop/settings'
 import { fullSize } from '../fullSize'
 import { precisionBudget } from './policy'
 import { previewInput } from './previewInput'
@@ -22,7 +21,7 @@ import type { WorkspaceHistory } from './workspace'
 async function readSource(photo: Photo, signal: AbortSignal) {
   if (photo.raw) return rawSource(photo, signal)
   const revision = await revisionOf(photo, signal)
-  const file = await loadFile(photo.id, 0, false, signal)
+  const file = await loadFile(photo.id, signal)
   signal.throwIfAborted()
   const source = await decodePhoto(file, photo, signal)
   if (revision !== await revisionOf(photo, signal)) throw Error('原片已变化')
@@ -30,13 +29,10 @@ async function readSource(photo: Photo, signal: AbortSignal) {
 }
 
 async function rawSource(photo: Photo, signal: AbortSignal, index = false) {
-  const { fbdd = 0, recover = false } = photo.edit.develop ?? {}
-  const response = await fetch('/linear/' + encodeURIComponent(photo.id) +
-    '?fbdd=' + fbdd + (recover ? '&recover=1' : ''), { signal })
+  const response = await fetch('/linear/' + encodeURIComponent(photo.id), { signal })
   if (!response.ok) throw Error('无法读取 16 位 RAW，请检查原片或使用普通导出')
   const info = JSON.parse(response.headers.get('X-ImageStride-Frame') ?? 'null')
-  if (!info || (!index && (info.width !== photo.width || info.height !== photo.height)) ||
-    info.variant?.fbdd !== fbdd || info.variant.recover !== recover)
+  if (!info || (!index && (info.width !== photo.width || info.height !== photo.height)))
     throw Error('RAW 线性数据与请求不符')
   const source: RawLinearFrame = { ...info, data: await response.arrayBuffer() }
   return { source, revision: response.headers.get('X-ImageStride-Revision') ?? undefined }
@@ -67,7 +63,7 @@ export async function withPrecisionBudget<T>(
 }
 
 export function sourceKey(photo: Photo) {
-  return JSON.stringify([photo.id, photo.width, photo.height, photo.precisionSource, photo.raw ? decodeVariant(photo.edit.develop) : null])
+  return JSON.stringify([photo.id, photo.width, photo.height, photo.precisionSource, !!photo.raw])
 }
 
 type Resident = { key: string; revision: string; source?: PrecisionSource }
@@ -193,7 +189,7 @@ export async function openInput(photo: Photo, signal: AbortSignal,
       if (fullSize.automatic(signal)) {
         const { edit } = photo
         const plan = cache && !edit.develop?.neural
-          ? gradePlan(edit, source.transfer !== 'srgb' && source.variant.recover) : undefined
+          ? gradePlan(edit, source.transfer !== 'srgb') : undefined
         const key = noiseKey || plan?.params
         const bounds = preparedArea(source, patch, plan && 'base' in plan ? plan.base : undefined)
         const pass = key ? entry.pixels.request(key, bounds, signal) : undefined
@@ -262,7 +258,7 @@ export async function importLinear(id: string, name: string): Promise<Photo | un
     edit: blank(), exported: false,
   }
   const { source, revision } = await rawSource(photo, new AbortController().signal, true)
-  const { width, height, data } = fromRawFrame(source)
+  const { width, height, data, scale: gain } = fromRawFrame(source)
   if (!revision) return
   const scale = Math.min(1, 340 / Math.max(width, height))
   const canvas = document.createElement('canvas')
@@ -270,12 +266,15 @@ export async function importLinear(id: string, name: string): Promise<Photo | un
   const h = canvas.height = Math.max(1, Math.round(height * scale))
   const ctx = canvas.getContext('2d')!
   const pixels = ctx.createImageData(w, h)
+  const read = rawReader(data, gain)
+  const pixel = new Float32Array(3)
   // This small JPEG is only for the strip. No full bitmap readback.
   for (let y = 0, p = 0; y < h; y++) {
     const row = Math.floor((y + 0.5) * height / h) * width
     for (let x = 0; x < w; x++) {
       const i = 3 * (row + Math.floor((x + 0.5) * width / w))
-      for (let c = 0; c < 3; c++) pixels.data[p++] = thumbnailChannel(data[i + c])
+      read(i, pixel, 0)
+      for (let c = 0; c < 3; c++) pixels.data[p++] = pixel[c]
       pixels.data[p++] = 255
     }
   }

@@ -7,7 +7,6 @@ import { reshape, showGuard } from './guard'
 import { applyLighting, hasLighting } from './lighting'
 import { blurLens, showFocus } from './depth/bokeh'
 import { developCpu } from './develop/noise'
-import { profilePixels } from './develop/profile'
 import { developDefaults, type DevelopSettings } from './develop/settings'
 import { mixColors } from './mixer'
 import { gpuProcess, gpuDevelop, gpuFinish } from './gpu'
@@ -26,10 +25,8 @@ export function setHardware(enabled: boolean) {
   hardware = enabled
 }
 export function detailPixels(raw: ImageData, v: DevelopSettings, edges = false) {
-  const result =
-    (hardware && raw.width * raw.height >= 16000 ? gpuDevelop(raw, v, edges) : null) ??
+  return (hardware && raw.width * raw.height >= 16000 ? gpuDevelop(raw, v, edges) : null) ??
     developCpu(raw, v, edges)
-  return edges ? result : profilePixels(result, v.profile, result !== raw)
 }
 function clipping(input: ImageData, mode: 'clipping' | 'shadows' | 'highlights') {
   const { data, width, height } = input

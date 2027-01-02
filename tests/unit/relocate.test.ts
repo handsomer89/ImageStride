@@ -33,7 +33,7 @@ async function fixture(t: TestContext) {
   const open = () =>
     openLibrary(file, {
       rawExtensions: ['nef'],
-      async decodeRaw(_path: string, _level: number, notify: (data: object) => void) {
+      async decodeRaw(_path: string, notify: (data: object) => void) {
         notify({ model: 'camera-' + ++decodes })
         return Buffer.from('raw')
       },
@@ -230,6 +230,8 @@ test('RAW 首次导入额外读取至多 48 KiB，副本继承摘要，重新定
   assert.equal(lib.cameraInfo(copy.id).model, 'camera-2')
   lib.save(project([a]))
   assert.equal(samples().length, 1)
+  assert.throws(() => lib.save(project([a, copy])), /已授权/)
+  copy.id = lib.copy(a.id)
   lib.save(project([a, copy]))
   assert.equal(samples().length, 2)
   assert.equal(lib.original(copy.id), next)

@@ -199,8 +199,12 @@ await session(
     await expect.poll(async () => (await stats()).frames).toBe(0)
     console.log(width + ' × ' + height + ' 自动高清、成片逐像素比对、拖动、缩放、双栏、取消与释放通过')
 
-    // Verify that "original" still bypasses both RAW recovery and FBDD,
-    // while preserving the camera orientation, manual rotation and mirror.
+    // The same camera-balanced original underlies both views. Only the
+    // edited side receives noise reduction and exposure adjustments.
+    let rawReads = 0
+    page.on('request', request => {
+      if (new URL(request.url()).pathname.startsWith('/linear/')) rawReads++
+    })
     const dng = join(work, 'native-test.dng')
     await writeFile(dng, makeDng(6))
     await choose([dng])
@@ -211,15 +215,14 @@ await session(
     await btn('水平翻转').click()
     await expect(viewer.locator('.isv-precision')).toHaveAttribute('aria-busy', 'false')
     await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible()
+    await page.getByTitle('按住查看原图', { exact: true }).focus()
+    await page.keyboard.down('Space')
+    await expect(viewer.locator('.isv-tag')).toHaveText('原图')
     const raw = await digest()
-    await openDevelop('RAW 影调')
-    await page
-      .locator('.ac-panel')
-      .getByRole('checkbox', { name: /高光保护/ })
-      .check()
-    await expect(viewer.locator('.isv-precision')).toHaveAttribute('aria-busy', 'false')
+    await page.keyboard.up('Space')
     await openDevelop('细节 · 降噪')
-    await page.locator('.ac-panel').getByLabel('RAW 降噪', { exact: true }).selectOption('1')
+    await numeric('颜色降噪', 40)
+    await numeric('亮度降噪', 15)
     await expect(viewer.locator('.isv-precision')).toHaveAttribute('aria-busy', 'false')
     await numeric('曝光', 0.63)
     const developed = await savePng(join(work, 'edited'), 'native-test_精修')
@@ -232,6 +235,7 @@ await session(
     await expect.poll(digest).toBe(raw)
     await page.keyboard.up('Space')
     await expect.poll(digest).toBe(hash)
-    console.log('旋转镜像后的 RAW 原图、高光保护、FBDD 与正式 PNG 导出通过')
+    assert.equal(rawReads, 1, 'RAW 调整、切换原图和导出应复用同一张底图')
+    console.log('旋转镜像后的 RAW 原图、后期降噪、曝光与正式 PNG 导出通过')
   },
 )

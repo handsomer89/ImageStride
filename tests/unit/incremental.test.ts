@@ -106,7 +106,7 @@ test('v1 only migrates on commit, focus touches no photo, stale writers and abor
   assert.equal(db.prepare('PRAGMA integrity_check').get()!.integrity_check, 'ok')
 })
 
-test('pending picker, failed save, copy undo/redo, project moves and abandoned IDs have separate lifetimes', async t => {
+test('pending picker, failed save, project moves and abandoned IDs have separate lifetimes', async t => {
   const { dir, lib, reopen } = await setup(t)
   const file = join(dir, 'pic.png')
   await writeFile(file, 'sample')
@@ -123,8 +123,6 @@ test('pending picker, failed save, copy undo/redo, project moves and abandoned I
   const copy = { ...photo, id: lib.copy(a.id), copyOf: a.id }
   const pair = snapshot([photo, copy])
   await session.save(pair)
-  await session.save(only)
-  await session.save(pair)
   const moved = snapshot([])
   moved.projects[1].photos = pair.projects[0].photos.toReversed()
   await session.save(moved)
@@ -132,6 +130,7 @@ test('pending picker, failed save, copy undo/redo, project moves and abandoned I
   assert.equal((await lib.read(copy.id)).toString(), 'sample')
   await session.save(only)
   await assert.rejects(lib.read(copy.id))
+  await assert.rejects(session.save(pair), /已授权/)
   const next = await reopen()
   assert.equal(next.load().projects[0].photos.length, 1)
   assert.equal((await next.read(a.id)).toString(), 'sample')
@@ -144,7 +143,7 @@ test('shared ordinary RAW only cancels the last borrower, stays busy through dra
   const options = {
     rawExtensions: ['nef'],
     async expectedRawVariant() { ++attached },
-    async decodeRaw(_file: string, _value: number, _notify: unknown, _recover: unknown, {signal}: {signal: AbortSignal}) {
+    async decodeRaw(_file: string, _notify: unknown, {signal}: {signal: AbortSignal}) {
       if (++requests === 1) {
         signal.addEventListener('abort', () => { aborted = true })
         started.resolve()
@@ -159,7 +158,7 @@ test('shared ordinary RAW only cancels the last borrower, stays busy through dra
   const [a] = await lib.scan([file])
   const copy = lib.copy(a.id)
   const first = new AbortController(), second = new AbortController()
-  const read = (id: string, c: AbortController) => lib.read(id, 0, false, false, c.signal)
+  const read = (id: string, c: AbortController) => lib.read(id, false, c.signal)
   const one = read(a.id, first)
   await started.promise
   const two = read(copy, second)

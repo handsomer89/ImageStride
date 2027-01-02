@@ -71,7 +71,7 @@ export type DesktopBridge = ModelBridge & {
   setMemoryProfile: (profile: MemoryProfile) => Promise<MemoryProfile>
   exportOwner?: (id?: string, ids?: string[]) => Promise<void>
   prepareExport?: (id: string | null, limit: number) => Promise<void>
-  cachedExportRaws?: (requests: { id: string; fbdd: number; recover: boolean }[]) => Promise<string[]>
+  cachedExportRaws?: (ids: string[]) => Promise<string[]>
   recordExports?: (id: string, ids: string[]) => Promise<void>
   project?: (action: string, args?: {
     id?: string; name?: string; photos?: Library['projects'][number]['photos']; value?: string | boolean
@@ -91,7 +91,7 @@ export type DesktopBridge = ModelBridge & {
   pickSources: (folder: boolean) => Promise<Source[]>
   dropped: (files: File[]) => Promise<Source[] | { projectKey: string }>
   revealPhoto: (id: string) => Promise<void>
-  originalAvailable?: (id: string, exportOnly?: boolean) => Promise<boolean>
+  originalAvailable?: (id: string) => Promise<boolean>
   locate: (id: string, folder?: boolean) => Promise<LocateResult>
   discard?: (ids: string[]) => Promise<void>
   copy: (id: string) => Promise<string>

@@ -1,6 +1,6 @@
 # 人像肤色校正
 
-[人像精修](portrait.md) · [预设与分享](preset-files.md) · [RAW 细节与降噪](develop.md)
+[人像精修](portrait.md) · [预设与分享](preset-files.md) · [调色、细节与降噪](develop.md)
 
 ## 在双人合照上使用
 

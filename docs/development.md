@@ -39,7 +39,7 @@ Linux 和 Apple Silicon 的前置工具、打包、首启测试与本机签名�
 1. **声明和读取**　为 [Preset](../src/core/model.ts) 添加可选字段，在 [presetFiles.ts](../src/core/presetFiles.ts) 同时检查读写白名单、数值范围和空配方。ISLOOK 和 ISPACK 使用 v2，接收端忽略无效预览并继续校验参数。`hubCode` 仅在本机保留。无法映射到 XMP 的项目应列在 [xmpExport.ts](../src/core/presets/xmpExport.ts) 的跳过清单。
 2. **提取和选择**　检查 [capture.ts](../src/core/presets/capture.ts) 的参数提取、分组过滤、搜索和排除提示，再对齐 [SyncDialog](../src/features/editor/SyncDialog.tsx) 和 [明细](../src/features/presets/PresetContents.tsx)。单人调整可提取为共用值，智能选区可逐层勾选。裁剪比例单独选择，尽量保留目标照片的构图中心。人脸和姿态坐标、模型修补块、手绘蒙版、冻结区、衣物分界、原片和生成图层留在项目内。
 3. **查看和应用**　[LookBook](../src/features/presets/LookBook.tsx) 展示本机预设，单击或按 Enter 请求应用。用[整套处理](../src/app/useLookApplication.ts)统一调度解码、定位、降噪和渲染。增加模型依赖时同步 [RequiredModels](../src/features/presets/RequiredModels.tsx) 和[缺失模型说明](../src/features/presets/modelNotes.ts)。
-4. **输出**　[导出窗口](../src/features/export/ExportDialog.tsx) 的临时修图预设只作用于本批快照，按张处理。[导出准备](../src/features/export/prepareLook.ts) 在确定 RAW 解码参数后按需读取原片，复用解码结果。[编码器](../src/features/export/encodeOutput.ts) 只在输出参数与配方仍一致时复用试算字节。验证尺寸、透明度、失败重试和图库「已导出」标记。
+4. **输出**　[导出窗口](../src/features/export/ExportDialog.tsx) 的临时修图预设只作用于本批快照，按张处理。[导出准备](../src/features/export/prepareLook.ts) 按需读取原片，复用解码结果。[编码器](../src/features/export/encodeOutput.ts) 只在输出参数与配方仍一致时复用试算字节。验证尺寸、透明度、失败重试和图库「已导出」标记。
 
 ## 如何选择测试
 
@@ -81,7 +81,7 @@ Windows x64 打包还需要 Visual Studio 2022 的 C++ 桌面开发工具、MSVC
 | `npm run dist:win` | 构建并检查安装资源，打包免安装 ZIP，检查压缩包完整性并写入两份发行资产的 `SHA256SUMS.txt`。只写入本机。 |
 | `npm run test:onboarding` | 构建后用隔离的 Electron 资料库检查两档选择与切换、跳过、协议、按需确认、批量取消、重启续传、校验失败重试、语言与旧偏好。使用本地合成响应，不下载或运行模型。 |
 | `npm run test:win` | 检查打包资源、快速关闭、正常启动、基础编辑、图层、保存重开和空模型中心。 |
-| `npm run test:workflow` | 串行检查桌面流程，包括双屏参数窗、收藏、AI 生成图册、自定义布局、默认背景修复、完整修图预设、RAW 影调、衣物、局部选区和导出。运行本地视觉模型，生成窗口只验收操作和工作流，不执行千问采样。另含[成片检查](../tests/desktop/export-proof.mjs)和[副本命名](../tests/desktop/copy-name.mjs) |
+| `npm run test:workflow` | 串行检查桌面流程，包括双屏参数窗、收藏、AI 生成图册、自定义布局、默认背景修复、完整修图预设、RAW 调色、衣物、局部选区和导出。运行本地视觉模型，生成窗口只验收操作和工作流，不执行千问采样。另含[成片检查](../tests/desktop/export-proof.mjs)和[副本命名](../tests/desktop/copy-name.mjs) |
 | `npm run test:catalog` | 在隔离[桌面项目](../tests/desktop/catalog.mjs)中检查保存、重启、滚动与照片移出，核对无变更时的写入次数。 |
 | `npm run samples` | 在 `release/<版本号>/samples/` 生成[10 份练习文件](examples/portrait.md)，包括两份预设包、两款单文件、两个 IS2 口令、一个 XMP 和三份固定种子的工作流。 |
 | `npm run test:samples` | 生成练习文件后在独立资料库检查导入、应用、撤销与重启。需要当前版独立程序，无需扩散采样。 |
@@ -129,7 +129,7 @@ npm run test:workflow
 | 强度预览、面部与体型分组、智能选区分层保存与同步 | `preset-preview.mjs`、`preset-contents.mjs`、`preset-groups.mjs` | `face segment` |
 | 晨雾白纱、落日余温和经典黑白 | `preset-effects.mjs` | 无 |
 | 合照自然精修和两款测试配方 | [whole-looks.mjs](../tests/desktop/whole-looks.mjs) | `face pose-heavy segment abpn smooth drunet` |
-| 合成 DNG 的 RAW 影调、高光保护、降噪前后与导出 | `raw-profiles.mjs`、`raw-comparison.mjs` | 无 |
+| 合成 DNG 的单次解码、后期降噪、撤销与导出 | `raw-profiles.mjs`、`raw-comparison.mjs` | 无 |
 | RAW 连续切换、降噪切换与故障恢复 | [raw-navigation.mjs](../tests/desktop/raw-navigation.mjs)、[denoise-navigation.mjs](../tests/desktop/denoise-navigation.mjs)、[precision-recovery.mjs](../tests/desktop/precision-recovery.mjs) | 后两项使用 `drunet` |
 | 智能选区离线验证 | [sam-offline.mjs](../tests/desktop/sam-offline.mjs) | `sam-encoder sam-decoder` |
 | 衣物调整与手持物保护 | `garment.mjs`、`garment-object.mjs` | 前者用 `segment`，后者用 `sam-encoder sam-decoder` |

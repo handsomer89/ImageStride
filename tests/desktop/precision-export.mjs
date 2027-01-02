@@ -47,9 +47,9 @@ if (testBudgets) {
 }
 const ctx = await workspace('precision-export')
 const source = join(ctx.work, 'gradient.dng')
-const original = Buffer.from(makeDng(6))
+const original = makeDng(6, 120, 80, undefined, [4, 7, 5])
 await writeFile(source, original)
-await session(ctx, async ({ app, page, btn, choose, openDevelop, numeric }) => {
+await session(ctx, async ({ app, page, btn, choose, numeric }) => {
   if (testBudgets) await previewBudget(app, page, 5)
   const linear = []
   page.on('response', (response) => {
@@ -67,9 +67,8 @@ await session(ctx, async ({ app, page, btn, choose, openDevelop, numeric }) => {
   assert.equal(linear.length, 1)
   for (const format of ['TIFF', 'PNG', 'JPEG']) {
     if (format === 'PNG') {
-      await openDevelop('RAW 影调')
-      await page.locator('.ac-profile').getByRole('checkbox', { name: /高光保护/ }).check()
-      await expect(page.locator('.stage-progress')).toBeHidden()
+      await numeric('亮度降噪', 15)
+      await numeric('颜色降噪', 40)
       await numeric('曝光', -0.3)
       await expect(workspaceStatus).toHaveAttribute('aria-busy', 'false')
       const settings = await openSettings(page)
@@ -89,7 +88,7 @@ await session(ctx, async ({ app, page, btn, choose, openDevelop, numeric }) => {
     if (format === 'TIFF') {
       await dialog.locator('.ex-precision summary').click()
       await dialog.getByRole('checkbox', { name: '高精度处理' }).check()
-      await expect(dialog).toContainText('线性 RAW 不自动提亮')
+      await expect(dialog).toContainText('线性 RAW')
     } else {
       await expect(workspaceStatus).toHaveAttribute('title', /High precision/)
       await expect(dialog.locator('.ex-precision summary')).toContainText('Automatic precision')
@@ -114,9 +113,9 @@ await session(ctx, async ({ app, page, btn, choose, openDevelop, numeric }) => {
     assert.ok(frame.variant.version)
     assert.match(frame.variant.decoder, /^libraw-(native|wasm)$/)
     if (process.env.IMAGESTRIDE_REQUIRE_NATIVE) assert.equal(frame.variant.decoder, 'libraw-native')
-    assert.equal(frame.variant.recover, english)
-    assert.equal(frame.scale, undefined)
-    console.log(frame.variant.decoder, frame.variant.version, frame.width, frame.height, frame.variant.recover, 'linear reads', linear.length)
+    assert.deepEqual(Object.keys(frame.variant).sort(), ['decoder', 'version'])
+    assert.ok(Math.abs(frame.scale - 1.75) < 1e-6)
+    console.log(frame.variant.decoder, frame.variant.version, frame.width, frame.height, frame.scale, 'linear reads', linear.length)
     console.log(format, await backend.innerText(), await dialog.locator('.ex-proof').innerText())
     await click(english ? 'Zoom in' : '放大检查')
     const inspector = page.locator('.ep-dialog')
@@ -156,7 +155,7 @@ await session(ctx, async ({ app, page, btn, choose, openDevelop, numeric }) => {
       assert.ok(bytes.length <= 1536)
     }
   }
-  assert.equal(linear.length, 2, 'One native read per RAW variant across the workspace, proofs and writes')
+  assert.equal(linear.length, 1, 'One RAW read across editing, denoising, proofs and writes')
   const { events } = await page.evaluate(() => window.imageStride.diagnostics('view'))
   const records = events.map(line => JSON.parse(line))
   assert.ok(records.some(row => row.event === 'raw.done' && row.linear && row.format === 'dng'))

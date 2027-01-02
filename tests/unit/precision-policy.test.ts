@@ -64,7 +64,7 @@ test('pending linear imports keep relocation checks, camera info and precision p
   const folder = await mkdtemp(join(tmpdir(), 'precision-catalog-'))
   const path = join(folder, 'sensor.DNG')
   const db = join(folder, 'catalog.sqlite')
-  const camera = { make: 'Demo', bayer: true, iso: 200 }
+  const camera = { make: 'Demo', iso: 200 }
   const config = { rawExtensions: ['dng'], decodeRawLinear: async () => ({ camera, width: 120 }) }
   let catalog = openLibrary(db, config)
   t.after(async () => {

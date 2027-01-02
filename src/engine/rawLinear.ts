@@ -12,11 +12,10 @@ export interface RawLinearFrame {
   transfer: 'linear'
   blackLevel: 0
   whiteLevel: 65535
+  scale: number
   orientation: 1
   variant: {
     decoder: 'libraw-native' | 'libraw-wasm'
     version: string
-    fbdd: 0 | 1 | 2
-    recover: boolean
   }
 }

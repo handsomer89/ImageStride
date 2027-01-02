@@ -161,7 +161,7 @@ test('高清逐像素窗口与完整 RGB16 显影一致，转移与取消不分�
   const raw: RawLinearFrame = {
     width, height, stride: width * 6, channels: 3, format: 'rgb16', byteOrder: 'le',
     colorSpace: 'linear-srgb', orientation: 1, blackLevel: 0, whiteLevel: 65535, transfer: 'linear',
-    variant: { decoder: 'libraw-native', version: '0.22.3-Release', fbdd: 0, recover: false },
+    variant: { decoder: 'libraw-native', version: '0.22.3-Release' }, scale: 1.625,
     data: new ArrayBuffer(width * height * 6),
   }
   const pixels = new Uint16Array(raw.data)
@@ -173,6 +173,8 @@ test('高清逐像素窗口与完整 RGB16 显影一致，转移与取消不分�
   for (const area of [{ x: 0, y: 0, w: 53, h: 39 }, { x: 39, y: 47, w: 62, h: 26 }]) {
     const { x, y, w, h } = area
     const patch = await previewInput(raw, signal, area)
+    assert.equal(patch.transfer, 'linear')
+    assert.equal(patch.scale, raw.scale)
     assert.equal(patch.data.byteLength, w * h * 6)
     const moved = structuredClone(patch, { transfer: [patch.data] })
     const result = renderCpu(fromRawFrame(moved), edit, 0)

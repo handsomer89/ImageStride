@@ -3,7 +3,7 @@ import { hasNoise, type DevelopSettings } from './settings.ts'
 
 // Only the two measured values survive the draw. The preview owns neither
 // the decoded bitmap nor an extra full-resolution or cropped copy.
-const sources = new WeakMap<HTMLCanvasElement, { fbdd?: number; noise?: NoiseMeasurement }>()
+const sources = new WeakMap<HTMLCanvasElement, NoiseMeasurement>()
 
 export function noiseWindows(width: number, height: number, rotation = 0, mirror = false) {
   const turn = ((rotation % 4) + 4) % 4
@@ -57,16 +57,15 @@ export function rememberSourceNoise(
   image: ImageBitmap,
   rotation = 0,
   mirror = false,
-  fbdd = 0,
 ) {
-  sources.set(target, { fbdd })
+  sources.delete(target)
   if (
     target.width === (rotation % 2 ? image.height : image.width) &&
     target.height === (rotation % 2 ? image.width : image.height)
   )
     return
   try {
-    sources.set(target, { fbdd, noise: sample(image, rotation, mirror) })
+    sources.set(target, sample(image, rotation, mirror))
   } catch {
     // The photo must still open if an optional readback failed. The next
     // manual request can then measure the available preview instead.
@@ -74,26 +73,20 @@ export function rememberSourceNoise(
 }
 
 // A high-depth worker measures the actual decoder output before making
-// proxies. Keep only two scalars and the decode variant on the canvas.
+// proxies. Keep only the two measurements on the canvas.
 const precise = new WeakSet<HTMLCanvasElement>()
-export function rememberLinearNoise(target: HTMLCanvasElement, noise: NoiseMeasurement, fbdd: number) {
+export function rememberLinearNoise(target: HTMLCanvasElement, noise: NoiseMeasurement) {
   precise.add(target)
-  sources.set(target, { fbdd, noise })
+  sources.set(target, noise)
 }
 export const hasLinearNoise = (target: HTMLCanvasElement) => precise.has(target)
 
-export function matchesDecode(source: HTMLCanvasElement, fbdd: number) {
-  const level = sources.get(source)?.fbdd
-  return level === undefined || level === fbdd
-}
-
 export function noiseMeasurement(source: HTMLCanvasElement) {
-  const record = sources.get(source) ?? {}
-  if (!record.noise) {
-    record.noise = sample(source)
-    sources.set(source, record)
-  }
-  return record.noise
+  const saved = sources.get(source)
+  if (saved) return saved
+  const noise = sample(source)
+  sources.set(source, noise)
+  return noise
 }
 
 export function classicFor(source: HTMLCanvasElement, settings: DevelopSettings, iso?: number) {

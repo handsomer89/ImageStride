@@ -1,11 +1,10 @@
 import type { Photo } from '../core/model.ts'
 import { previewEdge, type Memory } from '../engine/analysisSize.ts'
 import { previewHeadroom } from '../engine/previewMemory.ts'
-import { decodeVariant } from '../engine/develop/settings.ts'
 import { canUsePrecision } from '../engine/precision/policy.ts'
 import { sourceBytes, type ProxyFormat } from './photoSources.ts'
 
-export function previewPrefix(
+export function previewKey(
   photo: Photo | undefined,
   reload: number,
   compact: boolean,
@@ -13,7 +12,7 @@ export function previewPrefix(
   project = '',
 ) {
   return [project, photo?.id, photo?.width, photo?.height, photo?.edit.rotation, photo?.edit.mirror,
-    reload, previewEdge(compact), format, ''].join(':')
+    reload, previewEdge(compact), format].join(':')
 }
 
 // Resolve the filmstrip's actual ordering at idle time, not on every edit.
@@ -42,8 +41,7 @@ export function previewNeighbors(
     const edge = previewEdge(compact)
     const scale = Math.min(1, edge / Math.max(width, height))
     const bytes = sourceBytes({ width: Math.round(width * scale), height: Math.round(height * scale) })
-    const key = previewPrefix(photo, reload, compact, undefined, project) +
-      (photo.raw ? decodeVariant(photo.edit.develop) : 0)
+    const key = previewKey(photo, reload, compact, undefined, project)
     candidates.push({ photo, key, bytes, edge })
     if (compact) break
   }

@@ -333,7 +333,7 @@ export default function MatchDialog({
     ? progress
     : notice ||
       (confirm
-        ? '每张照片只处理指定的人物。请确认头像和参数，整批可撤销。'
+        ? '每张照片只处理指定的人物。请确认头像和参数，可逐张撤销。'
         : rows.size
           ? (pending ? tr('还有 {0} 张未扫描。', pending) : '') +
             (hand ? tr('点击头像指定每张照片中的人物。') : tr('分数为余弦相似度，可能认错人。点头像可改选。'))

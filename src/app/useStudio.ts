@@ -8,11 +8,13 @@ import { markExported } from '../features/export/exportTask'
 import { applyMark, planMark, type Mark } from '../features/library/selection'
 import {
   activeProject,
+  historyFor,
+  jumpTo,
   prepareChange,
   prepareCopies,
+  recordChange,
   rememberExports,
-  replay,
-  type PhotoChange as Change,
+  type Histories,
 } from '../core/photoHistory'
 import { blank, type Edit, type Library, type Photo, type Project } from '../core/model'
 import type { CameraInfo } from '../engine/develop/settings'
@@ -26,8 +28,6 @@ export function discardSources(items: (File | Source | Photo)[]) {
   }
 }
 
-type Undo = { actions: Change[]; position: number }
-const empty: Undo = { actions: [], position: 0 }
 // A home-only session has no active document. This empty selection is never
 // placed in the project list or sent to the persistence queue.
 const noSelection: Project = { id: '', name: '', photos: [], current: '' }
@@ -41,13 +41,9 @@ export function useStudio(initial: Library, persistent: boolean) {
     latest.current = apply(latest.current)
     displayLibrary(latest.current)
   }, [])
-  const [history, setHistory] = useState(empty)
-  // Only retire redo registrations after the corresponding database
-  // commit. Never revoke an in-flight import or an unsaved copy on error.
-  const aliases = useRef(new Set<string>())
+  // Changes to a photo and its cursor are published by the same library update.
+  const histories = useRef<Histories>(new Map()).current
   const published = useRef(new Set<string>())
-  const historyNow = useRef(history)
-  historyNow.current = history
   const [targets, setTargets] = useState<string[]>([])
   const [importing, setImporting] = useState('')
   const [backgroundImport, setBackgroundImport] = useState('')
@@ -79,19 +75,11 @@ export function useStudio(initial: Library, persistent: boolean) {
         if (!active || library !== latest.current) return
         setSaved('saved')
         if (published.current.size) {
-          // A newly added project can be removed before the coalesced
-          // snapshot reaches SQLite. Revoke only acknowledged omissions.
+          // Discard imports and copies removed before their first save.
           const committed = new Set(library.projects.flatMap(p => p.photos.map(row => row.id)))
           const abandoned = [...published.current].filter(id => !committed.has(id))
           published.current.clear()
           if (abandoned.length) void desktop?.discard?.(abandoned).catch(() => {})
-        }
-        if (aliases.current.size) {
-          const keep = new Set(historyNow.current.actions.flatMap(action =>
-            action.copies ? action.after.map(p => p.id) : []))
-          const release = [...aliases.current].filter(id => !keep.has(id))
-          for (const id of release) aliases.current.delete(id)
-          if (release.length) void desktop?.discard?.(release).catch(() => {})
         }
       })
       .catch(() => {
@@ -107,12 +95,11 @@ export function useStudio(initial: Library, persistent: boolean) {
   const project = library.projects.find((p) => p.id === library.active) ?? noSelection
   const { photos } = project
   const current = photos.find((p) => p.id === project.current) ?? photos[0]
+  const history = historyFor(histories, current)
   const onCameraReady = useCallback(
     (photo: Photo, info: CameraInfo) => {
       const result = backfillCamera(latest.current, project.id, photo, info)
-      if (!result) return
-      setLibrary(() => result.library)
-      setHistory((prev) => ({ ...prev, actions: result.remember(prev.actions) }))
+      if (result) setLibrary(() => result)
     },
     [project.id, setLibrary],
   )
@@ -160,22 +147,21 @@ export function useStudio(initial: Library, persistent: boolean) {
       const source = latest.current.projects.find(p => p.id === task.id)!
       task.project = { ...source, photos: source.photos.filter(p => task.ids.has(p.id)) }
     }
-    aliases.current.clear()
     published.current.clear()
     setTargets([])
-    setHistory(empty)
+    histories.clear()
     setLibrary(() => snapshot)
   }
   function activate(id: string) {
     setLibrary((lib) => ({ ...lib, active: id }))
     setTargets([])
-    setHistory(empty)
+    histories.clear()
   }
   function create(name: string, initialPhotos: Photo[] = []) {
     const p = { id: crypto.randomUUID(), name, current: initialPhotos[0]?.id ?? '', photos: initialPhotos }
     setLibrary((prev) => ({ ...prev, projects: [...prev.projects, p], active: p.id }))
     setTargets([])
-    setHistory(empty)
+    histories.clear()
     return p.id
   }
   async function readImport(file: File | Source, selected: boolean): Promise<Photo | undefined> {
@@ -308,12 +294,6 @@ export function useStudio(initial: Library, persistent: boolean) {
     )
     return count
   }
-  function record(action: Change) {
-    setHistory((prev) => {
-      const actions = [...prev.actions.slice(0, prev.position), action].slice(-60)
-      return { actions, position: actions.length }
-    })
-  }
   async function exported(id: string, completed: Photo[]) {
     const source = exporting.current?.project
     if (source?.id === id && latest.current.active !== id && desktop?.recordExports) {
@@ -330,26 +310,19 @@ export function useStudio(initial: Library, persistent: boolean) {
       return
     }
     setLibrary((prev) => markExported(prev, id, completed))
-    if (latest.current.active === id)
-      setHistory((prev) => ({ ...prev, actions: rememberExports(prev.actions, completed) }))
+    if (latest.current.active === id) rememberExports(histories, completed)
   }
   function commit(title: string, patch: (p: Photo) => Photo) {
     const result = prepareChange(project, latest.current, title, patch)
     if (!result) return 0
-    record(result.action)
+    recordChange(histories, result.action)
     update({ photos: result.photos })
     return result.action.after.length
   }
   function addCopies(sources: string[], copies: Photo[]) {
     const next = prepareCopies(project, latest.current, sources, copies)
     if (!next) return false
-    if (desktop) for (const photo of copies) aliases.current.add(photo.id)
-    record({
-      title: copies.length === 1 ? '创建虚拟副本' : '创建 ' + copies.length + ' 张虚拟副本',
-      before: [],
-      after: copies,
-      copies: { sources, selection: selected },
-    })
+    if (desktop) for (const photo of copies) published.current.add(photo.id)
     update({ photos: next, current: copies[0].id })
     setTargets(copies.slice(1).map((c) => c.id))
     return true
@@ -369,21 +342,15 @@ export function useStudio(initial: Library, persistent: boolean) {
     return changed ? '' : '照片已变化，请重新选择副本'
   }
   function jump(position: number) {
-    if (position < 0 || position > history.actions.length || position === history.position) return
     const live = activeProject(latest.current, project.id)
-    if (!live) return
-    const { photos, selection, affected } = replay(live.photos, history.actions, history.position, position, selected)
-    update({ photos, ...(selection ? { current: selection[0] } : {}) })
-    if (selection && selection !== selected) setTargets(selection.slice(1))
-    setHistory((prev) => ({ ...prev, position }))
-    const undo = position < history.position
-    const verb = tr(undo ? '撤销' : '重做')
-    if (affected > 1) say(verb + ' · ' + tr('批量 {0} 张', affected))
-    else if (!selection) {
-      const action = history.actions[undo ? position : position - 1]
-      say([verb, tr(action.title), (undo ? action.before : action.after)[0].name].join(' · '))
-    }
-    return selection
+    if (!live || live.current !== current?.id) return
+    const target = history.steps[position]?.photo
+    if (target && target.name !== current.name && copyNameContext(live.photos, target).taken())
+      return say(tr('名称「{0}」已被占用，请先更改同名照片的名称', target.name))
+    const photos = jumpTo(histories, live, position)
+    if (!photos) return
+    update({ photos })
+    return true
   }
   function change(edit: Edit, title: string) {
     commit(title, (p) => (p.id === current.id ? { ...p, edit } : p))
@@ -412,7 +379,7 @@ export function useStudio(initial: Library, persistent: boolean) {
       await removePhotos(next, ids, memory.current || hasTemporaryPhotos(next))
       if (latest.current.active === project.id) {
         setTargets([])
-        setHistory(empty)
+        for (const id of removed) histories.delete(id)
       }
       setLibrary((live) => (live === before ? next : withoutPhotos(live)))
       say(tr('已移出 {0} 张照片，磁盘原片未改动', ids.length))

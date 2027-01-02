@@ -11,7 +11,6 @@ export const root = fileURLToPath(new URL('../../', import.meta.url))
 export const expect = baseExpect.configure({ timeout: 45000 })
 const developFields = new Map(
   Object.entries({
-    'RAW 影调': ['影调强度'],
     白平衡: ['色温', '色调'],
     光线: ['曝光', '对比度', '高光', '阴影', '白色色阶', '黑色色阶'],
     颜色: ['自然饱和度', '饱和度'],

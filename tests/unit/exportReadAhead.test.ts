@@ -55,7 +55,7 @@ async function fixture(t: TestContext) {
       async close() { await handle.close(); closed.resolve() },
     }
   })
-  const output = (id = photo.id) => lib.read(id, 0, false, false, new AbortController().signal, true)
+  const output = (id = photo.id) => lib.read(id, false, new AbortController().signal, true)
   return { lib, file, id: photo.id, raw: camera.id, copy, save, output, calls: () => calls, opened: () => opened, chunks: () => chunks, started, resume, closed }
 }
 
@@ -90,7 +90,7 @@ for (const mode of ['原片替换', '预读失败', '取消预读']) {
   })
 }
 
-test('预读期间撤销副本后，保留的重做引用不能授权导出', async t => {
+test('预读期间移出副本后，旧的预读缓存不能授权导出', async t => {
   const { lib, id, raw, copy, save, output, started, resume } = await fixture(t)
   lib.prepareExport(copy, 64)
   await started.promise
@@ -99,24 +99,22 @@ test('预读期间撤销副本后，保留的重做引用不能授权导出', as
   await assert.rejects(output(copy), /未找到原片/)
 })
 
-test('试算和线性 RAW 导出不能使用已撤销的副本，重做落盘前仍可预览', async t => {
+test('移出副本后，预览、试算和线性 RAW 导出均不能复用其旧授权', async t => {
   const { lib, id, raw, copy, save, output } = await fixture(t)
   const camera = lib.copy(raw)
-  assert.equal(lib.originalAvailable(camera, true), true)
+  assert.equal(lib.originalAvailable(camera), true)
   save([id, raw, copy, camera])
-  const sources = [copy, camera].map(key => lib.original(key))
+  assert.equal(String(await output(copy)), 'old')
   save([id, raw])
-  for (const [i, key] of [copy, camera].entries()) {
-    // Redo can display the same file before SQLite records the restored row.
-    // A matching file and revision alone must not authorize a cached export.
-    assert.equal(lib.original(key), sources[i])
-    assert.equal(lib.originalAvailable(key), true)
-    assert.equal(lib.originalAvailable(key, true), false)
+  for (const key of [copy, camera]) {
+    assert.throws(() => lib.original(key), /未找到原片/)
+    assert.equal(lib.originalAvailable(key), false)
+    await assert.rejects(lib.read(key), /未找到原片/)
+    await assert.rejects(lib.readRawLinear(key), /未找到原片/)
     await assert.rejects(output(key), /未找到原片/)
   }
-  save([id, raw, copy, camera])
-  for (const key of [copy, camera]) assert.equal(lib.originalAvailable(key, true), true)
-  assert.equal(String(await output(copy)), 'old')
+  assert.throws(() => save([id, raw, copy, camera]), /已授权/)
+  assert.equal(String(await output(id)), 'old')
 })
 
 test('预读拒绝超出预算的原片、RAW、已删除的副本和未知 ID', async t => {

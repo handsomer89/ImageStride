@@ -88,7 +88,30 @@ const project = (photos: unknown[]) => ({
   presets: [{ name: '1', lut: edit.lut }],
 })
 
-test('预取虚拟副本不附着 RAW，退出仅复用焦点已授权原片的同一解码变体', async (t) => {
+test('连建副本跨两次保存继承正确原片，未提交的副本不会进入共享导入清单', async t => {
+  const { dir } = await fixture(t)
+  const pending = new Map()
+  const open = () => openLibrary(':memory:', { rawExtensions: [] }, false, undefined, { pending })
+  const owner = open(), other = open()
+  t.after(async () => { await owner.close(); await other.close() })
+  const file = join(dir, 'listed.jpg')
+  await writeFile(file, 'sample')
+  const [a] = await owner.scan([file])
+  owner.save(project([{ ...a, thumb }]))
+  const b = { id: owner.copy(a.id), thumb }
+  const c = { id: owner.copy(b.id), thumb }
+  assert.equal(other.originalAvailable(b.id), false)
+  owner.save(project([b]))
+  assert.equal(owner.original(c.id), file)
+  owner.save(project([c]))
+  assert.equal(String(await owner.read(c.id)), 'sample')
+  const abandoned = owner.copy(c.id)
+  await owner.close()
+  assert.equal(other.originalAvailable(abandoned), false)
+  assert.equal(pending.size, 0)
+})
+
+test('预取不附着 RAW，虚拟副本的独立调色可复用已授权原片的启动缓存', async (t) => {
   const { dir, db } = await fixture(t)
   const file = join(dir, 'shared.nef')
   const cache = join(dir, 'last-raw-v1.cache')
@@ -97,7 +120,7 @@ test('预取虚拟副本不附着 RAW，退出仅复用焦点已授权原片的�
   let decodes = 0
   const decoder = {
     rawExtensions: ['nef'],
-    async decodeRaw(_file: string, _level: number, notify: (info: object) => void) {
+    async decodeRaw(_file: string, notify: (info: object) => void) {
       decodes++
       notify(camera)
       return Buffer.from('frame')
@@ -107,12 +130,11 @@ test('预取虚拟副本不附着 RAW，退出仅复用焦点已授权原片的�
   let lib = open()
   const [a] = await lib.scan([file])
   const b = lib.copy(a.id)
-  const edit = { develop: { fbdd: 1, recover: true } }
-  const original = { ...a, camera, thumb, edit }
-  const copy = { ...original, id: b, copyOf: a.id }
-  const save = (current: string, variant = edit) => lib.save({
+  const original = { ...a, camera, thumb }
+  const copy = { ...original, id: b, copyOf: a.id, edit }
+  const save = (current: string) => lib.save({
     active: 'p',
-    projects: [{ id: 'p', photos: [original, { ...copy, edit: variant }], current }],
+    projects: [{ id: 'p', photos: [original, copy], current }],
   })
   save(a.id)
   await lib.close()
@@ -120,8 +142,8 @@ test('预取虚拟副本不附着 RAW，退出仅复用焦点已授权原片的�
   async function prefetch() {
     lib = open()
     lib.loadTransfer()
-    const bytes = await lib.read(a.id, 1, true)
-    assert.equal(await lib.read(b, 1, true, true), bytes)
+    const bytes = await lib.read(a.id)
+    assert.equal(await lib.read(b, true), bytes)
     assert.equal(lib.cameraInfo(b), undefined)
   }
   async function expectNoSave() {
@@ -135,15 +157,10 @@ test('预取虚拟副本不附着 RAW，退出仅复用焦点已授权原片的�
   await lib.close()
   lib = open()
   lib.loadTransfer()
-  assert.equal(String(await lib.read(b, 1, true)), 'frame')
+  assert.equal(String(await lib.read(b)), 'frame')
   assert.equal(decodes, 1)
   save(a.id)
   await lib.close()
-  for (const variant of [{ fbdd: 2, recover: true }, { fbdd: 1, recover: false }]) {
-    await prefetch()
-    save(b, { develop: variant })
-    await expectNoSave()
-  }
   await prefetch()
   save(b)
   await writeFile(file, 'changed before exit')

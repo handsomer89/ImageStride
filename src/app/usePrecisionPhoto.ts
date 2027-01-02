@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Edit, Photo } from '../core/model'
-import { decodeVariant, denoiseKey } from '../engine/develop/settings'
+import { denoiseKey } from '../engine/develop/settings'
 import { backendLabel, noiseMode, reportBlocked, reportPrecision } from '../engine/precision/diagnostics'
 import { bindExportHistory, sourceKey } from '../engine/precision/input'
 import { usesByteAssets, precisionFallbackReason, precisionPhoto } from '../engine/precision/policy'
@@ -36,10 +36,6 @@ export function usePrecisionPhoto(
   const frame = active && result?.key === key && result.frame.edit.rotation === edit.rotation &&
     result.frame.edit.mirror === edit.mirror ? result.frame : undefined
   const [opening, setOpening] = useState<{ key: string; reading: boolean }>()
-  // Hold the neutral display only, not a second sensor frame, across a
-  // highlight/FBDD switch. A different photo or orientation cannot use it.
-  const neutral = useRef<{ id: string; canvas: HTMLCanvasElement } | undefined>(undefined)
-  const orientation = JSON.stringify([photo?.id, edit.rotation, edit.mirror, reload, project])
   useLayoutEffect(() => recent.select(active ? source : undefined), [recent, source, active])
   useEffect(() => {
     setFailed(undefined)
@@ -65,12 +61,10 @@ export function usePrecisionPhoto(
     const timer = window.setTimeout(() => {
       session.current?.dispose()
       session.current = null
-      neutral.current = undefined
       setResult(undefined)
     }, 8000)
     return () => window.clearTimeout(timer)
   }, [active, key])
-  useEffect(() => { neutral.current = undefined }, [orientation, visible])
   useEffect(() => {
     if (!photo || !active) {
       session.current?.suspend()
@@ -112,10 +106,6 @@ export function usePrecisionPhoto(
     const timer = window.setTimeout(() => setOpening({ key, reading: false }), 180)
     return () => window.clearTimeout(timer)
   }, [key, restoring])
-  const original = frame?.original
-  useEffect(() => {
-    if (original && !decodeVariant(edit.develop)) neutral.current = { id: orientation, canvas: original }
-  }, [original, orientation])
   const backend = frame?.backend.kind === 'webgpu' ? 'WebGPU' : 'CPU'
   // Pointer movement and render completions are not diagnostic events.
   // Emit only when the source, processing path or noise mode changes.
@@ -152,7 +142,6 @@ export function usePrecisionPhoto(
     warning: !!blocked,
     waiting: active && !noiseFailure && (!frame || frame.edit !== edit || frame.hardware !== hardware ||
       frame.adapter !== adapter || frame.draft !== draft),
-    before: neutral.current?.id === orientation ? neutral.current.canvas : undefined,
     // A failed precision source must not trigger an automatic inspection
     // retry every time the viewport changes.
     failed: !!key && (missingModel || !!failure),

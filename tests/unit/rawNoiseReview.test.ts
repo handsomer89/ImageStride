@@ -4,7 +4,6 @@ import { readFileSync } from 'node:fs'
 import { compileFunction } from 'node:vm'
 import ts from 'typescript'
 import { blank, type Photo } from '../../src/core/model.ts'
-import { profilePixels, profileTable } from '../../src/engine/develop/profile.ts'
 
 // Load the pure viewport math in isolation. No real photo, renderer, model
 // worker or browser is needed to check orientation and pixel differences.
@@ -31,7 +30,7 @@ const compiled = ts.transpileModule(readFileSync(file, 'utf8'), {
 const review = {} as typeof import('../../src/features/develop/NoiseReview')
 compileFunction(compiled.outputText, ['require', 'exports'])(() => ({}), review)
 
-test('高光版裁片在旋转、镜像和边缘奇数选区下严格匹配原片坐标', () => {
+test('降噪裁片在旋转、镜像和边缘奇数选区下严格匹配原片坐标', () => {
   const width = 37,
     height = 25
   for (const rotation of [0, 1, 2, 3])
@@ -60,15 +59,11 @@ test('高光版裁片在旋转、镜像和边缘奇数选区下严格匹配原�
     }
 })
 
-test('100% 差异图使用与降噪前相同的影调像素，裁掉外扩后逐通道放大并保留 alpha', () => {
-  const raw = new ImageData(9, 7)
-  for (let p = 0; p < raw.data.length; p += 4) raw.data.set([41, 41, 41, 197], p)
-  const profile = { kind: 'portrait', amount: 80 } as const
-  const comparison = profilePixels(raw, profile)
-  const pixels = profilePixels(raw, profile)
-  const baseline = profileTable(profile)[41]
-  assert.equal(comparison.data[0], baseline)
-  assert.notEqual(baseline, 41)
+test('100% 差异图对照原片，裁掉外扩后逐通道放大并保留 alpha', () => {
+  const comparison = new ImageData(9, 7)
+  const baseline = 41
+  for (let p = 0; p < comparison.data.length; p += 4) comparison.data.set([41, 41, 41, 197], p)
+  const pixels = new ImageData(comparison.data.slice(), 9, 7)
   const box = { x: 30, y: 41, w: 3, h: 2 }
   const tile = { area: '', key: '', classic: false, comparison, pixels, offset: { x: 3, y: 2 } }
   const before = comparison.data.slice()
@@ -82,7 +77,6 @@ test('100% 差异图使用与降噪前相同的影调像素，裁掉外扩后逐
     assert.deepEqual([...diff.slice(-4)], [64, 160, baseline * 4, 197])
   }
   assert.deepEqual(comparison.data, before)
-  assert.equal(raw.data[0], 41)
 })
 
 test('100% 使用设备像素，200% 与并排显示缩小取样范围，中心取样不放大原图', () => {

@@ -12,7 +12,7 @@ import { effectBudget, precisionBytes } from '../../src/engine/previewMemory.ts'
 import { GpuBudget, tileBytes } from '../../src/engine/precision/gpuBudget.ts'
 import { RecentPhotos, recentPhotoBudget } from '../../src/engine/precision/recent.ts'
 import { sameEdit } from '../../src/core/equality.ts'
-import { decodeVariant, denoiseKey, developDefaults } from '../../src/engine/develop/settings.ts'
+import { denoiseKey, developDefaults } from '../../src/engine/develop/settings.ts'
 import { rememberLinearNoise } from '../../src/engine/develop/reference.ts'
 
 function loadWorkspace(inputs: object) {
@@ -52,7 +52,7 @@ test('同一稳定网格撤销重做直接复用画布，草稿、不同设备�
     terminate() {}
   }
   const api = loadWorkspace({
-    default: Worker, RecentPhotos, recentPhotoBudget, sameEdit, denoiseKey, effectBudget, decodeVariant, rememberLinearNoise,
+    default: Worker, RecentPhotos, recentPhotoBudget, sameEdit, denoiseKey, effectBudget, rememberLinearNoise,
     desktop: { compact: true, memoryProfile: 'auto' },
     sourceKey: () => 'raw', revisionOf: async () => 'r', connectNoise: () => undefined,
     fullSize: { run: (_: unknown, task: () => unknown) => task() },

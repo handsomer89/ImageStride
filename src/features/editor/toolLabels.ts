@@ -32,7 +32,6 @@ function controlTitle(name: string) {
 }
 
 const countedActions: readonly [RegExp, string][] = [
-  [/^创建 (\d+) 张虚拟副本$/, '创建 {0} 张虚拟副本'],
   [/^粘贴效果到 (\d+) 张$/, '粘贴效果到 {0} 张'],
   [/^批量同步 (\d+) 张$/, '批量同步 {0} 张'],
   [/^重置人物 (\d+)$/, '重置人物 {0}'],

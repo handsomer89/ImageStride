@@ -4,11 +4,11 @@ import { readFileSync } from 'node:fs'
 import { compileFunction } from 'node:vm'
 import ts from 'typescript'
 import { blank, type Photo } from '../../src/core/model.ts'
-import { decodeVariant, developDefaults } from '../../src/engine/develop/settings.ts'
+import { developDefaults } from '../../src/engine/develop/settings.ts'
 import { nativeWindow } from '../../src/engine/nativeWindow.ts'
 import { sameEdit } from '../../src/core/equality.ts'
 import { gradePlan, prepareGrade, renderCpu } from '../../src/engine/precision/cpu.ts'
-import { fromPrecisionSource, type LinearSurface } from '../../src/engine/precision/surface.ts'
+import { fromPrecisionSource, type LinearSurface, type PrecisionSource } from '../../src/engine/precision/surface.ts'
 import { PreparedPixels } from '../../src/engine/precision/preparedPixels.ts'
 import { previewInput } from '../../src/engine/precision/previewInput.ts'
 import { FullSizeJobs } from '../../src/engine/fullSize.ts'
@@ -101,16 +101,17 @@ for (const kind of ['raw', 'srgb'] as const) test(kind + ' 原寸读取先验证
   const api = {} as typeof import('../../src/engine/precision/input.ts')
   const fullSize = new FullSizeJobs()
   let restored: unknown
-  const deps = { desktop: device(), decodeVariant, sameEdit, previewInput, PreparedPixels, gradePlan, fullSize, rasters: new RasterBudget(),
+  const deps = { desktop: device(), sameEdit, previewInput, PreparedPixels, gradePlan, fullSize, rasters: new RasterBudget(),
     loadFile() { return new Blob() }, decodePhoto() { return restored } }
   let revision = 'initial'
   const calls: string[] = []
   const fetch = async (url: string) => {
     calls.push(url)
     if (url.startsWith('/linear/')) {
+      assert.equal(url, '/linear/raw')
       const { data, ...frame } = restored as { data: ArrayBuffer }
       return new Response(data, { headers: { 'X-ImageStride-Revision': revision,
-        'X-ImageStride-Frame': JSON.stringify({ ...frame, variant: { fbdd: 0, recover: false } }) } })
+        'X-ImageStride-Frame': JSON.stringify(frame) } })
     }
     return new Response(revision)
   }
@@ -124,8 +125,13 @@ for (const kind of ['raw', 'srgb'] as const) test(kind + ' 原寸读取先验证
     const area = { x: 67, y: 32, w: 352, h: 320 }
     const start = (area.y * photo.width + area.x) * 3
     data.set([1, 257, 65534], start)
-    const source = { width: photo.width, height: photo.height, data: data.buffer, transfer: kind === 'srgb' ? 'srgb' : 'linear', variant: { recover: false }, stride: photo.width * 6 }
-    const warm = api.rememberSource(photo, source as import('../../src/engine/precision/surface.ts').PrecisionSource, revision)
+    const frame = { width: photo.width, height: photo.height, data: data.buffer }
+    const source: PrecisionSource = kind === 'srgb' ? { ...frame, transfer: 'srgb' } : {
+      ...frame, transfer: 'linear', stride: photo.width * 6, channels: 3, byteOrder: 'le', format: 'rgb16',
+      colorSpace: 'linear-srgb', orientation: 1, blackLevel: 0, whiteLevel: 65535, scale: 1.625,
+      variant: { decoder: 'libraw-native', version: 'fixture' },
+    }
+    const warm = api.rememberSource(photo, source, revision)
     const read = (p: Photo, rect = area, refill = true) =>
       api.openInput(p, controller.signal, { patch: nativeWindow(p, rect), refill, cache: true })
     const first = await read(photo)
@@ -145,7 +151,7 @@ for (const kind of ['raw', 'srgb'] as const) test(kind + ' 原寸读取先验证
     const changed = { ...detail, edit: { ...detail.edit, values: { ...detail.edit.values, exposure: .32 } } }
     const adjusted = await read(changed)
     assert.equal(adjusted.grade?.values.exposure, .32)
-    assert.equal(adjusted.grade?.develop?.clarity, 0)
+    assert.equal(adjusted.grade?.develop, undefined, '复用底图后不重复应用清晰度')
     const p = nativeWindow(changed, area).input
     const index = ((area.y - p.y) * p.w + area.x - p.x) * 3
     assert.equal(new Uint16Array(adjusted.source.data)[index], 12345, '从适屏校色留下的底图取出高清视窗')
@@ -164,7 +170,7 @@ for (const kind of ['raw', 'srgb'] as const) test(kind + ' 原寸读取先验证
     Object.assign(edit.values, { smooth: 42, brighten: 27 })
     const pixels = Uint16Array.from({ length: data.length }, (_, i) => 24500 + i * 317)
     const original: LinearSurface = { width: photo.width, height: photo.height, data: pixels,
-      transfer: kind === 'srgb' ? 'srgb' : undefined, scale: 1 }
+      transfer: kind === 'srgb' ? 'srgb' : undefined, scale: source.transfer === 'srgb' ? 1 : source.scale }
     const saved = await api.openInput({ ...photo, edit }, controller.signal, { cache: true })
     const { input } = prepareGrade({ input: original, edit })
     saved.save!({ width: input.width, height: input.height, transfer: 'srgb', data: input.data.buffer as ArrayBuffer })
@@ -199,6 +205,8 @@ for (const kind of ['raw', 'srgb'] as const) test(kind + ' 原寸读取先验证
     const reloaded = (await read(photo)).source
     assert.notEqual(reloaded, region, '重新读取原片时不可复用旧的区域')
     assert.deepEqual(reloaded.data, region.data)
+    assert.equal(fromPrecisionSource(reloaded).scale, original.scale)
+    assert.equal(calls.filter(path => path === '/linear/raw').length, kind === 'raw' ? 1 : 0)
     assert.ok(api.hasResident(photo))
     const count = calls.length
     assert.deepEqual((await read(photo)).source.data, region.data)

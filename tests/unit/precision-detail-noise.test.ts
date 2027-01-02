@@ -7,7 +7,7 @@ import { setImmediate } from 'node:timers/promises'
 import { compileFunction } from 'node:vm'
 import ts from 'typescript'
 import { blank, type Photo } from '../../src/core/model.ts'
-import { decodeVariant, denoiseKey, developDefaults, type DevelopSettings } from '../../src/engine/develop/settings.ts'
+import { denoiseKey, developDefaults, type DevelopSettings } from '../../src/engine/develop/settings.ts'
 import { fullSize } from '../../src/engine/fullSize.ts'
 import { rasters } from '../../src/engine/rasterBudget.ts'
 import { PreparedPixels } from '../../src/engine/precision/preparedPixels.ts'
@@ -143,9 +143,6 @@ test('自动高清改对比度复用未调色 AI 像素。模型、强度、设�
     hardware = false
     assert.equal((await run())?.neural, 30)
     assert.equal((await run())?.pixel, 456)
-    develop.fbdd = 1
-    await assert.rejects(run(), /当前资源不足/)
-    develop.fbdd = 0
     assert.equal((await run())?.pixel, 456)
     assert.deepEqual(await run(false), { neural: 30, contrast: 15, pixel: 123 })
     assert.equal((await run())?.neural, 30)
@@ -162,7 +159,7 @@ test('自动高清改对比度复用未调色 AI 像素。模型、强度、设�
 function loadClient(Worker: object, revision: () => string, hardwareEnabled = () => false, preferredAdapter = () => 'auto') {
   const deps = {
     default: Worker, tileBytes, effectBudget, precisionBytes, fullSize, rasters, PreparedPixels, littleEndian: true, precisionBudget, gradePlan, sendJob,
-    previewInput, denoiseKey, decodeVariant, preferredAdapter, hardwareEnabled,
+    previewInput, denoiseKey, preferredAdapter, hardwareEnabled,
     desktop: { compact: false, previewMemory: async () => ({ ramGiB: 32, availableGiB: 12 }) },
     checkDimensions() {}, checkNoiseModel() {}, unsupportedEdit() {}, paintLayers() {}, reportOutputError() {},
     loadBackgroundMaster() {}, connectNoise() {}, usesByteAssets() { return false },

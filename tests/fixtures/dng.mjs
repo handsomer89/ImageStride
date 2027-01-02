@@ -1,6 +1,6 @@
 // A linear 16-bit Bayer strip with an asymmetric gradient. No preview by default.
 // Hand-built TIFF/DNG tags exercise demosaicing without shipping photographs.
-export function makeDng(orientation = 1, width = 120, height = 80, preview) {
+export function makeDng(orientation = 1, width = 120, height = 80, preview, neutral = [1, 1, 1]) {
   const offset = 512
   const end = offset + width * height * 2
   const jpeg = end + 160
@@ -30,7 +30,7 @@ export function makeDng(orientation = 1, width = 120, height = 80, preview) {
     [50714, 3, 64],
     [50717, 4, 16383],
     [50721, 10, 1, 0, 0, 0, 1, 0, 0, 0, 1],
-    [50728, 5, 1, 1, 1],
+    [50728, 5, ...neutral],
     [50778, 3, 21],
   ]
   writeIfd(bytes, 8, tags, 320)

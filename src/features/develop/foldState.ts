@@ -1,9 +1,7 @@
-const groups = ['RAW 影调', '白平衡', '光线', '颜色', '细节 · 降噪', '超清放大', '效果', '滤镜 · LUT'] as const
+const groups = ['白平衡', '光线', '颜色', '细节 · 降噪', '超清放大', '效果', '滤镜 · LUT'] as const
 export type DevelopFold = (typeof groups)[number]
 export type Expanded = Partial<Record<DevelopFold, boolean>>
 
-// Store only the visible group names. A project can move between JPEG and RAW
-// photographs without losing the RAW-only choice while that heading is hidden.
 export function foldPreferences(storage: () => Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>) {
   const pending = new Map<string, Expanded>()
   const key = (id: string) => 'imagestride.develop.folds.v1.' + id

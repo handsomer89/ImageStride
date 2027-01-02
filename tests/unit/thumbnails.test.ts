@@ -57,7 +57,7 @@ test('千张图库的工作区清单只传不含路径的临时引用，完整�
   assert.equal(lib.loadTransfer('workspace').projects[0].photos[0].thumb, url)
 })
 
-test('虚拟副本从授权行取得缩略图，回滚、撤销、重做和移出原片均不会写入临时地址', async (t) => {
+test('虚拟副本从授权行取得缩略图，回滚和移出原片均不会写入临时地址', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'stride-thumb-'))
   const dbFile = join(dir, 'library.sqlite3')
   const source = join(dir, 'fixture.png')
@@ -87,8 +87,8 @@ test('虚拟副本从授权行取得缩略图，回滚、撤销、重做和移�
   sql.exec('DROP TRIGGER fail')
   await save([original, copy, clone])
   assert.equal(lib.thumbnail(other.thumb), undefined)
-  await save([original])
-  await save([original, copy, clone])
+  await save([original, clone])
+  await assert.rejects(save([original, copy, clone]), /已授权/)
   await save([clone])
   assert.throws(() => lib.original(entry.id))
   assert.equal(lib.original(clone.id), source)

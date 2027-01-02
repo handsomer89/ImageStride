@@ -75,7 +75,7 @@ async function inspect(page: Page, bytes: Uint8Array) {
   }, Buffer.from(bytes).toString('base64'))
 }
 
-test('离线项目 · 选择性同步、手动保护、整批撤销、重开与实际导出', async ({ page }) => {
+test('离线项目 · 选择性同步、手动保护、逐张撤销、重开与实际导出', async ({ page }) => {
   // Use identical inputs so we can compare the resulting edits in the ZIP.
   const source = await readFile(new URL('../../src/assets/summer.png', import.meta.url))
   await page.getByTitle('本地项目', { exact: true }).click()
@@ -115,8 +115,13 @@ test('离线项目 · 选择性同步、手动保护、整批撤销、重开与�
   await checkPhoto(page, 'B.png', -0.25, 31)
   await checkPhoto(page, 'C.png', 0.35, 31)
   await page.keyboard.press('Control+z')
+  await checkPhoto(page, 'C.png', 0, 18)
+  await checkPhoto(page, 'B.png', -0.25, 31)
+  await page.keyboard.press('Control+z')
   await checkPhoto(page, 'B.png', -0.25, 18)
   await checkPhoto(page, 'C.png', 0, 18)
+  await button(page, '重做').click()
+  await checkPhoto(page, 'B.png', -0.25, 18)
   await button(page, '重做').click()
   await checkPhoto(page, 'B.png', -0.25, 31)
   await checkPhoto(page, 'C.png', 0.35, 31)
@@ -125,6 +130,8 @@ test('离线项目 · 选择性同步、手动保护、整批撤销、重开与�
   await page.reload()
   await expect(button(page, '离线验收')).toBeVisible()
   await expect(page.getByText('C.png', { exact: true })).toBeVisible()
+  await expect(button(page, '撤销')).toBeDisabled()
+  await expect(button(page, '重做')).toBeDisabled()
   await checkPhoto(page, 'C.png', 0.35, 31)
   await checkPhoto(page, 'B.png', -0.25, 31)
   await checkPhoto(page, 'A.png', 0.35, 31)

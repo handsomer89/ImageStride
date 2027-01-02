@@ -269,7 +269,7 @@ test('明确清零、受保护的手调和未勾选的人像控制不制造定�
 test('批量只提示一次，按受影响照片数聚合同类问题，并限制高频提示长度', () => {
   const arm = '右臂定位不足，已跳过'
   const fallback = '缺少 AI 祛瑕，已保留经典部分'
-  assert.equal(recipeSummary(2, [new Set(), new Set()]), '已应用到 2 张照片，可一次撤销')
+  assert.equal(recipeSummary(2, [new Set(), new Set()]), '已应用到 2 张照片，可逐张撤销')
   assert.equal(recipeSummary(0, [new Set()]), '没有需要更新的参数')
   const result = recipeSummary(5, [
     new Set([arm, fallback]),
@@ -278,7 +278,7 @@ test('批量只提示一次，按受影响照片数聚合同类问题，并限�
     new Set(),
     new Set([fallback]),
   ])
-  assert.match(result, /已应用到 5 张照片，可一次撤销 · 3 张有提示/)
+  assert.match(result, /已应用到 5 张照片，可逐张撤销 · 3 张有提示/)
   assert.match(result, /右臂定位不足，已跳过（2 张）/)
   assert.match(result, /已保留经典部分（2 张）/)
   const many = new Set(['一', '二', '三', '四', '五'])

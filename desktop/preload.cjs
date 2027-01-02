@@ -112,7 +112,7 @@ else if (location.href === 'stride://editor/index.html')
     save: (library) => call('save', library),
     pickSources: (folder) => call('pick', folder),
     dropped: (files) => call('drop', files.map((f) => webUtils.getPathForFile(f)).filter(Boolean)),
-    originalAvailable: (id, exportOnly) => call('originalAvailable', id, exportOnly),
+    originalAvailable: id => call('originalAvailable', id),
     locate: (id, folder) => call('locate', id, folder),
     copy: (id) => call('copy', id),
     discard: (ids) => call('discard', ids),

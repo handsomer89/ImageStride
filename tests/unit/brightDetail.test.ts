@@ -7,7 +7,7 @@ import {
   validDevelop,
   scaledDevelop,
 } from '../../src/engine/develop/settings.ts'
-import { manualSettings, rawStart, sameDetails } from '../../src/engine/develop/rawRecipes.ts'
+import { detailsAdjusted, manualSettings, resetDetails } from '../../src/engine/develop/editing.ts'
 import { parsePresetFile, serializePreset } from '../../src/core/presetFiles.ts'
 import { installImageData } from '../fixtures/imageData.ts'
 
@@ -78,9 +78,9 @@ test('纯白和高反差硬边不制造纹理或亮边，透明区域不泄露�
 test('独立亮部细节可序列化、校验、缩放和重置，旧预设不会自动启用', () => {
   assert.equal(hasDevelop(v), true)
   assert.equal(manualSettings(v)?.brightDetail, 84)
-  assert.equal(sameDetails(v, developDefaults), false)
+  assert.equal(detailsAdjusted(v), true)
   assert.equal(scaledDevelop(v, 50).brightDetail, 42)
-  assert.equal(rawStart('标准', v).brightDetail, undefined)
+  assert.equal(resetDetails(v), undefined)
   const p = { name: '亮部细节', values: {}, develop: v }
   assert.deepEqual(parsePresetFile('fabric.islook', serializePreset(p)).preset, p)
   for (const brightDetail of [-1, 101, 12.2, null, false, '99', NaN, undefined]) {

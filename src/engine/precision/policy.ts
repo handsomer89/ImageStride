@@ -6,7 +6,7 @@ import { rasterLimit } from '../rasterBudget.ts'
 import { unsupportedEdit } from './cpu.ts'
 
 export const effectLabels: Record<string, string> = {
-  neural: 'AI 降噪', develop: '调色细节', profile: 'RAW 影调', skin: '人像精修', portrait: '人像精修',
+  neural: 'AI 降噪', develop: '调色细节', skin: '人像精修', portrait: '人像精修',
   repair: '祛瑕', complexion: '肤色', lut: '滤镜', retouch: '智能选区', garment: '衣物',
   background: '背景', lighting: '光影', lens: '景深', guard: '液化保护', healing: '污点修复',
   finish: '后调色', detail: '超清放大', layers: '图层',

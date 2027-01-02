@@ -111,6 +111,7 @@ await session(ctx, async ({ page, btn, panel, canvas, choose, screenshot }) => {
   await expect(book.locator('.lb-batch-scope')).toContainText('已选 2 张')
   await tile.click()
   await expect.poll(saved).toMatchObject({ photos: [applied, baseline.photos[1]] })
+  await btn(names[0]).click()
   await undo()
   await expect.poll(saved).toEqual(baseline)
 
@@ -169,9 +170,9 @@ await session(ctx, async ({ page, btn, panel, canvas, choose, screenshot }) => {
   await check(sync).check()
   await btn('同步至 1 张', sync).click()
   await expect.poll(saved).toMatchObject({ photos: [applied, baseline.photos[1]] })
+  await btn(names[0]).click()
   await undo()
   await expect.poll(saved).toEqual(baseline)
-  await btn(names[0]).click()
   await showPresets()
   await inspectPreset(page, name, true)
   await btn('组合预设', book).click()

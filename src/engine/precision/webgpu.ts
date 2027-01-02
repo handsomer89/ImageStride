@@ -16,7 +16,7 @@ import { hasScene } from './scene.ts'
 import { unsupportedEdit } from './cpu.ts'
 import { colorParameters } from './color.ts'
 import { outputGeometry } from './geometry.ts'
-import { checkSurface, littleEndian, needsShoulder, type LinearSurface, type Rgb16 } from './surface.ts'
+import { checkSurface, littleEndian, type LinearSurface, type Rgb16 } from './surface.ts'
 import { precisionShader, displayShader } from './webgpuShader.ts'
 
 type Fallback = { reason: 'unavailable' | 'software' | 'limits' | 'effects' | 'device' }
@@ -43,7 +43,7 @@ export function gpuSupports(edit: Edit, input: LinearSurface) {
     unsupportedEdit(edit, false) || needsFabric(edit) || hasScene(edit) ||
     edit.spots.length || edit.healing?.length ||
     (edit.develop && hasDetails(edit.develop)) ||
-    hasFinish(edit.finish) || edit.develop?.profile?.amount || edit.warps.length ||
+    hasFinish(edit.finish) || edit.warps.length ||
     (edit.portrait && hasPortrait(edit.portrait)) ||
     // Even a flat mixer selects the legacy general Luma curve path on CPU.
     (edit.mixer && edit.curves?.luma?.length) ||
@@ -307,7 +307,7 @@ async function draw(resources: Resources, input: LinearSurface, edit: Edit, g: G
   })
   const { red, green, blue, softGain } = colorParameters(edit)
   new Float32Array(info.buffer, 176).set([a.smooth, a.even, a.brighten, radius])
-  info.set([edit.rotation, Number(edit.mirror), Number(needsShoulder(input)), Number(input.transfer === 'srgb')], 4)
+  info.set([edit.rotation, Number(edit.mirror), Number(input.transfer === 'srgb'), 0], 4)
   new Float32Array(info.buffer, 32).set([
     red * input.scale, green * input.scale, blue * input.scale, softGain,
     1 + a.saturation / 100, a.vibrance / 100, a.vignette * 0.0065, Number(hasTone),

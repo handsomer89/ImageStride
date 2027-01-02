@@ -25,7 +25,7 @@ let projectFiles
 const { thumbnailBase } = require('./thumbnail-url.mjs')
 const { createExporter } = require('./exports.cjs')
 const raw = require('./raw.cjs')
-const { readPrecisionRaw, frameResponse, linearRevision } = require('./raw/linear.cjs')
+const { frameResponse, linearRevision } = require('./raw/linear.cjs')
 const { createRawCache } = require('./raw/startup-cache.cjs')
 const { storageLayout } = require('./storage.cjs')
 const { registry, applyInstaller } = require('./models/locations.cjs')
@@ -212,7 +212,7 @@ function bridge(setProfile, moveInspector, rawCache, cache) {
     show: (id) => shell.showItemInFolder(catalog.reveal(id)),
     copy: (id) => catalog.copy(id),
     discard: (ids) => catalog.discard(ids),
-    originalAvailable: (id, exportOnly) => catalog.originalAvailable(id, exportOnly === true),
+    originalAvailable: catalog.originalAvailable,
     locate: (id, folder) => catalog.relocate(id, dialog, win, filters(), folder === true),
     output: () => exporter.pickExportFolder(),
     writePart: (part) => exporter.writePart(part),
@@ -352,15 +352,13 @@ async function boot() {
       return new Response(null, { status: 404 })
     }
     if (request.url.startsWith(site + 'linear/')) {
-      const route = /^([0-9a-f-]{36})\?fbdd=([012])(&recover=1)?$/i.exec(request.url.slice((site + 'linear/').length))
-      if (!route || updates?.locked || quitting) return new Response(null, { status: 403 })
+      const id = request.url.slice((site + 'linear/').length)
+      if (!/^[0-9a-f-]{36}$/i.test(id) || updates?.locked || quitting) return new Response(null, { status: 403 })
       pending++
       try {
-        const revision = await linearRevision(catalog, route[1])
-        const frame = await readPrecisionRaw(catalog, route[1], {
-          fbdd: Number(route[2]), recover: !!route[3], signal: request.signal,
-        })
-        if (revision !== await linearRevision(catalog, route[1])) return new Response(null, { status: 409 })
+        const revision = await linearRevision(catalog, id)
+        const frame = await catalog.readRawLinear(id, { signal: request.signal })
+        if (revision !== await linearRevision(catalog, id)) return new Response(null, { status: 409 })
         return frameResponse(frame, revision)
       } catch (error) {
         if (!request.signal.aborted) diagnostics.record('precision.source.failed', { code: diagnostics.errorCode(error) })
@@ -370,15 +368,14 @@ async function boot() {
       }
     }
     if (request.url.startsWith(site + 'photo/')) {
-      const route = /^([0-9a-f-]{36})(?:\?fbdd=([012])(&recover=1)?(?:&(cacheOnly|export)=1)?)?$/i.exec(
+      const route = /^([0-9a-f-]{36})(?:\?(cacheOnly|export)=1)?$/i.exec(
         request.url.slice((site + 'photo/').length),
       )
       if (route && !updates?.locked && !quitting) {
-        const mode = route[4]?.toLowerCase()
+        const mode = route[2]?.toLowerCase()
         pending++
         try {
-          const bytes = await catalog.read(route[1], Number(route[2] ?? 0), !!route[3], mode === 'cacheonly',
-            request.signal, mode === 'export')
+          const bytes = await catalog.read(route[1], mode === 'cacheonly', request.signal, mode === 'export')
           return new Response(bytes, {
             headers: { 'Cache-Control': 'no-store', 'Content-Type': 'application/octet-stream' },
           })

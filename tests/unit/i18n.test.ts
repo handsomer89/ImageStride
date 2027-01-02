@@ -34,8 +34,8 @@ test('默认简体中文，未知偏好与未翻译文案安全回退，用户�
   assert.equal(translate('en-US', '打开项目「{0}」', '设置').includes('设置'), true)
   assert.equal(translate('en-US', '{0} 张', 1), '1 photo')
   assert.equal(translate('en-US', '{0} 张', 0), '0 photos')
-  assert.equal(translate('en-US', '创建 {0} 张虚拟副本', 1), 'Create 1 virtual copy')
-  assert.equal(translate('en-US', '创建 {0} 张虚拟副本', 12), 'Create 12 virtual copies')
+  assert.equal(translate('en-US', '已创建 {0} 张独立编辑的虚拟副本', 1), 'Created 1 independently editable virtual copy')
+  assert.equal(translate('en-US', '已创建 {0} 张独立编辑的虚拟副本', 12), 'Created 12 independently editable virtual copies')
 })
 
 test('语言目录不重复，英文模板只引用原文参数，复数后缀使用有效的数量', () => {
@@ -123,7 +123,7 @@ test('按即时语言汇总批量跳过的效果、定位不足、回退和 JPEG
     '背景改用智能选区',
     '液化保护改用精细抠图',
     '智能选区最多 8 层，已跳过末尾 2 层',
-    '非 RAW 照片，已跳过解码降噪',
+    '未安装所选 AI 降噪模型，已用经典降噪',
   ]), han)
   const limit = { value: 1, unit: 'KiB' } as const
   assert.match(new JpegSizeError(2560, limit).message, /2,560 bytes/)
@@ -135,8 +135,7 @@ test('按即时语言汇总批量跳过的效果、定位不足、回退和 JPEG
 test('历史记录 · 语言切换保留操作名、用户预设名和复数', () => {
   const name = '曝光 · 左 + 亮度$&{0}」「预设'
   const titles = [
-    '创建 1 张虚拟副本',
-    '创建 2 张虚拟副本',
+    '起始状态',
     '粘贴效果到 1 张',
     '批量同步 3 张',
     '应用「' + name + '」',
@@ -147,8 +146,7 @@ test('历史记录 · 语言切换保留操作名、用户预设名和复数', (
   changeLanguage('en-US')
   assert.equal(toolHistory('设置色标 · 2 张'), 'Set color label · 2 photos')
   assert.deepEqual(titles.map(toolHistory), [
-    'Create 1 virtual copy',
-    'Create 2 virtual copies',
+    'Starting state',
     'Paste edits onto 1 photo',
     'Sync 3 photos',
     'Apply “' + name + '”',

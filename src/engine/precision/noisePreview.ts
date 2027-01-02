@@ -1,5 +1,5 @@
 import type { Edit } from '../../core/model.ts'
-import { afterDetails, denoiseKey, hasDetails } from '../develop/settings.ts'
+import { denoiseKey, hasDetails } from '../develop/settings.ts'
 import { developPrecision } from './noise.ts'
 import { networkInput, type NoiseLink } from './noiseNetwork.ts'
 import type { LinearSurface } from './surface.ts'
@@ -7,7 +7,7 @@ import type { LinearSurface } from './surface.ts'
 export type CachedNoise = { key: string; input: LinearSurface }
 
 function geometry(input: LinearSurface) {
-  return [input.width, input.height, input.scale, input.transfer, input.protect].join('/')
+  return [input.width, input.height, input.scale, input.transfer].join('/')
 }
 
 // Every drag now runs on the same immutable grid as the final grade.
@@ -54,15 +54,14 @@ export function previewNoise(restored?: CachedNoise) {
     }
     if (!d) return { input, edit }
     const base = input
-    const { profile, recover, fbdd, model, ...filters } = d
     if (hasDetails(d)) {
-      const signature = JSON.stringify([key, fbdd, recover, filters])
+      const signature = JSON.stringify([key, d])
       input = take(signature) ?? developPrecision(input, d)
       remember(signature, input)
     }
     // With room for one pass, retain the model output over a cheap filter.
     if (draft && key && key !== selected?.key) remember(key, base)
-    return { input, edit: { ...edit, develop: afterDetails(d) } }
+    return { input, edit: { ...edit, develop: undefined } }
   }
   return Object.assign(prepare, {
     denoised: () => selected,

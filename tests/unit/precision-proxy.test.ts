@@ -6,7 +6,7 @@ import { makeProxy } from '../../src/engine/precision/proxy.ts'
 import { checkSurface, type LinearSurface } from '../../src/engine/precision/surface.ts'
 
 const formats = [
-  { scale: 1 }, { scale: 1, protect: true }, { scale: 2 }, { scale: 1, transfer: 'srgb' },
+  { scale: 1 }, { scale: 1.615234375 }, { scale: 2.1796875 }, { scale: 1, transfer: 'srgb' },
 ] as const
 
 function gray(codes: number[]): LinearSurface {
@@ -27,7 +27,7 @@ test('Owned proxy preserves all 65,536 levels per channel and RAW/PNG metadata a
     assert.notEqual(proxy.data.buffer, input.data.buffer)
     checkSurface(proxy)
     const copy = structuredClone(proxy)
-    for (const field of ['width', 'height', 'scale', 'transfer', 'protect'] as const)
+    for (const field of ['width', 'height', 'scale', 'transfer'] as const)
       assert.equal(copy[field], input[field])
     assert.deepEqual(copy.data, data)
     copy.data.fill(0)
@@ -117,7 +117,7 @@ test('Renderer applies EV and shoulder only after reconstructing the linear RAW 
   const edit = blank()
   edit.softExposure = false
   edit.values.exposure = -1
-  for (const format of [{ scale: 1, protect: true }, { scale: 2 }] as const) {
+  for (const format of [{ scale: 1 }, { scale: 2.1796875 }] as const) {
     const input = { ...gray(ramp.flatMap(v => [v, v])), ...format }
     const decoded = makeProxy(input, ramp.length)
     assert.deepEqual(decoded.data, gray(ramp).data)
@@ -133,7 +133,7 @@ test('Renderer applies EV and shoulder only after reconstructing the linear RAW 
 test('Invalid dimensions, formats, short and detached buffers are rejected', () => {
   const input = gray([0, 65535])
   for (const edge of [0, -1, 1.5, 65536, Infinity, NaN]) assert.throws(() => makeProxy(input, edge))
-  assert.throws(() => makeProxy({ ...input, transfer: 'srgb', protect: true }, 1))
+  assert.throws(() => makeProxy({ ...input, transfer: 'srgb', scale: 1.625 }, 1))
   assert.throws(() => makeProxy({ ...input, width: 3 }, 1))
   const proxy = makeProxy(input, 2)
   assert.throws(() => checkSurface({ ...proxy, data: proxy.data.subarray(1) }))

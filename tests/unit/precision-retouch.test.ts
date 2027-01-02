@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { blank, type Edit } from '../../src/core/model.ts'
-import { developDefaults } from '../../src/engine/develop/settings.ts'
 import { applyGarment } from '../../src/engine/garment/index.ts'
 import { processImage } from '../../src/engine/imaging.ts'
 import { pack } from '../../src/engine/masks/raster.ts'
@@ -137,9 +136,9 @@ test('overlapping faces are processed as one crop with original per-person corre
     for (let c = 0; c < 3; c++) assert.equal(image.data[i + c], code(whole.data[j + c]))
 })
 
-test('同一修饰底图可重新调色，保护 RAW 的前置白平衡和硬曝光必须重算', () => {
+test('同一修饰底图可重新调色，RAW 的前置白平衡和硬曝光必须重算', () => {
   for (const protect of [false, true]) {
-    const source = { ...frame(301, 263), scale: 1 as const, protect }
+    const source = { ...frame(301, 263), scale: protect ? 1.625 : 1, transfer: protect ? undefined : 'srgb' as const }
     const cache: SkinCache = {}
     const edit = { ...blank(), portrait: portrait({ acne: 72, spots: 46, rosy: 22 }), rotation: 1, mirror: true }
     const plate = () => {
@@ -299,13 +298,12 @@ test('portrait + per-layer texture + garment + liquify replays in order across F
   assert.deepEqual(source.data, initial)
 })
 
-test('protected RAW does not apply profile, hard/soft exposure or white balance twice around face edits', () => {
-  const source = { ...frame(), scale: 2 as const, protect: true }
+test('RAW does not apply camera scale, hard/soft exposure or white balance twice around face edits', () => {
+  const source = { ...frame(), scale: 2.1796875 }
   for (let i = 0; i < source.data.length; i++) source.data[i] = Math.round(source.data[i] / 3)
   for (const softExposure of [false, true]) {
     const edit: Edit = {
       ...blank(), softExposure, values: { ...blank().values, exposure: -0.32, temp: 19, tint: -5 },
-      develop: { ...developDefaults, profile: { kind: 'portrait', amount: 45 } },
     }
     const plain = renderCpu(source, edit, 0)
     const skin = renderCpu(source, { ...edit, portrait: portrait({ rosy: 33, skinBalance: 45 }) }, 0)

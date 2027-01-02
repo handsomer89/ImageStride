@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { makeDng } from '../fixtures/dng.mjs'
+import { openTestProject } from './accept-agreement.mjs'
 import { expect, openModels, session, workspace } from './session.mjs'
 
 const ctx = await workspace('precision-recovery', ['drunet'])
@@ -62,8 +63,6 @@ await session(ctx, async ({ app, page, btn, panel, numeric, choose, openDevelop,
   await btn('DRUNet', dialog).click()
   await btn('关闭', dialog).click()
   await openDevelop('细节 · 降噪')
-  await group.getByLabel('RAW 降噪', { exact: true }).selectOption('2')
-  await ready()
   await numeric('色温', 4)
   await numeric('曝光', 1.11)
   await numeric('阴影', -38)
@@ -148,10 +147,21 @@ await session(ctx, async ({ app, page, btn, panel, numeric, choose, openDevelop,
   assert.deepEqual(reads, warm)
   console.log('更新过程中切走再返回，按新强度完成一次，后续直接复用', reads)
 
-  // A different sensor decode has no previous display. The retry should
-  // leave grading usable while the unavailable AI layer stays explicit.
+  // Reload the saved portrait with no previous display. A cold AI failure
+  // must keep other edits visible and a retry must reuse that same source.
+  await expect(page.getByText('已保存到本机', { exact: true })).toBeVisible()
+  const id = await page.evaluate(async () => {
+    const lib = await window.imageStride.load()
+    return lib.projects.find(p => p.id === lib.active).current
+  })
+  let reopened = 0
+  page.on('request', req => {
+    if (new URL(req.url()).pathname === '/linear/' + id) reopened++
+  })
   await inject('timeout')
-  await group.getByLabel('RAW 降噪', { exact: true }).selectOption('1')
+  await page.reload()
+  await openTestProject(page)
+  await expect(page.locator('.isv-meta')).toContainText(names[0])
   await expect(progress).toContainText('AI 降噪超时，预览仅显示其他调整')
   await expect(status).toHaveAttribute('title', /高精度/)
   const partial = await digest()
@@ -161,6 +171,6 @@ await session(ctx, async ({ app, page, btn, panel, numeric, choose, openDevelop,
   await btn('重试', progress).click()
   await ready()
   assert.equal(await calls(), 8)
-  assert.deepEqual(reads, { ...warm, raw: warm.raw + 1 })
+  assert.equal(reopened, 1)
   console.log('首次显影时超时仍可调色，重试无需再读原片')
 })

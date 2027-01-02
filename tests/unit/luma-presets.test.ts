@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openLibrary } from '../../desktop/library.cjs'
 import { blank, modified, scaledPreset, syncEdit, type Photo, type Preset } from '../../src/core/model.ts'
-import { prepareChange, replay } from '../../src/core/photoHistory.ts'
+import { prepareChange, jumpTo, recordChange } from '../../src/core/photoHistory.ts'
 import { parsePresetFile, serializePreset } from '../../src/core/presetFiles.ts'
 import { capturePreset, selectPresetParts } from '../../src/core/presets/capture.ts'
 import { parsePack, serializePack } from '../../src/core/presets/exchange.ts'
@@ -102,10 +102,13 @@ test('批量复制按整组保护，更新导出标记，撤销重做和 SQLite 
   assert.equal(change.photos[2], manual)
   assert.deepEqual(syncEdit(source.edit, manual.edit, [], false, false, true).curves, { luma })
   assert.equal(syncEdit(source.edit, old.edit, [], false).curves, old.edit.curves)
-  const undo = replay(change.photos, [change.action], 1, 0)
-  assert.deepEqual(undo.photos, project.photos)
-  const redo = replay(undo.photos, [change.action], 0, 1)
-  assert.deepEqual(redo.photos, change.photos)
+  const histories = new Map()
+  recordChange(histories, change.action)
+  const active = { ...project, photos: change.photos, current: old.id }
+  const undo = jumpTo(histories, active, 0)!
+  assert.deepEqual(undo, project.photos)
+  const redo = jumpTo(histories, { ...active, photos: undo }, 1)!
+  assert.deepEqual(redo, change.photos)
   const dir = await mkdtemp(join(tmpdir(), 'stride-luma-'))
   const open = () => openLibrary(join(dir, 'test.db'), { rawExtensions: [] })
   let db = open()
@@ -117,10 +120,10 @@ test('批量复制按整组保护，更新导出标记，撤销重做和 SQLite 
   await db.close()
   db = open()
   assert.deepEqual(db.load().projects[0].photos[1].edit.curves, { rgb })
-  db.save({ ...library, projects: [{ ...project, photos: redo.photos }] })
+  db.save({ ...library, projects: [{ ...project, photos: redo }] })
   await db.close()
   db = open()
   const restored = db.load()
   assert.deepEqual(restored.presets, library.presets)
-  assert.deepEqual(restored.projects[0].photos, redo.photos)
+  assert.deepEqual(restored.projects[0].photos, redo)
 })

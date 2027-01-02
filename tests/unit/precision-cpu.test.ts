@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { blank, type Edit } from '../../src/core/model.ts'
 import { applyCurves } from '../../src/engine/curves.ts'
-import { profilePixels } from '../../src/engine/develop/profile.ts'
 import { developDefaults } from '../../src/engine/develop/settings.ts'
 import { applyFinish, defaultFinish, ranges } from '../../src/engine/finishing/index.ts'
 import { processImage } from '../../src/engine/imaging.ts'
@@ -101,39 +100,36 @@ test('independent RGB16 tables match FP32 stripes for every code on every channe
   // Each channel permutes all codes. The small stripe reference never uses direct output.
   const frame = srgb(256, 256, i => 173 * i + 91)
   const before = frame.data.slice()
-  for (const transfer of ['srgb', undefined] as const) {
-    const input = { ...frame, transfer }
-    const edit = blank()
-    const compare = () => {
-      const direct = colorPipeline(input, edit, 256, 256, { left: 0, top: 0, width: 256, height: 256 })
-      assert.ok(direct instanceof Uint16Array)
-      assert.notEqual(direct, frame.data)
-      assert.deepEqual(direct, renderCpu(input, edit, 0, 3).data)
-    }
-    compare()
-    Object.assign(edit.values, { exposure: 0.35, temp: 12, tint: -5 })
-    compare()
-    edit.curves = { rgb: [[0, 5], [95, 125], [208, 110], [255, 250]], red: [[0, 12], [255, 245]] }
-    compare()
-    edit.softExposure = false
-    edit.values.exposure = -0.81
-    edit.curves.blue = [[0, 255], [254, 145], [255, 0]]
-    compare()
-    delete edit.curves.rgb
-    compare()
+  const input = frame
+  const edit = blank()
+  const compare = () => {
+    const direct = colorPipeline(input, edit, 256, 256, { left: 0, top: 0, width: 256, height: 256 })
+    assert.ok(direct instanceof Uint16Array)
+    assert.notEqual(direct, frame.data)
+    assert.deepEqual(direct, renderCpu(input, edit, 0, 3).data)
   }
+  compare()
+  Object.assign(edit.values, { exposure: 0.35, temp: 12, tint: -5 })
+  compare()
+  edit.curves = { rgb: [[0, 5], [95, 125], [208, 110], [255, 250]], red: [[0, 12], [255, 245]] }
+  compare()
+  edit.softExposure = false
+  edit.values.exposure = -0.81
+  edit.curves.blue = [[0, 255], [254, 145], [255, 0]]
+  compare()
+  delete edit.curves.rgb
+  compare()
   assert.deepEqual(frame.data, before)
 })
 
-test('shared gains, profiles, spatial and cross-channel grades always retain a pixel reader', () => {
+test('shared gains, spatial and cross-channel grades always retain a pixel reader', () => {
   const input = { ...gray([1100, 65123]), transfer: undefined }
   const edit = blank()
   edit.curves = { green: [[0, 17], [255, 231]] }
   const check = (overrides: Partial<Edit>, source: LinearSurface = input) =>
     assert.equal(typeof colorPipeline(source, { ...edit, ...overrides }, 2, 1, { left: 0, top: 0, width: 2, height: 1 }), 'function')
   check({}, { ...input, scale: 2 })
-  check({}, { ...input, protect: true })
-  check({ develop: { ...developDefaults, profile: { kind: 'portrait', amount: 1 } } })
+  check({}, { ...input, scale: 1.625 })
   check({ curves: { ...edit.curves, luma: [[0, 31], [255, 255]] } })
   check({ lut: swap })
   check({ mixer: [{ hue: 18, sat: -2, lum: 10 }] })
@@ -224,7 +220,7 @@ test('rotated grading, sharpen, seeded grain, liquify and area sampling match ac
   assert.deepEqual(renderCpu(frame, edit, 43, 17), expected)
 })
 
-test('legacy profile, global controls, grain and local effects stay close in both exposure modes', () => {
+test('legacy global controls, grain and local effects stay close in both exposure modes', () => {
   const src = new ImageData(23, 11)
   const frame = srgb(src.width, src.height, i => {
     const value = 36 + ((i * 53) % 171)
@@ -232,26 +228,22 @@ test('legacy profile, global controls, grain and local effects stay close in bot
     src.data[4 * Math.floor(i / 3) + 3] = 255
     return value * 257
   })
-  for (const kind of ['balanced', 'vivid', 'portrait'] as const) {
-    for (const soft of [undefined, true]) {
-      const edit = graded()
-      edit.softExposure = soft
-      edit.develop = { ...developDefaults, profile: { kind, amount: 75 } }
-      const img = new ImageData(src.width, src.height)
-      img.data.set(src.data)
-      const profiled = profilePixels(img, edit.develop.profile, true)
-      const color = processImage(profiled, edit.values, [], soft)
-      const lut = applyLut(applyCurves(mixColors(color, edit.mixer!), edit.curves!), edit.lut!)
-      const legacy = applySemantic(applyLocal(lut, edit.local!), edit.semantic!)
-      const result = renderCpu(frame, edit, 0)
-      let total = 0, peak = 0
-      result.data.forEach((v, i) => {
-        const delta = Math.abs(v / 257 - legacy.data[4 * Math.floor(i / 3) + i % 3])
-        total += delta
-        peak = Math.max(peak, delta)
-      })
-      assert.ok(peak < 4 && total / result.data.length < 1, kind + ' ' + peak + ' ' + total / result.data.length)
-    }
+  for (const soft of [undefined, true]) {
+    const edit = graded()
+    edit.softExposure = soft
+    const img = new ImageData(src.width, src.height)
+    img.data.set(src.data)
+    const color = processImage(img, edit.values, [], soft)
+    const lut = applyLut(applyCurves(mixColors(color, edit.mixer!), edit.curves!), edit.lut!)
+    const legacy = applySemantic(applyLocal(lut, edit.local!), edit.semantic!)
+    const result = renderCpu(frame, edit, 0)
+    let total = 0, peak = 0
+    result.data.forEach((v, i) => {
+      const delta = Math.abs(v / 257 - legacy.data[4 * Math.floor(i / 3) + i % 3])
+      total += delta
+      peak = Math.max(peak, delta)
+    })
+    assert.ok(peak < 4 && total / result.data.length < 1, peak + ' ' + total / result.data.length)
   }
 })
 
@@ -320,17 +312,16 @@ test('cropping into a rotated local adjustment keeps full-image coordinates and 
   }
 })
 
-test('starting a RAW profile never moves exposure or white balance across the highlight shoulder', () => {
-  const input: LinearSurface = { ...gray([4200, 24000, 36000, 58000, 65535]), transfer: undefined, scale: 2 }
-  for (const softExposure of [false, true]) {
-    const edit = blank()
-    edit.softExposure = softExposure
-    Object.assign(edit.values, { exposure: -1, temp: 17, tint: -3 })
-    const plain = renderCpu(input, edit, 0)
-    edit.develop = { ...developDefaults, recover: true, profile: { kind: 'balanced', amount: 1 } }
-    const start = renderCpu(input, edit, 0)
-    assert.ok(start.data.every((value, i) => Math.abs(value - plain.data[i]) < 200))
-  }
+test('WB scale is equivalent to pre-shoulder linear exposure and leaves the source intact', () => {
+  const input = { ...gray([4200, 24000, 36000, 58000, 65535]), transfer: undefined, scale: 1.625 }
+  const original = input.data.slice()
+  const edit = blank()
+  edit.softExposure = false
+  edit.values.exposure = Math.log2(input.scale)
+  assert.deepEqual(renderCpu(input, blank(), 0), renderCpu({ ...input, scale: 1 }, edit, 0))
+  edit.values.exposure *= -1
+  assert.deepEqual(renderCpu(input, edit, 0), renderCpu({ ...input, scale: 1 }, blank(), 0))
+  assert.deepEqual(input.data, original)
 })
 
 test('finish levels keep sub-byte detail and exact black when a 9.99 gamma starts at code 142', () => {
